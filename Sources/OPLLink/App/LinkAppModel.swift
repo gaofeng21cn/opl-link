@@ -9,7 +9,7 @@ final class LinkAppModel {
     private var broker: PairingBroker
     private let secretStore: PairSecretStore
     private let storage: ProtectedAppStorage
-    private let transportFactory: (PairKeyMaterial) -> RemoteTransport
+    private let transportFactory: (PairKeyMaterial, @escaping () async throws -> TransportCredential) -> RemoteTransport
     private let deviceID: String
 
     private var stateMachine: PairingStateMachine
@@ -124,15 +124,8 @@ final class LinkAppModel {
             isBusy = true
             let pending = try makePendingPairing(qr: qr)
             let iosPublicKey = Base64URL.encode(try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: pending.privateKeyData).publicKey.rawRepresentation)
-            let activeBroker: PairingBroker
-            if environment.mode == .production {
-                activeBroker = BrokerClient(baseURL: qr.brokerURL)
-            } else {
-                activeBroker = broker
-            }
-            let response = try await activeBroker.claim(qr: qr, iosDeviceID: deviceID, iosDeviceLabel: deviceLabel, iosPublicKey: iosPublicKey)
+            let response = try await broker.claim(qr: qr, iosDeviceID: deviceID, iosDeviceLabel: deviceLabel, iosPublicKey: iosPublicKey)
             guard response.pairingID == qr.pairingID else { throw BrokerClientError.invalidResponse }
-            broker = activeBroker
             pairingID = response.pairingID
             authorizationToken = response.iosClaimToken
             authenticationString = response.authenticationString
@@ -163,12 +156,12 @@ final class LinkAppModel {
             try transition(.desktopConfirmed)
             guard let activation = status.deviceActivation else { throw BrokerClientError.invalidResponse }
             let credential = try await broker.credentials(pairingID: pairingID, deviceID: activation.deviceID, deviceCredential: activation.deviceCredential)
-            let material = try makeMaterial(pairingID: pairingID, deviceID: activation.deviceID, deviceCredential: activation.deviceCredential)
+            let material = try makeMaterial(pairingID: pairingID, activation: activation)
             pendingPairing = nil
             try secretStore.save(material)
             authorizationToken = nil
             authenticationString = nil
-            try await attachSession(material: material, credential: TransportCredential(provider: credential.provider, sdkAppID: credential.sdkAppID, providerUserID: credential.providerUserID, usersig: credential.usersig, expiresAt: credential.usersigExpiresAt))
+            try await attachSession(material: material, credential: TransportCredential(provider: credential.provider, sdkAppID: credential.sdkAppID, providerUserID: credential.providerUserID, peerProviderUserID: credential.peerProviderUserID, usersig: credential.usersig, expiresAt: credential.usersigExpiresAt))
             try transition(.transportConnected)
             await refreshCanonicalState()
             lastError = nil
@@ -199,8 +192,8 @@ final class LinkAppModel {
     }
 
     func stopTurn() async {
-        guard let selectedTaskID else { return }
-        await execute(RemoteCommand(actionID: .turnStop, canonicalThreadID: selectedTaskID))
+        guard selectedTaskID != nil else { return }
+        await execute(RemoteCommand(actionID: .turnStop))
     }
 
     func respondToApproval(approved: Bool) async {
@@ -276,7 +269,7 @@ final class LinkAppModel {
     func clearError() { lastError = nil }
 
     private func establishDemoSession(material: PairKeyMaterial) async throws {
-        let credential = TransportCredential(provider: "tencent_cloud_im", sdkAppID: 0, providerUserID: "ios-demo-user", usersig: "demo-usersig", expiresAt: Date().addingTimeInterval(3600))
+        let credential = TransportCredential(provider: "tencent_cloud_im", sdkAppID: 0, providerUserID: "ios-demo-user", peerProviderUserID: "desktop-demo-user", usersig: "demo-usersig", expiresAt: Date().addingTimeInterval(3600))
         stateMachine = PairingStateMachine(state: .pairedSyncing)
         pairingState = .pairedSyncing
         pairingID = material.pairID
@@ -286,7 +279,11 @@ final class LinkAppModel {
     }
 
     private func attachSession(material: PairKeyMaterial, credential: TransportCredential) async throws {
-        let session = try RemoteSession(material: material, secretStore: secretStore, transport: transportFactory(material))
+        let refreshCredentials: () async throws -> TransportCredential = { [weak self] in
+            guard let self else { throw RemoteTransportError.credentialsExpired }
+            return try await self.refreshBrokerCredential()
+        }
+        let session = try RemoteSession(material: material, secretStore: secretStore, transport: transportFactory(material, refreshCredentials))
         session.eventHandler = { [weak self] event in self?.handle(event) }
         session.unavailableHandler = { [weak self] error in self?.handleTransportError(error) }
         session.projectionGapHandler = { [weak self] in self?.markStale() }
@@ -386,17 +383,46 @@ final class LinkAppModel {
         return PendingPairing(pairingID: qr.pairingID, privateKeyData: privateKeyData, desktopPublicKeyData: desktopPublicKey)
     }
 
-    private func makeMaterial(pairingID: String, deviceID: String, deviceCredential: String) throws -> PairKeyMaterial {
-        guard let pending = pendingPairing, pending.pairingID == pairingID, let credential = Base64URL.decode(deviceCredential), credential.count == 32 else {
+    private func makeMaterial(pairingID: String, activation: DeviceActivation) throws -> PairKeyMaterial {
+        guard
+            let pending = pendingPairing,
+            pending.pairingID == pairingID,
+            !activation.deviceID.isEmpty,
+            !activation.peerDeviceID.isEmpty,
+            let credential = Base64URL.decode(activation.deviceCredential),
+            credential.count == 32,
+            let peerPublicKey = Base64URL.decode(activation.peerPublicKey),
+            peerPublicKey.count == 32,
+            peerPublicKey == pending.desktopPublicKeyData
+        else {
             throw BrokerClientError.invalidResponse
         }
         return PairKeyMaterial(
             pairID: pairingID,
-            deviceID: deviceID,
-            peerDeviceID: "desktop-\(pairingID)",
+            deviceID: activation.deviceID,
+            peerDeviceID: activation.peerDeviceID,
             privateKeyData: pending.privateKeyData,
-            peerPublicKeyData: pending.desktopPublicKeyData,
+            peerPublicKeyData: peerPublicKey,
             deviceCredential: credential
+        )
+    }
+
+    private func refreshBrokerCredential() async throws -> TransportCredential {
+        guard let pairingID, let material = try? secretStore.load() else {
+            throw RemoteTransportError.credentialsExpired
+        }
+        let response = try await broker.credentials(
+            pairingID: pairingID,
+            deviceID: material.deviceID,
+            deviceCredential: Base64URL.encode(material.deviceCredential)
+        )
+        return TransportCredential(
+            provider: response.provider,
+            sdkAppID: response.sdkAppID,
+            providerUserID: response.providerUserID,
+            peerProviderUserID: response.peerProviderUserID,
+            usersig: response.usersig,
+            expiresAt: response.usersigExpiresAt
         )
     }
 

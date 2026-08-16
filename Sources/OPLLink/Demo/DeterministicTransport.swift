@@ -212,7 +212,26 @@ final class DemoPairingBroker: PairingBroker {
     }
 
     func readPairing(pairingID: String, authorizationToken: String) async throws -> BrokerPairingStatus {
-        BrokerPairingStatus(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: material.ios.pairID, state: revoked ? "revoked" : (claimed ? "active" : "awaiting_desktop_confirmation"), authenticationString: "MANGO-ORBIT-EMBER-NOVA", expiresAt: Date().addingTimeInterval(300), deviceActivation: DeviceActivation(deviceID: material.ios.deviceID, deviceCredential: Base64URL.encode(material.ios.deviceCredential), providerUserID: "ios-demo-user", sdkAppID: 0, usersig: "demo-usersig", usersigExpiresAt: Date().addingTimeInterval(3600)))
+        BrokerPairingStatus(
+            protocolVersion: EncryptedEnvelope.protocolVersion,
+            pairingID: material.ios.pairID,
+            state: revoked ? "revoked" : (claimed ? "active" : "awaiting_desktop_confirmation"),
+            authenticationString: "MANGO-ORBIT-EMBER-NOVA",
+            expiresAt: Date().addingTimeInterval(300),
+            deviceActivation: DeviceActivation(
+                deviceID: material.ios.deviceID,
+                deviceLabel: "我的 iPhone",
+                peerDeviceID: material.ios.peerDeviceID,
+                peerDeviceLabel: "我的桌面",
+                deviceCredential: Base64URL.encode(material.ios.deviceCredential),
+                providerUserID: "ios-demo-user",
+                peerProviderUserID: "desktop-demo-user",
+                peerPublicKey: Base64URL.encode(material.ios.peerPublicKeyData),
+                sdkAppID: 0,
+                usersig: "demo-usersig",
+                usersigExpiresAt: Date().addingTimeInterval(3600)
+            )
+        )
     }
 
     func confirmDesktop(pairingID: String, desktopPairToken: String, authenticationString: String) async throws -> BrokerPairingStatus {
@@ -220,7 +239,7 @@ final class DemoPairingBroker: PairingBroker {
     }
 
     func credentials(pairingID: String, deviceID: String, deviceCredential: String) async throws -> BrokerCredentialResponse {
-        BrokerCredentialResponse(protocolVersion: EncryptedEnvelope.protocolVersion, provider: "tencent_cloud_im", sdkAppID: 0, providerUserID: "ios-demo-user", usersig: "demo-usersig", usersigExpiresAt: Date().addingTimeInterval(3600))
+        BrokerCredentialResponse(protocolVersion: EncryptedEnvelope.protocolVersion, provider: "tencent_cloud_im", sdkAppID: 0, providerUserID: "ios-demo-user", peerProviderUserID: "desktop-demo-user", usersig: "demo-usersig", usersigExpiresAt: Date().addingTimeInterval(3600))
     }
 
     func revoke(pairingID: String, authorizationToken: String) async throws -> BrokerRevokeResponse {

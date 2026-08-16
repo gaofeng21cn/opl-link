@@ -236,13 +236,44 @@ struct TaskSummary: Codable, Equatable, Identifiable, Sendable {
     var status: TaskStatus
     var updatedAt: Date
     var needsUserAction: Bool
+    var activeTurnID: String?
 
-    init(id: String, title: String, status: TaskStatus, updatedAt: Date = Date(), needsUserAction: Bool = false) {
+    init(id: String, title: String, status: TaskStatus, updatedAt: Date = Date(), needsUserAction: Bool = false, activeTurnID: String? = nil) {
         self.id = id
         self.title = title
         self.status = status
         self.updatedAt = updatedAt
         self.needsUserAction = needsUserAction
+        self.activeTurnID = activeTurnID
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case title
+        case status
+        case updatedAt = "updated_at"
+        case needsUserAction = "needs_user_action"
+        case activeTurnID = "active_turn_id"
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        title = try container.decode(String.self, forKey: .title)
+        status = try container.decode(TaskStatus.self, forKey: .status)
+        updatedAt = try container.decode(Date.self, forKey: .updatedAt)
+        needsUserAction = try container.decode(Bool.self, forKey: .needsUserAction)
+        activeTurnID = try container.decodeIfPresent(String.self, forKey: .activeTurnID)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(title, forKey: .title)
+        try container.encode(status, forKey: .status)
+        try container.encode(updatedAt, forKey: .updatedAt)
+        try container.encode(needsUserAction, forKey: .needsUserAction)
+        try container.encode(activeTurnID, forKey: .activeTurnID)
     }
 }
 
@@ -263,6 +294,13 @@ struct ConversationMessage: Codable, Equatable, Identifiable, Sendable {
         self.role = role
         self.text = text
         self.createdAt = createdAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case role
+        case text
+        case createdAt = "created_at"
     }
 }
 

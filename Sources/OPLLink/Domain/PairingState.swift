@@ -59,7 +59,7 @@ enum PairingTransitionError: Error, Equatable, LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .invalid(let state, let event):
+        case .invalid(_, let event):
             return "配对状态 (state.rawValue) 不接受事件 \(event)"
         }
     }

@@ -18,7 +18,7 @@ final class ModelFlowTests: XCTestCase {
             keychain: keychain,
             secretStore: secretStore,
             protectedStorage: storage,
-            transportFactory: { _ in
+            transportFactory: { _, _ in
                 let value = TestRemoteTransport(desktopMaterial: material.desktop)
                 transport = value
                 return value
@@ -47,6 +47,7 @@ final class ModelFlowTests: XCTestCase {
             pairID: "pair-live-shaped",
             deviceCredential: deviceCredential
         )
+        var materialFromActivation: PairKeyMaterial?
         let keychain = InMemoryKeychainStore()
         let secretStore = PairSecretStore(keychain: keychain)
         let storage = ProtectedAppStorage(directory: FileManager.default.temporaryDirectory.appendingPathComponent("opl-link-live-shaped-\(UUID().uuidString)"))
@@ -58,7 +59,8 @@ final class ModelFlowTests: XCTestCase {
             keychain: keychain,
             secretStore: secretStore,
             protectedStorage: storage,
-            transportFactory: { material in
+            transportFactory: { material, _ in
+                materialFromActivation = material
                 let iosPublicKey = try! Curve25519.KeyAgreement.PrivateKey(rawRepresentation: material.privateKeyData).publicKey.rawRepresentation
                 let desktopMaterial = PairKeyMaterial(
                     pairID: material.pairID,
@@ -87,6 +89,9 @@ final class ModelFlowTests: XCTestCase {
 
         await model.completeDesktopConfirmation()
         XCTAssertEqual(model.pairingState, .pairedReady)
+        XCTAssertEqual(materialFromActivation?.deviceID, broker.claimedDeviceID)
+        XCTAssertEqual(materialFromActivation?.peerDeviceID, "desktop-test-device")
+        XCTAssertEqual(materialFromActivation?.peerPublicKeyData, desktopPublicKey)
 
         await model.revokePairing()
         XCTAssertEqual(model.pairingState, .inviteRequired)
@@ -126,7 +131,7 @@ private final class TestRemoteTransport: RemoteTransport {
     }
 
     func refreshCredentials() async throws -> TransportCredential {
-        TransportCredential(provider: "tencent_cloud_im", sdkAppID: 0, providerUserID: "ios-demo-user", usersig: "demo-usersig", expiresAt: Date().addingTimeInterval(300))
+        TransportCredential(provider: "tencent_cloud_im", sdkAppID: 0, providerUserID: "ios-demo-user", peerProviderUserID: "desktop-demo-user", usersig: "demo-usersig", expiresAt: Date().addingTimeInterval(300))
     }
 }
 
@@ -160,7 +165,19 @@ private final class RecordingPairingBroker: PairingBroker {
             state: "active",
             authenticationString: "MANGO-ORBIT-EMBER-NOVA",
             expiresAt: Date().addingTimeInterval(300),
-            deviceActivation: DeviceActivation(deviceID: claimedDeviceID ?? "ios-test-device", deviceCredential: Base64URL.encode(deviceCredential), providerUserID: "ios-user", sdkAppID: 1, usersig: "short-lived-usersig", usersigExpiresAt: Date().addingTimeInterval(300))
+            deviceActivation: DeviceActivation(
+                deviceID: claimedDeviceID ?? "ios-test-device",
+                deviceLabel: "测试 iPhone",
+                peerDeviceID: "desktop-test-device",
+                peerDeviceLabel: "测试桌面",
+                deviceCredential: Base64URL.encode(deviceCredential),
+                providerUserID: "ios-user",
+                peerProviderUserID: "desktop-user",
+                peerPublicKey: Base64URL.encode(try! Curve25519.KeyAgreement.PrivateKey(rawRepresentation: Data(repeating: 0x31, count: 32)).publicKey.rawRepresentation),
+                sdkAppID: 1,
+                usersig: "short-lived-usersig",
+                usersigExpiresAt: Date().addingTimeInterval(300)
+            )
         )
     }
 
@@ -170,7 +187,7 @@ private final class RecordingPairingBroker: PairingBroker {
 
     func credentials(pairingID: String, deviceID: String, deviceCredential: String) async throws -> BrokerCredentialResponse {
         XCTAssertEqual(deviceCredential, Base64URL.encode(self.deviceCredential))
-        return BrokerCredentialResponse(protocolVersion: EncryptedEnvelope.protocolVersion, provider: "tencent_cloud_im", sdkAppID: 1, providerUserID: "ios-user", usersig: "short-lived-usersig", usersigExpiresAt: Date().addingTimeInterval(300))
+        return BrokerCredentialResponse(protocolVersion: EncryptedEnvelope.protocolVersion, provider: "tencent_cloud_im", sdkAppID: 1, providerUserID: "ios-user", peerProviderUserID: "desktop-user", usersig: "short-lived-usersig", usersigExpiresAt: Date().addingTimeInterval(300))
     }
 
     func revoke(pairingID: String, authorizationToken: String) async throws -> BrokerRevokeResponse {

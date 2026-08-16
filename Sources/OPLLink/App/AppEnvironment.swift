@@ -25,7 +25,7 @@ struct AppEnvironment {
     let keychain: KeychainStore
     let secretStore: PairSecretStore
     let protectedStorage: ProtectedAppStorage
-    let transportFactory: (PairKeyMaterial) -> RemoteTransport
+    let transportFactory: (PairKeyMaterial, @escaping () async throws -> TransportCredential) -> RemoteTransport
     let demoMaterial: DemoPairingMaterial?
 
     static func live(arguments: [String] = ProcessInfo.processInfo.arguments) -> AppEnvironment {
@@ -47,7 +47,7 @@ struct AppEnvironment {
                 keychain: keychain,
                 secretStore: secretStore,
                 protectedStorage: storage,
-                transportFactory: { pairMaterial in
+                transportFactory: { pairMaterial, _ in
                     DeterministicRemoteTransport(desktop: FakeDesktop(material: material.desktop))
                 },
                 demoMaterial: material
@@ -57,14 +57,21 @@ struct AppEnvironment {
                 mode: mode,
                 startPaired: false,
                 resetLocalState: resetLocalState,
-                broker: UnavailablePairingBroker(),
+                broker: BrokerClientFromQR(),
                 keychain: keychain,
                 secretStore: secretStore,
                 protectedStorage: storage,
-                transportFactory: { _ in UnconfiguredRemoteTransport() },
+                transportFactory: Self.productionTransport,
                 demoMaterial: nil
             )
         }
+    }
+
+    private static func productionTransport(
+        _: PairKeyMaterial,
+        _ credentialRefresher: @escaping () async throws -> TransportCredential
+    ) -> RemoteTransport {
+        TencentIMTransport(client: TencentIMSDKClient(), credentialRefresher: credentialRefresher)
     }
 
     func makeModel() -> LinkAppModel {

@@ -1,13 +1,13 @@
 # 系统架构
 
 Owner: `opl-link`（iOS implementation architecture）
-State: architecture approved, client source implemented; live Cloud/Tencent/Shell path unconfigured
+State: architecture approved, client source and Tencent SDK source integrated; live Cloud/Tencent/Shell path unconfigured
 
 ## 结论
 
 OPL Link 是 desktop-authoritative 的薄客户端。当前仓库已实现 provider-neutral client、E2EE
-envelope、配对状态和 deterministic fake vertical path；Tencent SDK、Cloud broker 和 desktop
-connector 仍未配置。iPhone 和桌面都只向云服务发起出站连接，因此
+envelope、配对状态和 deterministic fake vertical path；官方 Tencent SDK source 已集成，但 Cloud
+broker、Tencent app credentials 和 desktop connector 仍未配置。iPhone 和桌面都只向云服务发起出站连接，因此
 用户电脑不需要公网 IP、端口转发、VPN、Tailscale 或局域网配置。腾讯云 IM 首发只承担加密
 envelope 的可达性；Cloud broker 只承担邀请、席位、pair provisioning、短时 UserSig 和撤销。
 两者都不成为 task history、action execution 或明文业务内容 authority。

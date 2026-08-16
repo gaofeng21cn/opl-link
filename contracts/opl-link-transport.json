@@ -2,7 +2,7 @@
   "schema": "opl_link_transport_adapter.v1",
   "owner": "opl-link",
   "protocol": "opl_remote_transport.v1",
-  "state": "source_implemented_tencent_sdk_unconfigured",
+  "state": "source_implemented_tencent_sdk_integrated_unconfigured",
   "strategy": {
     "production_provider": "tencent_cloud_im",
     "single_provider_per_release_cohort": true,
@@ -45,7 +45,11 @@
   },
   "adapters": {
     "tencent_cloud_im": {
-      "status": "adapter_boundary_implemented_sdk_unconfigured",
+      "status": "source_integrated_sdk_unconfigured",
+      "official_sdk_source_integrated": true,
+      "app_credentials_configured": false,
+      "cloud_broker_configured": false,
+      "live_provider_readback_verified": false,
       "edition": "trial",
       "message_route": "pair_specific_c2c_custom_messages",
       "command_delivery": "online_only_then_refresh_canonical_state_after_unknown_result",

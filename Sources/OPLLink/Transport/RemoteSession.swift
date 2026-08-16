@@ -5,6 +5,7 @@ final class RemoteSession {
     private var codec: EnvelopeCodec
     private let secretStore: PairSecretStore
     private let transport: RemoteTransport
+    private var credentialRefreshInFlight = false
     var eventHandler: ((RemoteEvent) -> Void)?
     var unavailableHandler: ((RemoteTransportError) -> Void)?
     var projectionGapHandler: (() -> Void)?
@@ -52,7 +53,19 @@ final class RemoteSession {
         case .connectionChanged:
             break
         case .credentialsExpiring:
-            unavailableHandler?(.credentialsExpired)
+            guard !credentialRefreshInFlight else { return }
+            credentialRefreshInFlight = true
+            Task { [weak self] in
+                guard let self else { return }
+                do {
+                    _ = try await self.transport.refreshCredentials()
+                } catch let error as RemoteTransportError {
+                    self.unavailableHandler?(error)
+                } catch {
+                    self.unavailableHandler?(.credentialsExpired)
+                }
+                self.credentialRefreshInFlight = false
+            }
         case .terminal(let error):
             unavailableHandler?(error)
         }

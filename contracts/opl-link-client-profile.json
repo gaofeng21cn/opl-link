@@ -45,7 +45,10 @@
     "deterministic_demo_verified": true,
     "simulator_unit_and_ui_verified": true,
     "tencent_adapter_boundary_implemented": true,
-    "tencent_adapter_implemented": false,
+    "tencent_adapter_implemented": true,
+    "tencent_sdk_source_integrated": true,
+    "tencent_app_credentials_configured": false,
+    "tencent_live_provider_readback_verified": false,
     "ably_adapter_implemented": false,
     "testflight_available": false,
     "app_store_published": false

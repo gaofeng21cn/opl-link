@@ -32,6 +32,78 @@ final class BrokerWireTests: XCTestCase {
         XCTAssertEqual(Set(object.keys), ["protocol_version", "pairing_id", "claim_secret_or_manual_code", "ios_device_id", "ios_device_label", "ios_public_key"])
         XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
     }
+
+    func testCredentialResponsesCarryDistinctLocalAndPeerProviderIDs() async throws {
+        let http = RecordingBrokerHTTPClient()
+        http.response = BrokerCredentialResponse(
+            protocolVersion: EncryptedEnvelope.protocolVersion,
+            provider: "tencent_cloud_im",
+            sdkAppID: 123,
+            providerUserID: "ios-user",
+            peerProviderUserID: "desktop-user",
+            usersig: "short-lived",
+            usersigExpiresAt: Date().addingTimeInterval(300)
+        )
+        let client = BrokerClient(baseURL: URL(string: "https://broker.example")!, http: http)
+        let response = try await client.credentials(pairingID: "pair-1", deviceID: "ios-1", deviceCredential: "credential")
+
+        XCTAssertEqual(response.providerUserID, "ios-user")
+        XCTAssertEqual(response.peerProviderUserID, "desktop-user")
+        let body = try XCTUnwrap(http.response.flatMap { try? WireJSON.encoder().encode(AnyEncodable($0)) })
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        XCTAssertEqual(object["peer_provider_user_id"] as? String, "desktop-user")
+    }
+
+    func testRemoteProjectionAndCommandFieldsUseCanonicalWireNames() throws {
+        let task = TaskSummary(id: "task-1", title: "标题", status: .running, needsUserAction: true, activeTurnID: "turn-1")
+        let taskObject = try XCTUnwrap(JSONSerialization.jsonObject(with: WireJSON.encoder().encode(task)) as? [String: Any])
+        XCTAssertEqual(Set(taskObject.keys), ["id", "title", "status", "updated_at", "needs_user_action", "active_turn_id"])
+
+        let message = ConversationMessage(id: "message-1", role: .assistant, text: "正文", createdAt: Date(timeIntervalSince1970: 1))
+        let messageObject = try XCTUnwrap(JSONSerialization.jsonObject(with: WireJSON.encoder().encode(message)) as? [String: Any])
+        XCTAssertEqual(Set(messageObject.keys), ["id", "role", "text", "created_at"])
+
+        let start = RemoteCommand(actionID: .taskStart, payload: .object(["text": .string("新任务")]))
+        let startObject = try XCTUnwrap(JSONSerialization.jsonObject(with: WireJSON.encoder().encode(start)) as? [String: Any])
+        XCTAssertEqual(Set((startObject["payload"] as? [String: Any] ?? [:]).keys), ["text"])
+
+        let send = RemoteCommand(actionID: .taskSendText, canonicalThreadID: "task-1", payload: .object(["text": .string("继续")]))
+        let sendObject = try XCTUnwrap(JSONSerialization.jsonObject(with: WireJSON.encoder().encode(send)) as? [String: Any])
+        XCTAssertEqual(Set((sendObject["payload"] as? [String: Any] ?? [:]).keys), ["text"])
+
+        let stop = RemoteCommand(actionID: .turnStop)
+        let stopObject = try XCTUnwrap(JSONSerialization.jsonObject(with: WireJSON.encoder().encode(stop)) as? [String: Any])
+        XCTAssertNil(stopObject["canonical_thread_id"])
+
+        let approval = RemoteCommand(actionID: .approvalRespond, canonicalThreadID: "task-1", payload: .object([
+            "approval_id": .string("approval-1"),
+            "decision": .string("approve"),
+        ]))
+        let approvalObject = try XCTUnwrap(JSONSerialization.jsonObject(with: WireJSON.encoder().encode(approval)) as? [String: Any])
+        XCTAssertEqual(Set((approvalObject["payload"] as? [String: Any] ?? [:]).keys), ["approval_id", "decision"])
+    }
+
+    func testDeviceActivationUsesPeerIdentityFieldsAndNoIOSPublicKeyAlias() throws {
+        let activation = DeviceActivation(
+            deviceID: "ios-1",
+            deviceLabel: "我的 iPhone",
+            peerDeviceID: "desktop-1",
+            peerDeviceLabel: "我的桌面",
+            deviceCredential: "credential",
+            providerUserID: "ios-user",
+            peerProviderUserID: "desktop-user",
+            peerPublicKey: "peer-public-key",
+            sdkAppID: 123,
+            usersig: "short-lived",
+            usersigExpiresAt: Date(timeIntervalSince1970: 1)
+        )
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: WireJSON.encoder().encode(activation)) as? [String: Any])
+        XCTAssertEqual(Set(object.keys), [
+            "device_id", "device_label", "peer_device_id", "peer_device_label", "device_credential",
+            "provider_user_id", "peer_provider_user_id", "peer_public_key", "sdk_app_id", "usersig", "usersig_expires_at",
+        ])
+        XCTAssertNil(object["ios_public_key"])
+    }
 }
 
 private final class RecordingBrokerHTTPClient: BrokerHTTPClient {

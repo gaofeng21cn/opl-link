@@ -134,16 +134,26 @@ struct BrokerClaimResponse: Codable, Equatable, Sendable {
 
 struct DeviceActivation: Codable, Equatable, Sendable {
     let deviceID: String
+    let deviceLabel: String
+    let peerDeviceID: String
+    let peerDeviceLabel: String
     let deviceCredential: String
     let providerUserID: String
+    let peerProviderUserID: String
+    let peerPublicKey: String
     let sdkAppID: UInt64
     let usersig: String
     let usersigExpiresAt: Date
 
     enum CodingKeys: String, CodingKey {
         case deviceID = "device_id"
+        case deviceLabel = "device_label"
+        case peerDeviceID = "peer_device_id"
+        case peerDeviceLabel = "peer_device_label"
         case deviceCredential = "device_credential"
         case providerUserID = "provider_user_id"
+        case peerProviderUserID = "peer_provider_user_id"
+        case peerPublicKey = "peer_public_key"
         case sdkAppID = "sdk_app_id"
         case usersig
         case usersigExpiresAt = "usersig_expires_at"
@@ -173,6 +183,7 @@ struct BrokerCredentialResponse: Codable, Equatable, Sendable {
     let provider: String
     let sdkAppID: UInt64
     let providerUserID: String
+    let peerProviderUserID: String
     let usersig: String
     let usersigExpiresAt: Date
 
@@ -181,6 +192,7 @@ struct BrokerCredentialResponse: Codable, Equatable, Sendable {
         case provider
         case sdkAppID = "sdk_app_id"
         case providerUserID = "provider_user_id"
+        case peerProviderUserID = "peer_provider_user_id"
         case usersig
         case usersigExpiresAt = "usersig_expires_at"
     }
@@ -360,6 +372,48 @@ final class BrokerClient: PairingBroker {
             throw BrokerClientError.invalidResponse
         }
         return result
+    }
+}
+
+/// Resolves the broker endpoint from the one-time QR payload and keeps that
+/// endpoint for the remainder of the active pairing lifecycle.
+final class BrokerClientFromQR: PairingBroker {
+    private var client: BrokerClient?
+
+    func createDesktopPairing(invitationCode: String, desktopDeviceID: String, desktopDeviceLabel: String, desktopPublicKey: String) async throws -> BrokerPairingResponse {
+        throw BrokerClientError.unavailable
+    }
+
+    func claim(qr: PairingQRCode, iosDeviceID: String, iosDeviceLabel: String, iosPublicKey: String) async throws -> BrokerClaimResponse {
+        let broker = BrokerClient(baseURL: qr.brokerURL)
+        let response = try await broker.claim(qr: qr, iosDeviceID: iosDeviceID, iosDeviceLabel: iosDeviceLabel, iosPublicKey: iosPublicKey)
+        client = broker
+        return response
+    }
+
+    func readPairing(pairingID: String, authorizationToken: String) async throws -> BrokerPairingStatus {
+        try await active().readPairing(pairingID: pairingID, authorizationToken: authorizationToken)
+    }
+
+    func confirmDesktop(pairingID: String, desktopPairToken: String, authenticationString: String) async throws -> BrokerPairingStatus {
+        try await active().confirmDesktop(pairingID: pairingID, desktopPairToken: desktopPairToken, authenticationString: authenticationString)
+    }
+
+    func credentials(pairingID: String, deviceID: String, deviceCredential: String) async throws -> BrokerCredentialResponse {
+        try await active().credentials(pairingID: pairingID, deviceID: deviceID, deviceCredential: deviceCredential)
+    }
+
+    func revoke(pairingID: String, authorizationToken: String) async throws -> BrokerRevokeResponse {
+        try await active().revoke(pairingID: pairingID, authorizationToken: authorizationToken)
+    }
+
+    func readRevocation(receiptID: String, receiptToken: String) async throws -> BrokerRevocationStatus {
+        try await active().readRevocation(receiptID: receiptID, receiptToken: receiptToken)
+    }
+
+    private func active() throws -> BrokerClient {
+        guard let client else { throw BrokerClientError.unavailable }
+        return client
     }
 }
 

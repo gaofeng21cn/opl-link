@@ -6,8 +6,9 @@ iPhone 上运行 OPL runtime，也不建立第二份任务历史或云端工作�
 
 当前仓库已包含 iOS 17+ Xcode 工程、SwiftUI source、provider-neutral transport、E2EE
 envelope、Keychain/storage、配对与撤销流程，以及 unit/UI tests。deterministic fake
-transport 已在 Simulator 验证真实 UI action 到加密 request/event 的纵向链路；这不等于
-Cloud、Tencent IM、桌面 connector、签名、TestFlight 或 App Store 已配置。跨端产品真相继续由
+transport 已在 Simulator 验证真实 UI action 到加密 request/event 的纵向链路，官方 Tencent IM
+iOS SDK source 也已接入 CocoaPods workspace；这不等于 Cloud broker、Tencent app credentials、
+live provider readback、桌面 connector、签名、TestFlight 或 App Store 已配置。跨端产品真相继续由
 `one-person-lab-app/contracts/app-remote-companion.json` 持有。
 
 ## 当前决定
