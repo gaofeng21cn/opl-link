@@ -1,7 +1,7 @@
 {
   "schema": "opl_link_pairing_client.v1",
   "owner": "opl-link",
-  "state": "design_contract_only_source_not_implemented",
+  "state": "source_implemented_demo_verified_cloud_pending",
   "authority": {
     "invite_and_capacity_owner": "one-person-lab-cloud",
     "cross_surface_pairing_policy_owner": "one-person-lab-app",
@@ -14,6 +14,11 @@
     "primary_method": "scan_desktop_one_time_qr",
     "fallback_method": "short_lived_manual_code",
     "provider_identity_created_on_install": false
+  },
+  "verification": {
+    "deterministic_fake_pairing_and_revoke_verified": true,
+    "cloud_pairing_verified": false,
+    "provider_identity_readback_verified": false
   },
   "states": [
     "invite_required",

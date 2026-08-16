@@ -4,8 +4,10 @@ OPL Link 是 One Person Lab 的原生 iOS 远程伴侣。它连接用户自己�
 OPL App，显示桌面 canonical task projection，并提交少量明确允许的操作；它不在
 iPhone 上运行 OPL runtime，也不建立第二份任务历史或云端工作台。
 
-当前仓库只完成了产品实施边界、客户端合同和交付规划，尚未创建 Xcode 工程，也没有
-可安装的 iOS、TestFlight 或 App Store 构建。跨端产品真相继续由
+当前仓库已包含 iOS 17+ Xcode 工程、SwiftUI source、provider-neutral transport、E2EE
+envelope、Keychain/storage、配对与撤销流程，以及 unit/UI tests。deterministic fake
+transport 已在 Simulator 验证真实 UI action 到加密 request/event 的纵向链路；这不等于
+Cloud、Tencent IM、桌面 connector、签名、TestFlight 或 App Store 已配置。跨端产品真相继续由
 `one-person-lab-app/contracts/app-remote-companion.json` 持有。
 
 ## 当前决定

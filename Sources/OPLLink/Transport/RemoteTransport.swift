@@ -1,0 +1,75 @@
+import Foundation
+
+struct TransportCredential: Sendable {
+    let provider: String
+    let sdkAppID: UInt64
+    let providerUserID: String
+    let usersig: String
+    let expiresAt: Date
+}
+
+enum TransportConnectionState: Equatable, Sendable {
+    case disconnected
+    case connecting
+    case connected
+    case unavailable
+}
+
+enum RemoteTransportError: Error, Equatable, LocalizedError, Sendable {
+    case unavailable(String)
+    case disconnected
+    case unknownResult
+    case credentialsExpired
+    case invalidMessage
+    case revoked
+
+    var errorDescription: String? {
+        switch self {
+        case .unavailable(let message): return message
+        case .disconnected: return "桌面连接已断开"
+        case .unknownResult: return "发送结果未知，请先刷新桌面状态"
+        case .credentialsExpired: return "连接凭据已过期"
+        case .invalidMessage: return "收到无法识别的 transport 消息"
+        case .revoked: return "配对已撤销"
+        }
+    }
+}
+
+enum RemoteTransportEvent: Sendable {
+    case connectionChanged(TransportConnectionState)
+    case encryptedEvent(EncryptedEnvelope)
+    case credentialsExpiring
+    case terminal(RemoteTransportError)
+}
+
+@MainActor
+protocol RemoteTransport: AnyObject {
+    var state: TransportConnectionState { get }
+    var eventHandler: ((RemoteTransportEvent) -> Void)? { get set }
+    func connect(using credential: TransportCredential) async throws
+    func disconnect() async
+    func send(_ envelope: EncryptedEnvelope) async throws
+    func refreshCredentials() async throws -> TransportCredential
+}
+
+@MainActor
+final class UnconfiguredRemoteTransport: RemoteTransport {
+    private(set) var state: TransportConnectionState = .unavailable
+    var eventHandler: ((RemoteTransportEvent) -> Void)?
+
+    func connect(using credential: TransportCredential) async throws {
+        throw RemoteTransportError.unavailable("实时 transport 尚未配置")
+    }
+
+    func disconnect() async {
+        state = .disconnected
+    }
+
+    func send(_ envelope: EncryptedEnvelope) async throws {
+        throw RemoteTransportError.unavailable("实时 transport 尚未配置")
+    }
+
+    func refreshCredentials() async throws -> TransportCredential {
+        throw RemoteTransportError.unavailable("实时 transport 尚未配置")
+    }
+}

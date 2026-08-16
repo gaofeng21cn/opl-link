@@ -1,7 +1,7 @@
 {
   "schema": "opl_link_ios_client_profile.v1",
   "owner": "opl-link",
-  "state": "design_contracts_only_source_not_implemented",
+  "state": "source_implemented_demo_verified_external_carriers_unconfigured",
   "product_identity": {
     "app_store_name": "OPL Link",
     "home_screen_name": "OPL Link",
@@ -40,8 +40,11 @@
   },
   "implementation_status": {
     "design_repository_initialized": true,
-    "xcode_project_created": false,
-    "ios_source_implemented": false,
+    "xcode_project_created": true,
+    "ios_source_implemented": true,
+    "deterministic_demo_verified": true,
+    "simulator_unit_and_ui_verified": true,
+    "tencent_adapter_boundary_implemented": true,
     "tencent_adapter_implemented": false,
     "ably_adapter_implemented": false,
     "testflight_available": false,

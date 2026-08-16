@@ -1,0 +1,60 @@
+import Foundation
+
+@MainActor
+final class RemoteSession {
+    private var codec: EnvelopeCodec
+    private let secretStore: PairSecretStore
+    private let transport: RemoteTransport
+    var eventHandler: ((RemoteEvent) -> Void)?
+    var unavailableHandler: ((RemoteTransportError) -> Void)?
+    var projectionGapHandler: (() -> Void)?
+
+    init(material: PairKeyMaterial, secretStore: PairSecretStore, transport: RemoteTransport) throws {
+        self.codec = try EnvelopeCodec(material: material)
+        self.secretStore = secretStore
+        self.transport = transport
+        transport.eventHandler = { [weak self] event in
+            self?.receive(event)
+        }
+    }
+
+    func connect(using credential: TransportCredential) async throws {
+        try await transport.connect(using: credential)
+    }
+
+    func disconnect() async {
+        await transport.disconnect()
+    }
+
+    func send(_ command: RemoteCommand) async throws {
+        let envelope = try codec.sealCommand(command, direction: .iosToDesktop)
+        try secretStore.save(codec.persistableMaterial())
+        try await transport.send(envelope)
+    }
+
+    func refreshCredential() async throws -> TransportCredential {
+        try await transport.refreshCredentials()
+    }
+
+    private func receive(_ transportEvent: RemoteTransportEvent) {
+        switch transportEvent {
+        case .encryptedEvent(let envelope):
+            do {
+                let event = try codec.openEvent(envelope, direction: .desktopToIOS)
+                try secretStore.save(codec.persistableMaterial())
+                if codec.observedSequenceGap { projectionGapHandler?() }
+                eventHandler?(event)
+            } catch {
+                unavailableHandler?(.invalidMessage)
+            }
+        case .connectionChanged(.unavailable), .connectionChanged(.disconnected):
+            unavailableHandler?(.disconnected)
+        case .connectionChanged:
+            break
+        case .credentialsExpiring:
+            unavailableHandler?(.credentialsExpired)
+        case .terminal(let error):
+            unavailableHandler?(error)
+        }
+    }
+}

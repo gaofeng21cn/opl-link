@@ -1,0 +1,184 @@
+import CryptoKit
+import XCTest
+@testable import OPL_Link
+
+@MainActor
+final class ModelFlowTests: XCTestCase {
+    func testUnknownSendResultRefreshesWithoutClearingDraft() async throws {
+        let material = DemoPairingMaterial.make()
+        let keychain = InMemoryKeychainStore()
+        let secretStore = PairSecretStore(keychain: keychain)
+        let storage = ProtectedAppStorage(directory: FileManager.default.temporaryDirectory.appendingPathComponent("opl-link-model-\(UUID().uuidString)"))
+        var transport: TestRemoteTransport?
+        let environment = AppEnvironment(
+            mode: .demo,
+            startPaired: true,
+            resetLocalState: true,
+            broker: DemoPairingBroker(material: material),
+            keychain: keychain,
+            secretStore: secretStore,
+            protectedStorage: storage,
+            transportFactory: { _ in
+                let value = TestRemoteTransport(desktopMaterial: material.desktop)
+                transport = value
+                return value
+            },
+            demoMaterial: material
+        )
+        let model = environment.makeModel()
+        await model.start()
+        XCTAssertEqual(model.pairingState, .pairedReady)
+        model.selectedTaskID = "task-demo-1"
+        model.saveDraft("保留这段草稿")
+        transport?.nextSendError = .unknownResult
+
+        await model.sendText()
+
+        XCTAssertEqual(model.pairingState, .pairedReady)
+        XCTAssertEqual(model.draft, "保留这段草稿")
+        XCTAssertEqual(transport?.sendCount, 3, "初始同步、未知发送、刷新各是一条加密 command")
+    }
+
+    func testPairingKeepsClaimedKeyAndRevokesWithDeviceCredential() async throws {
+        let desktopPrivateKey = Data(repeating: 0x31, count: 32)
+        let desktopPublicKey = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: desktopPrivateKey).publicKey.rawRepresentation
+        let deviceCredential = Data(repeating: 0x5A, count: 32)
+        let broker = RecordingPairingBroker(
+            pairID: "pair-live-shaped",
+            deviceCredential: deviceCredential
+        )
+        let keychain = InMemoryKeychainStore()
+        let secretStore = PairSecretStore(keychain: keychain)
+        let storage = ProtectedAppStorage(directory: FileManager.default.temporaryDirectory.appendingPathComponent("opl-link-live-shaped-\(UUID().uuidString)"))
+        let environment = AppEnvironment(
+            mode: .demo,
+            startPaired: false,
+            resetLocalState: true,
+            broker: broker,
+            keychain: keychain,
+            secretStore: secretStore,
+            protectedStorage: storage,
+            transportFactory: { material in
+                let iosPublicKey = try! Curve25519.KeyAgreement.PrivateKey(rawRepresentation: material.privateKeyData).publicKey.rawRepresentation
+                let desktopMaterial = PairKeyMaterial(
+                    pairID: material.pairID,
+                    deviceID: material.peerDeviceID,
+                    peerDeviceID: material.deviceID,
+                    privateKeyData: desktopPrivateKey,
+                    peerPublicKeyData: iosPublicKey,
+                    deviceCredential: Data(repeating: 0x24, count: 32)
+                )
+                return DeterministicRemoteTransport(desktop: FakeDesktop(material: desktopMaterial))
+            },
+            demoMaterial: nil
+        )
+        let model = environment.makeModel()
+        let qr = PairingQRCode(
+            brokerURL: URL(string: "https://broker.example")!,
+            pairingID: "pair-live-shaped",
+            claimSecret: "one-time-claim",
+            desktopPublicKey: Base64URL.encode(desktopPublicKey),
+            expiresAt: Date().addingTimeInterval(300)
+        )
+        model.invitationAccepted()
+        await model.claim(rawCode: Base64URL.encode(try WireJSON.encoder().encode(qr)))
+        XCTAssertEqual(model.pairingState, .awaitingDesktopConfirmation)
+        XCTAssertEqual(broker.claimedIOSPublicKey?.count, 43)
+
+        await model.completeDesktopConfirmation()
+        XCTAssertEqual(model.pairingState, .pairedReady)
+
+        await model.revokePairing()
+        XCTAssertEqual(model.pairingState, .inviteRequired)
+        XCTAssertEqual(broker.revokeAuthorizationToken, Base64URL.encode(deviceCredential))
+        XCTAssertTrue(keychain.isEmpty)
+    }
+}
+
+@MainActor
+private final class TestRemoteTransport: RemoteTransport {
+    private let desktop: FakeDesktop
+    private(set) var state: TransportConnectionState = .disconnected
+    var eventHandler: ((RemoteTransportEvent) -> Void)?
+    var nextSendError: RemoteTransportError?
+    private(set) var sendCount = 0
+
+    init(desktopMaterial: PairKeyMaterial) {
+        desktop = FakeDesktop(material: desktopMaterial)
+    }
+
+    func connect(using credential: TransportCredential) async throws {
+        state = .connected
+        eventHandler?(.connectionChanged(.connected))
+    }
+
+    func disconnect() async { state = .disconnected }
+
+    func send(_ envelope: EncryptedEnvelope) async throws {
+        sendCount += 1
+        if let nextSendError {
+            self.nextSendError = nil
+            throw nextSendError
+        }
+        for response in try desktop.receive(envelope) {
+            eventHandler?(.encryptedEvent(response))
+        }
+    }
+
+    func refreshCredentials() async throws -> TransportCredential {
+        TransportCredential(provider: "tencent_cloud_im", sdkAppID: 0, providerUserID: "ios-demo-user", usersig: "demo-usersig", expiresAt: Date().addingTimeInterval(300))
+    }
+}
+
+@MainActor
+private final class RecordingPairingBroker: PairingBroker {
+    let pairID: String
+    let deviceCredential: Data
+    var claimedIOSPublicKey: String?
+    var claimedDeviceID: String?
+    var revokeAuthorizationToken: String?
+
+    init(pairID: String, deviceCredential: Data) {
+        self.pairID = pairID
+        self.deviceCredential = deviceCredential
+    }
+
+    func createDesktopPairing(invitationCode: String, desktopDeviceID: String, desktopDeviceLabel: String, desktopPublicKey: String) async throws -> BrokerPairingResponse {
+        BrokerPairingResponse(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: pairID, desktopPairToken: "desktop-token", claimSecret: "claim", manualCode: "claim", expiresAt: Date().addingTimeInterval(300), brokerURL: URL(string: "https://broker.example")!)
+    }
+
+    func claim(qr: PairingQRCode, iosDeviceID: String, iosDeviceLabel: String, iosPublicKey: String) async throws -> BrokerClaimResponse {
+        claimedIOSPublicKey = iosPublicKey
+        claimedDeviceID = iosDeviceID
+        return BrokerClaimResponse(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: pairID, iosClaimToken: "claim-token", state: "awaiting_desktop_confirmation", authenticationString: "MANGO-ORBIT-EMBER-NOVA", expiresAt: Date().addingTimeInterval(300))
+    }
+
+    func readPairing(pairingID: String, authorizationToken: String) async throws -> BrokerPairingStatus {
+        BrokerPairingStatus(
+            protocolVersion: EncryptedEnvelope.protocolVersion,
+            pairingID: pairID,
+            state: "active",
+            authenticationString: "MANGO-ORBIT-EMBER-NOVA",
+            expiresAt: Date().addingTimeInterval(300),
+            deviceActivation: DeviceActivation(deviceID: claimedDeviceID ?? "ios-test-device", deviceCredential: Base64URL.encode(deviceCredential), providerUserID: "ios-user", sdkAppID: 1, usersig: "short-lived-usersig", usersigExpiresAt: Date().addingTimeInterval(300))
+        )
+    }
+
+    func confirmDesktop(pairingID: String, desktopPairToken: String, authenticationString: String) async throws -> BrokerPairingStatus {
+        try await readPairing(pairingID: pairingID, authorizationToken: desktopPairToken)
+    }
+
+    func credentials(pairingID: String, deviceID: String, deviceCredential: String) async throws -> BrokerCredentialResponse {
+        XCTAssertEqual(deviceCredential, Base64URL.encode(self.deviceCredential))
+        return BrokerCredentialResponse(protocolVersion: EncryptedEnvelope.protocolVersion, provider: "tencent_cloud_im", sdkAppID: 1, providerUserID: "ios-user", usersig: "short-lived-usersig", usersigExpiresAt: Date().addingTimeInterval(300))
+    }
+
+    func revoke(pairingID: String, authorizationToken: String) async throws -> BrokerRevokeResponse {
+        revokeAuthorizationToken = authorizationToken
+        return BrokerRevokeResponse(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: pairID, state: "revoking", revocationReceiptID: "receipt-1", revocationReceiptToken: "receipt-token")
+    }
+
+    func readRevocation(receiptID: String, receiptToken: String) async throws -> BrokerRevocationStatus {
+        BrokerRevocationStatus(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: pairID, state: "revoked", desktopProviderIdentityAbsent: true, iosProviderIdentityAbsent: true, seatReleased: true)
+    }
+}

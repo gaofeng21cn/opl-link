@@ -2,7 +2,7 @@
 
 Owner: `opl-link`（iOS 体验实施）
 Cross-surface authority: `one-person-lab-app/contracts/app-remote-companion.json`
-State: 目标体验已决定，iOS source 尚未实现
+State: iOS source and deterministic demo flow implemented; Cloud/Tencent live path not configured
 
 ## 产品定位
 
@@ -22,7 +22,8 @@ App Store 和主屏名称均使用 **OPL Link**。首次打开直接进入连接
 5. 用户进入 task、发送文本或执行允许动作。未知终态先刷新 canonical state，不盲目重发。
 6. 任一端撤销配对后，iPhone 清除 Keychain pair material；再次使用必须重新受邀配对。
 
-安装、启动或查看邀请页都不创建腾讯 IM UserID，也不占用 active pair seat。TestFlight 名额
+上述流程的本地实现由 deterministic fake broker/transport 覆盖；真实 Cloud、桌面 connector 和
+Tencent IM 仍需跨仓 owner readback。安装、启动或查看邀请页都不创建腾讯 IM UserID，也不占用 active pair seat。TestFlight 名额
 不参与产品准入判断。
 
 ## 信息架构
