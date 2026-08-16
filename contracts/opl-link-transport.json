@@ -1,0 +1,72 @@
+{
+  "schema": "opl_link_transport_adapter.v1",
+  "owner": "opl-link",
+  "protocol": "opl_remote_transport.v1",
+  "state": "selected_provider_not_implemented",
+  "strategy": {
+    "production_provider": "tencent_cloud_im",
+    "single_provider_per_release_cohort": true,
+    "runtime_dual_write": false,
+    "automatic_provider_fallback": false,
+    "provider_types_outside_adapter": false,
+    "switch_policy": "ship_one_replacement_adapter_then_require_explicit_pair_repair_after_cohort_cutover"
+  },
+  "client_interface": {
+    "commands": [
+      "connect",
+      "disconnect",
+      "send_encrypted_command",
+      "send_encrypted_heartbeat",
+      "refresh_credentials"
+    ],
+    "events": [
+      "connection_state_changed",
+      "encrypted_event_received",
+      "heartbeat_observed",
+      "credentials_expiring",
+      "terminal_transport_error"
+    ],
+    "provider_neutral_values": [
+      "pair_id",
+      "device_id",
+      "key_epoch",
+      "request_id",
+      "sender_sequence",
+      "encrypted_payload"
+    ]
+  },
+  "envelope": {
+    "content_encryption": "x25519_hkdf_sha256_directional_aes_256_gcm",
+    "associated_data": "protocol_version_pair_id_device_id_key_epoch_channel_direction",
+    "replay_protection": "key_epoch_sender_sequence_and_request_id",
+    "provider_plaintext_task_content": false,
+    "provider_history_is_business_truth": false,
+    "offline_command_queue": false
+  },
+  "adapters": {
+    "tencent_cloud_im": {
+      "status": "selected_for_mvp_not_implemented",
+      "edition": "trial",
+      "message_route": "pair_specific_c2c_custom_messages",
+      "command_delivery": "online_only_then_refresh_canonical_state_after_unknown_result",
+      "credentials": "pair_specific_user_id_and_short_lived_usersig_from_opl_cloud",
+      "secret_key_in_client": false,
+      "presence": "encrypted_heartbeat_and_timeout_not_provider_presence",
+      "background_push": "separate_optional_generic_signal_adapter",
+      "desktop_public_address_required": false,
+      "lan_or_vpn_setup_required": false
+    },
+    "ably": {
+      "status": "replacement_candidate_not_implemented",
+      "production_enabled": false,
+      "implementation_trigger": "measured_tencent_limit_cost_reliability_or_product_fit_requires_switch",
+      "must_preserve": [
+        "opl_remote_transport_v1",
+        "encrypted_envelope",
+        "pair_lifecycle",
+        "request_dedupe",
+        "reconnect_refresh_and_revoke_semantics"
+      ]
+    }
+  }
+}

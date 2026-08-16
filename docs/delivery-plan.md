@@ -1,0 +1,74 @@
+# 交付计划
+
+Owner: `opl-link`（iOS delivery）
+State: repository and design contracts established; implementation not started
+
+## 当前基线
+
+本阶段完成品牌、仓库 authority、iOS 体验、provider-neutral adapter、腾讯首发约束、邀请/席位
+消费语义和跨仓交付边界。当前没有 Xcode project、客户端 source、Cloud broker、desktop
+connector、腾讯云应用、Apple bundle ID、签名、TestFlight 或运行时证据。
+
+交付按最小纵向链路推进。每阶段必须以 source/tests 和真实 owner readback 验收，不能把本文的
+状态文字、合同 parse 通过或 mock 演示当成下一层终态。
+
+## Phase 1：iOS 基础与本地纵向链路
+
+本仓创建 SwiftUI iOS project，建立 provider-neutral domain state、`RemoteTransport`、E2EE
+envelope、Keychain/storage、pair/task/conversation UI 和 deterministic fake transport。先证明从
+真实 SwiftUI action 到 encrypted request，再由 fake desktop event 回到 UI 的最小链路。
+
+验收：单元测试覆盖状态转换、nonce/sequence/replay、request dedupe、unknown-result refresh、
+revoke 清理和敏感日志；SwiftUI 在最小/最大 Dynamic Type、VoiceOver、深浅色和常见 iPhone
+viewport 下无裁切与重叠。该阶段不声称腾讯网络可用。
+
+## Phase 2：腾讯云 IM adapter
+
+在 adapter 内接入腾讯 IM iOS SDK，实现 pair-specific login、short-lived UserSig refresh、C2C
+custom encrypted messages、reconnect、heartbeat/timeout 和 generic push signal。用本地 broker
+fixture 和 Tencent test app 做可回收集成测试，不引入 Ably runtime 依赖。
+
+验收：provider SDK 类型不泄漏到 UI/domain；SecretKey 不在 repo/binary/log；断网、UserSig 过期、
+重复消息、乱序、未知发送结果和 revoke 后重连均符合合同；provider history 不参与 task read。
+
+## Phase 3：跨仓真实 pair
+
+Cloud owner 落地邀请、40 席原子预留、Tencent identity provisioning、UserSig broker、delete
+readback 与 revoke/reclaim；Shell owner 落地 desktop connector 和 App read/action bridge。本仓只
+实现对应客户端，并以一台真实 desktop + 一台 iPhone 跑通邀请、扫码、认证短语、首同步、发送、
+流式输出、停止、允许审批和撤销。
+
+吸收顺序由真实接口依赖决定，但各仓独立完成 source/tests。任何一仓的 mock 通过都不能替代
+Cloud/Shell/App canonical main 和目标环境 readback。
+
+## Phase 4：TestFlight Beta
+
+预留 Apple bundle identifier、App Store Connect 记录和真实 Review sandbox pair。先做小规模
+邀请制 TestFlight，验证移动/联通/电信与 Wi-Fi 切换、前后台恢复、推送拒绝、换机、seat 回收、
+崩溃/隐私日志和升级。Beta 用户仍由 Cloud invite 管理，TestFlight 不是席位 authority。
+
+验收：exact build/TestFlight readback、真实腾讯 quota/账号 readback、三网 smoke、撤销后无法重连、
+App Review 可完成完整流程、隐私文案与真实 payload/retention 一致。
+
+## Phase 5：App Store 公开 carrier
+
+App 可以正常上架和被发现，但未获邀请或达到 40 active pair seats 时不能创建新 pair。35 席触发
+运营预警，40 席停止新配对；现有 pair 在配额告警时继续工作，除非 provider 实际拒绝服务。
+发布前重新核验腾讯体验版配额与政策，并准备升级腾讯套餐或切换 Ably 的成本/时间决策。
+
+验收：公开 App Store 页面、production APNs/腾讯配置、邀请与 Review 路径、Cloud seat ledger、
+监控告警、支持/撤销流程和 exact public build 均有 owner-authoritative readback。
+
+## Ably 切换门槛
+
+只有监控证明腾讯的硬配额、成本、可靠性、海外可达性或产品能力不再满足实际用户时才启动。切换
+任务先实现 Ably adapter 并复用同一 contract suite，再发布单 provider cohort；既有 pair 明确
+重新配对。不得为了“随时可切换”提前维护双 SDK、双写、跨 provider message mirror 或自动 fallback。
+
+## 未完成依赖
+
+- App：canonical product contract 已决定；后续动作/页面变化仍先更新 App authority。
+- OPL Link：全部 iOS source、测试、签名和 carrier 尚未实现。
+- Cloud：invite、seat ledger、UserSig、Tencent identity/revoke 尚未实现。
+- Shell：desktop connector、pairing Settings 和 action bridge 尚未实现。
+- External：腾讯 IM application、Apple namespace、APNs/TestFlight/App Store 尚未配置。

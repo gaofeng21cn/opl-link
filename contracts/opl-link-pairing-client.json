@@ -1,0 +1,58 @@
+{
+  "schema": "opl_link_pairing_client.v1",
+  "owner": "opl-link",
+  "state": "design_contract_only_source_not_implemented",
+  "authority": {
+    "invite_and_capacity_owner": "one-person-lab-cloud",
+    "cross_surface_pairing_policy_owner": "one-person-lab-app",
+    "client_role": "render_broker_state_and_protect_pair_credentials",
+    "client_allocates_or_reclaims_seats": false
+  },
+  "entry": {
+    "account_required": false,
+    "invitation_required": true,
+    "primary_method": "scan_desktop_one_time_qr",
+    "fallback_method": "short_lived_manual_code",
+    "provider_identity_created_on_install": false
+  },
+  "states": [
+    "invite_required",
+    "invite_rejected",
+    "capacity_unavailable",
+    "ready_to_scan",
+    "claiming",
+    "awaiting_desktop_confirmation",
+    "provisioning_transport",
+    "paired_desktop_unavailable",
+    "paired_syncing",
+    "paired_ready",
+    "stale_projection",
+    "revoking",
+    "revoked"
+  ],
+  "rules": {
+    "capacity_unavailable": "do_not_retry_reservation_automatically_and_do_not_create_provider_identity",
+    "awaiting_desktop_confirmation": "show_pair_authentication_string_without_task_or_secret_material",
+    "paired_syncing": "complete_canonical_refresh_before_enabling_send",
+    "stale_projection": "show_read_only_stale_state_and_require_refresh_before_command",
+    "revoking": "remove_local_access_only_after_broker_terminal_revoke_then_clear_keychain_material",
+    "revoked": "require_a_new_invited_pairing_flow"
+  },
+  "local_persistence": {
+    "keychain": [
+      "pair_device_credential",
+      "pair_private_key",
+      "key_epoch"
+    ],
+    "encrypted_app_storage": [
+      "read_only_task_projection",
+      "unsent_user_draft"
+    ],
+    "forbidden": [
+      "provider_secret_key",
+      "canonical_task_history_authority",
+      "seat_counter_or_invite_registry",
+      "offline_command_queue"
+    ]
+  }
+}

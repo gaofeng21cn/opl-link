@@ -1,0 +1,12 @@
+{
+  "name": "opl-link",
+  "version": "0.0.0",
+  "private": true,
+  "description": "OPL Link iOS product implementation contracts and planning",
+  "scripts": {
+    "test": "node scripts/validate.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
