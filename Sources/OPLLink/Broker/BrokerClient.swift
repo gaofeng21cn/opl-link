@@ -36,10 +36,12 @@ struct PairingQRCode: Codable, Equatable, Sendable {
     init(rawPayload: String) throws {
         if let url = URL(string: rawPayload), url.scheme?.lowercased() == "opllink", url.host?.lowercased() == "pair" {
             let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-            let values = Dictionary(uniqueKeysWithValues: query.compactMap { item -> (String, String)? in
-                guard let value = item.value else { return nil }
-                return (item.name, value)
-            })
+            var values: [String: String] = [:]
+            for item in query {
+                guard let value = item.value, values.updateValue(value, forKey: item.name) == nil else {
+                    throw BrokerClientError.invalidQRPayload
+                }
+            }
             guard
                 let protocolVersion = values["protocol_version"],
                 let brokerURLString = values["broker_url"],

@@ -48,6 +48,7 @@
     "keychain": [
       "pair_device_credential",
       "pair_private_key",
+      "pending_pair_confirmation_material",
       "key_epoch",
       "broker_route",
       "pending_revocation_receipt"

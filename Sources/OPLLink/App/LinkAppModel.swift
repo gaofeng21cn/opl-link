@@ -16,9 +16,11 @@ final class LinkAppModel {
     private var session: RemoteSession?
     private var pairingID: String?
     private var authorizationToken: String?
-    private var pendingPairing: PendingPairing?
+    private var pendingPairing: PendingPairingRecord?
     private var streamingTurns: [String: StreamingTurn] = [:]
     private var started = false
+    private var lifecycleTask: Task<Void, Never>?
+    private var canonicalRefreshTask: Task<Void, Never>?
 
     var pairingState: PairingState
     var tasks: [TaskSummary] = []
@@ -57,6 +59,20 @@ final class LinkAppModel {
             let state: PairingState = material.pendingRevocationReceipt == nil ? .pairedDesktopUnavailable : .revoking
             stateMachine = PairingStateMachine(state: state)
             pairingState = state
+        } else if !environment.resetLocalState,
+                  let pending = try? secretStore.loadPending(),
+                  pending.expiresAt > Date() {
+            pairingID = pending.pairingID
+            authorizationToken = pending.authorizationToken
+            authenticationString = pending.authenticationString
+            pendingPairing = pending
+            if let routeBroker = broker as? BrokerClientFromQR {
+                try? routeBroker.restore(route: pending.brokerURL)
+            }
+            stateMachine = PairingStateMachine(state: .awaitingDesktopConfirmation)
+            pairingState = .awaitingDesktopConfirmation
+        } else if !environment.resetLocalState {
+            try? secretStore.clearPending()
         }
     }
 
@@ -71,8 +87,7 @@ final class LinkAppModel {
 
     var canSendCommands: Bool { pairingState.allowsCommands && !isBusy }
 
-    private struct PendingPairing {
-        let pairingID: String
+    private struct PendingPairingKeys {
         let brokerURL: URL
         let privateKeyData: Data
         let desktopPublicKeyData: Data
@@ -96,8 +111,22 @@ final class LinkAppModel {
     }
 
     func start() async {
+        if let lifecycleTask {
+            await lifecycleTask.value
+            return
+        }
         guard !started else { return }
         started = true
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.startImpl()
+        }
+        lifecycleTask = task
+        await task.value
+        lifecycleTask = nil
+    }
+
+    private func startImpl() async {
         if environment.startPaired, let material = environment.demoMaterial?.ios {
             do {
                 try await establishDemoSession(material: material)
@@ -141,13 +170,31 @@ final class LinkAppModel {
             try qr.validate()
             try transition(.beginClaim)
             isBusy = true
-            let pending = try makePendingPairing(qr: qr)
-            let iosPublicKey = Base64URL.encode(try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: pending.privateKeyData).publicKey.rawRepresentation)
-            let response = try await broker.claim(qr: qr, iosDeviceID: deviceID, iosDeviceLabel: deviceLabel, iosPublicKey: iosPublicKey)
-            guard response.pairingID == qr.pairingID else { throw BrokerClientError.invalidResponse }
+            let pendingKeys = try makePendingPairingKeys(qr: qr)
+            let claimedDeviceID = environment.demoMaterial?.ios.deviceID ?? deviceID
+            let iosPublicKey = Base64URL.encode(try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: pendingKeys.privateKeyData).publicKey.rawRepresentation)
+            let response = try await broker.claim(qr: qr, iosDeviceID: claimedDeviceID, iosDeviceLabel: deviceLabel, iosPublicKey: iosPublicKey)
+            guard response.protocolVersion == EncryptedEnvelope.protocolVersion,
+                  response.pairingID == qr.pairingID,
+                  response.state == "awaiting_desktop_confirmation",
+                  !response.iosClaimToken.isEmpty,
+                  !response.authenticationString.isEmpty,
+                  response.expiresAt > Date()
+            else { throw BrokerClientError.invalidResponse }
             pairingID = response.pairingID
             authorizationToken = response.iosClaimToken
             authenticationString = response.authenticationString
+            let pending = PendingPairingRecord(
+                pairingID: response.pairingID,
+                brokerURL: pendingKeys.brokerURL,
+                deviceID: claimedDeviceID,
+                privateKeyData: pendingKeys.privateKeyData,
+                desktopPublicKeyData: pendingKeys.desktopPublicKeyData,
+                authorizationToken: response.iosClaimToken,
+                authenticationString: response.authenticationString,
+                expiresAt: response.expiresAt
+            )
+            try secretStore.savePending(pending)
             pendingPairing = pending
             try transition(.claimAccepted)
             lastError = nil
@@ -157,31 +204,49 @@ final class LinkAppModel {
                 pairingState = .readyToScan
             }
             pendingPairing = nil
+            try? secretStore.clearPending()
             lastError = display(error)
         }
         isBusy = false
     }
 
     func completeDesktopConfirmation() async {
-        guard pairingState == .awaitingDesktopConfirmation, let pairingID, let token = authorizationToken else { return }
+        guard pairingState == .awaitingDesktopConfirmation,
+              let pairingID,
+              let token = authorizationToken,
+              let pending = pendingPairing
+        else { return }
         isBusy = true
         do {
             let status = try await broker.readPairing(pairingID: pairingID, authorizationToken: token)
+            guard status.protocolVersion == EncryptedEnvelope.protocolVersion,
+                  status.pairingID == pairingID,
+                  status.authenticationString == authenticationString
+            else { throw BrokerClientError.invalidResponse }
             guard status.state == "active" else {
                 lastError = "桌面尚未确认，请在桌面端比较认证短语后重试。"
                 isBusy = false
                 return
             }
-            try transition(.desktopConfirmed)
             guard let activation = status.deviceActivation else { throw BrokerClientError.invalidResponse }
+            guard activation.deviceID == pending.deviceID,
+                  !activation.providerUserID.isEmpty,
+                  !activation.peerProviderUserID.isEmpty
+            else { throw BrokerClientError.invalidResponse }
             guard let activeCredential = authorizationToken, !activeCredential.isEmpty else { throw BrokerClientError.invalidResponse }
             let credential = try await broker.credentials(pairingID: pairingID, deviceID: activation.deviceID, activeCredential: activeCredential)
+            guard credential.providerUserID == activation.providerUserID,
+                  credential.peerProviderUserID == activation.peerProviderUserID
+            else { throw BrokerClientError.invalidResponse }
+            let transportCredential = try validatedTransportCredential(credential)
             let material = try makeMaterial(pairingID: pairingID, activation: activation, activeCredential: activeCredential)
-            pendingPairing = nil
             try secretStore.save(material)
+            try secretStore.clearPending()
+            try transition(.desktopConfirmed)
+            pendingPairing = nil
             authorizationToken = nil
             authenticationString = nil
-            try await attachSession(material: material, credential: TransportCredential(provider: credential.provider, sdkAppID: credential.sdkAppID, providerUserID: credential.providerUserID, peerProviderUserID: credential.peerProviderUserID, usersig: credential.usersig, expiresAt: credential.usersigExpiresAt))
+            try await attachSession(material: material, credential: transportCredential)
             try transition(.transportConnected)
             await refreshCanonicalState()
             lastError = nil
@@ -222,6 +287,20 @@ final class LinkAppModel {
     }
 
     func refreshCanonicalState() async {
+        if let canonicalRefreshTask {
+            await canonicalRefreshTask.value
+            return
+        }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.performCanonicalRefresh()
+        }
+        canonicalRefreshTask = task
+        await task.value
+        canonicalRefreshTask = nil
+    }
+
+    private func performCanonicalRefresh() async {
         guard let session, isPaired else { return }
         if pairingState == .pairedReady || pairingState == .staleProjection || pairingState == .pairedDesktopUnavailable {
             try? transition(.refreshStarted)
@@ -239,7 +318,21 @@ final class LinkAppModel {
     }
 
     func foregrounded() async {
+        if let lifecycleTask {
+            await lifecycleTask.value
+            return
+        }
         guard isPaired else { return }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.foregroundImpl()
+        }
+        lifecycleTask = task
+        await task.value
+        lifecycleTask = nil
+    }
+
+    private func foregroundImpl() async {
         if await resumePendingRevocationIfNeeded() || !isPaired { return }
         do {
             if session == nil || session?.connectionState != .connected {
@@ -314,19 +407,10 @@ final class LinkAppModel {
             try routeBroker.restore(route: brokerURL)
         }
         let response = try await broker.credentials(pairingID: material.pairID, deviceID: material.deviceID, activeCredential: activeCredential)
+        let credential = try validatedTransportCredential(response)
         await session?.disconnect()
         session = nil
-        try await attachSession(
-            material: material,
-            credential: TransportCredential(
-                provider: response.provider,
-                sdkAppID: response.sdkAppID,
-                providerUserID: response.providerUserID,
-                peerProviderUserID: response.peerProviderUserID,
-                usersig: response.usersig,
-                expiresAt: response.usersigExpiresAt
-            )
-        )
+        try await attachSession(material: material, credential: credential)
         if pairingState == .pairedDesktopUnavailable || pairingState == .staleProjection {
             try transition(.transportConnected)
         }
@@ -383,6 +467,9 @@ final class LinkAppModel {
         session.eventHandler = { [weak self] event in self?.handle(event) }
         session.unavailableHandler = { [weak self] error in self?.handleTransportError(error) }
         session.projectionGapHandler = { [weak self] in self?.markStale() }
+        session.credentialsRefreshedHandler = { [weak self] in
+            await self?.refreshCanonicalState()
+        }
         try await session.connect(using: credential)
         self.session = session
     }
@@ -416,25 +503,44 @@ final class LinkAppModel {
     private func handle(_ event: RemoteEvent) {
         switch event.eventType {
         case .taskListSnapshot:
-            if let values = event.payload.objectValue?["tasks"], let decoded = try? values.decoded([TaskSummary].self) {
-                tasks = decoded
-                streamingTurns.removeAll(keepingCapacity: true)
-                persistProjection()
+            guard let object = event.payload.objectValue,
+                  case .boolean(true) = object["complete"],
+                  let values = object["tasks"],
+                  let decoded = try? values.decoded([TaskSummary].self)
+            else {
+                if pairingState == .pairedSyncing { try? transition(.canonicalRefreshFailed) }
+                else if pairingState == .pairedReady { markStale() }
+                return
             }
+            tasks = decoded
+            for task in decoded {
+                if let streaming = streamingTurns[task.id], streaming.turnID != task.activeTurnID {
+                    streamingTurns.removeValue(forKey: task.id)
+                }
+            }
+            persistProjection()
             lastSyncAt = Date()
             if pairingState == .pairedSyncing || pairingState == .staleProjection { try? transition(.canonicalRefreshSucceeded) }
         case .taskSnapshot:
             if let value = event.payload.objectValue?["task"], let decoded = try? value.decoded(TaskSummary.self) {
-                streamingTurns.removeValue(forKey: decoded.id)
+                if let streaming = streamingTurns[decoded.id], streaming.turnID != decoded.activeTurnID {
+                    streamingTurns.removeValue(forKey: decoded.id)
+                }
                 upsertTask(decoded)
                 persistProjection()
             }
             lastSyncAt = Date()
-            if pairingState == .pairedSyncing || pairingState == .staleProjection { try? transition(.canonicalRefreshSucceeded) }
         case .threadSnapshot:
             guard let object = event.payload.objectValue, let threadID = object["thread_id"]?.stringValue else { return }
-            streamingTurns.removeValue(forKey: threadID)
-            if let values = object["messages"], let decoded = try? values.decoded([ConversationMessage].self) { messages[threadID] = decoded }
+            if let values = object["messages"], let decoded = try? values.decoded([ConversationMessage].self) {
+                var merged = decoded
+                if let streaming = streamingTurns[threadID],
+                   !merged.contains(where: { $0.id == streaming.messageID }),
+                   let previous = messages[threadID]?.first(where: { $0.id == streaming.messageID }) {
+                    merged.append(previous)
+                }
+                messages[threadID] = merged
+            }
             if let approvalValue = object["approval"], let approval = try? approvalValue.decoded(ApprovalRequest.self) {
                 approvals[threadID] = approval
             } else {
@@ -450,6 +556,10 @@ final class LinkAppModel {
                 let delta = object["delta"]?.stringValue,
                 !delta.isEmpty
             else { return }
+            if let activeTurnID = tasks.first(where: { $0.id == threadID })?.activeTurnID,
+               activeTurnID != turnID {
+                return
+            }
             var threadMessages = messages[threadID] ?? []
             if let streaming = streamingTurns[threadID], streaming.turnID == turnID, let messageIndex = threadMessages.firstIndex(where: { $0.id == streaming.messageID }) {
                 let previous = threadMessages[messageIndex]
@@ -467,7 +577,17 @@ final class LinkAppModel {
             }
             persistProjection()
         case .turnCompleted, .turnStopped:
-            if let threadID = event.payload.objectValue?["thread_id"]?.stringValue {
+            if let object = event.payload.objectValue,
+               let threadID = object["thread_id"]?.stringValue {
+                let eventTurnID = object["turn_id"]?.stringValue
+                let activeTurnID = tasks.first(where: { $0.id == threadID })?.activeTurnID
+                if let activeTurnID {
+                    guard eventTurnID == activeTurnID else { return }
+                } else if let streaming = streamingTurns[threadID] {
+                    guard eventTurnID == streaming.turnID else { return }
+                } else {
+                    return
+                }
                 streamingTurns.removeValue(forKey: threadID)
                 if let index = tasks.firstIndex(where: { $0.id == threadID }) {
                     tasks[index].status = event.eventType == .turnStopped ? .stopped : .completed
@@ -527,7 +647,7 @@ final class LinkAppModel {
         }
     }
 
-    private func makePendingPairing(qr: PairingQRCode) throws -> PendingPairing {
+    private func makePendingPairingKeys(qr: PairingQRCode) throws -> PendingPairingKeys {
         guard let desktopPublicKey = Base64URL.decode(qr.desktopPublicKey), desktopPublicKey.count == 32 else {
             throw BrokerClientError.invalidQRPayload
         }
@@ -537,13 +657,14 @@ final class LinkAppModel {
         } else {
             privateKeyData = Curve25519.KeyAgreement.PrivateKey().rawRepresentation
         }
-        return PendingPairing(pairingID: qr.pairingID, brokerURL: qr.brokerURL, privateKeyData: privateKeyData, desktopPublicKeyData: desktopPublicKey)
+        return PendingPairingKeys(brokerURL: qr.brokerURL, privateKeyData: privateKeyData, desktopPublicKeyData: desktopPublicKey)
     }
 
     private func makeMaterial(pairingID: String, activation: DeviceActivation, activeCredential: String) throws -> PairKeyMaterial {
         guard
             let pending = pendingPairing,
             pending.pairingID == pairingID,
+            activation.deviceID == pending.deviceID,
             !activation.deviceID.isEmpty,
             !activation.peerDeviceID.isEmpty,
             !activeCredential.isEmpty,
@@ -573,6 +694,20 @@ final class LinkAppModel {
             deviceID: material.deviceID,
             activeCredential: activeCredential
         )
+        return try validatedTransportCredential(response)
+    }
+
+    private func validatedTransportCredential(_ response: BrokerCredentialResponse) throws -> TransportCredential {
+        guard response.protocolVersion == EncryptedEnvelope.protocolVersion,
+              response.provider == "tencent_cloud_im",
+              response.sdkAppID > 0 || environment.mode != .production,
+              !response.providerUserID.isEmpty,
+              !response.peerProviderUserID.isEmpty,
+              !response.usersig.isEmpty,
+              response.usersigExpiresAt > Date()
+        else {
+            throw BrokerClientError.invalidResponse
+        }
         return TransportCredential(
             provider: response.provider,
             sdkAppID: response.sdkAppID,

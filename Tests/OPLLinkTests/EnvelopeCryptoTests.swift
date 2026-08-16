@@ -38,6 +38,28 @@ final class EnvelopeCryptoTests: XCTestCase {
         }
     }
 
+    func testSenderSequenceIsAuthenticatedByTheEnvelope() throws {
+        let pair = DemoPairingMaterial.make()
+        var ios = try EnvelopeCodec(material: pair.ios)
+        var desktop = try EnvelopeCodec(material: pair.desktop)
+        let command = RemoteCommand(actionID: .taskList)
+        let envelope = try ios.sealCommand(command, direction: .iosToDesktop)
+        let tampered = EncryptedEnvelope(
+            pairID: envelope.pairID,
+            senderDeviceID: envelope.senderDeviceID,
+            recipientDeviceID: envelope.recipientDeviceID,
+            keyEpoch: envelope.keyEpoch,
+            senderSequence: envelope.senderSequence + 1,
+            nonce: envelope.nonce,
+            ciphertext: envelope.ciphertext
+        )
+
+        XCTAssertThrowsError(try desktop.openCommand(tampered, direction: .iosToDesktop)) { error in
+            XCTAssertEqual(error as? EnvelopeCryptoError, .authenticationFailed)
+        }
+        XCTAssertEqual(try desktop.openCommand(envelope, direction: .iosToDesktop), command)
+    }
+
     func testSequenceNonceAndRequestReplayAreRejected() throws {
         let pair = DemoPairingMaterial.make()
         var ios = try EnvelopeCodec(material: pair.ios)
@@ -77,10 +99,10 @@ final class EnvelopeCryptoTests: XCTestCase {
         let codec = try EnvelopeCodec(material: material)
         let key = codec.directionalKey(for: .iosToDesktop)
         XCTAssertEqual(Data(key.withUnsafeBytes { Data($0) }).hex, "6017bf36ae1274c1168a217e69737e9792226ab555e0447dddec1b278f15de59")
-        let aad = Data("protocol_version=23:opl_remote_transport.v1|pair_id=13:pair-test-001|sender_device_id=15:ios-test-device|recipient_device_id=19:desktop-test-device|key_epoch=1:1|channel_direction=14:ios_to_desktop".utf8)
+        let aad = Data("protocol_version=23:opl_remote_transport.v1|pair_id=13:pair-test-001|sender_device_id=15:ios-test-device|recipient_device_id=19:desktop-test-device|key_epoch=1:1|sender_sequence=1:1|channel_direction=14:ios_to_desktop".utf8)
         let nonce = try AES.GCM.Nonce(data: Data(hex: "000102030405060708090a0b"))
         let sealed = try AES.GCM.seal(Data("OPL Link wire vector v1".utf8), using: key, nonce: nonce, authenticating: aad)
-        XCTAssertEqual((sealed.ciphertext + sealed.tag).hex, "c90ce480a4b58bf4d5c076ee419a3661510728dcf87443d9c258b16492e6dc1c57c856cced4851")
+        XCTAssertEqual((sealed.ciphertext + sealed.tag).hex, "c90ce480a4b58bf4d5c076ee419a3661510728dcf874430328912093e560fccc293cd3535ea01c")
     }
 
     func testPairingAuthenticationStringVector() {

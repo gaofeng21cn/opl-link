@@ -220,6 +220,7 @@ struct EnvelopeCodec: Sendable {
             senderDeviceID: material.deviceID,
             recipientDeviceID: material.peerDeviceID,
             keyEpoch: material.keyEpoch,
+            senderSequence: sequence,
             direction: direction
         )
         let box: AES.GCM.SealedBox
@@ -265,6 +266,7 @@ struct EnvelopeCodec: Sendable {
                     senderDeviceID: envelope.senderDeviceID,
                     recipientDeviceID: envelope.recipientDeviceID,
                     keyEpoch: envelope.keyEpoch,
+                    senderSequence: envelope.senderSequence,
                     direction: direction
                 )
             )
@@ -292,6 +294,7 @@ struct EnvelopeCodec: Sendable {
         senderDeviceID: String,
         recipientDeviceID: String,
         keyEpoch: UInt64,
+        senderSequence: UInt64,
         direction: RemoteDirection
     ) -> Data {
         let fields = [
@@ -300,6 +303,7 @@ struct EnvelopeCodec: Sendable {
             ("sender_device_id", senderDeviceID),
             ("recipient_device_id", recipientDeviceID),
             ("key_epoch", String(keyEpoch)),
+            ("sender_sequence", String(senderSequence)),
             ("channel_direction", direction.rawValue),
         ]
         let normalized = fields.map { name, value in

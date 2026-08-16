@@ -16,6 +16,14 @@ final class BrokerWireTests: XCTestCase {
         XCTAssertThrowsError(try PairingQRCode(brokerURL: URL(string: "https://broker.example")!, pairingID: "pair-1", claimSecret: "claim", desktopPublicKey: publicKey, expiresAt: Date().addingTimeInterval(-1)).validate())
     }
 
+    func testQRPayloadRejectsDuplicateQueryKeysWithoutCrashing() {
+        let publicKey = Base64URL.encode(Data(repeating: 7, count: 32))
+        let raw = "opllink://pair?protocol_version=opl_remote_transport.v1&broker_url=https%3A%2F%2Fbroker.example&pairing_id=pair-1&pairing_id=pair-2&claim_secret=claim&desktop_public_key=\(publicKey)&expires_at=2099-01-01T00%3A00%3A00Z"
+        XCTAssertThrowsError(try PairingQRCode(rawPayload: raw)) { error in
+            XCTAssertEqual(error as? BrokerClientError, .invalidQRPayload)
+        }
+    }
+
     func testClaimRequestUsesCanonicalPathAndLowerSnakeBody() async throws {
         let http = RecordingBrokerHTTPClient()
         http.response = BrokerClaimResponse(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: "pair-1", iosClaimToken: "claim-token", state: "awaiting_desktop_confirmation", authenticationString: "MANGO-ORBIT", expiresAt: Date().addingTimeInterval(300))

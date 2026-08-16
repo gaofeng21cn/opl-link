@@ -9,6 +9,7 @@ final class RemoteSession {
     var eventHandler: ((RemoteEvent) -> Void)?
     var unavailableHandler: ((RemoteTransportError) -> Void)?
     var projectionGapHandler: (() -> Void)?
+    var credentialsRefreshedHandler: (() async -> Void)?
 
     var connectionState: TransportConnectionState { transport.state }
 
@@ -61,6 +62,7 @@ final class RemoteSession {
                 guard let self else { return }
                 do {
                     _ = try await self.transport.refreshCredentials()
+                    await self.credentialsRefreshedHandler?()
                 } catch let error as RemoteTransportError {
                     self.unavailableHandler?(error)
                 } catch {

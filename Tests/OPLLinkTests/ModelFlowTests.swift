@@ -83,14 +83,47 @@ final class ModelFlowTests: XCTestCase {
             "turn_id": .string("turn-1"),
             "delta": .string("前"),
         ])))
+        try transport?.emit(RemoteEvent(eventType: .threadSnapshot, payload: .object([
+            "thread_id": .string("task-demo-1"),
+            "messages": try JSONValue.encoded([historicalAssistant]),
+            "approval": .null,
+        ])))
         try transport?.emit(RemoteEvent(eventType: .turnDelta, payload: .object([
             "thread_id": .string("task-demo-1"),
             "turn_id": .string("turn-1"),
             "delta": .string("后"),
         ])))
         XCTAssertEqual(model.messages["task-demo-1"]?.last?.text, "前后")
-        XCTAssertEqual(model.messages["task-demo-1"]?.map(\.text), ["历史回答", "前后"])
+        XCTAssertEqual(model.messages["task-demo-1"]?.filter { $0.role == .assistant }.map(\.text), ["历史回答", "前后"])
         XCTAssertEqual(model.tasks.first(where: { $0.id == "task-demo-1" })?.activeTurnID, "turn-1")
+
+        try transport?.emit(RemoteEvent(eventType: .taskSnapshot, payload: .object([
+            "task": try JSONValue.encoded(TaskSummary(id: "task-demo-1", title: "流式任务", status: .running, activeTurnID: "turn-2")),
+        ])))
+        try transport?.emit(RemoteEvent(eventType: .turnStopped, payload: .object([
+            "thread_id": .string("task-demo-1"),
+            "turn_id": .string("turn-1"),
+        ])))
+        XCTAssertEqual(model.tasks.first(where: { $0.id == "task-demo-1" })?.activeTurnID, "turn-2")
+        XCTAssertEqual(model.tasks.first(where: { $0.id == "task-demo-1" })?.status, .running)
+        let messagesBeforeOldDelta = model.messages["task-demo-1"]
+        try transport?.emit(RemoteEvent(eventType: .turnDelta, payload: .object([
+            "thread_id": .string("task-demo-1"),
+            "turn_id": .string("turn-1"),
+            "delta": .string("过期"),
+        ])))
+        XCTAssertEqual(model.messages["task-demo-1"], messagesBeforeOldDelta)
+        XCTAssertEqual(model.tasks.first(where: { $0.id == "task-demo-1" })?.activeTurnID, "turn-2")
+
+        try transport?.emit(RemoteEvent(eventType: .taskSnapshot, payload: .object([
+            "task": try JSONValue.encoded(TaskSummary(id: "task-demo-1", title: "流式任务", status: .running)),
+        ])))
+        try transport?.emit(RemoteEvent(eventType: .turnCompleted, payload: .object([
+            "thread_id": .string("task-demo-1"),
+            "turn_id": .string("turn-1"),
+        ])))
+        XCTAssertEqual(model.tasks.first(where: { $0.id == "task-demo-1" })?.status, .running)
+        XCTAssertNil(model.tasks.first(where: { $0.id == "task-demo-1" })?.activeTurnID)
 
         let approval = ApprovalRequest(id: "approval-1", summary: "确认", impact: .low)
         try transport?.emit(RemoteEvent(eventType: .approvalRequested, payload: .object([
@@ -104,6 +137,87 @@ final class ModelFlowTests: XCTestCase {
             "decision": .string("approve"),
         ])))
         XCTAssertNil(model.approvals["task-snapshot"])
+    }
+
+    func testIncompleteTaskListKeepsTheProjectionReadOnly() async throws {
+        let material = DemoPairingMaterial.make()
+        let keychain = InMemoryKeychainStore()
+        let secretStore = PairSecretStore(keychain: keychain)
+        let storage = ProtectedAppStorage(directory: FileManager.default.temporaryDirectory.appendingPathComponent("opl-link-incomplete-list-\(UUID().uuidString)"))
+        var transport: TestRemoteTransport?
+        let environment = AppEnvironment(
+            mode: .demo,
+            startPaired: true,
+            resetLocalState: true,
+            broker: DemoPairingBroker(material: material),
+            keychain: keychain,
+            secretStore: secretStore,
+            protectedStorage: storage,
+            transportFactory: { _, _ in
+                let value = TestRemoteTransport(desktopMaterial: material.desktop)
+                transport = value
+                return value
+            },
+            demoMaterial: material
+        )
+        let model = environment.makeModel()
+        await model.start()
+        XCTAssertEqual(model.pairingState, .pairedReady)
+
+        try transport?.emit(RemoteEvent(eventType: .taskListSnapshot, payload: .object([
+            "complete": .boolean(false),
+            "tasks": .array([]),
+        ])))
+
+        XCTAssertEqual(model.pairingState, .staleProjection)
+        XCTAssertFalse(model.canSendCommands)
+    }
+
+    func testConcurrentColdStartAndForegroundRestoreOnlyCreateOneSession() async throws {
+        let demo = DemoPairingMaterial.make(pairID: "pair-single-flight")
+        let material = PairKeyMaterial(
+            pairID: demo.ios.pairID,
+            deviceID: demo.ios.deviceID,
+            peerDeviceID: demo.ios.peerDeviceID,
+            privateKeyData: demo.ios.privateKeyData,
+            peerPublicKeyData: demo.ios.peerPublicKeyData,
+            deviceCredential: Data("claim-token".utf8),
+            brokerURL: URL(string: "https://broker.example")
+        )
+        let broker = RecordingPairingBroker(pairID: material.pairID)
+        let keychain = InMemoryKeychainStore()
+        let secretStore = PairSecretStore(keychain: keychain)
+        try secretStore.save(material)
+        let storage = ProtectedAppStorage(directory: FileManager.default.temporaryDirectory.appendingPathComponent("opl-link-single-flight-\(UUID().uuidString)"))
+        let desktop = FakeDesktop(material: demo.desktop)
+        var transports: [TestRemoteTransport] = []
+        let environment = AppEnvironment(
+            mode: .production,
+            startPaired: false,
+            resetLocalState: false,
+            broker: broker,
+            keychain: keychain,
+            secretStore: secretStore,
+            protectedStorage: storage,
+            transportFactory: { _, _ in
+                let value = TestRemoteTransport(desktop: desktop)
+                transports.append(value)
+                return value
+            },
+            demoMaterial: nil
+        )
+        let model = environment.makeModel()
+
+        let coldStart = Task { await model.start() }
+        await Task.yield()
+        let foreground = Task { await model.foregrounded() }
+        await coldStart.value
+        await foreground.value
+
+        XCTAssertEqual(broker.credentialsCallCount, 1)
+        XCTAssertEqual(transports.count, 1)
+        XCTAssertEqual(transports[0].sendCount, 1)
+        XCTAssertEqual(model.pairingState, .pairedReady)
     }
 
     func testActivePairRestoresFreshCredentialsOnColdStartAndForeground() async throws {
@@ -204,6 +318,124 @@ final class ModelFlowTests: XCTestCase {
         XCTAssertTrue(keychain.isEmpty)
     }
 
+    func testPendingPairingResumesDesktopConfirmationAfterRestart() async throws {
+        let desktopPrivateKey = Data(repeating: 0x31, count: 32)
+        let desktopPublicKey = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: desktopPrivateKey).publicKey.rawRepresentation
+        let broker = RecordingPairingBroker(pairID: "pair-pending-restart")
+        let keychain = InMemoryKeychainStore()
+        let secretStore = PairSecretStore(keychain: keychain)
+        let storage = ProtectedAppStorage(directory: FileManager.default.temporaryDirectory.appendingPathComponent("opl-link-pending-restart-\(UUID().uuidString)"))
+        let transportFactory: (PairKeyMaterial, @escaping () async throws -> TransportCredential) -> RemoteTransport = { material, _ in
+            makeRecordingTransport(material: material, desktopPrivateKey: desktopPrivateKey)
+        }
+        let firstEnvironment = AppEnvironment(
+            mode: .production,
+            startPaired: false,
+            resetLocalState: true,
+            broker: broker,
+            keychain: keychain,
+            secretStore: secretStore,
+            protectedStorage: storage,
+            transportFactory: transportFactory,
+            demoMaterial: nil
+        )
+        let firstModel = firstEnvironment.makeModel()
+        let qr = PairingQRCode(
+            brokerURL: URL(string: "https://broker.example")!,
+            pairingID: broker.pairID,
+            claimSecret: "one-time-claim",
+            desktopPublicKey: Base64URL.encode(desktopPublicKey),
+            expiresAt: Date().addingTimeInterval(300)
+        )
+        firstModel.invitationAccepted()
+        await firstModel.claim(rawCode: Base64URL.encode(try WireJSON.encoder().encode(qr)))
+
+        XCTAssertEqual(firstModel.pairingState, .awaitingDesktopConfirmation)
+        XCTAssertEqual(try secretStore.loadPending()?.pairingID, broker.pairID)
+
+        let restartedEnvironment = AppEnvironment(
+            mode: .production,
+            startPaired: false,
+            resetLocalState: false,
+            broker: broker,
+            keychain: keychain,
+            secretStore: secretStore,
+            protectedStorage: storage,
+            transportFactory: transportFactory,
+            demoMaterial: nil
+        )
+        let restartedModel = restartedEnvironment.makeModel()
+        XCTAssertEqual(restartedModel.pairingState, .awaitingDesktopConfirmation)
+        XCTAssertEqual(restartedModel.authenticationString, "MANGO-ORBIT-EMBER-NOVA")
+
+        await restartedModel.completeDesktopConfirmation()
+
+        XCTAssertEqual(restartedModel.pairingState, .pairedReady)
+        XCTAssertNil(try secretStore.loadPending())
+        XCTAssertEqual(try secretStore.load()?.activeCredentialString, "claim-token")
+    }
+
+    func testProvisioningFailureKeepsActiveMaterialForColdStartRecovery() async throws {
+        let desktopPrivateKey = Data(repeating: 0x31, count: 32)
+        let desktopPublicKey = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: desktopPrivateKey).publicKey.rawRepresentation
+        let broker = RecordingPairingBroker(pairID: "pair-provision-recovery")
+        let keychain = InMemoryKeychainStore()
+        let secretStore = PairSecretStore(keychain: keychain)
+        let storage = ProtectedAppStorage(directory: FileManager.default.temporaryDirectory.appendingPathComponent("opl-link-provision-recovery-\(UUID().uuidString)"))
+        var connectionAttempts = 0
+        let transportFactory: (PairKeyMaterial, @escaping () async throws -> TransportCredential) -> RemoteTransport = { material, _ in
+            connectionAttempts += 1
+            return makeRecordingTransport(
+                material: material,
+                desktopPrivateKey: desktopPrivateKey,
+                connectError: connectionAttempts == 1 ? .unavailable("temporary") : nil
+            )
+        }
+        let firstEnvironment = AppEnvironment(
+            mode: .production,
+            startPaired: false,
+            resetLocalState: true,
+            broker: broker,
+            keychain: keychain,
+            secretStore: secretStore,
+            protectedStorage: storage,
+            transportFactory: transportFactory,
+            demoMaterial: nil
+        )
+        let firstModel = firstEnvironment.makeModel()
+        let qr = PairingQRCode(
+            brokerURL: URL(string: "https://broker.example")!,
+            pairingID: broker.pairID,
+            claimSecret: "one-time-claim",
+            desktopPublicKey: Base64URL.encode(desktopPublicKey),
+            expiresAt: Date().addingTimeInterval(300)
+        )
+        firstModel.invitationAccepted()
+        await firstModel.claim(rawCode: Base64URL.encode(try WireJSON.encoder().encode(qr)))
+        await firstModel.completeDesktopConfirmation()
+
+        XCTAssertEqual(firstModel.pairingState, .pairedDesktopUnavailable)
+        XCTAssertNotNil(try secretStore.load())
+        XCTAssertNil(try secretStore.loadPending())
+
+        let restartedEnvironment = AppEnvironment(
+            mode: .production,
+            startPaired: false,
+            resetLocalState: false,
+            broker: broker,
+            keychain: keychain,
+            secretStore: secretStore,
+            protectedStorage: storage,
+            transportFactory: transportFactory,
+            demoMaterial: nil
+        )
+        let restartedModel = restartedEnvironment.makeModel()
+        await restartedModel.start()
+
+        XCTAssertEqual(restartedModel.pairingState, .pairedReady)
+        XCTAssertEqual(connectionAttempts, 2)
+    }
+
     func testPairingKeepsClaimedKeyAndRevokesWithActiveClaimToken() async throws {
         let desktopPrivateKey = Data(repeating: 0x31, count: 32)
         let desktopPublicKey = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: desktopPrivateKey).publicKey.rawRepresentation
@@ -271,6 +503,7 @@ private final class TestRemoteTransport: RemoteTransport {
     private(set) var state: TransportConnectionState = .disconnected
     var eventHandler: ((RemoteTransportEvent) -> Void)?
     var nextSendError: RemoteTransportError?
+    var connectError: RemoteTransportError?
     private(set) var sendCount = 0
 
     init(desktopMaterial: PairKeyMaterial) {
@@ -282,6 +515,10 @@ private final class TestRemoteTransport: RemoteTransport {
     }
 
     func connect(using credential: TransportCredential) async throws {
+        if let connectError {
+            self.connectError = nil
+            throw connectError
+        }
         state = .connected
         eventHandler?(.connectionChanged(.connected))
     }
@@ -306,6 +543,26 @@ private final class TestRemoteTransport: RemoteTransport {
     func refreshCredentials() async throws -> TransportCredential {
         TransportCredential(provider: "tencent_cloud_im", sdkAppID: 0, providerUserID: "ios-demo-user", peerProviderUserID: "desktop-demo-user", usersig: "demo-usersig", expiresAt: Date().addingTimeInterval(300))
     }
+}
+
+@MainActor
+private func makeRecordingTransport(
+    material: PairKeyMaterial,
+    desktopPrivateKey: Data,
+    connectError: RemoteTransportError? = nil
+) -> TestRemoteTransport {
+    let iosPublicKey = try! Curve25519.KeyAgreement.PrivateKey(rawRepresentation: material.privateKeyData).publicKey.rawRepresentation
+    let desktopMaterial = PairKeyMaterial(
+        pairID: material.pairID,
+        deviceID: material.peerDeviceID,
+        peerDeviceID: material.deviceID,
+        privateKeyData: desktopPrivateKey,
+        peerPublicKeyData: iosPublicKey,
+        deviceCredential: Data(repeating: 0x24, count: 32)
+    )
+    let transport = TestRemoteTransport(desktopMaterial: desktopMaterial)
+    transport.connectError = connectError
+    return transport
 }
 
 @MainActor

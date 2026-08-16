@@ -79,24 +79,50 @@ final class InMemoryKeychainStore: KeychainStore {
     var isEmpty: Bool { values.isEmpty }
 }
 
+struct PendingPairingRecord: Codable, Equatable, Sendable {
+    let pairingID: String
+    let brokerURL: URL
+    let deviceID: String
+    let privateKeyData: Data
+    let desktopPublicKeyData: Data
+    let authorizationToken: String
+    let authenticationString: String
+    let expiresAt: Date
+}
+
 final class PairSecretStore {
     private let keychain: KeychainStore
-    private let account = "pair.key_material"
+    private let materialAccount = "pair.key_material"
+    private let pendingAccount = "pair.pending_confirmation"
 
     init(keychain: KeychainStore) {
         self.keychain = keychain
     }
 
     func load() throws -> PairKeyMaterial? {
-        guard let data = try keychain.read(account) else { return nil }
+        guard let data = try keychain.read(materialAccount) else { return nil }
         return try WireJSON.decoder().decode(PairKeyMaterial.self, from: data)
     }
 
     func save(_ material: PairKeyMaterial) throws {
-        try keychain.write(WireJSON.encoder().encode(material), for: account)
+        try keychain.write(WireJSON.encoder().encode(material), for: materialAccount)
+    }
+
+    func loadPending() throws -> PendingPairingRecord? {
+        guard let data = try keychain.read(pendingAccount) else { return nil }
+        return try WireJSON.decoder().decode(PendingPairingRecord.self, from: data)
+    }
+
+    func savePending(_ pending: PendingPairingRecord) throws {
+        try keychain.write(WireJSON.encoder().encode(pending), for: pendingAccount)
+    }
+
+    func clearPending() throws {
+        try keychain.delete(pendingAccount)
     }
 
     func clear() throws {
-        try keychain.delete(account)
+        try keychain.delete(materialAccount)
+        try keychain.delete(pendingAccount)
     }
 }
