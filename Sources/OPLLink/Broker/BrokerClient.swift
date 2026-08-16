@@ -137,7 +137,6 @@ struct DeviceActivation: Codable, Equatable, Sendable {
     let deviceLabel: String
     let peerDeviceID: String
     let peerDeviceLabel: String
-    let deviceCredential: String
     let providerUserID: String
     let peerProviderUserID: String
     let peerPublicKey: String
@@ -150,7 +149,6 @@ struct DeviceActivation: Codable, Equatable, Sendable {
         case deviceLabel = "device_label"
         case peerDeviceID = "peer_device_id"
         case peerDeviceLabel = "peer_device_label"
-        case deviceCredential = "device_credential"
         case providerUserID = "provider_user_id"
         case peerProviderUserID = "peer_provider_user_id"
         case peerPublicKey = "peer_public_key"
@@ -275,7 +273,7 @@ final class UnavailablePairingBroker: PairingBroker {
     func claim(qr: PairingQRCode, iosDeviceID: String, iosDeviceLabel: String, iosPublicKey: String) async throws -> BrokerClaimResponse { try unavailable() }
     func readPairing(pairingID: String, authorizationToken: String) async throws -> BrokerPairingStatus { try unavailable() }
     func confirmDesktop(pairingID: String, desktopPairToken: String, authenticationString: String) async throws -> BrokerPairingStatus { try unavailable() }
-    func credentials(pairingID: String, deviceID: String, deviceCredential: String) async throws -> BrokerCredentialResponse { try unavailable() }
+    func credentials(pairingID: String, deviceID: String, activeCredential: String) async throws -> BrokerCredentialResponse { try unavailable() }
     func revoke(pairingID: String, authorizationToken: String) async throws -> BrokerRevokeResponse { try unavailable() }
     func readRevocation(receiptID: String, receiptToken: String) async throws -> BrokerRevocationStatus { try unavailable() }
 }
@@ -297,7 +295,7 @@ protocol PairingBroker: AnyObject {
     func claim(qr: PairingQRCode, iosDeviceID: String, iosDeviceLabel: String, iosPublicKey: String) async throws -> BrokerClaimResponse
     func readPairing(pairingID: String, authorizationToken: String) async throws -> BrokerPairingStatus
     func confirmDesktop(pairingID: String, desktopPairToken: String, authenticationString: String) async throws -> BrokerPairingStatus
-    func credentials(pairingID: String, deviceID: String, deviceCredential: String) async throws -> BrokerCredentialResponse
+    func credentials(pairingID: String, deviceID: String, activeCredential: String) async throws -> BrokerCredentialResponse
     func revoke(pairingID: String, authorizationToken: String) async throws -> BrokerRevokeResponse
     func readRevocation(receiptID: String, receiptToken: String) async throws -> BrokerRevocationStatus
 }
@@ -340,8 +338,8 @@ final class BrokerClient: PairingBroker {
         try await request(method: "POST", path: "/pairings/\(pairingID)/confirm", body: ConfirmBody(protocolVersion: EncryptedEnvelope.protocolVersion, authenticationString: authenticationString), authorizationToken: desktopPairToken, response: BrokerPairingStatus.self)
     }
 
-    func credentials(pairingID: String, deviceID: String, deviceCredential: String) async throws -> BrokerCredentialResponse {
-        try await request(method: "POST", path: "/pairings/\(pairingID)/credentials", body: CredentialsBody(protocolVersion: EncryptedEnvelope.protocolVersion, deviceID: deviceID), authorizationToken: deviceCredential, response: BrokerCredentialResponse.self)
+    func credentials(pairingID: String, deviceID: String, activeCredential: String) async throws -> BrokerCredentialResponse {
+        try await request(method: "POST", path: "/pairings/\(pairingID)/credentials", body: CredentialsBody(protocolVersion: EncryptedEnvelope.protocolVersion, deviceID: deviceID), authorizationToken: activeCredential, response: BrokerCredentialResponse.self)
     }
 
     func revoke(pairingID: String, authorizationToken: String) async throws -> BrokerRevokeResponse {
@@ -399,8 +397,8 @@ final class BrokerClientFromQR: PairingBroker {
         try await active().confirmDesktop(pairingID: pairingID, desktopPairToken: desktopPairToken, authenticationString: authenticationString)
     }
 
-    func credentials(pairingID: String, deviceID: String, deviceCredential: String) async throws -> BrokerCredentialResponse {
-        try await active().credentials(pairingID: pairingID, deviceID: deviceID, deviceCredential: deviceCredential)
+    func credentials(pairingID: String, deviceID: String, activeCredential: String) async throws -> BrokerCredentialResponse {
+        try await active().credentials(pairingID: pairingID, deviceID: deviceID, activeCredential: activeCredential)
     }
 
     func revoke(pairingID: String, authorizationToken: String) async throws -> BrokerRevokeResponse {

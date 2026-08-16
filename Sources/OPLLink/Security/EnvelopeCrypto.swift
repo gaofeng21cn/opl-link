@@ -52,6 +52,12 @@ struct PairKeyMaterial: Codable, Equatable, Sendable {
         self.lastInboundSequence = lastInboundSequence
     }
 
+    /// The broker's active bearer is kept in the existing Keychain credential slot.
+    /// It is opaque text, so callers must restore the original string rather than re-encode it.
+    var activeCredentialString: String? {
+        String(data: deviceCredential, encoding: .utf8)
+    }
+
     static func demo(pairID: String = "demo-pair") -> PairKeyMaterial {
         let iosPrivate = Data(repeating: 0x17, count: 32)
         let desktopPrivate = Data(repeating: 0x26, count: 32)
@@ -68,7 +74,7 @@ struct PairKeyMaterial: Codable, Equatable, Sendable {
             peerDeviceID: "desktop-demo-device",
             privateKeyData: iosPrivate,
             peerPublicKeyData: desktopPublic,
-            deviceCredential: Data(repeating: 0x42, count: 32)
+            deviceCredential: Data("demo-claim-token".utf8)
         )
     }
 }

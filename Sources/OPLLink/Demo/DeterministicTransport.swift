@@ -18,7 +18,7 @@ struct DemoPairingMaterial {
                     peerDeviceID: "desktop-demo-device",
                     privateKeyData: iosPrivate,
                     peerPublicKeyData: desktopPublic,
-                    deviceCredential: Data(repeating: 0x42, count: 32)
+                    deviceCredential: Data("demo-claim-token".utf8)
                 ),
                 desktop: PairKeyMaterial(
                     pairID: pairID,
@@ -26,7 +26,7 @@ struct DemoPairingMaterial {
                     peerDeviceID: "ios-demo-device",
                     privateKeyData: desktopPrivate,
                     peerPublicKeyData: iosPublic,
-                    deviceCredential: Data(repeating: 0x24, count: 32)
+                    deviceCredential: Data("demo-desktop-token".utf8)
                 )
             )
         } catch {
@@ -116,6 +116,10 @@ final class FakeDesktop {
         return try events.map { try codec.sealEvent($0, direction: .desktopToIOS) }
     }
 
+    func sealEvent(_ event: RemoteEvent) throws -> EncryptedEnvelope {
+        try codec.sealEvent(event, direction: .desktopToIOS)
+    }
+
     private func dispatch(_ command: RemoteCommand) throws -> [RemoteEvent] {
         switch command.actionID {
         case .taskList, .taskRefresh:
@@ -124,7 +128,7 @@ final class FakeDesktop {
             return [threadEvent(threadID: command.canonicalThreadID ?? "task-demo-1", requestID: command.requestID)]
         case .taskStart:
             let title = command.payload.objectValue?["text"]?.stringValue ?? "新任务"
-            let task = TaskSummary(id: "task-\(UUID().uuidString.prefix(8))", title: title, status: .running)
+            let task = TaskSummary(id: "task-\(UUID().uuidString.prefix(8))", title: title, status: .running, activeTurnID: "turn-\(UUID().uuidString.prefix(8))")
             tasks.insert(task, at: 0)
             messages[task.id] = [ConversationMessage(role: .assistant, text: "桌面已开始处理此任务。")]
             revision += 1
@@ -134,15 +138,16 @@ final class FakeDesktop {
             let text = command.payload.objectValue?["text"]?.stringValue ?? ""
             messages[threadID, default: []].append(ConversationMessage(role: .user, text: text))
             messages[threadID, default: []].append(ConversationMessage(role: .assistant, text: "桌面已收到你的消息，正在继续任务。"))
-            updateTask(threadID, status: .running)
+            updateTask(threadID, status: .running, activeTurnID: "turn-\(UUID().uuidString.prefix(8))")
             revision += 1
             return [threadEvent(threadID: threadID, requestID: command.requestID), taskListEvent(requestID: command.requestID)]
         case .turnStop:
             let threadID = command.canonicalThreadID ?? "task-demo-1"
-            updateTask(threadID, status: .stopped)
+            let turnID = tasks.first(where: { $0.id == threadID })?.activeTurnID ?? "turn-\(threadID)"
+            updateTask(threadID, status: .stopped, activeTurnID: nil)
             revision += 1
             return [
-                RemoteEvent(requestID: command.requestID, eventType: .turnStopped, canonicalRevision: revision, payload: .object(["thread_id": .string(threadID)])),
+                RemoteEvent(requestID: command.requestID, eventType: .turnStopped, canonicalRevision: revision, payload: .object(["thread_id": .string(threadID), "turn_id": .string(turnID)])),
                 taskListEvent(requestID: command.requestID),
             ]
         case .approvalRespond:
@@ -159,7 +164,7 @@ final class FakeDesktop {
             requestID: requestID,
             eventType: .taskListSnapshot,
             canonicalRevision: revision,
-            payload: .object(["tasks": (try? JSONValue.encoded(tasks)) ?? .array([])])
+            payload: .object(["tasks": (try? JSONValue.encoded(tasks)) ?? .array([]), "complete": .boolean(true)])
         )
     }
 
@@ -177,9 +182,10 @@ final class FakeDesktop {
         )
     }
 
-    private func updateTask(_ taskID: String, status: TaskStatus) {
+    private func updateTask(_ taskID: String, status: TaskStatus, activeTurnID: String?) {
         guard let index = tasks.firstIndex(where: { $0.id == taskID }) else { return }
         tasks[index].status = status
+        tasks[index].activeTurnID = activeTurnID
         tasks[index].updatedAt = Date()
         tasks[index].needsUserAction = status == .waitingForUser
     }
@@ -223,7 +229,6 @@ final class DemoPairingBroker: PairingBroker {
                 deviceLabel: "我的 iPhone",
                 peerDeviceID: material.ios.peerDeviceID,
                 peerDeviceLabel: "我的桌面",
-                deviceCredential: Base64URL.encode(material.ios.deviceCredential),
                 providerUserID: "ios-demo-user",
                 peerProviderUserID: "desktop-demo-user",
                 peerPublicKey: Base64URL.encode(material.ios.peerPublicKeyData),
@@ -238,7 +243,7 @@ final class DemoPairingBroker: PairingBroker {
         try await readPairing(pairingID: pairingID, authorizationToken: desktopPairToken)
     }
 
-    func credentials(pairingID: String, deviceID: String, deviceCredential: String) async throws -> BrokerCredentialResponse {
+    func credentials(pairingID: String, deviceID: String, activeCredential: String) async throws -> BrokerCredentialResponse {
         BrokerCredentialResponse(protocolVersion: EncryptedEnvelope.protocolVersion, provider: "tencent_cloud_im", sdkAppID: 0, providerUserID: "ios-demo-user", peerProviderUserID: "desktop-demo-user", usersig: "demo-usersig", usersigExpiresAt: Date().addingTimeInterval(3600))
     }
 

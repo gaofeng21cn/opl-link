@@ -39,13 +39,68 @@ final class ModelFlowTests: XCTestCase {
         XCTAssertEqual(transport?.sendCount, 3, "初始同步、未知发送、刷新各是一条加密 command")
     }
 
-    func testPairingKeepsClaimedKeyAndRevokesWithDeviceCredential() async throws {
+    func testProjectionEventsUseCanonicalPayloadsAndStreamAssistantText() async throws {
+        let material = DemoPairingMaterial.make()
+        let keychain = InMemoryKeychainStore()
+        let secretStore = PairSecretStore(keychain: keychain)
+        let storage = ProtectedAppStorage(directory: FileManager.default.temporaryDirectory.appendingPathComponent("opl-link-projection-(UUID().uuidString)"))
+        var transport: TestRemoteTransport?
+        let environment = AppEnvironment(
+            mode: .demo,
+            startPaired: true,
+            resetLocalState: true,
+            broker: DemoPairingBroker(material: material),
+            keychain: keychain,
+            secretStore: secretStore,
+            protectedStorage: storage,
+            transportFactory: { _, _ in
+                let value = TestRemoteTransport(desktopMaterial: material.desktop)
+                transport = value
+                return value
+            },
+            demoMaterial: material
+        )
+        let model = environment.makeModel()
+        await model.start()
+        model.selectedTaskID = "task-demo-1"
+
+        let snapshot = TaskSummary(id: "task-snapshot", title: "快照任务", status: .queued, updatedAt: Date(timeIntervalSince1970: 1))
+        try transport?.emit(RemoteEvent(eventType: .taskSnapshot, payload: .object(["task": try JSONValue.encoded(snapshot)])))
+        XCTAssertEqual(model.tasks.first(where: { $0.id == snapshot.id })?.title, snapshot.title)
+        XCTAssertEqual(model.tasks.first(where: { $0.id == snapshot.id })?.status, snapshot.status)
+
+        try transport?.emit(RemoteEvent(eventType: .turnDelta, payload: .object([
+            "thread_id": .string("task-demo-1"),
+            "turn_id": .string("turn-1"),
+            "delta": .string("前"),
+        ])))
+        try transport?.emit(RemoteEvent(eventType: .turnDelta, payload: .object([
+            "thread_id": .string("task-demo-1"),
+            "turn_id": .string("turn-1"),
+            "delta": .string("后"),
+        ])))
+        XCTAssertEqual(model.messages["task-demo-1"]?.last?.text, "前后")
+        XCTAssertEqual(model.tasks.first(where: { $0.id == "task-demo-1" })?.activeTurnID, "turn-1")
+
+        let approval = ApprovalRequest(id: "approval-1", summary: "确认", impact: .low)
+        try transport?.emit(RemoteEvent(eventType: .approvalRequested, payload: .object([
+            "thread_id": .string("task-snapshot"),
+            "approval": try JSONValue.encoded(approval),
+        ])))
+        XCTAssertEqual(model.approvals["task-snapshot"], approval)
+        try transport?.emit(RemoteEvent(eventType: .approvalResolved, payload: .object([
+            "thread_id": .string("task-snapshot"),
+            "approval_id": .string(approval.id),
+            "decision": .string("approve"),
+        ])))
+        XCTAssertNil(model.approvals["task-snapshot"])
+    }
+
+    func testPairingKeepsClaimedKeyAndRevokesWithActiveClaimToken() async throws {
         let desktopPrivateKey = Data(repeating: 0x31, count: 32)
         let desktopPublicKey = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: desktopPrivateKey).publicKey.rawRepresentation
-        let deviceCredential = Data(repeating: 0x5A, count: 32)
         let broker = RecordingPairingBroker(
-            pairID: "pair-live-shaped",
-            deviceCredential: deviceCredential
+            pairID: "pair-live-shaped"
         )
         var materialFromActivation: PairKeyMaterial?
         let keychain = InMemoryKeychainStore()
@@ -92,10 +147,11 @@ final class ModelFlowTests: XCTestCase {
         XCTAssertEqual(materialFromActivation?.deviceID, broker.claimedDeviceID)
         XCTAssertEqual(materialFromActivation?.peerDeviceID, "desktop-test-device")
         XCTAssertEqual(materialFromActivation?.peerPublicKeyData, desktopPublicKey)
+        XCTAssertEqual(try secretStore.load()?.activeCredentialString, "claim-token")
 
         await model.revokePairing()
         XCTAssertEqual(model.pairingState, .inviteRequired)
-        XCTAssertEqual(broker.revokeAuthorizationToken, Base64URL.encode(deviceCredential))
+        XCTAssertEqual(broker.revokeAuthorizationToken, "claim-token")
         XCTAssertTrue(keychain.isEmpty)
     }
 }
@@ -130,6 +186,10 @@ private final class TestRemoteTransport: RemoteTransport {
         }
     }
 
+    func emit(_ event: RemoteEvent) throws {
+        eventHandler?(.encryptedEvent(try desktop.sealEvent(event)))
+    }
+
     func refreshCredentials() async throws -> TransportCredential {
         TransportCredential(provider: "tencent_cloud_im", sdkAppID: 0, providerUserID: "ios-demo-user", peerProviderUserID: "desktop-demo-user", usersig: "demo-usersig", expiresAt: Date().addingTimeInterval(300))
     }
@@ -138,14 +198,12 @@ private final class TestRemoteTransport: RemoteTransport {
 @MainActor
 private final class RecordingPairingBroker: PairingBroker {
     let pairID: String
-    let deviceCredential: Data
     var claimedIOSPublicKey: String?
     var claimedDeviceID: String?
     var revokeAuthorizationToken: String?
 
-    init(pairID: String, deviceCredential: Data) {
+    init(pairID: String) {
         self.pairID = pairID
-        self.deviceCredential = deviceCredential
     }
 
     func createDesktopPairing(invitationCode: String, desktopDeviceID: String, desktopDeviceLabel: String, desktopPublicKey: String) async throws -> BrokerPairingResponse {
@@ -170,7 +228,6 @@ private final class RecordingPairingBroker: PairingBroker {
                 deviceLabel: "测试 iPhone",
                 peerDeviceID: "desktop-test-device",
                 peerDeviceLabel: "测试桌面",
-                deviceCredential: Base64URL.encode(deviceCredential),
                 providerUserID: "ios-user",
                 peerProviderUserID: "desktop-user",
                 peerPublicKey: Base64URL.encode(try! Curve25519.KeyAgreement.PrivateKey(rawRepresentation: Data(repeating: 0x31, count: 32)).publicKey.rawRepresentation),
@@ -185,8 +242,8 @@ private final class RecordingPairingBroker: PairingBroker {
         try await readPairing(pairingID: pairingID, authorizationToken: desktopPairToken)
     }
 
-    func credentials(pairingID: String, deviceID: String, deviceCredential: String) async throws -> BrokerCredentialResponse {
-        XCTAssertEqual(deviceCredential, Base64URL.encode(self.deviceCredential))
+    func credentials(pairingID: String, deviceID: String, activeCredential: String) async throws -> BrokerCredentialResponse {
+        XCTAssertEqual(activeCredential, "claim-token")
         return BrokerCredentialResponse(protocolVersion: EncryptedEnvelope.protocolVersion, provider: "tencent_cloud_im", sdkAppID: 1, providerUserID: "ios-user", peerProviderUserID: "desktop-user", usersig: "short-lived-usersig", usersigExpiresAt: Date().addingTimeInterval(300))
     }
 
