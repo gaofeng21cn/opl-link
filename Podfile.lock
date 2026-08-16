@@ -1,0 +1,16 @@
+PODS:
+  - TXIMSDK_Plus_iOS_XCFramework (9.0.7665)
+
+DEPENDENCIES:
+  - TXIMSDK_Plus_iOS_XCFramework (= 9.0.7665)
+
+SPEC REPOS:
+  trunk:
+    - TXIMSDK_Plus_iOS_XCFramework
+
+SPEC CHECKSUMS:
+  TXIMSDK_Plus_iOS_XCFramework: 7da3ca874485d1c94d9d8b128d4055146d3d931d
+
+PODFILE CHECKSUM: f6fca65ec64bbc720756ea40419bebc614d319fb
+
+COCOAPODS: 1.17.0

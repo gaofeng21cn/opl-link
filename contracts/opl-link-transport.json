@@ -2,7 +2,7 @@
   "schema": "opl_link_transport_adapter.v1",
   "owner": "opl-link",
   "protocol": "opl_remote_transport.v1",
-  "state": "selected_provider_not_implemented",
+  "state": "source_implemented_tencent_sdk_integrated_unconfigured",
   "strategy": {
     "production_provider": "tencent_cloud_im",
     "single_provider_per_release_cohort": true,
@@ -37,7 +37,7 @@
   },
   "envelope": {
     "content_encryption": "x25519_hkdf_sha256_directional_aes_256_gcm",
-    "associated_data": "protocol_version_pair_id_device_id_key_epoch_channel_direction",
+    "associated_data": "protocol_version_pair_id_device_id_key_epoch_sender_sequence_channel_direction",
     "replay_protection": "key_epoch_sender_sequence_and_request_id",
     "provider_plaintext_task_content": false,
     "provider_history_is_business_truth": false,
@@ -45,7 +45,11 @@
   },
   "adapters": {
     "tencent_cloud_im": {
-      "status": "selected_for_mvp_not_implemented",
+      "status": "source_integrated_sdk_unconfigured",
+      "official_sdk_source_integrated": true,
+      "app_credentials_configured": false,
+      "cloud_broker_configured": false,
+      "live_provider_readback_verified": false,
       "edition": "trial",
       "message_route": "pair_specific_c2c_custom_messages",
       "command_delivery": "online_only_then_refresh_canonical_state_after_unknown_result",

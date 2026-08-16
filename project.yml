@@ -1,0 +1,54 @@
+name: OPLLink
+options:
+  bundleIdPrefix: com.onepersonlab
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+    CODE_SIGNING_ALLOWED: "NO"
+    CODE_SIGNING_REQUIRED: "NO"
+    CODE_SIGN_IDENTITY: ""
+targets:
+  OPLLink:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources/OPLLink
+    info:
+      path: Sources/OPLLink/Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.onepersonlab.link
+        PRODUCT_NAME: OPL Link
+        TARGETED_DEVICE_FAMILY: "1"
+    scheme:
+      testTargets:
+        - OPLLinkTests
+        - OPLLinkUITests
+  OPLLinkTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests/OPLLinkTests
+    dependencies:
+      - target: OPLLink
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.onepersonlab.link.tests
+        GENERATE_INFOPLIST_FILE: "YES"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/OPL Link.app/OPL Link"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+  OPLLinkUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: Tests/OPLLinkUITests
+    dependencies:
+      - target: OPLLink
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.onepersonlab.link.uitests
+        GENERATE_INFOPLIST_FILE: "YES"

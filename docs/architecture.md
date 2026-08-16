@@ -1,11 +1,13 @@
 # 系统架构
 
 Owner: `opl-link`（iOS implementation architecture）
-State: architecture approved, source not implemented
+State: architecture approved, client source and Tencent SDK source integrated; live Cloud/Tencent/Shell path unconfigured
 
 ## 结论
 
-OPL Link 是 desktop-authoritative 的薄客户端。iPhone 和桌面都只向云服务发起出站连接，因此
+OPL Link 是 desktop-authoritative 的薄客户端。当前仓库已实现 provider-neutral client、E2EE
+envelope、配对状态和 deterministic fake vertical path；官方 Tencent SDK source 已集成，但 Cloud
+broker、Tencent app credentials 和 desktop connector 仍未配置。iPhone 和桌面都只向云服务发起出站连接，因此
 用户电脑不需要公网 IP、端口转发、VPN、Tailscale 或局域网配置。腾讯云 IM 首发只承担加密
 envelope 的可达性；Cloud broker 只承担邀请、席位、pair provisioning、短时 UserSig 和撤销。
 两者都不成为 task history、action execution 或明文业务内容 authority。
@@ -41,7 +43,7 @@ flowchart LR
 command、接收加密 event、heartbeat、credential refresh 和 terminal error。Provider SDK 类型、
 channel/topic 命名、presence、history 与 push API 不得越过 adapter。
 
-首发 Tencent adapter 使用 pair-specific desktop/iOS `UserID`、C2C custom message 和 Cloud
+首发 Tencent adapter 计划使用 pair-specific desktop/iOS `UserID`、C2C custom message 和 Cloud
 签发的短时 `UserSig`。command 按在线投递处理；断线或未知终态依赖 canonical refresh，不使用
 腾讯漫游消息或离线队列作为业务 history。在线状态由加密 heartbeat + timeout 投影，不依赖可能受
 版本限制的 provider presence。APNs/腾讯推送放在单独的可选 generic-signal adapter 中。
@@ -52,12 +54,13 @@ Ably adapter 当前不实现。真正切换时先在独立 cohort 证明 `Remote
 
 ## 加密与重放保护
 
-配对时 desktop 和 iPhone 为每个 pair 生成 X25519 key pair，使用 HKDF-SHA256 派生两个方向的
-AES-256-GCM key。AEAD associated data 绑定 protocol version、pair ID、device ID、key epoch 和
-方向；每个方向使用随机 96-bit nonce，并以 key epoch、单调 sender sequence 和 request ID 拒绝
-重放。重新配对或显式 rekey 生成新 key material。
+源码中配对时 desktop 和 iPhone 为每个 pair 生成 X25519 key pair，使用 HKDF-SHA256 派生两个方向的
+AES-256-GCM key。AEAD associated data 绑定 protocol version、pair ID、device ID、key epoch、
+sender sequence 和方向；每个方向使用随机 96-bit nonce，并以 key epoch、单调 sender sequence
+和 request ID 拒绝重放。重新配对或显式 rekey 生成新 key material。桌面 connector 必须与该字段
+保持相同的规范化顺序，否则密文认证会失败。
 
-私钥、device credential 和 key epoch 进入 iOS Keychain；只读 projection 与草稿使用系统数据
+私钥、active bearer、broker route、pending revocation receipt 和 key epoch 进入 iOS Keychain；只读 projection 与草稿使用系统数据
 保护下的加密存储。UserSig 只保存在内存或短时受保护凭据中。腾讯 SDKApp SecretKey、Ably API
 key、pair master key 和邀请明文都不得持久化在客户端或日志中。
 
