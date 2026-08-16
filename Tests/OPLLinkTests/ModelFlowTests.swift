@@ -353,6 +353,14 @@ final class ModelFlowTests: XCTestCase {
         XCTAssertEqual(firstModel.pairingState, .awaitingDesktopConfirmation)
         XCTAssertEqual(try secretStore.loadPending()?.pairingID, broker.pairID)
 
+        broker.pairingState = "awaiting_desktop_confirmation"
+        await firstModel.completeDesktopConfirmation()
+
+        XCTAssertEqual(firstModel.pairingState, .awaitingDesktopConfirmation)
+        XCTAssertNotNil(try secretStore.loadPending())
+        XCTAssertEqual(broker.credentialsCallCount, 0)
+        broker.pairingState = "active"
+
         let restartedEnvironment = AppEnvironment(
             mode: .production,
             startPaired: false,
@@ -368,11 +376,54 @@ final class ModelFlowTests: XCTestCase {
         XCTAssertEqual(restartedModel.pairingState, .awaitingDesktopConfirmation)
         XCTAssertEqual(restartedModel.authenticationString, "MANGO-ORBIT-EMBER-NOVA")
 
-        await restartedModel.completeDesktopConfirmation()
+        await restartedModel.start()
 
         XCTAssertEqual(restartedModel.pairingState, .pairedReady)
         XCTAssertNil(try secretStore.loadPending())
         XCTAssertEqual(try secretStore.load()?.activeCredentialString, "claim-token")
+        XCTAssertEqual(broker.claimCallCount, 1)
+        XCTAssertEqual(broker.readPairingCallCount, 2)
+        XCTAssertEqual(broker.credentialsCallCount, 1)
+    }
+
+    func testPendingPairingClearsWhenBrokerReportsExpiry() async throws {
+        let desktopPrivateKey = Data(repeating: 0x31, count: 32)
+        let desktopPublicKey = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: desktopPrivateKey).publicKey.rawRepresentation
+        let broker = RecordingPairingBroker(pairID: "pair-pending-expired")
+        let keychain = InMemoryKeychainStore()
+        let secretStore = PairSecretStore(keychain: keychain)
+        let storage = ProtectedAppStorage(directory: FileManager.default.temporaryDirectory.appendingPathComponent("opl-link-pending-expired-\(UUID().uuidString)"))
+        let environment = AppEnvironment(
+            mode: .production,
+            startPaired: false,
+            resetLocalState: true,
+            broker: broker,
+            keychain: keychain,
+            secretStore: secretStore,
+            protectedStorage: storage,
+            transportFactory: { material, _ in
+                makeRecordingTransport(material: material, desktopPrivateKey: desktopPrivateKey)
+            },
+            demoMaterial: nil
+        )
+        let model = environment.makeModel()
+        let qr = PairingQRCode(
+            brokerURL: URL(string: "https://broker.example")!,
+            pairingID: broker.pairID,
+            claimSecret: "one-time-claim",
+            desktopPublicKey: Base64URL.encode(desktopPublicKey),
+            expiresAt: Date().addingTimeInterval(300)
+        )
+
+        model.invitationAccepted()
+        await model.claim(rawCode: Base64URL.encode(try WireJSON.encoder().encode(qr)))
+        broker.pairingState = "expired"
+        await model.completeDesktopConfirmation()
+
+        XCTAssertEqual(model.pairingState, .inviteRequired)
+        XCTAssertNil(try secretStore.loadPending())
+        XCTAssertNil(try secretStore.load())
+        XCTAssertEqual(model.lastError, "配对已过期，请重新获取邀请并扫码。")
     }
 
     func testProvisioningFailureKeepsActiveMaterialForColdStartRecovery() async throws {
@@ -571,11 +622,14 @@ private final class RecordingPairingBroker: PairingBroker {
     var claimedIOSPublicKey: String?
     var claimedDeviceID: String?
     var revokeAuthorizationToken: String?
+    var claimCallCount = 0
+    var readPairingCallCount = 0
     var credentialsCallCount = 0
     var revokeCallCount = 0
     var readRevocationCallCount = 0
     var revocationError: Error?
     var revocationStatus: BrokerRevocationStatus
+    var pairingState = "active"
 
     init(pairID: String) {
         self.pairID = pairID
@@ -587,19 +641,21 @@ private final class RecordingPairingBroker: PairingBroker {
     }
 
     func claim(qr: PairingQRCode, iosDeviceID: String, iosDeviceLabel: String, iosPublicKey: String) async throws -> BrokerClaimResponse {
+        claimCallCount += 1
         claimedIOSPublicKey = iosPublicKey
         claimedDeviceID = iosDeviceID
         return BrokerClaimResponse(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: pairID, iosClaimToken: "claim-token", state: "awaiting_desktop_confirmation", authenticationString: "MANGO-ORBIT-EMBER-NOVA", expiresAt: Date().addingTimeInterval(300))
     }
 
     func readPairing(pairingID: String, authorizationToken: String) async throws -> BrokerPairingStatus {
-        BrokerPairingStatus(
+        readPairingCallCount += 1
+        return BrokerPairingStatus(
             protocolVersion: EncryptedEnvelope.protocolVersion,
             pairingID: pairID,
-            state: "active",
+            state: pairingState,
             authenticationString: "MANGO-ORBIT-EMBER-NOVA",
             expiresAt: Date().addingTimeInterval(300),
-            deviceActivation: DeviceActivation(
+            deviceActivation: pairingState == "active" ? DeviceActivation(
                 deviceID: claimedDeviceID ?? "ios-test-device",
                 deviceLabel: "测试 iPhone",
                 peerDeviceID: "desktop-test-device",
@@ -610,7 +666,7 @@ private final class RecordingPairingBroker: PairingBroker {
                 sdkAppID: 1,
                 usersig: "short-lived-usersig",
                 usersigExpiresAt: Date().addingTimeInterval(300)
-            )
+            ) : nil
         )
     }
 
