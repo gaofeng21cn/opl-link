@@ -72,9 +72,9 @@ final class BrokerWireTests: XCTestCase {
         let sendObject = try XCTUnwrap(JSONSerialization.jsonObject(with: WireJSON.encoder().encode(send)) as? [String: Any])
         XCTAssertEqual(Set((sendObject["payload"] as? [String: Any] ?? [:]).keys), ["text"])
 
-        let stop = RemoteCommand(actionID: .turnStop)
+        let stop = RemoteCommand(actionID: .turnStop, canonicalThreadID: "task-1")
         let stopObject = try XCTUnwrap(JSONSerialization.jsonObject(with: WireJSON.encoder().encode(stop)) as? [String: Any])
-        XCTAssertNil(stopObject["canonical_thread_id"])
+        XCTAssertEqual(stopObject["canonical_thread_id"] as? String, "task-1")
 
         let approval = RemoteCommand(actionID: .approvalRespond, canonicalThreadID: "task-1", payload: .object([
             "approval_id": .string("approval-1"),
@@ -104,6 +104,17 @@ final class BrokerWireTests: XCTestCase {
         ])
         XCTAssertNil(object["device_credential"])
         XCTAssertNil(object["ios_public_key"])
+    }
+
+    func testDecoderAcceptsRFC3339DatesWithAndWithoutNanoseconds() throws {
+        let nanosecondData = Data(#"{"protocol_version":"opl_remote_transport.v1","pairing_id":"pair-1","ios_claim_token":"token","state":"active","authentication_string":"AUTH","expires_at":"2026-08-17T02:03:04.123456789Z"}"#.utf8)
+        let nanosecondResponse = try WireJSON.decoder().decode(BrokerClaimResponse.self, from: nanosecondData)
+        let nanosecondExpected = try XCTUnwrap(WireDate.parse("2026-08-17T02:03:04.123456789Z"))
+        XCTAssertEqual(nanosecondResponse.expiresAt.timeIntervalSince(nanosecondExpected), 0, accuracy: 0.000001)
+
+        let plainData = Data(#"{"protocol_version":"opl_remote_transport.v1","pairing_id":"pair-1","ios_claim_token":"token","state":"active","authentication_string":"AUTH","expires_at":"2026-08-17T10:03:04+08:00"}"#.utf8)
+        let plainResponse = try WireJSON.decoder().decode(BrokerClaimResponse.self, from: plainData)
+        XCTAssertEqual(plainResponse.expiresAt.timeIntervalSince(nanosecondExpected), -0.123456789, accuracy: 0.000001)
     }
 }
 

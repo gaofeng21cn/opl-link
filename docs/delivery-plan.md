@@ -20,8 +20,8 @@ envelope、Keychain/storage、pair/task/conversation UI 和 deterministic fake t
 action 到 encrypted request，再由 fake desktop event 回到 UI 的最小链路已验证。
 
 验收：当前单元测试覆盖状态转换、固定 AES-GCM/HKDF vector、nonce/sequence/replay、request
-dedupe、unknown-result refresh、配对密钥保留、device credential revoke 清理和敏感日志；UI test
-覆盖手动码 fallback、首次同步、对话、停止、设置和撤销。Dynamic Type、VoiceOver、深浅色和常见
+dedupe、unknown-result refresh、冷启动/前台恢复、配对密钥保留、可恢复 revocation receipt 和敏感日志；UI test
+覆盖完整配对内容粘贴（demo-only `DEMO-PAIR`）、首次同步、对话、停止、设置和撤销。Dynamic Type、VoiceOver、深浅色和常见
 iPhone viewport 的完整矩阵仍是后续 Apple carrier QA；该阶段不声称腾讯网络可用。
 
 ## Phase 2：腾讯云 IM adapter

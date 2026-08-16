@@ -10,6 +10,8 @@ final class RemoteSession {
     var unavailableHandler: ((RemoteTransportError) -> Void)?
     var projectionGapHandler: (() -> Void)?
 
+    var connectionState: TransportConnectionState { transport.state }
+
     init(material: PairKeyMaterial, secretStore: PairSecretStore, transport: RemoteTransport) throws {
         self.codec = try EnvelopeCodec(material: material)
         self.secretStore = secretStore

@@ -110,7 +110,7 @@ private struct ScanReadyView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("无法使用相机？")
                     .font(.headline)
-                TextField("输入二维码内容或手动配对码", text: $manualCode)
+                TextField("粘贴完整配对内容", text: $manualCode)
                     .textInputAutocapitalization(.characters)
                     .autocorrectionDisabled()
                     .textFieldStyle(.roundedBorder)
@@ -170,11 +170,11 @@ struct PairingScannerSheet: View {
                 .clipShape(RoundedRectangle(cornerRadius: 8))
                 .accessibilityLabel("二维码扫描区域")
 
-                Text("相机不可用时可粘贴完整配对内容或短时手动码。")
+                Text("相机不可用时可粘贴桌面提供的完整配对内容。12 字符手动码暂未实现。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                TextField("配对内容或手动码", text: $manualCode)
+                TextField("完整配对内容", text: $manualCode)
                     .textInputAutocapitalization(.characters)
                     .autocorrectionDisabled()
                     .textFieldStyle(.roundedBorder)
@@ -183,7 +183,7 @@ struct PairingScannerSheet: View {
                     onCode(manualCode)
                     dismiss()
                 } label: {
-                    Label("使用此配对码", systemImage: "arrow.right")
+                    Label("使用此配对内容", systemImage: "arrow.right")
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(manualCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -257,7 +257,7 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
 struct QRScannerView: View {
     let onCode: (String) -> Void
     var body: some View {
-        ContentUnavailableView("相机不可用", systemImage: "camera.slash", description: Text("请使用下面的手动配对码。"))
+        ContentUnavailableView("相机不可用", systemImage: "camera.slash", description: Text("请粘贴下面的完整配对内容。"))
     }
 }
 #endif

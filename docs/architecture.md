@@ -59,7 +59,7 @@ AES-256-GCM key。AEAD associated data 绑定 protocol version、pair ID、devic
 方向；每个方向使用随机 96-bit nonce，并以 key epoch、单调 sender sequence 和 request ID 拒绝
 重放。重新配对或显式 rekey 生成新 key material。
 
-私钥、device credential 和 key epoch 进入 iOS Keychain；只读 projection 与草稿使用系统数据
+私钥、active bearer、broker route、pending revocation receipt 和 key epoch 进入 iOS Keychain；只读 projection 与草稿使用系统数据
 保护下的加密存储。UserSig 只保存在内存或短时受保护凭据中。腾讯 SDKApp SecretKey、Ably API
 key、pair master key 和邀请明文都不得持久化在客户端或日志中。
 

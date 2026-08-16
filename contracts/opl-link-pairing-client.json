@@ -12,7 +12,8 @@
     "account_required": false,
     "invitation_required": true,
     "primary_method": "scan_desktop_one_time_qr",
-    "fallback_method": "short_lived_manual_code",
+    "fallback_method": "paste_full_pairing_payload",
+    "short_manual_code": "deferred_not_implemented",
     "provider_identity_created_on_install": false
   },
   "verification": {
@@ -47,7 +48,9 @@
     "keychain": [
       "pair_device_credential",
       "pair_private_key",
-      "key_epoch"
+      "key_epoch",
+      "broker_route",
+      "pending_revocation_receipt"
     ],
     "encrypted_app_storage": [
       "read_only_task_projection",

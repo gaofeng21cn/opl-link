@@ -69,6 +69,15 @@ final class ModelFlowTests: XCTestCase {
         XCTAssertEqual(model.tasks.first(where: { $0.id == snapshot.id })?.title, snapshot.title)
         XCTAssertEqual(model.tasks.first(where: { $0.id == snapshot.id })?.status, snapshot.status)
 
+        let activeSnapshot = TaskSummary(id: "task-demo-1", title: "流式任务", status: .running, activeTurnID: "turn-1")
+        let historicalAssistant = ConversationMessage(id: "history-1", role: .assistant, text: "历史回答")
+        try transport?.emit(RemoteEvent(eventType: .taskSnapshot, payload: .object(["task": try JSONValue.encoded(activeSnapshot)])))
+        try transport?.emit(RemoteEvent(eventType: .threadSnapshot, payload: .object([
+            "thread_id": .string("task-demo-1"),
+            "messages": try JSONValue.encoded([historicalAssistant]),
+            "approval": .null,
+        ])))
+
         try transport?.emit(RemoteEvent(eventType: .turnDelta, payload: .object([
             "thread_id": .string("task-demo-1"),
             "turn_id": .string("turn-1"),
@@ -80,6 +89,7 @@ final class ModelFlowTests: XCTestCase {
             "delta": .string("后"),
         ])))
         XCTAssertEqual(model.messages["task-demo-1"]?.last?.text, "前后")
+        XCTAssertEqual(model.messages["task-demo-1"]?.map(\.text), ["历史回答", "前后"])
         XCTAssertEqual(model.tasks.first(where: { $0.id == "task-demo-1" })?.activeTurnID, "turn-1")
 
         let approval = ApprovalRequest(id: "approval-1", summary: "确认", impact: .low)
@@ -94,6 +104,104 @@ final class ModelFlowTests: XCTestCase {
             "decision": .string("approve"),
         ])))
         XCTAssertNil(model.approvals["task-snapshot"])
+    }
+
+    func testActivePairRestoresFreshCredentialsOnColdStartAndForeground() async throws {
+        let demo = DemoPairingMaterial.make(pairID: "pair-cold-start")
+        let material = PairKeyMaterial(
+            pairID: demo.ios.pairID,
+            deviceID: demo.ios.deviceID,
+            peerDeviceID: demo.ios.peerDeviceID,
+            privateKeyData: demo.ios.privateKeyData,
+            peerPublicKeyData: demo.ios.peerPublicKeyData,
+            deviceCredential: Data("claim-token".utf8),
+            brokerURL: URL(string: "https://broker.example")
+        )
+        let broker = RecordingPairingBroker(pairID: material.pairID)
+        let keychain = InMemoryKeychainStore()
+        let secretStore = PairSecretStore(keychain: keychain)
+        try secretStore.save(material)
+        let storage = ProtectedAppStorage(directory: FileManager.default.temporaryDirectory.appendingPathComponent("opl-link-cold-start-\(UUID().uuidString)"))
+        let desktop = FakeDesktop(material: demo.desktop)
+        var transports: [TestRemoteTransport] = []
+        let environment = AppEnvironment(
+            mode: .production,
+            startPaired: false,
+            resetLocalState: false,
+            broker: broker,
+            keychain: keychain,
+            secretStore: secretStore,
+            protectedStorage: storage,
+            transportFactory: { _, _ in
+                let value = TestRemoteTransport(desktop: desktop)
+                transports.append(value)
+                return value
+            },
+            demoMaterial: nil
+        )
+        let model = environment.makeModel()
+
+        await model.start()
+
+        XCTAssertEqual(model.pairingState, .pairedReady)
+        XCTAssertEqual(broker.credentialsCallCount, 1)
+        XCTAssertEqual(transports.count, 1)
+        XCTAssertEqual(transports[0].sendCount, 1)
+        XCTAssertEqual(try secretStore.load()?.brokerURL, material.brokerURL)
+
+        await transports[0].disconnect()
+        await model.foregrounded()
+
+        XCTAssertEqual(model.pairingState, .pairedReady)
+        XCTAssertEqual(broker.credentialsCallCount, 2)
+        XCTAssertEqual(transports.count, 2)
+        XCTAssertEqual(transports[1].sendCount, 1)
+    }
+
+    func testPendingRevocationReceiptResumesAfterRestart() async throws {
+        let demo = DemoPairingMaterial.make(pairID: "pair-revoke-restart")
+        let material = PairKeyMaterial(
+            pairID: demo.ios.pairID,
+            deviceID: demo.ios.deviceID,
+            peerDeviceID: demo.ios.peerDeviceID,
+            privateKeyData: demo.ios.privateKeyData,
+            peerPublicKeyData: demo.ios.peerPublicKeyData,
+            deviceCredential: Data("claim-token".utf8),
+            brokerURL: URL(string: "https://broker.example")
+        )
+        let broker = RecordingPairingBroker(pairID: material.pairID)
+        broker.revocationError = BrokerClientError.unavailable
+        let keychain = InMemoryKeychainStore()
+        let secretStore = PairSecretStore(keychain: keychain)
+        try secretStore.save(material)
+        let storage = ProtectedAppStorage(directory: FileManager.default.temporaryDirectory.appendingPathComponent("opl-link-revoke-restart-\(UUID().uuidString)"))
+        let environment = AppEnvironment(
+            mode: .production,
+            startPaired: false,
+            resetLocalState: false,
+            broker: broker,
+            keychain: keychain,
+            secretStore: secretStore,
+            protectedStorage: storage,
+            transportFactory: { _, _ in TestRemoteTransport(desktopMaterial: demo.desktop) },
+            demoMaterial: nil
+        )
+
+        let model = environment.makeModel()
+        await model.revokePairing()
+
+        XCTAssertEqual(model.pairingState, .revoking)
+        XCTAssertEqual(broker.revokeCallCount, 1)
+        XCTAssertEqual(try secretStore.load()?.pendingRevocationReceipt?.id, "receipt-1")
+
+        broker.revocationError = nil
+        broker.revocationStatus = BrokerRevocationStatus(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: material.pairID, state: "revoked", desktopProviderIdentityAbsent: true, iosProviderIdentityAbsent: true, seatReleased: true)
+        let restartedModel = environment.makeModel()
+        await restartedModel.start()
+
+        XCTAssertEqual(restartedModel.pairingState, .inviteRequired)
+        XCTAssertEqual(broker.readRevocationCallCount, 2)
+        XCTAssertTrue(keychain.isEmpty)
     }
 
     func testPairingKeepsClaimedKeyAndRevokesWithActiveClaimToken() async throws {
@@ -147,6 +255,7 @@ final class ModelFlowTests: XCTestCase {
         XCTAssertEqual(materialFromActivation?.deviceID, broker.claimedDeviceID)
         XCTAssertEqual(materialFromActivation?.peerDeviceID, "desktop-test-device")
         XCTAssertEqual(materialFromActivation?.peerPublicKeyData, desktopPublicKey)
+        XCTAssertEqual(materialFromActivation?.brokerURL, qr.brokerURL)
         XCTAssertEqual(try secretStore.load()?.activeCredentialString, "claim-token")
 
         await model.revokePairing()
@@ -166,6 +275,10 @@ private final class TestRemoteTransport: RemoteTransport {
 
     init(desktopMaterial: PairKeyMaterial) {
         desktop = FakeDesktop(material: desktopMaterial)
+    }
+
+    init(desktop: FakeDesktop) {
+        self.desktop = desktop
     }
 
     func connect(using credential: TransportCredential) async throws {
@@ -201,9 +314,15 @@ private final class RecordingPairingBroker: PairingBroker {
     var claimedIOSPublicKey: String?
     var claimedDeviceID: String?
     var revokeAuthorizationToken: String?
+    var credentialsCallCount = 0
+    var revokeCallCount = 0
+    var readRevocationCallCount = 0
+    var revocationError: Error?
+    var revocationStatus: BrokerRevocationStatus
 
     init(pairID: String) {
         self.pairID = pairID
+        self.revocationStatus = BrokerRevocationStatus(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: pairID, state: "revoked", desktopProviderIdentityAbsent: true, iosProviderIdentityAbsent: true, seatReleased: true)
     }
 
     func createDesktopPairing(invitationCode: String, desktopDeviceID: String, desktopDeviceLabel: String, desktopPublicKey: String) async throws -> BrokerPairingResponse {
@@ -243,16 +362,20 @@ private final class RecordingPairingBroker: PairingBroker {
     }
 
     func credentials(pairingID: String, deviceID: String, activeCredential: String) async throws -> BrokerCredentialResponse {
+        credentialsCallCount += 1
         XCTAssertEqual(activeCredential, "claim-token")
         return BrokerCredentialResponse(protocolVersion: EncryptedEnvelope.protocolVersion, provider: "tencent_cloud_im", sdkAppID: 1, providerUserID: "ios-user", peerProviderUserID: "desktop-user", usersig: "short-lived-usersig", usersigExpiresAt: Date().addingTimeInterval(300))
     }
 
     func revoke(pairingID: String, authorizationToken: String) async throws -> BrokerRevokeResponse {
         revokeAuthorizationToken = authorizationToken
+        revokeCallCount += 1
         return BrokerRevokeResponse(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: pairID, state: "revoking", revocationReceiptID: "receipt-1", revocationReceiptToken: "receipt-token")
     }
 
     func readRevocation(receiptID: String, receiptToken: String) async throws -> BrokerRevocationStatus {
-        BrokerRevocationStatus(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: pairID, state: "revoked", desktopProviderIdentityAbsent: true, iosProviderIdentityAbsent: true, seatReleased: true)
+        readRevocationCallCount += 1
+        if let revocationError { throw revocationError }
+        return revocationStatus
     }
 }

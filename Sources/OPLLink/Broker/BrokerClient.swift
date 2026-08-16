@@ -79,11 +79,60 @@ struct PairingQRCode: Codable, Equatable, Sendable {
 
 enum WireDate {
     static func parse(_ value: String) -> Date? {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = formatter.date(from: value) { return date }
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter.date(from: value)
+        let dateAndTime = value.split(separator: "T", maxSplits: 1, omittingEmptySubsequences: false)
+        guard dateAndTime.count == 2 else { return nil }
+        let dateParts = dateAndTime[0].split(separator: "-", omittingEmptySubsequences: false)
+        guard dateParts.count == 3,
+              let year = Int(dateParts[0]),
+              let month = Int(dateParts[1]),
+              let day = Int(dateParts[2])
+        else { return nil }
+
+        let timeAndZone = String(dateAndTime[1])
+        guard let zoneStart = timeAndZone.firstIndex(where: { $0 == "Z" || $0 == "+" || $0 == "-" }) else { return nil }
+        let clock = String(timeAndZone[..<zoneStart])
+        let zone = String(timeAndZone[zoneStart...])
+        let clockParts = clock.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false)
+        let hms = clockParts[0].split(separator: ":", omittingEmptySubsequences: false)
+        guard hms.count == 3,
+              let hour = Int(hms[0]),
+              let minute = Int(hms[1]),
+              let second = Int(hms[2]),
+              (0..<24).contains(hour),
+              (0..<60).contains(minute),
+              (0..<60).contains(second)
+        else { return nil }
+
+        let nanosecond: Int
+        if clockParts.count == 2 {
+            let fraction = String(clockParts[1])
+            guard !fraction.isEmpty, fraction.count <= 9, fraction.allSatisfy({ $0.isNumber }) else { return nil }
+            nanosecond = Int(fraction + String(repeating: "0", count: 9 - fraction.count)) ?? 0
+        } else {
+            nanosecond = 0
+        }
+
+        let secondsFromGMT: Int
+        if zone == "Z" {
+            secondsFromGMT = 0
+        } else {
+            guard zone.count == 6,
+                  let sign = zone.first,
+                  sign == "+" || sign == "-",
+                  zone[zone.index(zone.startIndex, offsetBy: 3)] == ":",
+                  let offsetHour = Int(zone.dropFirst().prefix(2)),
+                  let offsetMinute = Int(zone.suffix(2)),
+                  (0..<24).contains(offsetHour),
+                  (0..<60).contains(offsetMinute)
+            else { return nil }
+            let offset = offsetHour * 3600 + offsetMinute * 60
+            secondsFromGMT = sign == "+" ? offset : -offset
+        }
+
+        guard let timeZone = TimeZone(secondsFromGMT: secondsFromGMT) else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        return calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute, second: second, nanosecond: nanosecond))
     }
 
     static func string(_ value: Date) -> String {
@@ -377,6 +426,13 @@ final class BrokerClient: PairingBroker {
 /// endpoint for the remainder of the active pairing lifecycle.
 final class BrokerClientFromQR: PairingBroker {
     private var client: BrokerClient?
+
+    func restore(route: URL) throws {
+        guard route.scheme?.lowercased() == "https" || route.host == "demo.invalid" else {
+            throw BrokerClientError.insecureURL
+        }
+        client = BrokerClient(baseURL: route)
+    }
 
     func createDesktopPairing(invitationCode: String, desktopDeviceID: String, desktopDeviceLabel: String, desktopPublicKey: String) async throws -> BrokerPairingResponse {
         throw BrokerClientError.unavailable

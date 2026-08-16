@@ -19,6 +19,11 @@ enum Base64URL {
     }
 }
 
+struct PendingRevocationReceipt: Codable, Equatable, Sendable {
+    let id: String
+    let token: String
+}
+
 struct PairKeyMaterial: Codable, Equatable, Sendable {
     let pairID: String
     let deviceID: String
@@ -29,6 +34,8 @@ struct PairKeyMaterial: Codable, Equatable, Sendable {
     let keyEpoch: UInt64
     var nextOutboundSequence: UInt64
     var lastInboundSequence: UInt64
+    let brokerURL: URL?
+    var pendingRevocationReceipt: PendingRevocationReceipt?
 
     init(
         pairID: String,
@@ -39,7 +46,9 @@ struct PairKeyMaterial: Codable, Equatable, Sendable {
         deviceCredential: Data,
         keyEpoch: UInt64 = 1,
         nextOutboundSequence: UInt64 = 1,
-        lastInboundSequence: UInt64 = 0
+        lastInboundSequence: UInt64 = 0,
+        brokerURL: URL? = nil,
+        pendingRevocationReceipt: PendingRevocationReceipt? = nil
     ) {
         self.pairID = pairID
         self.deviceID = deviceID
@@ -50,6 +59,8 @@ struct PairKeyMaterial: Codable, Equatable, Sendable {
         self.keyEpoch = keyEpoch
         self.nextOutboundSequence = nextOutboundSequence
         self.lastInboundSequence = lastInboundSequence
+        self.brokerURL = brokerURL
+        self.pendingRevocationReceipt = pendingRevocationReceipt
     }
 
     /// The broker's active bearer is kept in the existing Keychain credential slot.

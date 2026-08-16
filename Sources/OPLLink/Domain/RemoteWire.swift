@@ -10,7 +10,14 @@ enum WireJSON {
 
     static func decoder() -> JSONDecoder {
         let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let container = try decoder.singleValueContainer()
+            let value = try container.decode(String.self)
+            guard let date = WireDate.parse(value) else {
+                throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid RFC3339 date")
+            }
+            return date
+        }
         return decoder
     }
 }

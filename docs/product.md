@@ -16,7 +16,7 @@ App Store 和主屏名称均使用 **OPL Link**。首次打开直接进入连接
 ## 核心流程
 
 1. 用户从邀请入口取得一次性资格，在桌面 OPL App 的 Settings 中选择“连接 OPL Link”。
-2. iPhone 扫描桌面生成的短时一次性 QR；无相机权限时输入短时手动码。
+2. iPhone 扫描桌面生成的短时一次性 QR；无相机权限时粘贴桌面提供的完整配对内容。12 字符手动码因缺少 broker URL、pair ID、desktop public key 且 Cloud 没有 lookup 协议，暂未实现。
 3. 两端显示同一认证短语，用户在桌面本地确认后，Cloud 才创建 pair-specific 腾讯 IM 身份。
 4. iPhone 首次同步桌面 canonical task projection；同步完成前保持只读。
 5. 用户进入 task、发送文本或执行允许动作。未知终态先刷新 canonical state，不盲目重发。
@@ -30,7 +30,7 @@ App Store 和主屏名称均使用 **OPL Link**。首次打开直接进入连接
 
 ### 连接
 
-未配对时只显示邀请验证、扫码/手动码、认证短语确认和明确错误状态。容量已满、邀请无效、
+未配对时只显示邀请验证、扫码/完整配对内容粘贴、认证短语确认和明确错误状态。容量已满、邀请无效、
 二维码过期、桌面拒绝和网络错误必须是不同状态；不得用假在线状态掩盖 broker 失败。
 
 ### 任务
@@ -65,7 +65,7 @@ OPL Settings，也不展示腾讯或 Ably 的 provider 配置。
 ## 可访问性与隐私
 
 所有核心动作必须有 VoiceOver label、Dynamic Type、足够对比度和不依赖颜色的状态表达。扫码必须
-有手动码 fallback；通知被拒绝不影响前台使用。系统截图、通知预览和 app switcher snapshot 默认
+有完整配对内容粘贴 fallback；12 字符手动码暂未实现。通知被拒绝不影响前台使用。系统截图、通知预览和 app switcher snapshot 默认
 隐藏敏感 task 内容。日志只记录不透明 ID、状态和错误分类，不记录 task 文本、workspace 路径、
 密钥、UserSig 或邀请凭据。
 

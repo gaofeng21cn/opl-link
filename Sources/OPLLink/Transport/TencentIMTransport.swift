@@ -97,8 +97,7 @@ final class TencentIMSDKClient: NSObject, TencentIMClient, @preconcurrency V2TIM
                 succ: {
                     continuation.resume(returning: ())
                 },
-                fail: { [weak self] code, desc in
-                    self?.eventHandler?(.failed(code: Int(code), message: desc))
+                fail: { code, desc in
                     continuation.resume(throwing: Self.mapFailure(code: Int(code), message: desc))
                 }
             )
@@ -228,7 +227,12 @@ final class TencentIMTransport: RemoteTransport {
             throw RemoteTransportError.disconnected
         }
         let data = try WireJSON.encoder().encode(envelope)
-        try await client.sendCustomMessage(to: peerProviderUserID, data: data)
+        do {
+            try await client.sendCustomMessage(to: peerProviderUserID, data: data)
+        } catch {
+            // Tencent's callback failure does not prove whether the desktop received the envelope.
+            throw RemoteTransportError.unknownResult
+        }
     }
 
     func refreshCredentials() async throws -> TransportCredential {

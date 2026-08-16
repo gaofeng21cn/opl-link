@@ -18,7 +18,8 @@ struct DemoPairingMaterial {
                     peerDeviceID: "desktop-demo-device",
                     privateKeyData: iosPrivate,
                     peerPublicKeyData: desktopPublic,
-                    deviceCredential: Data("demo-claim-token".utf8)
+                    deviceCredential: Data("demo-claim-token".utf8),
+                    brokerURL: URL(string: "https://demo.invalid")
                 ),
                 desktop: PairKeyMaterial(
                     pairID: pairID,
@@ -26,7 +27,8 @@ struct DemoPairingMaterial {
                     peerDeviceID: "ios-demo-device",
                     privateKeyData: desktopPrivate,
                     peerPublicKeyData: iosPublic,
-                    deviceCredential: Data("demo-desktop-token".utf8)
+                    deviceCredential: Data("demo-desktop-token".utf8),
+                    brokerURL: URL(string: "https://demo.invalid")
                 )
             )
         } catch {

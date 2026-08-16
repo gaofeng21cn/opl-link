@@ -68,6 +68,33 @@ final class TencentIMTransportTests: XCTestCase {
         XCTAssertEqual(client.lastSendUserID, "desktop-user-2")
     }
 
+    func testSendCallbackFailureIsUnknownResultButPreflightDisconnectRemainsDeterministic() async throws {
+        let client = RecordingTencentIMClient()
+        let transport = TencentIMTransport(client: client) {
+            throw RemoteTransportError.credentialsExpired
+        }
+        let credential = TransportCredential(provider: "tencent_cloud_im", sdkAppID: 123, providerUserID: "ios-user", peerProviderUserID: "desktop-user", usersig: "sig", expiresAt: Date().addingTimeInterval(300))
+        try await transport.connect(using: credential)
+        let envelope = EncryptedEnvelope(pairID: "pair", senderDeviceID: "ios", recipientDeviceID: "desktop", keyEpoch: 1, senderSequence: 1, nonce: "nonce", ciphertext: "cipher")
+
+        client.nextSendError = RemoteTransportError.unavailable("callback failure")
+        do {
+            try await transport.send(envelope)
+            XCTFail("send should report an unknown result")
+        } catch let error as RemoteTransportError {
+            XCTAssertEqual(error, .unknownResult)
+        }
+        XCTAssertEqual(transport.state, .connected)
+
+        await transport.disconnect()
+        do {
+            try await transport.send(envelope)
+            XCTFail("disconnected preflight should fail")
+        } catch let error as RemoteTransportError {
+            XCTAssertEqual(error, .disconnected)
+        }
+    }
+
     func testSDKEventsMapToProviderNeutralTransportEvents() async throws {
         let client = RecordingTencentIMClient()
         let transport = TencentIMTransport(client: client) {
@@ -99,6 +126,7 @@ private final class RecordingTencentIMClient: TencentIMClient {
     var eventHandler: ((TencentIMClientEvent) -> Void)?
     var loginCalls: [LoginCall] = []
     var lastSendUserID: String?
+    var nextSendError: Error?
 
     func login(sdkAppID: UInt64, userID: String, usersig: String) async throws {
         loginCalls.append(LoginCall(sdkAppID: sdkAppID, userID: userID, usersig: usersig))
@@ -108,6 +136,10 @@ private final class RecordingTencentIMClient: TencentIMClient {
 
     func sendCustomMessage(to userID: String, data: Data) async throws {
         lastSendUserID = userID
+        if let nextSendError {
+            self.nextSendError = nil
+            throw nextSendError
+        }
     }
 
     func emitMessage(sender: String, data: Data) {
