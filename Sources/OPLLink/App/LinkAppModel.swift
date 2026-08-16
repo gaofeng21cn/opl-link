@@ -98,6 +98,22 @@ final class LinkAppModel {
         let messageID: String
     }
 
+    private static let terminalPendingPairingStates: Set<String> = [
+        "expired",
+        "failed_claim",
+        "claim_failed",
+        "revoked",
+    ]
+
+    private static let terminalPendingPairingErrorCodes: Set<String> = [
+        "pairing_expired",
+        "pair_revoked",
+        "claim_attempts_exhausted",
+        "failed_claim",
+        "claim_failed",
+        "claim_invalid",
+    ]
+
     var connectionDescription: String {
         switch pairingState {
         case .pairedReady: return "桌面已同步"
@@ -137,8 +153,13 @@ final class LinkAppModel {
             }
             return
         }
-        guard !environment.resetLocalState, (try? secretStore.load()) != nil else { return }
-        if await resumePendingRevocationIfNeeded() || !isPaired { return }
+        guard !environment.resetLocalState else { return }
+        if await resumePendingRevocationIfNeeded() { return }
+        if pairingState == .awaitingDesktopConfirmation {
+            await completeDesktopConfirmation()
+            return
+        }
+        guard (try? secretStore.load()) != nil, isPaired else { return }
         do {
             try await restoreActiveSession()
             await refreshCanonicalState()
@@ -217,15 +238,27 @@ final class LinkAppModel {
               let pending = pendingPairing
         else { return }
         isBusy = true
+        defer { isBusy = false }
         do {
+            guard pending.expiresAt > Date() else {
+                clearPendingPairing(lastError: "配对已过期，请重新获取邀请并扫码。")
+                return
+            }
             let status = try await broker.readPairing(pairingID: pairingID, authorizationToken: token)
             guard status.protocolVersion == EncryptedEnvelope.protocolVersion,
                   status.pairingID == pairingID,
                   status.authenticationString == authenticationString
             else { throw BrokerClientError.invalidResponse }
+            if let expiresAt = status.expiresAt, expiresAt <= Date() {
+                clearPendingPairing(lastError: "配对已过期，请重新获取邀请并扫码。")
+                return
+            }
             guard status.state == "active" else {
-                lastError = "桌面尚未确认，请在桌面端比较认证短语后重试。"
-                isBusy = false
+                if Self.terminalPendingPairingStates.contains(status.state) {
+                    clearPendingPairing(lastError: pendingPairingTerminalMessage(for: status.state))
+                } else {
+                    lastError = "桌面尚未确认，请在桌面端比较认证短语后重试。"
+                }
                 return
             }
             guard let activation = status.deviceActivation else { throw BrokerClientError.invalidResponse }
@@ -252,9 +285,12 @@ final class LinkAppModel {
             lastError = nil
         } catch {
             if pairingState == .provisioningTransport { try? transition(.transportUnavailable) }
-            lastError = display(error)
+            if isTerminalPendingPairingError(error) {
+                clearPendingPairing(lastError: pendingPairingTerminalMessage(for: error))
+            } else {
+                lastError = display(error)
+            }
         }
-        isBusy = false
     }
 
     func selectTask(_ task: TaskSummary) async {
@@ -716,6 +752,47 @@ final class LinkAppModel {
             usersig: response.usersig,
             expiresAt: response.usersigExpiresAt
         )
+    }
+
+    private func clearPendingPairing(lastError: String) {
+        try? secretStore.clearPending()
+        pendingPairing = nil
+        pairingID = nil
+        authorizationToken = nil
+        authenticationString = nil
+        if pairingState != .inviteRequired {
+            try? transition(.requireNewInvitation)
+        }
+        self.lastError = lastError
+    }
+
+    private func isTerminalPendingPairingError(_ error: Error) -> Bool {
+        switch error {
+        case BrokerClientError.pairingExpired:
+            return true
+        case BrokerClientError.http(_, let code):
+            return Self.terminalPendingPairingErrorCodes.contains(code)
+        default:
+            return false
+        }
+    }
+
+    private func pendingPairingTerminalMessage(for state: String) -> String {
+        switch state {
+        case "expired", "pairing_expired":
+            return "配对已过期，请重新获取邀请并扫码。"
+        case "failed_claim", "claim_failed", "claim_attempts_exhausted", "claim_invalid":
+            return "配对请求已失效，请重新获取邀请并扫码。"
+        default:
+            return "配对已撤销，请重新获取邀请并扫码。"
+        }
+    }
+
+    private func pendingPairingTerminalMessage(for error: Error) -> String {
+        if case BrokerClientError.http(_, let code) = error {
+            return pendingPairingTerminalMessage(for: code)
+        }
+        return pendingPairingTerminalMessage(for: "expired")
     }
 
     private func demoQRCode() -> PairingQRCode {
