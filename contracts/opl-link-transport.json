@@ -2,7 +2,7 @@
   "schema": "opl_link_transport_adapter.v1",
   "owner": "opl-link",
   "protocol": "opl_remote_transport.v1",
-  "state": "source_implemented_tencent_sdk_integrated_conversation_migration_pending_unconfigured",
+  "state": "source_implemented_tencent_sdk_integrated_unconfigured",
   "strategy": {
     "production_provider": "tencent_cloud_im",
     "single_provider_per_release_cohort": true,
@@ -16,12 +16,24 @@
     "primary_object": "canonical_codex_conversation",
     "canonical_identity": "canonical_thread_id",
     "canonical_identity_location": "inside_the_encrypted_payload_only",
-    "legacy_implementation_aliases": [
-      "canonical_task.*",
-      "task.snapshot",
-      "task.list_snapshot"
-    ],
-    "legacy_alias_policy": "v1_wire_compatibility_only_not_product_or_task_control_plane_authority"
+    "v1_wire_aliases": {
+      "action_ids": [
+        "canonical_task.list",
+        "canonical_task.read",
+        "canonical_task.refresh",
+        "canonical_task.start",
+        "canonical_task.send_text"
+      ],
+      "event_types": [
+        "task.snapshot",
+        "task.list_snapshot"
+      ],
+      "payload_keys": [
+        "task",
+        "tasks"
+      ]
+    },
+    "legacy_alias_policy": "v1_wire_compatibility_only_at_adapter_boundary_not_product_or_task_control_plane_authority"
   },
   "client_interface": {
     "commands": [

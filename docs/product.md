@@ -2,7 +2,7 @@
 
 Owner: `opl-link`（iOS 体验实施）
 Cross-surface authority: `one-person-lab-app/contracts/app-remote-companion.json`
-State: provider-neutral source and deterministic demo exist; conversation contract migration and Cloud/Tencent live path remain open
+State: canonical conversation source and deterministic demo are verified; Cloud/Tencent live path remains open
 
 ## 产品定位
 
@@ -29,9 +29,9 @@ App Store 和主屏名称均使用 **OPL Link**。首次打开直接进入连接
 
 上述流程的本地实现由 deterministic fake broker/transport 覆盖；官方 Tencent SDK source 已接入，
 但真实 Cloud、Tencent app credentials、桌面 connector 和 Tencent IM provider readback 仍需跨仓 owner
-readback。当前 Swift 的 `TaskListView`、`TaskSummary`、`canonical_task.*` 仍是旧命名下的实现别名，
-不是产品层任务控制面；迁移到 canonical conversation/thread 是 active gap。安装、启动或查看邀请页
-都不创建腾讯 IM UserID，也不占用 active pair seat。TestFlight 名额不参与产品准入判断。
+readback。当前 iOS 产品 model 和 UI 已统一为 canonical conversation/thread；v1 协议中的 task-named
+值只承担桌面兼容，不进入用户信息架构，也不形成任务控制面。安装、启动或查看邀请页都不创建
+腾讯 IM UserID，也不占用 active pair seat。TestFlight 名额不参与产品准入判断。
 
 ## 信息架构
 
@@ -43,8 +43,7 @@ readback。当前 Swift 的 `TaskListView`、`TaskSummary`、`canonical_task.*` 
 ### 对话入口
 
 默认页是桌面 canonical conversation projection 的列表，显示标题、最近状态、更新时间和是否需要
-用户操作。当前 Swift UI 仍名为 `TaskListView`，其 `TaskSummary` 是 conversation row 的实现别名，
-待迁移后才能移除该命名。
+用户操作，并可搜索、新建、下拉刷新和进入详情。主导航只保留“对话”和“设置”，不提供独立任务页。
 离线或 desktop 不可达时可以显示带时间戳的本地只读 projection，但不能显示为正在运行或已完成。
 
 ### 对话
@@ -60,8 +59,8 @@ canonical thread readback，不能从 task 标签或 provider history 推断。
 
 ### 设置
 
-设置只包含连接状态、桌面设备标签、通知权限、隐私说明、诊断摘要和撤销配对。它不复制桌面
-OPL Settings，也不展示腾讯或 Ably 的 provider 配置。
+设置只包含连接状态、设备信息、隐私说明、兼容信息和撤销配对。它不复制桌面 OPL Settings，
+也不展示腾讯或 Ably 的 provider 配置。
 
 ## 状态与失败原则
 
@@ -75,9 +74,10 @@ OPL Settings，也不展示腾讯或 Ably 的 provider 配置。
 ## 可访问性与隐私
 
 所有核心动作必须有 VoiceOver label、Dynamic Type、足够对比度和不依赖颜色的状态表达。扫码必须
-有完整配对内容粘贴 fallback；12 字符手动码暂未实现。通知被拒绝不影响前台使用。系统截图、通知预览和 app switcher snapshot 默认
-隐藏敏感 conversation 内容。日志只记录不透明 ID、状态和错误分类，不记录 conversation 文本、workspace 路径、
-密钥、UserSig 或邀请凭据。
+有完整配对内容粘贴 fallback；12 字符手动码暂未实现。日志过滤同时覆盖 conversation 与旧 v1 task
+字段，只记录不透明 ID、状态和错误分类，不记录 conversation 文本、workspace 路径、密钥、UserSig
+或邀请凭据。通知、系统截图和 app switcher snapshot 的 carrier 级隐私验收仍属于 TestFlight 前工作，
+当前本地 source/test 不能替代该证据。
 
 ## 非目标
 

@@ -17,18 +17,28 @@ final class OPLLinkUITests: XCTestCase {
         app.buttons["completePairingButton"].tap()
 
         XCTAssertTrue(app.otherElements["pairedShell"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.tabBars.buttons["任务"].exists)
+        XCTAssertTrue(app.tabBars.buttons["对话"].exists)
+        XCTAssertTrue(app.tabBars.buttons["设置"].exists)
+        XCTAssertFalse(app.tabBars.buttons["任务"].exists)
     }
 
-    func testFakePairedTaskConversationStopSettingsAndRevoke() {
+    func testFakePairedConversationCreateContinueStopSettingsAndRevoke() {
         let app = makeApp(arguments: ["-opl-link-ui-test", "-opl-link-start-paired", "-opl-link-reset"])
         app.launch()
 
         assertModernFullScreen(app)
         XCTAssertTrue(app.otherElements["pairedShell"].waitForExistence(timeout: 8))
-        let taskRow = app.buttons["taskRow-task-demo-1"]
-        XCTAssertTrue(taskRow.waitForExistence(timeout: 5))
-        taskRow.tap()
+        XCTAssertTrue(app.buttons["newConversationButton"].waitForExistence(timeout: 5))
+        app.buttons["newConversationButton"].tap()
+        let newConversationField = app.textFields["startConversationText"]
+        XCTAssertTrue(newConversationField.waitForExistence(timeout: 5))
+        newConversationField.typeText("安排明天的研究计划")
+        app.buttons["startConversationButton"].tap()
+        XCTAssertTrue(app.staticTexts["安排明天的研究计划"].waitForExistence(timeout: 5))
+
+        let conversationRow = app.buttons["conversationRow-thread-demo-1"]
+        XCTAssertTrue(conversationRow.waitForExistence(timeout: 5))
+        conversationRow.tap()
         XCTAssertTrue(app.textFields["conversationComposer"].waitForExistence(timeout: 5))
         app.textFields["conversationComposer"].tap()
         app.textFields["conversationComposer"].typeText("继续处理")

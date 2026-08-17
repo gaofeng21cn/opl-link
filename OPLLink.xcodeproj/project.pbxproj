@@ -9,7 +9,7 @@
 /* Begin PBXBuildFile section */
 		02965E61F92D5D5313F0AF4A /* BrokerClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22E5692F0F35639DC5936EE1 /* BrokerClient.swift */; };
 		040C97653C289EAA6A7F52BB /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4AC13009A401F42C91BFC79 /* RootView.swift */; };
-		118D77E51B62AB8271B6B375 /* TaskViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BE828A8494D36A2015DA8F1 /* TaskViews.swift */; };
+		118D77E51B62AB8271B6B375 /* ConversationListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BE828A8494D36A2015DA8F1 /* ConversationListView.swift */; };
 		20586E563FF212B18793310C /* ConversationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1C176F1CDF3EA49EF400F58 /* ConversationView.swift */; };
 		236A56264588411E1DD35980 /* LinkDesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 864909BD83763923485545A3 /* LinkDesignSystem.swift */; };
 		2B6B6BA02A826D0D5286975F /* ProtectedAppStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15B63EC5FB0ED5D412C0CA4E /* ProtectedAppStorage.swift */; };
@@ -56,7 +56,7 @@
 
 /* Begin PBXFileReference section */
 		04A0084D630B4F36EF937710 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
-		0BE828A8494D36A2015DA8F1 /* TaskViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskViews.swift; sourceTree = "<group>"; };
+		0BE828A8494D36A2015DA8F1 /* ConversationListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationListView.swift; sourceTree = "<group>"; };
 		0FBEEC6F8FFA66A6243200B8 /* OPLLinkUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OPLLinkUITests.swift; sourceTree = "<group>"; };
 		104F9E6C873D5691E00F313E /* StateAndPrivacyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StateAndPrivacyTests.swift; sourceTree = "<group>"; };
 		15B63EC5FB0ED5D412C0CA4E /* ProtectedAppStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProtectedAppStorage.swift; sourceTree = "<group>"; };
@@ -204,7 +204,7 @@
 				EB36B18C6E49954F1E07AAF9 /* PairingViews.swift */,
 				D4AC13009A401F42C91BFC79 /* RootView.swift */,
 				04A0084D630B4F36EF937710 /* SettingsView.swift */,
-				0BE828A8494D36A2015DA8F1 /* TaskViews.swift */,
+				0BE828A8494D36A2015DA8F1 /* ConversationListView.swift */,
 			);
 			path = UI;
 			sourceTree = "<group>";
@@ -594,7 +594,7 @@
 				F2DC493C1B5A8D92C1F3DC90 /* RemoteWire.swift in Sources */,
 				040C97653C289EAA6A7F52BB /* RootView.swift in Sources */,
 				31233106C411FB3AAF5CF493 /* SettingsView.swift in Sources */,
-				118D77E51B62AB8271B6B375 /* TaskViews.swift in Sources */,
+				118D77E51B62AB8271B6B375 /* ConversationListView.swift in Sources */,
 				75D8341A9B10FD20D705F417 /* TencentIMTransport.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

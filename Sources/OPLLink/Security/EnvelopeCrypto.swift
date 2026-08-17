@@ -335,7 +335,7 @@ enum PairingAuthenticationString {
 
 enum SensitiveLogPolicy {
     static let forbiddenFields: Set<String> = [
-        "task_content", "task_text", "workspace_path", "invitation_code", "claim_secret", "manual_code",
+        "conversation_content", "conversation_text", "task_content", "task_text", "workspace_path", "invitation_code", "claim_secret", "manual_code",
         "desktop_pair_token", "ios_claim_token", "device_credential", "private_key", "pair_master_key",
         "usersig", "tencent_sdkapp_secret"
     ]

@@ -92,7 +92,7 @@ extension PairingState {
     }
 }
 
-extension TaskStatus {
+extension ConversationStatus {
     var linkTone: LinkTone {
         switch self {
         case .running: return .accent

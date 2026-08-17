@@ -1,7 +1,7 @@
 {
   "schema": "opl_link_pairing_client.v1",
   "owner": "opl-link",
-  "state": "source_implemented_demo_verified_conversation_migration_pending_live_cloud_integration_pending",
+  "state": "source_implemented_conversation_model_demo_verified_live_cloud_integration_pending",
   "authority": {
     "invite_and_capacity_owner": "one-person-lab-cloud",
     "cross_surface_pairing_policy_owner": "one-person-lab-app",

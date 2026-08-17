@@ -40,6 +40,7 @@ final class StateAndPrivacyTests: XCTestCase {
     func testSensitiveLogFieldsAreNeverReturned() {
         let fields = SensitiveLogPolicy.safeFields([
             "state": "paired_ready",
+            "conversation_text": "private content",
             "task_text": "private content",
             "workspace_path": "/Users/private",
             "usersig": "secret",
@@ -47,6 +48,7 @@ final class StateAndPrivacyTests: XCTestCase {
         ])
         XCTAssertEqual(fields["state"], "paired_ready")
         XCTAssertEqual(fields["request_id"], "opaque-id")
+        XCTAssertNil(fields["conversation_text"])
         XCTAssertNil(fields["task_text"])
         XCTAssertNil(fields["workspace_path"])
         XCTAssertNil(fields["usersig"])
@@ -56,15 +58,36 @@ final class StateAndPrivacyTests: XCTestCase {
     func testProtectedProjectionStorageRoundTripAndClear() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("opl-link-test-\(UUID().uuidString)")
         let storage = ProtectedAppStorage(directory: directory)
-        let snapshot = LocalSnapshot(tasks: [TaskSummary(id: "task", title: "只读投影", status: .completed)], draft: "未发送")
+        let snapshot = LocalSnapshot(conversations: [ConversationSummary(id: "thread", title: "只读投影", status: .completed)], draft: "未发送")
         try storage.save(snapshot)
         let loaded = try storage.load()
         XCTAssertEqual(loaded.draft, snapshot.draft)
-        XCTAssertEqual(loaded.tasks.map(\.id), snapshot.tasks.map(\.id))
-        XCTAssertEqual(loaded.tasks.map(\.title), snapshot.tasks.map(\.title))
-        XCTAssertEqual(loaded.tasks.map(\.status), snapshot.tasks.map(\.status))
-        XCTAssertEqual(loaded.tasks[0].updatedAt.timeIntervalSince(snapshot.tasks[0].updatedAt), 0, accuracy: 1.0)
+        XCTAssertEqual(loaded.conversations.map(\.id), snapshot.conversations.map(\.id))
+        XCTAssertEqual(loaded.conversations.map(\.title), snapshot.conversations.map(\.title))
+        XCTAssertEqual(loaded.conversations.map(\.status), snapshot.conversations.map(\.status))
+        XCTAssertEqual(loaded.conversations[0].updatedAt.timeIntervalSince(snapshot.conversations[0].updatedAt), 0, accuracy: 1.0)
         try storage.clear()
         XCTAssertEqual(try storage.load(), LocalSnapshot())
+    }
+
+    func testLegacyTaskProjectionMigratesToConversationStorage() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("opl-link-legacy-projection-\(UUID().uuidString)")
+        let storage = ProtectedAppStorage(directory: directory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let conversation = ConversationSummary(id: "thread-legacy", title: "旧版投影", status: .completed, updatedAt: Date(timeIntervalSince1970: 1))
+        let legacy = JSONValue.object([
+            "tasks": try JSONValue.encoded([conversation]),
+            "draft": .string("保留草稿"),
+        ])
+        try WireJSON.encoder().encode(legacy).write(to: storage.fileURL, options: [.atomic])
+
+        let loaded = try storage.load()
+        XCTAssertEqual(loaded.conversations, [conversation])
+        XCTAssertEqual(loaded.draft, "保留草稿")
+
+        try storage.save(loaded)
+        let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: storage.fileURL)) as? [String: Any])
+        XCTAssertNotNil(saved["conversations"])
+        XCTAssertNil(saved["tasks"])
     }
 }

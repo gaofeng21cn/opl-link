@@ -7,7 +7,7 @@ final class EnvelopeCryptoTests: XCTestCase {
         let pair = DemoPairingMaterial.make()
         var ios = try EnvelopeCodec(material: pair.ios)
         var desktop = try EnvelopeCodec(material: pair.desktop)
-        let command = RemoteCommand(requestID: "request-1", actionID: .taskRefresh)
+        let command = RemoteCommand(requestID: "request-1", actionID: .conversationRefresh)
         let envelope = try ios.sealCommand(command, direction: .iosToDesktop)
         let decoded = try desktop.openCommand(envelope, direction: .iosToDesktop)
 
@@ -24,7 +24,7 @@ final class EnvelopeCryptoTests: XCTestCase {
         let pair = DemoPairingMaterial.make()
         var ios = try EnvelopeCodec(material: pair.ios)
         var desktop = try EnvelopeCodec(material: pair.desktop)
-        let envelope = try ios.sealCommand(RemoteCommand(actionID: .taskList), direction: .iosToDesktop)
+        let envelope = try ios.sealCommand(RemoteCommand(actionID: .conversationList), direction: .iosToDesktop)
 
         var tampered = envelope
         let replacement = envelope.ciphertext.first == "A" ? "B" : "A"
@@ -42,7 +42,7 @@ final class EnvelopeCryptoTests: XCTestCase {
         let pair = DemoPairingMaterial.make()
         var ios = try EnvelopeCodec(material: pair.ios)
         var desktop = try EnvelopeCodec(material: pair.desktop)
-        let command = RemoteCommand(actionID: .taskList)
+        let command = RemoteCommand(actionID: .conversationList)
         let envelope = try ios.sealCommand(command, direction: .iosToDesktop)
         let tampered = EncryptedEnvelope(
             pairID: envelope.pairID,
@@ -64,7 +64,7 @@ final class EnvelopeCryptoTests: XCTestCase {
         let pair = DemoPairingMaterial.make()
         var ios = try EnvelopeCodec(material: pair.ios)
         var desktop = try EnvelopeCodec(material: pair.desktop)
-        let envelope = try ios.sealCommand(RemoteCommand(requestID: "same-request", actionID: .taskList), direction: .iosToDesktop)
+        let envelope = try ios.sealCommand(RemoteCommand(requestID: "same-request", actionID: .conversationList), direction: .iosToDesktop)
         _ = try desktop.openCommand(envelope, direction: .iosToDesktop)
         XCTAssertThrowsError(try desktop.openCommand(envelope, direction: .iosToDesktop)) { error in
             XCTAssertEqual(error as? EnvelopeCryptoError, .replayedSequence)

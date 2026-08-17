@@ -64,32 +64,50 @@ final class BrokerWireTests: XCTestCase {
     }
 
     func testRemoteProjectionAndCommandFieldsUseCanonicalWireNames() throws {
-        let task = TaskSummary(id: "task-1", title: "标题", status: .running, needsUserAction: true, activeTurnID: "turn-1")
-        let taskObject = try XCTUnwrap(JSONSerialization.jsonObject(with: WireJSON.encoder().encode(task)) as? [String: Any])
-        XCTAssertEqual(Set(taskObject.keys), ["id", "title", "status", "updated_at", "needs_user_action", "active_turn_id"])
+        let conversation = ConversationSummary(id: "thread-1", title: "标题", status: .running, updatedAt: Date(timeIntervalSince1970: 1), needsUserAction: true, activeTurnID: "turn-1")
+        let conversationObject = try XCTUnwrap(JSONSerialization.jsonObject(with: WireJSON.encoder().encode(conversation)) as? [String: Any])
+        XCTAssertEqual(Set(conversationObject.keys), ["id", "title", "status", "updated_at", "needs_user_action", "active_turn_id"])
 
         let message = ConversationMessage(id: "message-1", role: .assistant, text: "正文", createdAt: Date(timeIntervalSince1970: 1))
         let messageObject = try XCTUnwrap(JSONSerialization.jsonObject(with: WireJSON.encoder().encode(message)) as? [String: Any])
         XCTAssertEqual(Set(messageObject.keys), ["id", "role", "text", "created_at"])
 
-        let start = RemoteCommand(actionID: .taskStart, payload: .object(["text": .string("新任务")]))
+        let start = RemoteCommand(actionID: .conversationStart, payload: .object(["text": .string("新对话")]))
         let startObject = try XCTUnwrap(JSONSerialization.jsonObject(with: WireJSON.encoder().encode(start)) as? [String: Any])
+        XCTAssertEqual(startObject["action_id"] as? String, "canonical_task.start")
         XCTAssertEqual(Set((startObject["payload"] as? [String: Any] ?? [:]).keys), ["text"])
 
-        let send = RemoteCommand(actionID: .taskSendText, canonicalThreadID: "task-1", payload: .object(["text": .string("继续")]))
+        let send = RemoteCommand(actionID: .conversationSendText, canonicalThreadID: "thread-1", payload: .object(["text": .string("继续")]))
         let sendObject = try XCTUnwrap(JSONSerialization.jsonObject(with: WireJSON.encoder().encode(send)) as? [String: Any])
+        XCTAssertEqual(sendObject["action_id"] as? String, "canonical_task.send_text")
         XCTAssertEqual(Set((sendObject["payload"] as? [String: Any] ?? [:]).keys), ["text"])
 
-        let stop = RemoteCommand(actionID: .turnStop, canonicalThreadID: "task-1")
+        let stop = RemoteCommand(actionID: .conversationTurnStop, canonicalThreadID: "thread-1")
         let stopObject = try XCTUnwrap(JSONSerialization.jsonObject(with: WireJSON.encoder().encode(stop)) as? [String: Any])
-        XCTAssertEqual(stopObject["canonical_thread_id"] as? String, "task-1")
+        XCTAssertEqual(stopObject["action_id"] as? String, "canonical_turn.stop")
+        XCTAssertEqual(stopObject["canonical_thread_id"] as? String, "thread-1")
 
-        let approval = RemoteCommand(actionID: .approvalRespond, canonicalThreadID: "task-1", payload: .object([
+        let approval = RemoteCommand(actionID: .conversationApprovalRespond, canonicalThreadID: "thread-1", payload: .object([
             "approval_id": .string("approval-1"),
             "decision": .string("approve"),
         ]))
         let approvalObject = try XCTUnwrap(JSONSerialization.jsonObject(with: WireJSON.encoder().encode(approval)) as? [String: Any])
+        XCTAssertEqual(approvalObject["action_id"] as? String, "canonical_approval.respond")
         XCTAssertEqual(Set((approvalObject["payload"] as? [String: Any] ?? [:]).keys), ["approval_id", "decision"])
+
+        let directory = try RemoteEvent.makeConversationDirectorySnapshot(conversations: [conversation])
+        let directoryObject = try XCTUnwrap(JSONSerialization.jsonObject(with: WireJSON.encoder().encode(directory)) as? [String: Any])
+        XCTAssertEqual(directoryObject["event_type"] as? String, "task.list_snapshot")
+        let directoryPayload = try XCTUnwrap(directoryObject["payload"] as? [String: Any])
+        XCTAssertEqual(Set(directoryPayload.keys), ["complete", "tasks"])
+        XCTAssertEqual(directory.completeConversationDirectory, [conversation])
+
+        let summary = try RemoteEvent.makeConversationSummarySnapshot(conversation: conversation)
+        let summaryObject = try XCTUnwrap(JSONSerialization.jsonObject(with: WireJSON.encoder().encode(summary)) as? [String: Any])
+        XCTAssertEqual(summaryObject["event_type"] as? String, "task.snapshot")
+        let summaryPayload = try XCTUnwrap(summaryObject["payload"] as? [String: Any])
+        XCTAssertEqual(Set(summaryPayload.keys), ["task"])
+        XCTAssertEqual(summary.projectedConversationSummary, conversation)
     }
 
     func testDeviceActivationUsesPeerIdentityFieldsAndNoIOSPublicKeyAlias() throws {

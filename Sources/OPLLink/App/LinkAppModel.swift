@@ -23,8 +23,8 @@ final class LinkAppModel {
     private var canonicalRefreshTask: Task<Void, Never>?
 
     var pairingState: PairingState
-    var tasks: [TaskSummary] = []
-    var selectedTaskID: String?
+    var conversations: [ConversationSummary] = []
+    var selectedConversationID: String?
     var messages: [String: [ConversationMessage]] = [:]
     var approvals: [String: ApprovalRequest] = [:]
     var draft: String = ""
@@ -48,7 +48,7 @@ final class LinkAppModel {
             try? secretStore.clear()
             try? storage.clear()
         } else if let snapshot = try? storage.load() {
-            tasks = snapshot.tasks
+            conversations = snapshot.conversations
             draft = snapshot.draft
         }
         if !environment.resetLocalState, let material = try? secretStore.load() {
@@ -346,33 +346,33 @@ final class LinkAppModel {
         }
     }
 
-    func selectTask(_ task: TaskSummary) async {
-        selectedTaskID = task.id
+    func openConversation(_ conversation: ConversationSummary) async {
+        selectedConversationID = conversation.id
         guard canSendCommands else { return }
-        await execute(RemoteCommand(actionID: .taskRead, canonicalThreadID: task.id))
+        await execute(RemoteCommand(actionID: .conversationOpen, canonicalThreadID: conversation.id))
     }
 
-    func startTask(text: String) async {
+    @discardableResult
+    func startConversation(text: String) async -> Bool {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        await execute(RemoteCommand(actionID: .taskStart, payload: .object(["text": .string(text)])))
+        guard !text.isEmpty else { return false }
+        return await execute(RemoteCommand(actionID: .conversationStart, payload: .object(["text": .string(text)])))
     }
 
-    func sendText() async {
+    func sendText(conversationID: String) async {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, let selectedTaskID else { return }
-        let sent = await execute(RemoteCommand(actionID: .taskSendText, canonicalThreadID: selectedTaskID, payload: .object(["text": .string(text)])))
+        guard !text.isEmpty else { return }
+        let sent = await execute(RemoteCommand(actionID: .conversationSendText, canonicalThreadID: conversationID, payload: .object(["text": .string(text)])))
         if sent { saveDraft("") }
     }
 
-    func stopTurn() async {
-        guard let selectedTaskID else { return }
-        await execute(RemoteCommand(actionID: .turnStop, canonicalThreadID: selectedTaskID))
+    func stopTurn(conversationID: String) async {
+        await execute(RemoteCommand(actionID: .conversationTurnStop, canonicalThreadID: conversationID))
     }
 
-    func respondToApproval(approved: Bool) async {
-        guard let selectedTaskID, let approval = approvals[selectedTaskID], approval.impact != .high else { return }
-        await execute(RemoteCommand(actionID: .approvalRespond, canonicalThreadID: selectedTaskID, payload: .object(["approval_id": .string(approval.id), "decision": .string(approved ? "approve" : "reject")])))
+    func respondToApproval(conversationID: String, approved: Bool) async {
+        guard let approval = approvals[conversationID], approval.impact != .high else { return }
+        await execute(RemoteCommand(actionID: .conversationApprovalRespond, canonicalThreadID: conversationID, payload: .object(["approval_id": .string(approval.id), "decision": .string(approved ? "approve" : "reject")])))
     }
 
     func refreshCanonicalState() async {
@@ -395,7 +395,7 @@ final class LinkAppModel {
             try? transition(.refreshStarted)
         }
         do {
-            try await session.send(RemoteCommand(actionID: .taskRefresh))
+            try await session.send(RemoteCommand(actionID: .conversationRefresh))
         } catch {
             if case RemoteTransportError.unknownResult = error {
                 try? transition(.projectionBecameStale)
@@ -536,10 +536,12 @@ final class LinkAppModel {
         session = nil
         try secretStore.clear()
         try storage.clear()
-        tasks = []
+        conversations = []
+        selectedConversationID = nil
         messages = [:]
         approvals = [:]
         streamingTurns = [:]
+        draft = ""
         pairingID = nil
         authorizationToken = nil
         pendingPairing = nil
@@ -591,35 +593,31 @@ final class LinkAppModel {
 
     private func handle(_ event: RemoteEvent) {
         switch event.eventType {
-        case .taskListSnapshot:
-            guard let object = event.payload.objectValue,
-                  case .boolean(true) = object["complete"],
-                  let values = object["tasks"],
-                  let decoded = try? values.decoded([TaskSummary].self)
-            else {
+        case .conversationDirectorySnapshot:
+            guard let decoded = event.completeConversationDirectory else {
                 if pairingState == .pairedSyncing { try? transition(.canonicalRefreshFailed) }
                 else if pairingState == .pairedReady { markStale() }
                 return
             }
-            tasks = decoded
-            for task in decoded {
-                if let streaming = streamingTurns[task.id], streaming.turnID != task.activeTurnID {
-                    streamingTurns.removeValue(forKey: task.id)
+            conversations = decoded
+            for conversation in decoded {
+                if let streaming = streamingTurns[conversation.id], streaming.turnID != conversation.activeTurnID {
+                    streamingTurns.removeValue(forKey: conversation.id)
                 }
             }
             persistProjection()
             lastSyncAt = Date()
             if pairingState == .pairedSyncing || pairingState == .staleProjection { try? transition(.canonicalRefreshSucceeded) }
-        case .taskSnapshot:
-            if let value = event.payload.objectValue?["task"], let decoded = try? value.decoded(TaskSummary.self) {
+        case .conversationSummarySnapshot:
+            if let decoded = event.projectedConversationSummary {
                 if let streaming = streamingTurns[decoded.id], streaming.turnID != decoded.activeTurnID {
                     streamingTurns.removeValue(forKey: decoded.id)
                 }
-                upsertTask(decoded)
+                upsertConversation(decoded)
                 persistProjection()
             }
             lastSyncAt = Date()
-        case .threadSnapshot:
+        case .conversationSnapshot:
             guard let object = event.payload.objectValue, let threadID = object["thread_id"]?.stringValue else { return }
             if let values = object["messages"], let decoded = try? values.decoded([ConversationMessage].self) {
                 var merged = decoded
@@ -635,9 +633,8 @@ final class LinkAppModel {
             } else {
                 approvals.removeValue(forKey: threadID)
             }
-            selectedTaskID = threadID
             persistProjection()
-        case .turnDelta:
+        case .conversationTurnDelta:
             guard
                 let object = event.payload.objectValue,
                 let threadID = object["thread_id"]?.stringValue,
@@ -645,7 +642,7 @@ final class LinkAppModel {
                 let delta = object["delta"]?.stringValue,
                 !delta.isEmpty
             else { return }
-            if let activeTurnID = tasks.first(where: { $0.id == threadID })?.activeTurnID,
+            if let activeTurnID = conversations.first(where: { $0.id == threadID })?.activeTurnID,
                activeTurnID != turnID {
                 return
             }
@@ -659,17 +656,17 @@ final class LinkAppModel {
                 streamingTurns[threadID] = StreamingTurn(turnID: turnID, messageID: message.id)
             }
             messages[threadID] = threadMessages
-            if let taskIndex = tasks.firstIndex(where: { $0.id == threadID }) {
-                tasks[taskIndex].activeTurnID = turnID
-                tasks[taskIndex].status = .running
-                tasks[taskIndex].updatedAt = Date()
+            if let conversationIndex = conversations.firstIndex(where: { $0.id == threadID }) {
+                conversations[conversationIndex].activeTurnID = turnID
+                conversations[conversationIndex].status = .running
+                conversations[conversationIndex].updatedAt = Date()
             }
             persistProjection()
-        case .turnCompleted, .turnStopped:
+        case .conversationTurnCompleted, .conversationTurnStopped:
             if let object = event.payload.objectValue,
                let threadID = object["thread_id"]?.stringValue {
                 let eventTurnID = object["turn_id"]?.stringValue
-                let activeTurnID = tasks.first(where: { $0.id == threadID })?.activeTurnID
+                let activeTurnID = conversations.first(where: { $0.id == threadID })?.activeTurnID
                 if let activeTurnID {
                     guard eventTurnID == activeTurnID else { return }
                 } else if let streaming = streamingTurns[threadID] {
@@ -678,14 +675,14 @@ final class LinkAppModel {
                     return
                 }
                 streamingTurns.removeValue(forKey: threadID)
-                if let index = tasks.firstIndex(where: { $0.id == threadID }) {
-                    tasks[index].status = event.eventType == .turnStopped ? .stopped : .completed
-                    tasks[index].activeTurnID = nil
-                    tasks[index].updatedAt = Date()
+                if let index = conversations.firstIndex(where: { $0.id == threadID }) {
+                    conversations[index].status = event.eventType == .conversationTurnStopped ? .stopped : .completed
+                    conversations[index].activeTurnID = nil
+                    conversations[index].updatedAt = Date()
                     persistProjection()
                 }
             }
-        case .approvalRequested:
+        case .conversationApprovalRequested:
             guard
                 let object = event.payload.objectValue,
                 let threadID = object["thread_id"]?.stringValue,
@@ -693,17 +690,17 @@ final class LinkAppModel {
                 let approval = try? approvalValue.decoded(ApprovalRequest.self)
             else { return }
             approvals[threadID] = approval
-            if let index = tasks.firstIndex(where: { $0.id == threadID }) {
-                tasks[index].needsUserAction = true
-                tasks[index].updatedAt = Date()
+            if let index = conversations.firstIndex(where: { $0.id == threadID }) {
+                conversations[index].needsUserAction = true
+                conversations[index].updatedAt = Date()
             }
             persistProjection()
-        case .approvalResolved:
+        case .conversationApprovalResolved:
             guard let threadID = event.payload.objectValue?["thread_id"]?.stringValue else { return }
             approvals.removeValue(forKey: threadID)
-            if let index = tasks.firstIndex(where: { $0.id == threadID }) {
-                tasks[index].needsUserAction = false
-                tasks[index].updatedAt = Date()
+            if let index = conversations.firstIndex(where: { $0.id == threadID }) {
+                conversations[index].needsUserAction = false
+                conversations[index].updatedAt = Date()
             }
             persistProjection()
         case .actionAccepted, .actionRejected, .desktopHeartbeat, .pairRevoked:
@@ -725,14 +722,14 @@ final class LinkAppModel {
     }
 
     private func persistProjection() {
-        try? storage.save(LocalSnapshot(tasks: tasks, draft: draft))
+        try? storage.save(LocalSnapshot(conversations: conversations, draft: draft))
     }
 
-    private func upsertTask(_ task: TaskSummary) {
-        if let index = tasks.firstIndex(where: { $0.id == task.id }) {
-            tasks[index] = task
+    private func upsertConversation(_ conversation: ConversationSummary) {
+        if let index = conversations.firstIndex(where: { $0.id == conversation.id }) {
+            conversations[index] = conversation
         } else {
-            tasks.insert(task, at: 0)
+            conversations.insert(conversation, at: 0)
         }
     }
 

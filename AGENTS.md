@@ -8,8 +8,9 @@
   canonical conversation/thread；iOS 不拥有第二份 conversation history、runtime 或任务控制面。
 - `task` 只可作为桌面对话元数据或虚拟分组，也可携带可选的 OPL Flow、Ledger、Linear 外部引用。
   OPL Link 不管理 owner、deadline、dependency、stage 或 lifecycle。
-- 当前 Swift 实现中的 `TaskListView`、`TaskSummary` 和 `canonical_task.*` wire 名称是待迁移的
-  实现别名与 active gap，不是本合同的产品 authority；文档和合同不得把它们写成独立任务实体或控制面。
+- Swift 产品模型和 UI 只使用 conversation/thread 语义。`canonical_task.*`、`task.snapshot`、
+  `task.list_snapshot` 以及 payload `task`/`tasks` 仅作为 `opl_remote_transport.v1` 的兼容值留在
+  wire adapter；文档和合同不得把它们写成独立任务实体或控制面。
 
 ## Authority
 

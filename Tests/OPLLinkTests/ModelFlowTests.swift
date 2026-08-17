@@ -28,22 +28,60 @@ final class ModelFlowTests: XCTestCase {
         let model = environment.makeModel()
         await model.start()
         XCTAssertEqual(model.pairingState, .pairedReady)
-        model.selectedTaskID = "task-demo-1"
+        model.selectedConversationID = "thread-demo-1"
         model.saveDraft("保留这段草稿")
         transport?.nextSendError = .unknownResult
 
-        await model.sendText()
+        await model.sendText(conversationID: "thread-demo-1")
 
         XCTAssertEqual(model.pairingState, .pairedReady)
         XCTAssertEqual(model.draft, "保留这段草稿")
         XCTAssertEqual(transport?.sendCount, 3, "初始同步、未知发送、刷新各是一条加密 command")
     }
 
+    func testBackgroundSnapshotCannotRetargetExplicitConversationCommand() async throws {
+        let material = DemoPairingMaterial.make()
+        let keychain = InMemoryKeychainStore()
+        let storage = ProtectedAppStorage(directory: FileManager.default.temporaryDirectory.appendingPathComponent("opl-link-routing-\(UUID().uuidString)"))
+        var transport: TestRemoteTransport?
+        let environment = AppEnvironment(
+            mode: .demo,
+            startPaired: true,
+            resetLocalState: true,
+            broker: DemoPairingBroker(material: material),
+            keychain: keychain,
+            secretStore: PairSecretStore(keychain: keychain),
+            protectedStorage: storage,
+            transportFactory: { _, _ in
+                let value = TestRemoteTransport(desktopMaterial: material.desktop)
+                transport = value
+                return value
+            },
+            demoMaterial: material
+        )
+        let model = environment.makeModel()
+        await model.start()
+        model.selectedConversationID = "thread-demo-1"
+
+        try transport?.emit(RemoteEvent(eventType: .conversationSnapshot, payload: .object([
+            "thread_id": .string("thread-demo-2"),
+            "messages": .array([]),
+            "approval": .null,
+        ])))
+        XCTAssertEqual(model.selectedConversationID, "thread-demo-1")
+
+        model.saveDraft("只发送到第一段对话")
+        await model.sendText(conversationID: "thread-demo-1")
+
+        XCTAssertTrue(model.messages["thread-demo-1"]?.contains(where: { $0.role == .user && $0.text == "只发送到第一段对话" }) == true)
+        XCTAssertFalse(model.messages["thread-demo-2"]?.contains(where: { $0.role == .user && $0.text == "只发送到第一段对话" }) == true)
+    }
+
     func testProjectionEventsUseCanonicalPayloadsAndStreamAssistantText() async throws {
         let material = DemoPairingMaterial.make()
         let keychain = InMemoryKeychainStore()
         let secretStore = PairSecretStore(keychain: keychain)
-        let storage = ProtectedAppStorage(directory: FileManager.default.temporaryDirectory.appendingPathComponent("opl-link-projection-(UUID().uuidString)"))
+        let storage = ProtectedAppStorage(directory: FileManager.default.temporaryDirectory.appendingPathComponent("opl-link-projection-\(UUID().uuidString)"))
         var transport: TestRemoteTransport?
         let environment = AppEnvironment(
             mode: .demo,
@@ -62,84 +100,84 @@ final class ModelFlowTests: XCTestCase {
         )
         let model = environment.makeModel()
         await model.start()
-        model.selectedTaskID = "task-demo-1"
+        model.selectedConversationID = "thread-demo-1"
 
-        let snapshot = TaskSummary(id: "task-snapshot", title: "快照任务", status: .queued, updatedAt: Date(timeIntervalSince1970: 1))
-        try transport?.emit(RemoteEvent(eventType: .taskSnapshot, payload: .object(["task": try JSONValue.encoded(snapshot)])))
-        XCTAssertEqual(model.tasks.first(where: { $0.id == snapshot.id })?.title, snapshot.title)
-        XCTAssertEqual(model.tasks.first(where: { $0.id == snapshot.id })?.status, snapshot.status)
+        let snapshot = ConversationSummary(id: "thread-snapshot", title: "快照对话", status: .queued, updatedAt: Date(timeIntervalSince1970: 1))
+        try transport?.emit(try RemoteEvent.makeConversationSummarySnapshot(conversation: snapshot))
+        XCTAssertEqual(model.conversations.first(where: { $0.id == snapshot.id })?.title, snapshot.title)
+        XCTAssertEqual(model.conversations.first(where: { $0.id == snapshot.id })?.status, snapshot.status)
 
-        let activeSnapshot = TaskSummary(id: "task-demo-1", title: "流式任务", status: .running, activeTurnID: "turn-1")
+        let activeSnapshot = ConversationSummary(id: "thread-demo-1", title: "流式对话", status: .running, activeTurnID: "turn-1")
         let historicalAssistant = ConversationMessage(id: "history-1", role: .assistant, text: "历史回答")
-        try transport?.emit(RemoteEvent(eventType: .taskSnapshot, payload: .object(["task": try JSONValue.encoded(activeSnapshot)])))
-        try transport?.emit(RemoteEvent(eventType: .threadSnapshot, payload: .object([
-            "thread_id": .string("task-demo-1"),
+        try transport?.emit(try RemoteEvent.makeConversationSummarySnapshot(conversation: activeSnapshot))
+        try transport?.emit(RemoteEvent(eventType: .conversationSnapshot, payload: .object([
+            "thread_id": .string("thread-demo-1"),
             "messages": try JSONValue.encoded([historicalAssistant]),
             "approval": .null,
         ])))
 
-        try transport?.emit(RemoteEvent(eventType: .turnDelta, payload: .object([
-            "thread_id": .string("task-demo-1"),
+        try transport?.emit(RemoteEvent(eventType: .conversationTurnDelta, payload: .object([
+            "thread_id": .string("thread-demo-1"),
             "turn_id": .string("turn-1"),
             "delta": .string("前"),
         ])))
-        try transport?.emit(RemoteEvent(eventType: .threadSnapshot, payload: .object([
-            "thread_id": .string("task-demo-1"),
+        try transport?.emit(RemoteEvent(eventType: .conversationSnapshot, payload: .object([
+            "thread_id": .string("thread-demo-1"),
             "messages": try JSONValue.encoded([historicalAssistant]),
             "approval": .null,
         ])))
-        try transport?.emit(RemoteEvent(eventType: .turnDelta, payload: .object([
-            "thread_id": .string("task-demo-1"),
+        try transport?.emit(RemoteEvent(eventType: .conversationTurnDelta, payload: .object([
+            "thread_id": .string("thread-demo-1"),
             "turn_id": .string("turn-1"),
             "delta": .string("后"),
         ])))
-        XCTAssertEqual(model.messages["task-demo-1"]?.last?.text, "前后")
-        XCTAssertEqual(model.messages["task-demo-1"]?.filter { $0.role == .assistant }.map(\.text), ["历史回答", "前后"])
-        XCTAssertEqual(model.tasks.first(where: { $0.id == "task-demo-1" })?.activeTurnID, "turn-1")
+        XCTAssertEqual(model.messages["thread-demo-1"]?.last?.text, "前后")
+        XCTAssertEqual(model.messages["thread-demo-1"]?.filter { $0.role == .assistant }.map(\.text), ["历史回答", "前后"])
+        XCTAssertEqual(model.conversations.first(where: { $0.id == "thread-demo-1" })?.activeTurnID, "turn-1")
 
-        try transport?.emit(RemoteEvent(eventType: .taskSnapshot, payload: .object([
-            "task": try JSONValue.encoded(TaskSummary(id: "task-demo-1", title: "流式任务", status: .running, activeTurnID: "turn-2")),
-        ])))
-        try transport?.emit(RemoteEvent(eventType: .turnStopped, payload: .object([
-            "thread_id": .string("task-demo-1"),
+        try transport?.emit(try RemoteEvent.makeConversationSummarySnapshot(
+            conversation: ConversationSummary(id: "thread-demo-1", title: "流式对话", status: .running, activeTurnID: "turn-2")
+        ))
+        try transport?.emit(RemoteEvent(eventType: .conversationTurnStopped, payload: .object([
+            "thread_id": .string("thread-demo-1"),
             "turn_id": .string("turn-1"),
         ])))
-        XCTAssertEqual(model.tasks.first(where: { $0.id == "task-demo-1" })?.activeTurnID, "turn-2")
-        XCTAssertEqual(model.tasks.first(where: { $0.id == "task-demo-1" })?.status, .running)
-        let messagesBeforeOldDelta = model.messages["task-demo-1"]
-        try transport?.emit(RemoteEvent(eventType: .turnDelta, payload: .object([
-            "thread_id": .string("task-demo-1"),
+        XCTAssertEqual(model.conversations.first(where: { $0.id == "thread-demo-1" })?.activeTurnID, "turn-2")
+        XCTAssertEqual(model.conversations.first(where: { $0.id == "thread-demo-1" })?.status, .running)
+        let messagesBeforeOldDelta = model.messages["thread-demo-1"]
+        try transport?.emit(RemoteEvent(eventType: .conversationTurnDelta, payload: .object([
+            "thread_id": .string("thread-demo-1"),
             "turn_id": .string("turn-1"),
             "delta": .string("过期"),
         ])))
-        XCTAssertEqual(model.messages["task-demo-1"], messagesBeforeOldDelta)
-        XCTAssertEqual(model.tasks.first(where: { $0.id == "task-demo-1" })?.activeTurnID, "turn-2")
+        XCTAssertEqual(model.messages["thread-demo-1"], messagesBeforeOldDelta)
+        XCTAssertEqual(model.conversations.first(where: { $0.id == "thread-demo-1" })?.activeTurnID, "turn-2")
 
-        try transport?.emit(RemoteEvent(eventType: .taskSnapshot, payload: .object([
-            "task": try JSONValue.encoded(TaskSummary(id: "task-demo-1", title: "流式任务", status: .running)),
-        ])))
-        try transport?.emit(RemoteEvent(eventType: .turnCompleted, payload: .object([
-            "thread_id": .string("task-demo-1"),
+        try transport?.emit(try RemoteEvent.makeConversationSummarySnapshot(
+            conversation: ConversationSummary(id: "thread-demo-1", title: "流式对话", status: .running)
+        ))
+        try transport?.emit(RemoteEvent(eventType: .conversationTurnCompleted, payload: .object([
+            "thread_id": .string("thread-demo-1"),
             "turn_id": .string("turn-1"),
         ])))
-        XCTAssertEqual(model.tasks.first(where: { $0.id == "task-demo-1" })?.status, .running)
-        XCTAssertNil(model.tasks.first(where: { $0.id == "task-demo-1" })?.activeTurnID)
+        XCTAssertEqual(model.conversations.first(where: { $0.id == "thread-demo-1" })?.status, .running)
+        XCTAssertNil(model.conversations.first(where: { $0.id == "thread-demo-1" })?.activeTurnID)
 
         let approval = ApprovalRequest(id: "approval-1", summary: "确认", impact: .low)
-        try transport?.emit(RemoteEvent(eventType: .approvalRequested, payload: .object([
-            "thread_id": .string("task-snapshot"),
+        try transport?.emit(RemoteEvent(eventType: .conversationApprovalRequested, payload: .object([
+            "thread_id": .string("thread-snapshot"),
             "approval": try JSONValue.encoded(approval),
         ])))
-        XCTAssertEqual(model.approvals["task-snapshot"], approval)
-        try transport?.emit(RemoteEvent(eventType: .approvalResolved, payload: .object([
-            "thread_id": .string("task-snapshot"),
+        XCTAssertEqual(model.approvals["thread-snapshot"], approval)
+        try transport?.emit(RemoteEvent(eventType: .conversationApprovalResolved, payload: .object([
+            "thread_id": .string("thread-snapshot"),
             "approval_id": .string(approval.id),
             "decision": .string("approve"),
         ])))
-        XCTAssertNil(model.approvals["task-snapshot"])
+        XCTAssertNil(model.approvals["thread-snapshot"])
     }
 
-    func testIncompleteTaskListKeepsTheProjectionReadOnly() async throws {
+    func testIncompleteConversationDirectoryKeepsTheProjectionReadOnly() async throws {
         let material = DemoPairingMaterial.make()
         let keychain = InMemoryKeychainStore()
         let secretStore = PairSecretStore(keychain: keychain)
@@ -164,10 +202,7 @@ final class ModelFlowTests: XCTestCase {
         await model.start()
         XCTAssertEqual(model.pairingState, .pairedReady)
 
-        try transport?.emit(RemoteEvent(eventType: .taskListSnapshot, payload: .object([
-            "complete": .boolean(false),
-            "tasks": .array([]),
-        ])))
+        try transport?.emit(try RemoteEvent.makeConversationDirectorySnapshot(conversations: [], complete: false))
 
         XCTAssertEqual(model.pairingState, .staleProjection)
         XCTAssertFalse(model.canSendCommands)

@@ -1,8 +1,7 @@
 import SwiftUI
 
 enum LinkTab: Hashable {
-    case tasks
-    case conversation
+    case conversations
     case settings
 }
 
@@ -32,21 +31,15 @@ struct RootView: View {
 
 struct PairedShellView: View {
     let model: LinkAppModel
-    @State private var selectedTab: LinkTab = .tasks
+    @State private var selectedTab: LinkTab = .conversations
 
     var body: some View {
         TabView(selection: $selectedTab) {
             NavigationStack {
-                TaskListView(model: model, selectedTab: $selectedTab)
+                ConversationListView(model: model)
             }
-            .tabItem { Label("任务", systemImage: "checklist") }
-            .tag(LinkTab.tasks)
-
-            NavigationStack {
-                ConversationView(model: model)
-            }
-            .tabItem { Label("对话", systemImage: "sparkles") }
-            .tag(LinkTab.conversation)
+            .tabItem { Label("对话", systemImage: "bubble.left.and.bubble.right.fill") }
+            .tag(LinkTab.conversations)
 
             NavigationStack {
                 SettingsView(model: model)

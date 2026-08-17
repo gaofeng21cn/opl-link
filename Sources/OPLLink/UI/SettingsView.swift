@@ -32,13 +32,13 @@ struct SettingsView: View {
             Section("隐私与通知") {
                 SettingsDetailRow(
                     title: "端到端加密",
-                    detail: "任务内容只在这台 iPhone 与已配对桌面之间解密。",
+                    detail: "对话内容只在这台 iPhone 与已配对桌面之间解密。",
                     systemImage: "lock.shield.fill",
                     tone: .positive
                 )
                 SettingsDetailRow(
                     title: "隐私通知",
-                    detail: "后台更新不包含任务文本、路径、审批内容或密钥。",
+                    detail: "后台更新不包含对话文本、路径、审批内容或密钥。",
                     systemImage: "bell.badge",
                     tone: .accent
                 )
@@ -53,7 +53,7 @@ struct SettingsView: View {
                 .disabled(!model.isPaired || model.isBusy)
                 .accessibilityIdentifier("revokePairingButton")
             } footer: {
-                Text("撤销后，这台 iPhone 将无法访问桌面工作区；桌面任务不会被删除。")
+                Text("撤销后，这台 iPhone 将无法访问桌面对话；电脑上的对话不会被删除。")
             }
 
             Section("关于") {
@@ -83,7 +83,7 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("OPL Link")
                     .font(.headline)
-                Text("桌面 AI 工作台的安全远程入口")
+                Text("桌面 OPL App 的安全对话入口")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

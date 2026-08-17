@@ -1,7 +1,7 @@
 {
   "schema": "opl_link_ios_client_profile.v1",
   "owner": "opl-link",
-  "state": "source_implemented_demo_verified_conversation_migration_pending_external_carriers_unconfigured",
+  "state": "source_implemented_conversation_model_demo_verified_external_carriers_unconfigured",
   "product_identity": {
     "app_store_name": "OPL Link",
     "home_screen_name": "OPL Link",
@@ -18,23 +18,29 @@
     "task_control_plane": false,
     "provider_history_is_conversation_truth": false
   },
-  "implementation_gap": {
-    "status": "active_gap",
-    "target": "canonical_conversation_thread",
-    "legacy_implementation_aliases": [
-      "TaskListView",
-      "TaskSummary",
-      "canonical_task.*"
+  "wire_compatibility": {
+    "status": "v1_aliases_supported_at_adapter_boundary",
+    "protocol": "opl_remote_transport.v1",
+    "action_ids": [
+      "canonical_task.list",
+      "canonical_task.read",
+      "canonical_task.refresh",
+      "canonical_task.start",
+      "canonical_task.send_text"
     ],
-    "legacy_event_aliases": [
+    "event_types": [
       "task.snapshot",
       "task.list_snapshot"
     ],
-    "source_paths": [
-      "Sources/OPLLink/UI/TaskViews.swift",
-      "Sources/OPLLink/Domain/RemoteWire.swift"
+    "payload_keys": [
+      "task",
+      "tasks"
     ],
-    "source_migration_in_this_change": false
+    "product_model_uses_task_aliases": false,
+    "source_paths": [
+      "Sources/OPLLink/Domain/RemoteWire.swift",
+      "Sources/OPLLink/Persistence/ProtectedAppStorage.swift"
+    ]
   },
   "authority_refs": {
     "cross_surface_product_contract": "https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json",
@@ -77,8 +83,9 @@
     "tencent_adapter_boundary_implemented": true,
     "tencent_adapter_implemented": true,
     "tencent_sdk_source_integrated": true,
-    "canonical_conversation_contract_migrated": false,
-    "legacy_task_aliases_present": true,
+    "canonical_conversation_contract_migrated": true,
+    "legacy_task_product_aliases_present": false,
+    "v1_task_named_wire_aliases_supported": true,
     "task_control_plane_implemented": false,
     "tencent_app_credentials_configured": false,
     "tencent_live_provider_readback_verified": false,

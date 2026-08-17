@@ -1,14 +1,15 @@
 # 系统架构
 
 Owner: `opl-link`（iOS implementation architecture）
-State: provider-neutral client boundary exists; canonical conversation migration and live Cloud/Tencent/Shell path remain open
+State: canonical conversation client boundary and deterministic path are verified; live Cloud/Tencent/Shell path remains open
 
 ## 结论
 
 OPL Link 是 desktop-authoritative 的薄客户端，核心对象是 Codex canonical conversation/thread。
-当前仓库已有 provider-neutral client、E2EE envelope、配对状态和 deterministic fake vertical path；
-官方 Tencent SDK source 已集成，Cloud broker 与 desktop connector 也已有 canonical source，但 Tencent
-app credentials 和真实跨仓 pair 仍未配置或证明。
+当前仓库已有 canonical conversation 产品模型、双页签 SwiftUI client、provider-neutral transport、
+E2EE envelope、配对状态和 deterministic fake vertical path；官方 Tencent SDK source 已集成，Cloud
+broker 与 desktop connector 也已有 canonical source，但 Tencent app credentials 和真实跨仓 pair 仍未
+配置或证明。
 iPhone 和桌面都只向云服务发起出站连接，因此用户电脑不需要公网 IP、端口转发、VPN、Tailscale 或
 局域网配置。腾讯云 IM 首发只承担加密 envelope 的可达性；Cloud broker 只承担邀请、席位、pair
 provisioning、短时 UserSig 和撤销。两者都不成为 conversation history、action execution 或明文
@@ -17,17 +18,20 @@ provisioning、短时 UserSig 和撤销。两者都不成为 conversation histor
 `task` 在 iOS 侧只能是桌面对话元数据、虚拟分组或可选 OPL Flow/Ledger/Linear 外部引用。owner、
 deadline、dependency、stage、lifecycle 仍归对应桌面/外部 owner，OPL Link 不复制或管理这些字段。
 
-## Conversation 模型与迁移缺口
+## Conversation 模型与 v1 兼容边界
 
 目标模型只有一个 canonical identity：`canonical_thread_id`，由桌面 Codex App Server/OPL App
 readback 提供。列表行可以带标题、状态、更新时间、needs-user-action 等投影元数据，但这些字段
 不能产生第二个 history 或控制面。`task` 仅是兼容显示/分组标签或外部引用容器。
 
-当前 Swift source 仍暴露 `TaskListView`、`TaskSummary` 和 `canonical_task.*`（包括 list/read/refresh/
-start/send_text）名称，`task.snapshot`/`task.list_snapshot` 事件也仍存在。这些是实现别名与 active
-gap；本轮只收敛产品文档和合同，不声称 Swift wire/UI 已迁移。迁移必须保持 canonical thread identity、
-E2EE、request dedupe、unknown-result refresh 和桌面 action bridge，不得借机加入任务 owner/deadline/
-dependency/stage/lifecycle 状态。
+Swift 产品层使用 `ConversationListView`、`ConversationSummary`、`ConversationView` 和
+`selectedConversationID`。产品 action/event 在 `RemoteWire` adapter 中映射到
+`canonical_task.*`、`task.snapshot`、`task.list_snapshot` 以及 payload `task`/`tasks`，只为保持
+`opl_remote_transport.v1` 与当前桌面 connector 兼容；这些值不得越过 adapter 成为 UI 或状态模型。
+本地 projection 可以读取旧根键 `tasks`，新写入只使用 `conversations`，该读取路径只承担升级兼容。
+
+这条边界保持 canonical thread identity、E2EE、request dedupe、unknown-result refresh 和桌面 action
+bridge，不增加 task owner、deadline、dependency、stage、lifecycle 状态，也不建立第二份 history。
 
 ## Authority 图
 
@@ -60,8 +64,8 @@ flowchart LR
 command、接收加密 event、heartbeat、credential refresh 和 terminal error。Provider SDK 类型、
 channel/topic 命名、presence、history 与 push API 不得越过 adapter。
 
-首发 Tencent adapter 计划使用 pair-specific desktop/iOS `UserID`、C2C custom message 和 Cloud
-签发的短时 `UserSig`。command 按在线投递处理；断线或未知终态依赖 canonical refresh，不使用
+首发 Tencent adapter source 使用 pair-specific desktop/iOS `UserID`、C2C custom message 和 Cloud
+签发的短时 `UserSig`；真实 Tencent application 与凭据尚未配置。command 按在线投递处理；断线或未知终态依赖 canonical refresh，不使用
 腾讯漫游消息或离线队列作为业务 history。在线状态由加密 heartbeat + timeout 投影，不依赖可能受
 版本限制的 provider presence。APNs/腾讯推送放在单独的可选 generic-signal adapter 中。
 

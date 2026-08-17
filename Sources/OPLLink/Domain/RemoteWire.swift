@@ -128,13 +128,13 @@ struct EncryptedEnvelope: Codable, Equatable, Sendable {
 }
 
 enum RemoteAction: String, Codable, CaseIterable, Sendable {
-    case taskList = "canonical_task.list"
-    case taskRead = "canonical_task.read"
-    case taskRefresh = "canonical_task.refresh"
-    case taskStart = "canonical_task.start"
-    case taskSendText = "canonical_task.send_text"
-    case turnStop = "canonical_turn.stop"
-    case approvalRespond = "canonical_approval.respond"
+    case conversationList = "canonical_task.list"
+    case conversationOpen = "canonical_task.read"
+    case conversationRefresh = "canonical_task.refresh"
+    case conversationStart = "canonical_task.start"
+    case conversationSendText = "canonical_task.send_text"
+    case conversationTurnStop = "canonical_turn.stop"
+    case conversationApprovalRespond = "canonical_approval.respond"
     case pairRevoke = "pair.revoke"
 }
 
@@ -168,14 +168,14 @@ struct RemoteCommand: Codable, Equatable, Sendable {
 }
 
 enum RemoteEventType: String, Codable, Sendable {
-    case taskSnapshot = "task.snapshot"
-    case taskListSnapshot = "task.list_snapshot"
-    case threadSnapshot = "thread.snapshot"
-    case turnDelta = "turn.delta"
-    case turnCompleted = "turn.completed"
-    case turnStopped = "turn.stopped"
-    case approvalRequested = "approval.requested"
-    case approvalResolved = "approval.resolved"
+    case conversationSummarySnapshot = "task.snapshot"
+    case conversationDirectorySnapshot = "task.list_snapshot"
+    case conversationSnapshot = "thread.snapshot"
+    case conversationTurnDelta = "turn.delta"
+    case conversationTurnCompleted = "turn.completed"
+    case conversationTurnStopped = "turn.stopped"
+    case conversationApprovalRequested = "approval.requested"
+    case conversationApprovalResolved = "approval.resolved"
     case actionAccepted = "action.accepted"
     case actionRejected = "action.rejected"
     case desktopHeartbeat = "desktop.heartbeat"
@@ -215,7 +215,57 @@ struct RemoteEvent: Codable, Equatable, Sendable {
     }
 }
 
-enum TaskStatus: String, Codable, CaseIterable, Sendable {
+extension RemoteEvent {
+    // opl_remote_transport.v1 keeps task-named payload keys for desktop compatibility.
+    var completeConversationDirectory: [ConversationSummary]? {
+        guard eventType == .conversationDirectorySnapshot,
+              case .object(let object) = payload,
+              case .boolean(true) = object["complete"],
+              let value = object["tasks"]
+        else { return nil }
+        return try? value.decoded([ConversationSummary].self)
+    }
+
+    var projectedConversationSummary: ConversationSummary? {
+        guard eventType == .conversationSummarySnapshot,
+              case .object(let object) = payload,
+              let value = object["task"]
+        else { return nil }
+        return try? value.decoded(ConversationSummary.self)
+    }
+
+    static func makeConversationDirectorySnapshot(
+        requestID: String? = nil,
+        canonicalRevision: UInt64? = nil,
+        conversations: [ConversationSummary],
+        complete: Bool = true
+    ) throws -> RemoteEvent {
+        RemoteEvent(
+            requestID: requestID,
+            eventType: .conversationDirectorySnapshot,
+            canonicalRevision: canonicalRevision,
+            payload: .object([
+                "tasks": try JSONValue.encoded(conversations),
+                "complete": .boolean(complete),
+            ])
+        )
+    }
+
+    static func makeConversationSummarySnapshot(
+        requestID: String? = nil,
+        canonicalRevision: UInt64? = nil,
+        conversation: ConversationSummary
+    ) throws -> RemoteEvent {
+        RemoteEvent(
+            requestID: requestID,
+            eventType: .conversationSummarySnapshot,
+            canonicalRevision: canonicalRevision,
+            payload: .object(["task": try JSONValue.encoded(conversation)])
+        )
+    }
+}
+
+enum ConversationStatus: String, Codable, CaseIterable, Sendable {
     case queued
     case running
     case waitingForUser = "waiting_for_user"
@@ -237,15 +287,15 @@ enum TaskStatus: String, Codable, CaseIterable, Sendable {
     }
 }
 
-struct TaskSummary: Codable, Equatable, Identifiable, Sendable {
+struct ConversationSummary: Codable, Equatable, Identifiable, Sendable {
     let id: String
     var title: String
-    var status: TaskStatus
+    var status: ConversationStatus
     var updatedAt: Date
     var needsUserAction: Bool
     var activeTurnID: String?
 
-    init(id: String, title: String, status: TaskStatus, updatedAt: Date = Date(), needsUserAction: Bool = false, activeTurnID: String? = nil) {
+    init(id: String, title: String, status: ConversationStatus, updatedAt: Date = Date(), needsUserAction: Bool = false, activeTurnID: String? = nil) {
         self.id = id
         self.title = title
         self.status = status
@@ -267,7 +317,7 @@ struct TaskSummary: Codable, Equatable, Identifiable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(String.self, forKey: .id)
         title = try container.decode(String.self, forKey: .title)
-        status = try container.decode(TaskStatus.self, forKey: .status)
+        status = try container.decode(ConversationStatus.self, forKey: .status)
         updatedAt = try container.decode(Date.self, forKey: .updatedAt)
         needsUserAction = try container.decode(Bool.self, forKey: .needsUserAction)
         activeTurnID = try container.decodeIfPresent(String.self, forKey: .activeTurnID)

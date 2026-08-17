@@ -2,30 +2,42 @@ import SwiftUI
 
 struct ConversationView: View {
     let model: LinkAppModel
+    let conversationID: String
     @State private var showingApprovalConfirmation = false
     @State private var pendingApprovalDecision = false
 
-    private var selectedTask: TaskSummary? {
-        guard let id = model.selectedTaskID else { return nil }
-        return model.tasks.first(where: { $0.id == id })
+    private var selectedConversation: ConversationSummary? {
+        model.conversations.first(where: { $0.id == conversationID })
     }
 
     var body: some View {
         Group {
-            if let selectedTask, let messages = model.messages[selectedTask.id] {
-                conversation(task: selectedTask, messages: messages)
+            if let selectedConversation {
+                if let messages = model.messages[selectedConversation.id] {
+                    conversationContent(conversation: selectedConversation, messages: messages)
+                } else if model.canSendCommands {
+                    ProgressView("正在载入对话")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ContentUnavailableView(
+                        "暂无本地内容",
+                        systemImage: "desktopcomputer.trianglebadge.exclamationmark",
+                        description: Text("重新连接桌面后刷新这段对话。")
+                    )
+                    .padding(.horizontal, LinkTheme.pagePadding)
+                }
             } else {
                 ContentUnavailableView(
-                    "选择一项任务",
-                    systemImage: "sparkles",
-                    description: Text("在任务页选择桌面任务后继续对话。")
+                    "对话不可用",
+                    systemImage: "bubble.left.and.exclamationmark.bubble.right",
+                    description: Text("返回列表刷新后再试。")
                 )
                 .padding(.horizontal, LinkTheme.pagePadding)
             }
         }
         .linkPageBackground()
-        .navigationTitle(selectedTask?.title ?? "对话")
-        .navigationBarTitleDisplayMode(selectedTask == nil ? .large : .inline)
+        .navigationTitle(selectedConversation?.title ?? "对话")
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
@@ -33,12 +45,12 @@ struct ConversationView: View {
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
-                .accessibilityLabel("刷新")
+                .accessibilityLabel("刷新对话")
                 .accessibilityIdentifier("conversationRefreshButton")
 
-                if selectedTask?.status == .running {
+                if selectedConversation?.status == .running {
                     Button(role: .destructive) {
-                        Task { await model.stopTurn() }
+                        Task { await model.stopTurn(conversationID: conversationID) }
                     } label: {
                         Image(systemName: "stop.fill")
                     }
@@ -53,22 +65,27 @@ struct ConversationView: View {
             titleVisibility: .visible
         ) {
             Button(pendingApprovalDecision ? "允许" : "拒绝", role: pendingApprovalDecision ? nil : .destructive) {
-                Task { await model.respondToApproval(approved: pendingApprovalDecision) }
+                Task { await model.respondToApproval(conversationID: conversationID, approved: pendingApprovalDecision) }
             }
             Button("取消", role: .cancel) {}
         } message: {
             Text("只允许处理桌面明确投影的低影响或中影响审批。")
         }
+        .task(id: model.canSendCommands) {
+            if model.canSendCommands, let selectedConversation {
+                await model.openConversation(selectedConversation)
+            }
+        }
     }
 
     @ViewBuilder
-    private func conversation(task: TaskSummary, messages: [ConversationMessage]) -> some View {
+    private func conversationContent(conversation: ConversationSummary, messages: [ConversationMessage]) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
-                    conversationHeader(task: task)
+                    conversationHeader(conversation: conversation)
 
-                    if let approval = model.approvals[task.id], approval.impact != .high {
+                    if let approval = model.approvals[conversation.id], approval.impact != .high {
                         ApprovalRow(approval: approval) { approved in
                             pendingApprovalDecision = approved
                             showingApprovalConfirmation = true
@@ -87,7 +104,7 @@ struct ConversationView: View {
                 .padding(.bottom, 18)
             }
             .safeAreaInset(edge: .bottom) {
-                ComposerBar(model: model)
+                ComposerBar(model: model, conversationID: conversation.id)
             }
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: messages.count) { _, _ in
@@ -96,19 +113,21 @@ struct ConversationView: View {
         }
     }
 
-    private func conversationHeader(task: TaskSummary) -> some View {
+    private func conversationHeader(conversation: ConversationSummary) -> some View {
         HStack(spacing: 10) {
-            LinkIconTile(systemImage: task.status.linkSymbol, tone: task.status.linkTone, size: 34)
+            LinkIconTile(systemImage: conversation.status.linkSymbol, tone: conversation.status.linkTone, size: 34)
             VStack(alignment: .leading, spacing: 3) {
-                Text(task.status.label)
+                Text(conversation.status.label)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(task.status.linkTone.color)
-                Text("桌面运行状态实时投影")
+                    .foregroundStyle(conversation.status.linkTone.color)
+                Text("来自桌面 OPL App")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            LinkStatusPill(title: task.status.label, systemImage: task.status.linkSymbol, tone: task.status.linkTone)
+            if conversation.needsUserAction {
+                LinkStatusPill(title: "需要确认", systemImage: "hand.raised.fill", tone: .attention)
+            }
         }
         .padding(.bottom, 2)
     }
@@ -118,15 +137,16 @@ private struct MessageRow: View {
     let message: ConversationMessage
 
     private var isUser: Bool { message.role == .user }
+    private var author: String { isUser ? "你" : "OPL App" }
 
     var body: some View {
         VStack(alignment: isUser ? .trailing : .leading, spacing: 5) {
-            Text(isUser ? "你" : "桌面 AI")
+            Text(author)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
 
             Text(message.text)
-                .frame(maxWidth: isUser ? 320 : .infinity, alignment: isUser ? .leading : .leading)
+                .frame(maxWidth: isUser ? 320 : .infinity, alignment: .leading)
                 .padding(.vertical, 11)
                 .padding(.horizontal, 13)
                 .background(isUser ? LinkTheme.accentStrong : LinkTheme.surface, in: RoundedRectangle(cornerRadius: LinkTheme.cornerRadius, style: .continuous))
@@ -141,7 +161,7 @@ private struct MessageRow: View {
         }
         .frame(maxWidth: .infinity, alignment: isUser ? .trailing : .leading)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(isUser ? "你" : "桌面 AI")：\(message.text)")
+        .accessibilityLabel("\(author)：\(message.text)")
     }
 }
 
@@ -167,13 +187,15 @@ private struct ApprovalRow: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 10) {
-                    Button("允许") { choose(true) }
-                        .controlSize(.regular)
-                        .linkPrimaryAction()
-                    Button("拒绝", role: .destructive) { choose(false) }
-                        .controlSize(.regular)
-                        .linkSecondaryAction()
+                LinkGlassActionGroup {
+                    HStack(spacing: 10) {
+                        Button("允许") { choose(true) }
+                            .controlSize(.regular)
+                            .linkPrimaryAction()
+                        Button("拒绝", role: .destructive) { choose(false) }
+                            .controlSize(.regular)
+                            .linkSecondaryAction()
+                    }
                 }
             }
         }
@@ -182,20 +204,22 @@ private struct ApprovalRow: View {
 
 private struct ComposerBar: View {
     let model: LinkAppModel
+    let conversationID: String
     @FocusState private var composerFocused: Bool
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 9) {
-            TextField("发送给桌面 AI…", text: Binding(
+            TextField("发送给桌面 OPL App", text: Binding(
                 get: { model.draft },
                 set: { model.saveDraft($0) }
             ), axis: .vertical)
             .lineLimit(1...5)
             .focused($composerFocused)
+            .linkInputSurface()
             .accessibilityIdentifier("conversationComposer")
 
             Button {
-                Task { await model.sendText() }
+                Task { await model.sendText(conversationID: conversationID) }
             } label: {
                 Image(systemName: "arrow.up")
                     .font(.body.weight(.bold))
@@ -229,6 +253,7 @@ private struct ComposerBar: View {
 
 #Preview("对话") {
     let environment = AppEnvironment.live(arguments: ["-opl-link-demo"])
-    let model = environment.makeModel()
-    return ConversationView(model: model)
+    return NavigationStack {
+        ConversationView(model: environment.makeModel(), conversationID: "thread-demo-1")
+    }
 }

@@ -1,12 +1,32 @@
 import Foundation
 
 struct LocalSnapshot: Codable, Equatable, Sendable {
-    var tasks: [TaskSummary]
+    var conversations: [ConversationSummary]
     var draft: String
 
-    init(tasks: [TaskSummary] = [], draft: String = "") {
-        self.tasks = tasks
+    init(conversations: [ConversationSummary] = [], draft: String = "") {
+        self.conversations = conversations
         self.draft = draft
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case conversations
+        case draft
+    }
+
+    private enum LegacyCodingKeys: String, CodingKey {
+        case tasks
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        if let current = try container.decodeIfPresent([ConversationSummary].self, forKey: .conversations) {
+            conversations = current
+        } else {
+            let legacy = try decoder.container(keyedBy: LegacyCodingKeys.self)
+            conversations = try legacy.decodeIfPresent([ConversationSummary].self, forKey: .tasks) ?? []
+        }
+        draft = try container.decodeIfPresent(String.self, forKey: .draft) ?? ""
     }
 }
 

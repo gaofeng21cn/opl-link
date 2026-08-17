@@ -84,7 +84,7 @@ final class FakeDesktop {
     private var codec: EnvelopeCodec
     private var deduplicator = RequestDeduplicator()
     private var cachedEvents: [String: [RemoteEvent]] = [:]
-    private var tasks: [TaskSummary]
+    private var conversations: [ConversationSummary]
     private var messages: [String: [ConversationMessage]] = [:]
     private var pendingApprovals: [String: ApprovalRequest] = [:]
     private var revision: UInt64 = 1
@@ -95,14 +95,14 @@ final class FakeDesktop {
         } catch {
             preconditionFailure("Demo desktop transport requires valid material")
         }
-        tasks = [
-            TaskSummary(id: "task-demo-1", title: "整理本周研究笔记", status: .waitingForUser, needsUserAction: true),
-            TaskSummary(id: "task-demo-2", title: "检查 OPL Link 配对边界", status: .running),
+        conversations = [
+            ConversationSummary(id: "thread-demo-1", title: "整理本周研究笔记", status: .waitingForUser, needsUserAction: true),
+            ConversationSummary(id: "thread-demo-2", title: "检查 OPL Link 配对边界", status: .running),
         ]
-        messages["task-demo-1"] = [
-            ConversationMessage(role: .assistant, text: "桌面已同步这项任务。请继续说明你希望如何处理。"),
+        messages["thread-demo-1"] = [
+            ConversationMessage(role: .assistant, text: "桌面已同步这段对话。请继续说明你希望如何处理。"),
         ]
-        pendingApprovals["task-demo-1"] = ApprovalRequest(id: "approval-demo-1", summary: "允许继续生成只读任务摘要", impact: .low)
+        pendingApprovals["thread-demo-1"] = ApprovalRequest(id: "approval-demo-1", summary: "允许继续生成只读摘要", impact: .low)
     }
 
     func receive(_ envelope: EncryptedEnvelope) throws -> [EncryptedEnvelope] {
@@ -124,57 +124,56 @@ final class FakeDesktop {
 
     private func dispatch(_ command: RemoteCommand) throws -> [RemoteEvent] {
         switch command.actionID {
-        case .taskList, .taskRefresh:
-            return [taskListEvent(requestID: command.requestID)]
-        case .taskRead:
-            return [threadEvent(threadID: command.canonicalThreadID ?? "task-demo-1", requestID: command.requestID)]
-        case .taskStart:
-            let title = command.payload.objectValue?["text"]?.stringValue ?? "新任务"
-            let task = TaskSummary(id: "task-\(UUID().uuidString.prefix(8))", title: title, status: .running, activeTurnID: "turn-\(UUID().uuidString.prefix(8))")
-            tasks.insert(task, at: 0)
-            messages[task.id] = [ConversationMessage(role: .assistant, text: "桌面已开始处理此任务。")]
+        case .conversationList, .conversationRefresh:
+            return [try conversationDirectoryEvent(requestID: command.requestID)]
+        case .conversationOpen:
+            return [conversationEvent(threadID: command.canonicalThreadID ?? "thread-demo-1", requestID: command.requestID)]
+        case .conversationStart:
+            let title = command.payload.objectValue?["text"]?.stringValue ?? "新对话"
+            let conversation = ConversationSummary(id: "thread-\(UUID().uuidString.prefix(8))", title: title, status: .running, activeTurnID: "turn-\(UUID().uuidString.prefix(8))")
+            conversations.insert(conversation, at: 0)
+            messages[conversation.id] = [ConversationMessage(role: .assistant, text: "桌面已开始处理这段对话。")]
             revision += 1
-            return [taskListEvent(requestID: command.requestID), threadEvent(threadID: task.id, requestID: command.requestID)]
-        case .taskSendText:
-            let threadID = command.canonicalThreadID ?? "task-demo-1"
+            return [try conversationDirectoryEvent(requestID: command.requestID), conversationEvent(threadID: conversation.id, requestID: command.requestID)]
+        case .conversationSendText:
+            let threadID = command.canonicalThreadID ?? "thread-demo-1"
             let text = command.payload.objectValue?["text"]?.stringValue ?? ""
             messages[threadID, default: []].append(ConversationMessage(role: .user, text: text))
-            messages[threadID, default: []].append(ConversationMessage(role: .assistant, text: "桌面已收到你的消息，正在继续任务。"))
-            updateTask(threadID, status: .running, activeTurnID: "turn-\(UUID().uuidString.prefix(8))")
+            messages[threadID, default: []].append(ConversationMessage(role: .assistant, text: "桌面已收到你的消息，正在继续处理。"))
+            updateConversation(threadID, status: .running, activeTurnID: "turn-\(UUID().uuidString.prefix(8))")
             revision += 1
-            return [threadEvent(threadID: threadID, requestID: command.requestID), taskListEvent(requestID: command.requestID)]
-        case .turnStop:
-            let threadID = command.canonicalThreadID ?? "task-demo-1"
-            let turnID = tasks.first(where: { $0.id == threadID })?.activeTurnID ?? "turn-\(threadID)"
-            updateTask(threadID, status: .stopped, activeTurnID: nil)
+            return [conversationEvent(threadID: threadID, requestID: command.requestID), try conversationDirectoryEvent(requestID: command.requestID)]
+        case .conversationTurnStop:
+            let threadID = command.canonicalThreadID ?? "thread-demo-1"
+            let turnID = conversations.first(where: { $0.id == threadID })?.activeTurnID ?? "turn-\(threadID)"
+            updateConversation(threadID, status: .stopped, activeTurnID: nil)
             revision += 1
             return [
-                RemoteEvent(requestID: command.requestID, eventType: .turnStopped, canonicalRevision: revision, payload: .object(["thread_id": .string(threadID), "turn_id": .string(turnID)])),
-                taskListEvent(requestID: command.requestID),
+                RemoteEvent(requestID: command.requestID, eventType: .conversationTurnStopped, canonicalRevision: revision, payload: .object(["thread_id": .string(threadID), "turn_id": .string(turnID)])),
+                try conversationDirectoryEvent(requestID: command.requestID),
             ]
-        case .approvalRespond:
-            let threadID = command.canonicalThreadID ?? "task-demo-1"
+        case .conversationApprovalRespond:
+            let threadID = command.canonicalThreadID ?? "thread-demo-1"
             pendingApprovals.removeValue(forKey: threadID)
-            return [threadEvent(threadID: threadID, requestID: command.requestID)]
+            return [conversationEvent(threadID: threadID, requestID: command.requestID)]
         case .pairRevoke:
             return [RemoteEvent(requestID: command.requestID, eventType: .pairRevoked, canonicalRevision: revision)]
         }
     }
 
-    private func taskListEvent(requestID: String) -> RemoteEvent {
-        RemoteEvent(
+    private func conversationDirectoryEvent(requestID: String) throws -> RemoteEvent {
+        try RemoteEvent.makeConversationDirectorySnapshot(
             requestID: requestID,
-            eventType: .taskListSnapshot,
             canonicalRevision: revision,
-            payload: .object(["tasks": (try? JSONValue.encoded(tasks)) ?? .array([]), "complete": .boolean(true)])
+            conversations: conversations
         )
     }
 
-    private func threadEvent(threadID: String, requestID: String) -> RemoteEvent {
+    private func conversationEvent(threadID: String, requestID: String) -> RemoteEvent {
         let approval = pendingApprovals[threadID]
         return RemoteEvent(
             requestID: requestID,
-            eventType: .threadSnapshot,
+            eventType: .conversationSnapshot,
             canonicalRevision: revision,
             payload: .object([
                 "thread_id": .string(threadID),
@@ -184,12 +183,12 @@ final class FakeDesktop {
         )
     }
 
-    private func updateTask(_ taskID: String, status: TaskStatus, activeTurnID: String?) {
-        guard let index = tasks.firstIndex(where: { $0.id == taskID }) else { return }
-        tasks[index].status = status
-        tasks[index].activeTurnID = activeTurnID
-        tasks[index].updatedAt = Date()
-        tasks[index].needsUserAction = status == .waitingForUser
+    private func updateConversation(_ conversationID: String, status: ConversationStatus, activeTurnID: String?) {
+        guard let index = conversations.firstIndex(where: { $0.id == conversationID }) else { return }
+        conversations[index].status = status
+        conversations[index].activeTurnID = activeTurnID
+        conversations[index].updatedAt = Date()
+        conversations[index].needsUserAction = status == .waitingForUser
     }
 }
 

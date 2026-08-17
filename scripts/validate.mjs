@@ -29,13 +29,24 @@ assert.deepEqual(profile.conversation_model, {
   task_control_plane: false,
   provider_history_is_conversation_truth: false,
 });
-assert.equal(profile.implementation_gap.status, 'active_gap');
-assert.deepEqual(profile.implementation_gap.legacy_implementation_aliases, [
-  'TaskListView',
-  'TaskSummary',
-  'canonical_task.*',
-]);
-assert.equal(profile.implementation_gap.source_migration_in_this_change, false);
+assert.deepEqual(profile.wire_compatibility, {
+  status: 'v1_aliases_supported_at_adapter_boundary',
+  protocol: 'opl_remote_transport.v1',
+  action_ids: [
+    'canonical_task.list',
+    'canonical_task.read',
+    'canonical_task.refresh',
+    'canonical_task.start',
+    'canonical_task.send_text',
+  ],
+  event_types: ['task.snapshot', 'task.list_snapshot'],
+  payload_keys: ['task', 'tasks'],
+  product_model_uses_task_aliases: false,
+  source_paths: [
+    'Sources/OPLLink/Domain/RemoteWire.swift',
+    'Sources/OPLLink/Persistence/ProtectedAppStorage.swift',
+  ],
+});
 assert.equal(profile.distribution.testflight_is_capacity_authority, false);
 assert.equal(profile.distribution.app_install_creates_provider_identity, false);
 assert.equal(profile.implementation_status.xcode_project_created, true);
@@ -47,8 +58,9 @@ assert.equal(profile.implementation_status.short_manual_code_implemented, false)
 assert.equal(profile.implementation_status.tencent_adapter_boundary_implemented, true);
 assert.equal(profile.implementation_status.tencent_adapter_implemented, true);
 assert.equal(profile.implementation_status.tencent_sdk_source_integrated, true);
-assert.equal(profile.implementation_status.canonical_conversation_contract_migrated, false);
-assert.equal(profile.implementation_status.legacy_task_aliases_present, true);
+assert.equal(profile.implementation_status.canonical_conversation_contract_migrated, true);
+assert.equal(profile.implementation_status.legacy_task_product_aliases_present, false);
+assert.equal(profile.implementation_status.v1_task_named_wire_aliases_supported, true);
 assert.equal(profile.implementation_status.task_control_plane_implemented, false);
 assert.equal(profile.implementation_status.tencent_app_credentials_configured, false);
 assert.equal(profile.implementation_status.tencent_live_provider_readback_verified, false);
@@ -65,13 +77,23 @@ assert.deepEqual(transport.payload_semantics, {
   primary_object: 'canonical_codex_conversation',
   canonical_identity: 'canonical_thread_id',
   canonical_identity_location: 'inside_the_encrypted_payload_only',
-  legacy_implementation_aliases: ['canonical_task.*', 'task.snapshot', 'task.list_snapshot'],
-  legacy_alias_policy: 'v1_wire_compatibility_only_not_product_or_task_control_plane_authority',
+  v1_wire_aliases: {
+    action_ids: [
+      'canonical_task.list',
+      'canonical_task.read',
+      'canonical_task.refresh',
+      'canonical_task.start',
+      'canonical_task.send_text',
+    ],
+    event_types: ['task.snapshot', 'task.list_snapshot'],
+    payload_keys: ['task', 'tasks'],
+  },
+  legacy_alias_policy: 'v1_wire_compatibility_only_at_adapter_boundary_not_product_or_task_control_plane_authority',
 });
 assert.equal(transport.envelope.provider_plaintext_conversation_content, false);
 assert.equal(transport.envelope.provider_history_is_conversation_truth, false);
 assert.equal(transport.envelope.offline_command_queue, false);
-assert.equal(transport.state, 'source_implemented_tencent_sdk_integrated_conversation_migration_pending_unconfigured');
+assert.equal(transport.state, 'source_implemented_tencent_sdk_integrated_unconfigured');
 assert.equal(transport.adapters.tencent_cloud_im.status, 'source_integrated_sdk_unconfigured');
 assert.equal(transport.adapters.tencent_cloud_im.official_sdk_source_integrated, true);
 assert.equal(transport.adapters.tencent_cloud_im.app_credentials_configured, false);
@@ -91,6 +113,7 @@ assert.equal(
 assert.equal(pairing.entry.provider_identity_created_on_install, false);
 assert.equal(pairing.entry.fallback_method, 'paste_full_pairing_payload');
 assert.equal(pairing.entry.short_manual_code, 'deferred_not_implemented');
+assert.equal(pairing.state, 'source_implemented_conversation_model_demo_verified_live_cloud_integration_pending');
 assert.equal(pairing.verification.deterministic_fake_pairing_and_revoke_verified, true);
 assert.equal(pairing.verification.cloud_pairing_verified, false);
 assert.equal(pairing.verification.provider_identity_readback_verified, false);
@@ -107,8 +130,8 @@ for (const ref of [
   assert(fs.existsSync(path.join(root, ref)), 'Missing contract reference: ' + ref);
 }
 
-for (const sourcePath of profile.implementation_gap.source_paths) {
-  assert(fs.existsSync(path.join(root, sourcePath)), 'Missing implementation gap source: ' + sourcePath);
+for (const sourcePath of profile.wire_compatibility.source_paths) {
+  assert(fs.existsSync(path.join(root, sourcePath)), 'Missing compatibility source: ' + sourcePath);
 }
 
 const markdownFiles = ['README.md', 'docs/product.md', 'docs/architecture.md', 'docs/delivery-plan.md'];
