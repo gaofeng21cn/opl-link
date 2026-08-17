@@ -5,6 +5,7 @@ final class OPLLinkUITests: XCTestCase {
         let app = makeApp(arguments: ["-opl-link-ui-test", "-opl-link-reset"])
         app.launch()
 
+        assertModernFullScreen(app)
         XCTAssertTrue(app.buttons["continueInviteButton"].waitForExistence(timeout: 5))
         app.buttons["continueInviteButton"].tap()
         XCTAssertTrue(app.buttons["scanCodeButton"].waitForExistence(timeout: 5))
@@ -23,6 +24,7 @@ final class OPLLinkUITests: XCTestCase {
         let app = makeApp(arguments: ["-opl-link-ui-test", "-opl-link-start-paired", "-opl-link-reset"])
         app.launch()
 
+        assertModernFullScreen(app)
         XCTAssertTrue(app.otherElements["pairedShell"].waitForExistence(timeout: 8))
         let taskRow = app.buttons["taskRow-task-demo-1"]
         XCTAssertTrue(taskRow.waitForExistence(timeout: 5))
@@ -52,5 +54,13 @@ final class OPLLinkUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = arguments
         return app
+    }
+
+    private func assertModernFullScreen(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 5), file: file, line: line)
+        let frame = window.frame
+        XCTAssertLessThan(frame.minY, 2, "App window is vertically letterboxed", file: file, line: line)
+        XCTAssertGreaterThan(frame.height / frame.width, 1.75, "App is running in a legacy 3:2 compatibility canvas", file: file, line: line)
     }
 }

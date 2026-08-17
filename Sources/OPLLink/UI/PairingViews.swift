@@ -8,35 +8,59 @@ struct PairingFlowView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("One Person Lab")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        Text("OPL Link")
-                            .font(.largeTitle.weight(.bold))
-                        Text("连接你的桌面 AI 工作台")
-                            .font(.title3)
-                            .foregroundStyle(.secondary)
-                    }
-
+                VStack(alignment: .leading, spacing: 28) {
+                    brandHeader
                     stateContent
                 }
-                .frame(maxWidth: 560, alignment: .leading)
-                .padding(.horizontal, 24)
-                .padding(.vertical, 32)
+                .frame(maxWidth: 520, alignment: .leading)
+                .padding(.horizontal, LinkTheme.pagePadding)
+                .padding(.top, 28)
+                .padding(.bottom, 36)
                 .frame(maxWidth: .infinity, alignment: .center)
             }
-            .navigationTitle("连接 OPL Link")
-            .navigationBarTitleDisplayMode(.inline)
+            .scrollIndicators(.hidden)
+            .linkPageBackground()
+            .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $showingScanner) {
                 PairingScannerSheet { code in
                     manualCode = code
                     Task { await model.claim(rawCode: code) }
                 }
+                .presentationDragIndicator(.visible)
             }
         }
         .accessibilityIdentifier("pairingFlow")
+    }
+
+    private var brandHeader: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            HStack(spacing: 12) {
+                LinkBrandMark(size: 46)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("ONE PERSON LAB")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.secondary)
+                    Text("REMOTE AI WORKSPACE")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(LinkTheme.accentStrong)
+                }
+                Spacer(minLength: 8)
+                LinkStatusPill(
+                    title: model.pairingState.userTitle,
+                    systemImage: model.pairingState.linkSymbol,
+                    tone: model.pairingState.linkTone
+                )
+            }
+
+            VStack(alignment: .leading, spacing: 7) {
+                Text("OPL Link")
+                    .font(.largeTitle.weight(.bold))
+                    .foregroundStyle(.primary)
+                Text("随时接入你的桌面 AI 工作台")
+                    .font(.title3.weight(.medium))
+                    .foregroundStyle(.secondary)
+            }
+        }
     }
 
     @ViewBuilder
@@ -47,13 +71,17 @@ struct PairingFlowView: View {
         case .readyToScan:
             ScanReadyView(model: model, manualCode: $manualCode, showingScanner: $showingScanner)
         case .claiming:
-            ProgressView("正在请求配对…")
-                .frame(maxWidth: .infinity, alignment: .center)
+            PairingProgressView(
+                title: "正在验证邀请",
+                detail: "正在建立这台 iPhone 与桌面端的安全关系"
+            )
         case .awaitingDesktopConfirmation:
             ConfirmationView(model: model)
         default:
-            ProgressView(model.pairingState.userTitle)
-                .frame(maxWidth: .infinity, alignment: .center)
+            PairingProgressView(
+                title: model.pairingState.userTitle,
+                detail: "正在完成端到端加密连接"
+            )
         }
     }
 }
@@ -62,29 +90,47 @@ private struct InviteRequiredView: View {
     let model: LinkAppModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text("先在桌面 OPL App 中打开连接入口，并准备一次性邀请。")
-                .foregroundStyle(.secondary)
-            Label("只读任务与对话会从桌面同步", systemImage: "arrow.triangle.2.circlepath")
-            Label("手机不会运行桌面 runtime", systemImage: "iphone.slash")
-            Button {
-                model.invitationAccepted()
-            } label: {
-                Label("我已获得邀请", systemImage: "checkmark.circle")
+        LinkSurface(padding: 18) {
+            VStack(alignment: .leading, spacing: 18) {
+                PairingSectionHeader(
+                    step: "01",
+                    title: "连接桌面 OPL App",
+                    detail: "在桌面端打开 OPL Link，获取一次性邀请。",
+                    systemImage: "desktopcomputer"
+                )
+
+                HStack(spacing: 10) {
+                    PairingTrustItem(title: "端到端加密", systemImage: "lock.shield.fill")
+                    PairingTrustItem(title: "一次性配对", systemImage: "qrcode")
+                }
+
+                Button {
+                    model.invitationAccepted()
+                } label: {
+                    Label("我已获得邀请", systemImage: "arrow.right")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                }
+                .controlSize(.large)
+                .linkPrimaryAction()
+                .accessibilityIdentifier("continueInviteButton")
+
+                if let notice = stateNotice {
+                    Label(notice, systemImage: "exclamationmark.circle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(LinkTheme.attention)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .accessibilityIdentifier("continueInviteButton")
-            if model.pairingState == .inviteRejected {
-                Text("邀请已失效，请从桌面重新发起连接。")
-                    .foregroundStyle(.secondary)
-            } else if model.pairingState == .capacityUnavailable {
-                Text("当前配对席位不可用，请稍后再试。")
-                    .foregroundStyle(.secondary)
-            } else if model.pairingState == .revoked {
-                Text("此前的配对已撤销；请先重新获得邀请。")
-                    .foregroundStyle(.secondary)
-            }
+        }
+    }
+
+    private var stateNotice: String? {
+        switch model.pairingState {
+        case .inviteRejected: return "邀请已失效，请从桌面重新发起。"
+        case .capacityUnavailable: return "当前配对席位不可用，请稍后再试。"
+        case .revoked: return "此前的配对已撤销，需要重新获得邀请。"
+        default: return nil
         }
     }
 }
@@ -95,36 +141,64 @@ private struct ScanReadyView: View {
     @Binding var showingScanner: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text("在桌面 OPL App 的连接入口展示二维码，然后用 iPhone 扫描。二维码只短时有效且只使用一次。")
-                .foregroundStyle(.secondary)
-            Button {
-                showingScanner = true
-            } label: {
-                Label("扫描配对二维码", systemImage: "qrcode.viewfinder")
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .accessibilityIdentifier("scanCodeButton")
+        LinkSurface(padding: 18) {
+            VStack(alignment: .leading, spacing: 18) {
+                PairingSectionHeader(
+                    step: "02",
+                    title: "扫描桌面二维码",
+                    detail: "二维码短时有效，使用后立即失效。",
+                    systemImage: "qrcode.viewfinder"
+                )
 
-            VStack(alignment: .leading, spacing: 8) {
-                Text("无法使用相机？")
-                    .font(.headline)
-                TextField("粘贴完整配对内容", text: $manualCode)
-                    .textInputAutocapitalization(.characters)
-                    .autocorrectionDisabled()
-                    .textFieldStyle(.roundedBorder)
-                    .accessibilityIdentifier("manualPairingCode")
                 Button {
-                    Task { await model.claim(rawCode: manualCode) }
+                    showingScanner = true
                 } label: {
-                    Label("继续", systemImage: "arrow.right")
+                    Label("扫描配对二维码", systemImage: "qrcode.viewfinder")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.bordered)
-                .disabled(manualCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.isBusy)
-                .accessibilityIdentifier("claimCodeButton")
+                .controlSize(.large)
+                .linkPrimaryAction()
+                .accessibilityIdentifier("scanCodeButton")
+
+                HStack(spacing: 12) {
+                    Rectangle()
+                        .fill(LinkTheme.hairline)
+                        .frame(height: 1)
+                    Text("或粘贴配对内容")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                    Rectangle()
+                        .fill(LinkTheme.hairline)
+                        .frame(height: 1)
+                }
+
+                HStack(alignment: .center, spacing: 10) {
+                    TextField("完整配对内容", text: $manualCode)
+                        .textInputAutocapitalization(.characters)
+                        .autocorrectionDisabled()
+                        .submitLabel(.continue)
+                        .onSubmit(claimManualCode)
+                        .accessibilityIdentifier("manualPairingCode")
+
+                    Button(action: claimManualCode) {
+                        Image(systemName: "arrow.right")
+                            .font(.body.weight(.bold))
+                            .frame(width: 24, height: 24)
+                    }
+                    .linkSecondaryAction()
+                    .disabled(manualCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.isBusy)
+                    .accessibilityLabel("继续")
+                    .accessibilityIdentifier("claimCodeButton")
+                }
+                .linkInputSurface()
             }
         }
+    }
+
+    private func claimManualCode() {
+        Task { await model.claim(rawCode: manualCode) }
     }
 }
 
@@ -132,25 +206,106 @@ private struct ConfirmationView: View {
     let model: LinkAppModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Label("请在桌面端比较以下认证短语", systemImage: "checkmark.shield")
-                .font(.headline)
-            Text(model.authenticationString ?? "等待桌面返回认证短语")
-                .font(.title3.monospaced().weight(.semibold))
-                .textSelection(.enabled)
-                .accessibilityLabel("认证短语 \(model.authenticationString ?? "等待中")")
-                .accessibilityIdentifier("authenticationString")
-            Text("只有两端短语一致时才继续。桌面确认后，点击下面按钮读取最新配对状态。")
-                .foregroundStyle(.secondary)
-            Button {
-                Task { await model.completeDesktopConfirmation() }
-            } label: {
-                Label("桌面已确认，继续连接", systemImage: "arrow.forward.circle")
+        LinkSurface(padding: 18) {
+            VStack(alignment: .leading, spacing: 18) {
+                PairingSectionHeader(
+                    step: "03",
+                    title: "确认安全短语",
+                    detail: "请确认 iPhone 与桌面显示完全一致。",
+                    systemImage: "checkmark.shield"
+                )
+
+                VStack(alignment: .leading, spacing: 7) {
+                    Text("安全短语")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Text(model.authenticationString ?? "等待桌面返回认证短语")
+                        .font(.title3.monospaced().weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .textSelection(.enabled)
+                        .accessibilityLabel("认证短语 \(model.authenticationString ?? "等待中")")
+                        .accessibilityIdentifier("authenticationString")
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(LinkTheme.surfaceMuted, in: RoundedRectangle(cornerRadius: LinkTheme.cornerRadius, style: .continuous))
+
+                Button {
+                    Task { await model.completeDesktopConfirmation() }
+                } label: {
+                    Label("短语一致，完成连接", systemImage: "checkmark")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                }
+                .controlSize(.large)
+                .linkPrimaryAction()
+                .disabled(model.isBusy)
+                .accessibilityIdentifier("completePairingButton")
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(model.isBusy)
-            .accessibilityIdentifier("completePairingButton")
         }
+    }
+}
+
+private struct PairingProgressView: View {
+    let title: String
+    let detail: String
+
+    var body: some View {
+        LinkSurface(padding: 24) {
+            VStack(spacing: 16) {
+                ProgressView()
+                    .controlSize(.large)
+                    .tint(LinkTheme.accent)
+                VStack(spacing: 5) {
+                    Text(title)
+                        .font(.headline)
+                    Text(detail)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
+    }
+}
+
+private struct PairingSectionHeader: View {
+    let step: String
+    let title: String
+    let detail: String
+    let systemImage: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 13) {
+            LinkIconTile(systemImage: systemImage, size: 42)
+            VStack(alignment: .leading, spacing: 5) {
+                Text("步骤 \(step)")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(LinkTheme.accentStrong)
+                Text(title)
+                    .font(.title3.weight(.semibold))
+                Text(detail)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+private struct PairingTrustItem: View {
+    let title: String
+    let systemImage: String
+
+    var body: some View {
+        Label(title, systemImage: systemImage)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity)
+            .background(LinkTheme.surfaceMuted, in: RoundedRectangle(cornerRadius: LinkTheme.cornerRadius, style: .continuous))
     }
 }
 
@@ -161,36 +316,48 @@ struct PairingScannerSheet: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 18) {
-                QRScannerView { value in
-                    onCode(value)
-                    dismiss()
-                }
-                .frame(minHeight: 220)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .accessibilityLabel("二维码扫描区域")
+            ScrollView {
+                VStack(spacing: 20) {
+                    QRScannerView { value in
+                        onCode(value)
+                        dismiss()
+                    }
+                    .aspectRatio(1, contentMode: .fit)
+                    .frame(maxWidth: 480)
+                    .clipShape(RoundedRectangle(cornerRadius: LinkTheme.cornerRadius, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: LinkTheme.cornerRadius, style: .continuous)
+                            .stroke(LinkTheme.accent.opacity(0.75), lineWidth: 2)
+                    }
+                    .accessibilityLabel("二维码扫描区域")
 
-                Text("相机不可用时可粘贴桌面提供的完整配对内容。12 字符手动码暂未实现。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                TextField("完整配对内容", text: $manualCode)
-                    .textInputAutocapitalization(.characters)
-                    .autocorrectionDisabled()
-                    .textFieldStyle(.roundedBorder)
-                    .accessibilityIdentifier("sheetManualPairingCode")
-                Button {
-                    onCode(manualCode)
-                    dismiss()
-                } label: {
-                    Label("使用此配对内容", systemImage: "arrow.right")
+                    LinkSurface {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Label("手动配对", systemImage: "text.cursor")
+                                .font(.headline)
+                            TextField("粘贴完整配对内容", text: $manualCode)
+                                .textInputAutocapitalization(.characters)
+                                .autocorrectionDisabled()
+                                .submitLabel(.continue)
+                                .onSubmit(useManualCode)
+                                .accessibilityIdentifier("sheetManualPairingCode")
+                                .linkInputSurface()
+                            Button(action: useManualCode) {
+                                Label("使用此配对内容", systemImage: "arrow.right")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .controlSize(.large)
+                            .linkPrimaryAction()
+                            .disabled(manualCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .accessibilityIdentifier("sheetClaimCodeButton")
+                        }
+                    }
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(manualCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .accessibilityIdentifier("sheetClaimCodeButton")
-                Spacer()
+                .padding(.horizontal, LinkTheme.pagePadding)
+                .padding(.vertical, 16)
             }
-            .padding(24)
+            .scrollDismissesKeyboard(.interactively)
+            .linkPageBackground()
             .navigationTitle("扫描配对")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -199,6 +366,11 @@ struct PairingScannerSheet: View {
                 }
             }
         }
+    }
+
+    private func useManualCode() {
+        onCode(manualCode)
+        dismiss()
     }
 }
 

@@ -17,8 +17,13 @@ targets:
     platform: iOS
     sources:
       - path: Sources/OPLLink
+        includes:
+          - "**/*.swift"
     info:
       path: Sources/OPLLink/Info.plist
+      properties:
+        NSCameraUsageDescription: 用于扫描桌面 OPL App 生成的一次性配对二维码。
+        UILaunchScreen: {}
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.onepersonlab.link

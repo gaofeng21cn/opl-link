@@ -6,67 +6,135 @@ struct SettingsView: View {
 
     var body: some View {
         List {
+            Section {
+                connectionOverview
+                    .listRowInsets(.init(top: 12, leading: 16, bottom: 12, trailing: 16))
+                    .listRowBackground(LinkTheme.surface)
+            }
+
             Section("连接") {
-                LabeledContent("状态") {
-                    Text(model.connectionDescription)
-                        .foregroundStyle(.secondary)
-                }
-                LabeledContent("设备") {
-                    Text(model.deviceLabel)
-                        .foregroundStyle(.secondary)
-                }
+                SettingsValueRow(
+                    title: "设备",
+                    value: model.deviceLabel,
+                    systemImage: "iphone"
+                )
                 if let lastSyncAt = model.lastSyncAt {
-                    LabeledContent("最近同步") {
+                    HStack(spacing: 12) {
+                        LinkIconTile(systemImage: "clock.arrow.circlepath", tone: .neutral, size: 32)
+                        Text("最近同步")
+                        Spacer()
                         Text(lastSyncAt, style: .relative)
                             .foregroundStyle(.secondary)
                     }
                 }
             }
 
-            Section("通知") {
-                Label("通知权限由系统设置管理", systemImage: "bell")
-                Text("未授权通知不会影响前台查看和操作。后台只会发送通用更新信号，不包含任务内容。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-
-            Section("隐私") {
-                Label("端到端加密", systemImage: "lock.shield")
-                Text("任务文本、工作区路径、审批内容和密钥不会写入 provider 或日志。手机只保存受保护的只读投影和未发送草稿。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+            Section("隐私与通知") {
+                SettingsDetailRow(
+                    title: "端到端加密",
+                    detail: "任务内容只在这台 iPhone 与已配对桌面之间解密。",
+                    systemImage: "lock.shield.fill",
+                    tone: .positive
+                )
+                SettingsDetailRow(
+                    title: "隐私通知",
+                    detail: "后台更新不包含任务文本、路径、审批内容或密钥。",
+                    systemImage: "bell.badge",
+                    tone: .accent
+                )
             }
 
             Section {
                 Button(role: .destructive) {
                     showingRevokeConfirmation = true
                 } label: {
-                    Label("撤销此配对", systemImage: "person.crop.circle.badge.xmark")
+                    Label("撤销此配对", systemImage: "link.badge.minus")
                 }
                 .disabled(!model.isPaired || model.isBusy)
                 .accessibilityIdentifier("revokePairingButton")
             } footer: {
-                Text("撤销会阻止此设备重新连接；桌面任务不会被删除。再次使用必须重新获得邀请并配对。")
+                Text("撤销后，这台 iPhone 将无法访问桌面工作区；桌面任务不会被删除。")
             }
 
-            Section {
-                LabeledContent("产品") { Text("OPL Link") }
-                LabeledContent("母品牌") { Text("One Person Lab") }
-                LabeledContent("客户端") { Text("iOS 17+") }
-            } header: {
-                Text("关于")
+            Section("关于") {
+                SettingsValueRow(title: "产品", value: "OPL Link", systemImage: "app.fill")
+                SettingsValueRow(title: "母品牌", value: "One Person Lab", systemImage: "building.2.fill")
+                SettingsValueRow(title: "兼容", value: "iOS 17 及以上", systemImage: "checkmark.seal.fill")
             }
         }
         .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .linkPageBackground()
         .navigationTitle("设置")
+        .navigationBarTitleDisplayMode(.large)
         .confirmationDialog("撤销 OPL Link 配对？", isPresented: $showingRevokeConfirmation, titleVisibility: .visible) {
             Button("撤销配对", role: .destructive) {
                 Task { await model.revokePairing() }
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("Cloud 确认 provider 身份和席位已清理后，手机才会删除本地配对密钥。")
+            Text("Cloud 确认连接身份和席位已清理后，手机才会删除本地配对密钥。")
         }
+    }
+
+    private var connectionOverview: some View {
+        HStack(spacing: 13) {
+            LinkBrandMark(size: 46)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("OPL Link")
+                    .font(.headline)
+                Text("桌面 AI 工作台的安全远程入口")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            LinkStatusPill(
+                title: model.connectionDescription,
+                systemImage: model.pairingState.linkSymbol,
+                tone: model.pairingState.linkTone
+            )
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+private struct SettingsValueRow: View {
+    let title: String
+    let value: String
+    let systemImage: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            LinkIconTile(systemImage: systemImage, tone: .neutral, size: 32)
+            Text(title)
+            Spacer(minLength: 12)
+            Text(value)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.trailing)
+        }
+    }
+}
+
+private struct SettingsDetailRow: View {
+    let title: String
+    let detail: String
+    let systemImage: String
+    let tone: LinkTone
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            LinkIconTile(systemImage: systemImage, tone: tone, size: 32)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.body.weight(.medium))
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.vertical, 2)
     }
 }
 

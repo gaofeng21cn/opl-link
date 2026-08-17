@@ -11,6 +11,7 @@
 		040C97653C289EAA6A7F52BB /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4AC13009A401F42C91BFC79 /* RootView.swift */; };
 		118D77E51B62AB8271B6B375 /* TaskViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BE828A8494D36A2015DA8F1 /* TaskViews.swift */; };
 		20586E563FF212B18793310C /* ConversationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1C176F1CDF3EA49EF400F58 /* ConversationView.swift */; };
+		236A56264588411E1DD35980 /* LinkDesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 864909BD83763923485545A3 /* LinkDesignSystem.swift */; };
 		2B6B6BA02A826D0D5286975F /* ProtectedAppStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15B63EC5FB0ED5D412C0CA4E /* ProtectedAppStorage.swift */; };
 		31233106C411FB3AAF5CF493 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04A0084D630B4F36EF937710 /* SettingsView.swift */; };
 		49048D3AA9E88FDA0B808981 /* BrokerWireTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B9880DAF208A640603FE0E4 /* BrokerWireTests.swift */; };
@@ -72,6 +73,7 @@
 		59441092961778B49D1BFC52 /* OPLLinkUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = OPLLinkUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		759EF6F81EA0A6331F7B433C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		7E4B8FDB167599B8361F1AE7 /* Pods-OPLLink.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-OPLLink.release.xcconfig"; path = "Target Support Files/Pods-OPLLink/Pods-OPLLink.release.xcconfig"; sourceTree = "<group>"; };
+		864909BD83763923485545A3 /* LinkDesignSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkDesignSystem.swift; sourceTree = "<group>"; };
 		87927EF6B66C2B2FAB2E70F3 /* OPLLinkTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = OPLLinkTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		8BDC2573DC468290AC657A5D /* TencentIMTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TencentIMTransport.swift; sourceTree = "<group>"; };
 		96326F2BEA076847DBD74986 /* Pods-OPLLink.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-OPLLink.debug.xcconfig"; path = "Target Support Files/Pods-OPLLink/Pods-OPLLink.debug.xcconfig"; sourceTree = "<group>"; };
@@ -198,6 +200,7 @@
 			isa = PBXGroup;
 			children = (
 				C1C176F1CDF3EA49EF400F58 /* ConversationView.swift */,
+				864909BD83763923485545A3 /* LinkDesignSystem.swift */,
 				EB36B18C6E49954F1E07AAF9 /* PairingViews.swift */,
 				D4AC13009A401F42C91BFC79 /* RootView.swift */,
 				04A0084D630B4F36EF937710 /* SettingsView.swift */,
@@ -581,6 +584,7 @@
 				C64149D694815F91CEB4DE0D /* EnvelopeCrypto.swift in Sources */,
 				F51DA9298073DF04D1603114 /* KeychainStore.swift in Sources */,
 				D29129A66BAF2BC89F351861 /* LinkAppModel.swift in Sources */,
+				236A56264588411E1DD35980 /* LinkDesignSystem.swift in Sources */,
 				EC01BEC0AB459245D4F6CF74 /* OPLLinkApp.swift in Sources */,
 				BD5F28B4127FF7EE3C4091A3 /* PairingState.swift in Sources */,
 				E8D632EFB85C8A0B827073B6 /* PairingViews.swift in Sources */,

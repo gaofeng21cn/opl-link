@@ -15,25 +15,34 @@ struct ConversationView: View {
             if let selectedTask, let messages = model.messages[selectedTask.id] {
                 conversation(task: selectedTask, messages: messages)
             } else {
-                ContentUnavailableView("选择一项任务", systemImage: "bubble.left.and.bubble.right", description: Text("在任务页选择桌面任务后继续对话。"))
+                ContentUnavailableView(
+                    "选择一项任务",
+                    systemImage: "sparkles",
+                    description: Text("在任务页选择桌面任务后继续对话。")
+                )
+                .padding(.horizontal, LinkTheme.pagePadding)
             }
         }
+        .linkPageBackground()
         .navigationTitle(selectedTask?.title ?? "对话")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(selectedTask == nil ? .large : .inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
                     Task { await model.refreshCanonicalState() }
                 } label: {
-                    Label("刷新", systemImage: "arrow.clockwise")
+                    Image(systemName: "arrow.clockwise")
                 }
+                .accessibilityLabel("刷新")
                 .accessibilityIdentifier("conversationRefreshButton")
+
                 if selectedTask?.status == .running {
                     Button(role: .destructive) {
                         Task { await model.stopTurn() }
                     } label: {
-                        Label("停止", systemImage: "stop.circle")
+                        Image(systemName: "stop.fill")
                     }
+                    .accessibilityLabel("停止当前运行")
                     .accessibilityIdentifier("stopTurnButton")
                 }
             }
@@ -57,6 +66,8 @@ struct ConversationView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
+                    conversationHeader(task: task)
+
                     if let approval = model.approvals[task.id], approval.impact != .high {
                         ApprovalRow(approval: approval) { approved in
                             pendingApprovalDecision = approved
@@ -64,44 +75,73 @@ struct ConversationView: View {
                         }
                         .accessibilityIdentifier("approvalRow")
                     }
+
                     ForEach(messages) { message in
                         MessageRow(message: message)
                             .id(message.id)
                     }
                     Color.clear.frame(height: 1).id("conversationBottom")
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 20)
+                .padding(.horizontal, LinkTheme.pagePadding)
+                .padding(.top, 12)
+                .padding(.bottom, 18)
             }
             .safeAreaInset(edge: .bottom) {
                 ComposerBar(model: model)
             }
+            .scrollDismissesKeyboard(.interactively)
             .onChange(of: messages.count) { _, _ in
                 withAnimation { proxy.scrollTo("conversationBottom", anchor: .bottom) }
             }
         }
+    }
+
+    private func conversationHeader(task: TaskSummary) -> some View {
+        HStack(spacing: 10) {
+            LinkIconTile(systemImage: task.status.linkSymbol, tone: task.status.linkTone, size: 34)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(task.status.label)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(task.status.linkTone.color)
+                Text("桌面运行状态实时投影")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            LinkStatusPill(title: task.status.label, systemImage: task.status.linkSymbol, tone: task.status.linkTone)
+        }
+        .padding(.bottom, 2)
     }
 }
 
 private struct MessageRow: View {
     let message: ConversationMessage
 
+    private var isUser: Bool { message.role == .user }
+
     var body: some View {
-        VStack(alignment: message.role == .user ? .trailing : .leading, spacing: 4) {
-            Text(message.role == .user ? "你" : "桌面")
+        VStack(alignment: isUser ? .trailing : .leading, spacing: 5) {
+            Text(isUser ? "你" : "桌面 AI")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
+
             Text(message.text)
-                .frame(maxWidth: .infinity, alignment: message.role == .user ? .trailing : .leading)
-                .padding(.vertical, 8)
-                .padding(.horizontal, 10)
-                .background(message.role == .user ? Color.accentColor.opacity(0.12) : Color.secondary.opacity(0.10))
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .frame(maxWidth: isUser ? 320 : .infinity, alignment: isUser ? .leading : .leading)
+                .padding(.vertical, 11)
+                .padding(.horizontal, 13)
+                .background(isUser ? LinkTheme.accentStrong : LinkTheme.surface, in: RoundedRectangle(cornerRadius: LinkTheme.cornerRadius, style: .continuous))
+                .overlay {
+                    if !isUser {
+                        RoundedRectangle(cornerRadius: LinkTheme.cornerRadius, style: .continuous)
+                            .stroke(LinkTheme.hairline, lineWidth: 1)
+                    }
+                }
+                .foregroundStyle(isUser ? Color.white : .primary)
                 .textSelection(.enabled)
         }
-        .frame(maxWidth: .infinity, alignment: message.role == .user ? .trailing : .leading)
+        .frame(maxWidth: .infinity, alignment: isUser ? .trailing : .leading)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(message.role == .user ? "你" : "桌面")：\(message.text)")
+        .accessibilityLabel("\(isUser ? "你" : "桌面 AI")：\(message.text)")
     }
 }
 
@@ -110,22 +150,33 @@ private struct ApprovalRow: View {
     let choose: (Bool) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label("需要你的确认 · \(approval.impact.label)", systemImage: "hand.raised")
-                .font(.headline)
-            Text(approval.summary)
-                .foregroundStyle(.secondary)
-            HStack {
-                Button("允许") { choose(true) }
-                    .buttonStyle(.borderedProminent)
-                Button("拒绝", role: .destructive) { choose(false) }
-                    .buttonStyle(.bordered)
+        LinkSurface {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    LinkIconTile(systemImage: "hand.raised.fill", tone: .attention)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("需要你的确认")
+                            .font(.headline)
+                        Text(approval.impact.label)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(LinkTheme.attention)
+                    }
+                    Spacer()
+                }
+                Text(approval.summary)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 10) {
+                    Button("允许") { choose(true) }
+                        .controlSize(.regular)
+                        .linkPrimaryAction()
+                    Button("拒绝", role: .destructive) { choose(false) }
+                        .controlSize(.regular)
+                        .linkSecondaryAction()
+                }
             }
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.orange.opacity(0.10))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 }
 
@@ -134,29 +185,38 @@ private struct ComposerBar: View {
     @FocusState private var composerFocused: Bool
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField("发送给桌面…", text: Binding(
+        HStack(alignment: .bottom, spacing: 9) {
+            TextField("发送给桌面 AI…", text: Binding(
                 get: { model.draft },
                 set: { model.saveDraft($0) }
             ), axis: .vertical)
             .lineLimit(1...5)
-            .textFieldStyle(.roundedBorder)
             .focused($composerFocused)
             .accessibilityIdentifier("conversationComposer")
+
             Button {
                 Task { await model.sendText() }
             } label: {
-                Image(systemName: "arrow.up.circle.fill")
-                    .font(.title2)
+                Image(systemName: "arrow.up")
+                    .font(.body.weight(.bold))
+                    .frame(width: 30, height: 30)
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
+            .foregroundStyle(.white)
+            .background(LinkTheme.accentStrong, in: Circle())
             .disabled(!model.canSendCommands || model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .opacity(!model.canSendCommands || model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.45 : 1)
             .accessibilityLabel("发送消息")
             .accessibilityIdentifier("sendTextButton")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, LinkTheme.pagePadding)
+        .padding(.vertical, 10)
         .background(.bar)
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(LinkTheme.hairline)
+                .frame(height: 1)
+        }
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()

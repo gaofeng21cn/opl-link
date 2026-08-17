@@ -6,30 +6,43 @@ struct TaskListView: View {
     @State private var showingNewTask = false
 
     var body: some View {
-        List {
-            if model.pairingState == .staleProjection || model.pairingState == .pairedDesktopUnavailable {
-                Section {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Label(model.connectionDescription, systemImage: "exclamationmark.triangle")
-                            .font(.headline)
-                        Text("列表仅是桌面最近一次投影。刷新成功前不会推断任务正在运行或已完成。")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                        Button {
-                            Task { await model.refreshCanonicalState() }
-                        } label: {
-                            Label("刷新桌面状态", systemImage: "arrow.clockwise")
-                        }
-                        .buttonStyle(.bordered)
-                        .accessibilityIdentifier("refreshTasksButton")
-                    }
-                    .padding(.vertical, 4)
-                }
-            }
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: LinkTheme.sectionSpacing) {
+                workspaceHeader
 
-            Section {
+                if model.pairingState == .staleProjection || model.pairingState == .pairedDesktopUnavailable {
+                    LinkSurface {
+                        HStack(alignment: .top, spacing: 12) {
+                            LinkIconTile(systemImage: model.pairingState.linkSymbol, tone: .attention)
+                            VStack(alignment: .leading, spacing: 7) {
+                                Text(model.connectionDescription)
+                                    .font(.headline)
+                                Text("当前显示桌面最近一次同步的状态。刷新完成前，任务状态可能已经变化。")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Button {
+                                    Task { await model.refreshCanonicalState() }
+                                } label: {
+                                    Label("刷新桌面状态", systemImage: "arrow.clockwise")
+                                }
+                                .linkSecondaryAction()
+                                .accessibilityIdentifier("refreshTasksButton")
+                            }
+                        }
+                    }
+                }
+
+                LinkSectionLabel(title: "最近任务", detail: taskCountLabel)
+
                 if model.tasks.isEmpty {
-                    ContentUnavailableView("还没有任务", systemImage: "checklist", description: Text("从桌面开始一个任务，或使用右上角创建。"))
+                    LinkSurface(padding: 24) {
+                        ContentUnavailableView(
+                            "还没有任务",
+                            systemImage: "sparkles",
+                            description: Text("从 iPhone 发起任务，桌面端会使用当前工作区和配置开始处理。")
+                        )
+                    }
                 } else {
                     ForEach(model.tasks) { task in
                         Button {
@@ -44,31 +57,62 @@ struct TaskListView: View {
                         .accessibilityIdentifier("taskRow-\(task.id)")
                     }
                 }
-            } header: {
-                Text("桌面任务")
             }
+            .padding(.horizontal, LinkTheme.pagePadding)
+            .padding(.top, 12)
+            .padding(.bottom, 32)
         }
-        .listStyle(.insetGrouped)
+        .refreshable { await model.refreshCanonicalState() }
+        .linkPageBackground()
         .navigationTitle("任务")
+        .navigationBarTitleDisplayMode(.large)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
                     Task { await model.refreshCanonicalState() }
                 } label: {
-                    Label("刷新", systemImage: "arrow.clockwise")
+                    Image(systemName: "arrow.clockwise")
                 }
+                .accessibilityLabel("刷新")
                 .accessibilityIdentifier("toolbarRefreshButton")
+
                 Button {
                     showingNewTask = true
                 } label: {
-                    Label("新任务", systemImage: "plus")
+                    Image(systemName: "plus")
                 }
+                .accessibilityLabel("新任务")
                 .accessibilityIdentifier("newTaskButton")
             }
         }
         .sheet(isPresented: $showingNewTask) {
             NewTaskSheet(model: model)
+                .presentationDragIndicator(.visible)
         }
+    }
+
+    private var workspaceHeader: some View {
+        HStack(spacing: 13) {
+            LinkBrandMark(size: 42)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("桌面工作区")
+                    .font(.headline)
+                Text(model.deviceLabel)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            LinkStatusPill(
+                title: model.connectionDescription,
+                systemImage: model.pairingState.linkSymbol,
+                tone: model.pairingState.linkTone
+            )
+        }
+    }
+
+    private var taskCountLabel: String {
+        let active = model.tasks.filter { $0.status == .running || $0.status == .waitingForUser }.count
+        return active == 0 ? "\(model.tasks.count) 项" : "\(active) 项进行中"
     }
 }
 
@@ -76,19 +120,26 @@ private struct TaskRow: View {
     let task: TaskSummary
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: task.needsUserAction ? "hand.raised" : "circle.fill")
-                .foregroundStyle(task.needsUserAction ? .orange : .secondary)
-                .accessibilityHidden(true)
+        HStack(alignment: .center, spacing: 12) {
+            LinkIconTile(
+                systemImage: task.needsUserAction ? "hand.raised.fill" : task.status.linkSymbol,
+                tone: task.needsUserAction ? .attention : task.status.linkTone,
+                size: 38
+            )
             VStack(alignment: .leading, spacing: 5) {
                 Text(task.title)
-                    .font(.body.weight(.medium))
+                    .font(.body.weight(.semibold))
                     .foregroundStyle(.primary)
-                HStack(spacing: 8) {
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                HStack(spacing: 6) {
                     Text(task.status.label)
+                        .foregroundStyle(task.needsUserAction ? LinkTheme.attention : task.status.linkTone.color)
+                        .fontWeight(.medium)
+                    Text("·")
                     Text(task.updatedAt, style: .relative)
                 }
-                .font(.footnote)
+                .font(.caption)
                 .foregroundStyle(.secondary)
             }
             Spacer(minLength: 4)
@@ -97,7 +148,14 @@ private struct TaskRow: View {
                 .foregroundStyle(.tertiary)
                 .accessibilityHidden(true)
         }
-        .padding(.vertical, 6)
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(LinkTheme.surface, in: RoundedRectangle(cornerRadius: LinkTheme.cornerRadius, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: LinkTheme.cornerRadius, style: .continuous)
+                .stroke(task.needsUserAction ? LinkTheme.attention.opacity(0.35) : LinkTheme.hairline, lineWidth: 1)
+        }
+        .contentShape(Rectangle())
     }
 }
 
@@ -105,40 +163,61 @@ private struct NewTaskSheet: View {
     @Environment(\.dismiss) private var dismiss
     let model: LinkAppModel
     @State private var text = ""
+    @FocusState private var taskFieldFocused: Bool
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section("新任务") {
-                    TextField("想让桌面处理什么？", text: $text, axis: .vertical)
-                        .lineLimit(3...6)
-                        .accessibilityIdentifier("startTaskText")
+            ScrollView {
+                VStack(alignment: .leading, spacing: LinkTheme.sectionSpacing) {
+                    HStack(alignment: .top, spacing: 12) {
+                        LinkIconTile(systemImage: "sparkles", size: 42)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("交给桌面 AI 工作台")
+                                .font(.headline)
+                            Text("任务会使用桌面端当前的工作区、模型和权限配置。")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+
+                    LinkSurface {
+                        TextField("描述你想完成的任务", text: $text, axis: .vertical)
+                            .lineLimit(3...6)
+                            .focused($taskFieldFocused)
+                            .accessibilityIdentifier("startTaskText")
+                    }
+
+                    Button(action: startTask) {
+                        Label("开始任务", systemImage: "play.fill")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .controlSize(.large)
+                    .linkPrimaryAction()
+                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !model.canSendCommands)
+                    .accessibilityIdentifier("startTaskButton")
                 }
-                Section {
-                    Text("任务会使用桌面的默认工作区、模型、权限和 Agent 配置。手机不提供这些编辑器。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
+                .padding(.horizontal, LinkTheme.pagePadding)
+                .padding(.vertical, 20)
             }
-            .navigationTitle("开始任务")
+            .scrollDismissesKeyboard(.interactively)
+            .linkPageBackground()
+            .navigationTitle("新任务")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button {
-                        Task {
-                            await model.startTask(text: text)
-                            dismiss()
-                        }
-                    } label: {
-                        Label("开始", systemImage: "play.fill")
-                    }
-                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !model.canSendCommands)
-                    .accessibilityIdentifier("startTaskButton")
-                }
             }
+            .onAppear { taskFieldFocused = true }
+        }
+    }
+
+    private func startTask() {
+        Task {
+            await model.startTask(text: text)
+            dismiss()
         }
     }
 }

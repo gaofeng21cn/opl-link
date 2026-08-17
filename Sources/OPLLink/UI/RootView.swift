@@ -17,6 +17,8 @@ struct RootView: View {
                 PairingFlowView(model: model)
             }
         }
+        .tint(LinkTheme.accent)
+        .linkPageBackground()
         .alert("OPL Link", isPresented: Binding(
             get: { model.lastError != nil },
             set: { if !$0 { model.clearError() } }
@@ -43,7 +45,7 @@ struct PairedShellView: View {
             NavigationStack {
                 ConversationView(model: model)
             }
-            .tabItem { Label("对话", systemImage: "bubble.left.and.bubble.right") }
+            .tabItem { Label("对话", systemImage: "sparkles") }
             .tag(LinkTab.conversation)
 
             NavigationStack {
