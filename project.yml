@@ -45,7 +45,6 @@ targets:
           CODE_SIGN_IDENTITY: Apple Development
         Release:
           APS_ENVIRONMENT: production
-          CODE_SIGN_IDENTITY: Apple Distribution
     scheme:
       testTargets:
         - OPLLinkTests
