@@ -69,8 +69,11 @@ final class LinkAppModel {
             if let routeBroker = broker as? BrokerClientFromQR {
                 try? routeBroker.restore(route: pending.brokerURL)
             }
-            stateMachine = PairingStateMachine(state: .awaitingDesktopConfirmation)
-            pairingState = .awaitingDesktopConfirmation
+            let state: PairingState = pending.authorizationToken != nil && pending.authenticationString != nil
+                ? .awaitingDesktopConfirmation
+                : .readyToScan
+            stateMachine = PairingStateMachine(state: state)
+            pairingState = state
         } else if !environment.resetLocalState {
             try? secretStore.clearPending()
         }
@@ -181,20 +184,65 @@ final class LinkAppModel {
 
     func claim(rawCode: String) async {
         guard pairingState == .readyToScan else { return }
-        let qr: PairingQRCode
         do {
-            if environment.mode != .production && rawCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == "DEMO-PAIR" {
-                qr = demoQRCode()
+            let qr: PairingQRCode
+            let pendingKeys: PendingPairingKeys
+            let claimedDeviceID: String
+            let pending: PendingPairingRecord
+
+            if let existing = pendingPairing,
+               (existing.authorizationToken == nil || existing.authenticationString == nil),
+               !existing.claimSecret.isEmpty {
+                guard existing.expiresAt > Date() else {
+                    clearPendingPairing(lastError: "配对已过期，请重新获取邀请并扫码。")
+                    return
+                }
+                qr = try pendingQRCode(from: existing)
+                pendingKeys = PendingPairingKeys(
+                    brokerURL: existing.brokerURL,
+                    privateKeyData: existing.privateKeyData,
+                    desktopPublicKeyData: existing.desktopPublicKeyData
+                )
+                claimedDeviceID = existing.deviceID
+                pending = existing
             } else {
-                qr = try PairingQRCode(rawPayload: rawCode)
+                if environment.mode != .production && rawCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == "DEMO-PAIR" {
+                    qr = demoQRCode()
+                } else {
+                    qr = try PairingQRCode(rawPayload: rawCode)
+                }
+                try qr.validate()
+                pendingKeys = try makePendingPairingKeys(qr: qr)
+                claimedDeviceID = environment.demoMaterial?.ios.deviceID ?? deviceID
+                pending = PendingPairingRecord(
+                    operationID: UUID().uuidString,
+                    idempotencyKey: UUID().uuidString,
+                    pairingID: qr.pairingID,
+                    brokerURL: pendingKeys.brokerURL,
+                    claimSecret: qr.claimSecret,
+                    deviceID: claimedDeviceID,
+                    privateKeyData: pendingKeys.privateKeyData,
+                    desktopPublicKeyData: pendingKeys.desktopPublicKeyData,
+                    authorizationToken: nil,
+                    authenticationString: nil,
+                    expiresAt: qr.expiresAt
+                )
             }
-            try qr.validate()
+
             try transition(.beginClaim)
             isBusy = true
-            let pendingKeys = try makePendingPairingKeys(qr: qr)
-            let claimedDeviceID = environment.demoMaterial?.ios.deviceID ?? deviceID
+            if pendingPairing?.operationID != pending.operationID {
+                try secretStore.savePending(pending)
+                pendingPairing = pending
+            }
             let iosPublicKey = Base64URL.encode(try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: pendingKeys.privateKeyData).publicKey.rawRepresentation)
-            let response = try await broker.claim(qr: qr, iosDeviceID: claimedDeviceID, iosDeviceLabel: deviceLabel, iosPublicKey: iosPublicKey)
+            let response = try await broker.claim(
+                qr: qr,
+                iosDeviceID: claimedDeviceID,
+                iosDeviceLabel: deviceLabel,
+                iosPublicKey: iosPublicKey,
+                idempotencyKey: pending.idempotencyKey
+            )
             guard response.protocolVersion == EncryptedEnvelope.protocolVersion,
                   response.pairingID == qr.pairingID,
                   response.state == "awaiting_desktop_confirmation",
@@ -205,9 +253,12 @@ final class LinkAppModel {
             pairingID = response.pairingID
             authorizationToken = response.iosClaimToken
             authenticationString = response.authenticationString
-            let pending = PendingPairingRecord(
+            let confirmedPending = PendingPairingRecord(
+                operationID: pending.operationID,
+                idempotencyKey: pending.idempotencyKey,
                 pairingID: response.pairingID,
                 brokerURL: pendingKeys.brokerURL,
+                claimSecret: pending.claimSecret,
                 deviceID: claimedDeviceID,
                 privateKeyData: pendingKeys.privateKeyData,
                 desktopPublicKeyData: pendingKeys.desktopPublicKeyData,
@@ -215,8 +266,8 @@ final class LinkAppModel {
                 authenticationString: response.authenticationString,
                 expiresAt: response.expiresAt
             )
-            try secretStore.savePending(pending)
-            pendingPairing = pending
+            try secretStore.savePending(confirmedPending)
+            pendingPairing = confirmedPending
             try transition(.claimAccepted)
             lastError = nil
         } catch {
@@ -224,9 +275,11 @@ final class LinkAppModel {
                 stateMachine = PairingStateMachine(state: .readyToScan)
                 pairingState = .readyToScan
             }
-            pendingPairing = nil
-            try? secretStore.clearPending()
-            lastError = display(error)
+            if isTerminalPendingPairingError(error) {
+                clearPendingPairing(lastError: pendingPairingTerminalMessage(for: error))
+            } else {
+                lastError = display(error)
+            }
         }
         isBusy = false
     }
@@ -694,6 +747,18 @@ final class LinkAppModel {
             privateKeyData = Curve25519.KeyAgreement.PrivateKey().rawRepresentation
         }
         return PendingPairingKeys(brokerURL: qr.brokerURL, privateKeyData: privateKeyData, desktopPublicKeyData: desktopPublicKey)
+    }
+
+    private func pendingQRCode(from pending: PendingPairingRecord) throws -> PairingQRCode {
+        let qr = PairingQRCode(
+            brokerURL: pending.brokerURL,
+            pairingID: pending.pairingID,
+            claimSecret: pending.claimSecret,
+            desktopPublicKey: Base64URL.encode(pending.desktopPublicKeyData),
+            expiresAt: pending.expiresAt
+        )
+        try qr.validate()
+        return qr
     }
 
     private func makeMaterial(pairingID: String, activation: DeviceActivation, activeCredential: String) throws -> PairKeyMaterial {

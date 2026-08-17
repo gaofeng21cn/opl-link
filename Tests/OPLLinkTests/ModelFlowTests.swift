@@ -386,6 +386,85 @@ final class ModelFlowTests: XCTestCase {
         XCTAssertEqual(broker.credentialsCallCount, 1)
     }
 
+    func testClaimResponseLossRetainsPendingMaterialAndRetriesExactOperationAfterRestart() async throws {
+        let desktopPrivateKey = Data(repeating: 0x31, count: 32)
+        let desktopPublicKey = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: desktopPrivateKey).publicKey.rawRepresentation
+        let http = RetryingClaimHTTPClient(
+            response: BrokerClaimResponse(
+                protocolVersion: EncryptedEnvelope.protocolVersion,
+                pairingID: "pair-response-lost",
+                iosClaimToken: "claim-token",
+                state: "awaiting_desktop_confirmation",
+                authenticationString: "MANGO-ORBIT-EMBER-NOVA",
+                expiresAt: Date().addingTimeInterval(300)
+            )
+        )
+        let broker = BrokerClient(baseURL: URL(string: "https://broker.example")!, http: http)
+        let keychain = InMemoryKeychainStore()
+        let secretStore = PairSecretStore(keychain: keychain)
+        let storage = ProtectedAppStorage(directory: FileManager.default.temporaryDirectory.appendingPathComponent("opl-link-response-lost-\(UUID().uuidString)"))
+        let environment = AppEnvironment(
+            mode: .production,
+            startPaired: false,
+            resetLocalState: true,
+            broker: broker,
+            keychain: keychain,
+            secretStore: secretStore,
+            protectedStorage: storage,
+            transportFactory: { material, _ in
+                makeRecordingTransport(material: material, desktopPrivateKey: desktopPrivateKey)
+            },
+            demoMaterial: nil
+        )
+        let model = environment.makeModel()
+        let qr = PairingQRCode(
+            brokerURL: URL(string: "https://broker.example")!,
+            pairingID: "pair-response-lost",
+            claimSecret: "one-time-claim",
+            desktopPublicKey: Base64URL.encode(desktopPublicKey),
+            expiresAt: Date().addingTimeInterval(300)
+        )
+        let rawCode = Base64URL.encode(try WireJSON.encoder().encode(qr))
+
+        model.invitationAccepted()
+        await model.claim(rawCode: rawCode)
+
+        XCTAssertEqual(model.pairingState, .readyToScan)
+        let firstPending = try XCTUnwrap(secretStore.loadPending())
+        XCTAssertNil(firstPending.authorizationToken)
+        XCTAssertNil(firstPending.authenticationString)
+        XCTAssertEqual(firstPending.claimSecret, "one-time-claim")
+        XCTAssertEqual(firstPending.privateKeyData.count, 32)
+
+        let restartedEnvironment = AppEnvironment(
+            mode: .production,
+            startPaired: false,
+            resetLocalState: false,
+            broker: broker,
+            keychain: keychain,
+            secretStore: secretStore,
+            protectedStorage: storage,
+            transportFactory: { material, _ in
+                makeRecordingTransport(material: material, desktopPrivateKey: desktopPrivateKey)
+            },
+            demoMaterial: nil
+        )
+        let restartedModel = restartedEnvironment.makeModel()
+        XCTAssertEqual(restartedModel.pairingState, .readyToScan)
+
+        await restartedModel.claim(rawCode: rawCode)
+
+        XCTAssertEqual(restartedModel.pairingState, .awaitingDesktopConfirmation)
+        let confirmedPending = try XCTUnwrap(secretStore.loadPending())
+        XCTAssertEqual(confirmedPending.operationID, firstPending.operationID)
+        XCTAssertEqual(confirmedPending.idempotencyKey, firstPending.idempotencyKey)
+        XCTAssertEqual(confirmedPending.privateKeyData, firstPending.privateKeyData)
+        XCTAssertEqual(confirmedPending.authorizationToken, "claim-token")
+        XCTAssertEqual(http.requests.count, 2)
+        XCTAssertEqual(http.requests[0].value(forHTTPHeaderField: "Idempotency-Key"), firstPending.idempotencyKey)
+        XCTAssertEqual(http.requests[1].value(forHTTPHeaderField: "Idempotency-Key"), firstPending.idempotencyKey)
+    }
+
     func testPendingPairingClearsWhenBrokerReportsExpiry() async throws {
         let desktopPrivateKey = Data(repeating: 0x31, count: 32)
         let desktopPublicKey = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: desktopPrivateKey).publicKey.rawRepresentation
@@ -616,6 +695,24 @@ private func makeRecordingTransport(
     return transport
 }
 
+private final class RetryingClaimHTTPClient: BrokerHTTPClient {
+    let response: BrokerClaimResponse
+    private(set) var requests: [URLRequest] = []
+
+    init(response: BrokerClaimResponse) {
+        self.response = response
+    }
+
+    func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        requests.append(request)
+        if requests.count == 1 {
+            throw URLError(.networkConnectionLost)
+        }
+        let data = try WireJSON.encoder().encode(response)
+        return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+    }
+}
+
 @MainActor
 private final class RecordingPairingBroker: PairingBroker {
     let pairID: String
@@ -640,7 +737,7 @@ private final class RecordingPairingBroker: PairingBroker {
         BrokerPairingResponse(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: pairID, desktopPairToken: "desktop-token", claimSecret: "claim", manualCode: "claim", expiresAt: Date().addingTimeInterval(300), brokerURL: URL(string: "https://broker.example")!)
     }
 
-    func claim(qr: PairingQRCode, iosDeviceID: String, iosDeviceLabel: String, iosPublicKey: String) async throws -> BrokerClaimResponse {
+    func claim(qr: PairingQRCode, iosDeviceID: String, iosDeviceLabel: String, iosPublicKey: String, idempotencyKey: String) async throws -> BrokerClaimResponse {
         claimCallCount += 1
         claimedIOSPublicKey = iosPublicKey
         claimedDeviceID = iosDeviceID

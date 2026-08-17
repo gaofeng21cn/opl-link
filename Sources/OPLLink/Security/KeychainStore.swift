@@ -80,14 +80,72 @@ final class InMemoryKeychainStore: KeychainStore {
 }
 
 struct PendingPairingRecord: Codable, Equatable, Sendable {
+    let operationID: String
+    let idempotencyKey: String
     let pairingID: String
     let brokerURL: URL
+    let claimSecret: String
     let deviceID: String
     let privateKeyData: Data
     let desktopPublicKeyData: Data
-    let authorizationToken: String
-    let authenticationString: String
+    let authorizationToken: String?
+    let authenticationString: String?
     let expiresAt: Date
+
+    private enum CodingKeys: String, CodingKey {
+        case operationID
+        case idempotencyKey
+        case pairingID
+        case brokerURL
+        case claimSecret
+        case deviceID
+        case privateKeyData
+        case desktopPublicKeyData
+        case authorizationToken
+        case authenticationString
+        case expiresAt
+    }
+
+    init(
+        operationID: String,
+        idempotencyKey: String,
+        pairingID: String,
+        brokerURL: URL,
+        claimSecret: String,
+        deviceID: String,
+        privateKeyData: Data,
+        desktopPublicKeyData: Data,
+        authorizationToken: String?,
+        authenticationString: String?,
+        expiresAt: Date
+    ) {
+        self.operationID = operationID
+        self.idempotencyKey = idempotencyKey
+        self.pairingID = pairingID
+        self.brokerURL = brokerURL
+        self.claimSecret = claimSecret
+        self.deviceID = deviceID
+        self.privateKeyData = privateKeyData
+        self.desktopPublicKeyData = desktopPublicKeyData
+        self.authorizationToken = authorizationToken
+        self.authenticationString = authenticationString
+        self.expiresAt = expiresAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        pairingID = try container.decode(String.self, forKey: .pairingID)
+        brokerURL = try container.decode(URL.self, forKey: .brokerURL)
+        deviceID = try container.decode(String.self, forKey: .deviceID)
+        privateKeyData = try container.decode(Data.self, forKey: .privateKeyData)
+        desktopPublicKeyData = try container.decode(Data.self, forKey: .desktopPublicKeyData)
+        expiresAt = try container.decode(Date.self, forKey: .expiresAt)
+        operationID = try container.decodeIfPresent(String.self, forKey: .operationID) ?? pairingID
+        idempotencyKey = try container.decodeIfPresent(String.self, forKey: .idempotencyKey) ?? operationID
+        claimSecret = try container.decodeIfPresent(String.self, forKey: .claimSecret) ?? ""
+        authorizationToken = try container.decodeIfPresent(String.self, forKey: .authorizationToken)
+        authenticationString = try container.decodeIfPresent(String.self, forKey: .authenticationString)
+    }
 }
 
 final class PairSecretStore {

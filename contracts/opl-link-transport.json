@@ -37,7 +37,7 @@
   },
   "envelope": {
     "content_encryption": "x25519_hkdf_sha256_directional_aes_256_gcm",
-    "associated_data": "protocol_version_pair_id_device_id_key_epoch_sender_sequence_channel_direction",
+    "associated_data": "protocol_version_pair_id_sender_device_id_recipient_device_id_key_epoch_sender_sequence_channel_direction",
     "replay_protection": "key_epoch_sender_sequence_and_request_id",
     "provider_plaintext_task_content": false,
     "provider_history_is_business_truth": false,

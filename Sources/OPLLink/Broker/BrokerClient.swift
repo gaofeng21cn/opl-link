@@ -321,7 +321,7 @@ final class UnavailablePairingBroker: PairingBroker {
     private func unavailable<T>() throws -> T { throw BrokerClientError.unavailable }
 
     func createDesktopPairing(invitationCode: String, desktopDeviceID: String, desktopDeviceLabel: String, desktopPublicKey: String) async throws -> BrokerPairingResponse { try unavailable() }
-    func claim(qr: PairingQRCode, iosDeviceID: String, iosDeviceLabel: String, iosPublicKey: String) async throws -> BrokerClaimResponse { try unavailable() }
+    func claim(qr: PairingQRCode, iosDeviceID: String, iosDeviceLabel: String, iosPublicKey: String, idempotencyKey: String) async throws -> BrokerClaimResponse { try unavailable() }
     func readPairing(pairingID: String, authorizationToken: String) async throws -> BrokerPairingStatus { try unavailable() }
     func confirmDesktop(pairingID: String, desktopPairToken: String, authenticationString: String) async throws -> BrokerPairingStatus { try unavailable() }
     func credentials(pairingID: String, deviceID: String, activeCredential: String) async throws -> BrokerCredentialResponse { try unavailable() }
@@ -343,7 +343,7 @@ final class URLSessionBrokerHTTPClient: BrokerHTTPClient {
 
 protocol PairingBroker: AnyObject {
     func createDesktopPairing(invitationCode: String, desktopDeviceID: String, desktopDeviceLabel: String, desktopPublicKey: String) async throws -> BrokerPairingResponse
-    func claim(qr: PairingQRCode, iosDeviceID: String, iosDeviceLabel: String, iosPublicKey: String) async throws -> BrokerClaimResponse
+    func claim(qr: PairingQRCode, iosDeviceID: String, iosDeviceLabel: String, iosPublicKey: String, idempotencyKey: String) async throws -> BrokerClaimResponse
     func readPairing(pairingID: String, authorizationToken: String) async throws -> BrokerPairingStatus
     func confirmDesktop(pairingID: String, desktopPairToken: String, authenticationString: String) async throws -> BrokerPairingStatus
     func credentials(pairingID: String, deviceID: String, activeCredential: String) async throws -> BrokerCredentialResponse
@@ -370,12 +370,13 @@ final class BrokerClient: PairingBroker {
         )
     }
 
-    func claim(qr: PairingQRCode, iosDeviceID: String, iosDeviceLabel: String, iosPublicKey: String) async throws -> BrokerClaimResponse {
+    func claim(qr: PairingQRCode, iosDeviceID: String, iosDeviceLabel: String, iosPublicKey: String, idempotencyKey: String) async throws -> BrokerClaimResponse {
         try qr.validate()
         return try await request(
             method: "POST",
             path: "/pairings/claim",
             body: ClaimPairingBody(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: qr.pairingID, claimSecretOrManualCode: qr.claimSecret, iosDeviceID: iosDeviceID, iosDeviceLabel: iosDeviceLabel, iosPublicKey: iosPublicKey),
+            idempotencyKey: idempotencyKey,
             authorizationToken: nil,
             response: BrokerClaimResponse.self
         )
@@ -401,13 +402,13 @@ final class BrokerClient: PairingBroker {
         try await request(method: "GET", path: "/revocations/\(receiptID)", body: Optional<EmptyBody>.none, authorizationToken: receiptToken, response: BrokerRevocationStatus.self)
     }
 
-    private func request<Body: Encodable, Response: Decodable>(method: String, path: String, body: Body?, authorizationToken: String?, response: Response.Type) async throws -> Response {
+    private func request<Body: Encodable, Response: Decodable>(method: String, path: String, body: Body?, idempotencyKey: String = UUID().uuidString, authorizationToken: String?, response: Response.Type) async throws -> Response {
         guard baseURL.scheme?.lowercased() == "https" || baseURL.host == "demo.invalid" else { throw BrokerClientError.insecureURL }
         let url = baseURL.appendingPathComponent("v1/remote-companion").appendingPathComponent(path.trimmingCharacters(in: CharacterSet(charactersIn: "/")))
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(UUID().uuidString, forHTTPHeaderField: "Idempotency-Key")
+        request.setValue(idempotencyKey, forHTTPHeaderField: "Idempotency-Key")
         if let authorizationToken { request.setValue("Bearer \(authorizationToken)", forHTTPHeaderField: "Authorization") }
         if let body { request.httpBody = try WireJSON.encoder().encode(body) }
         let (data, httpResponse) = try await http.data(for: request)
@@ -440,9 +441,9 @@ final class BrokerClientFromQR: PairingBroker {
         throw BrokerClientError.unavailable
     }
 
-    func claim(qr: PairingQRCode, iosDeviceID: String, iosDeviceLabel: String, iosPublicKey: String) async throws -> BrokerClaimResponse {
+    func claim(qr: PairingQRCode, iosDeviceID: String, iosDeviceLabel: String, iosPublicKey: String, idempotencyKey: String) async throws -> BrokerClaimResponse {
         let broker = BrokerClient(baseURL: qr.brokerURL)
-        let response = try await broker.claim(qr: qr, iosDeviceID: iosDeviceID, iosDeviceLabel: iosDeviceLabel, iosPublicKey: iosPublicKey)
+        let response = try await broker.claim(qr: qr, iosDeviceID: iosDeviceID, iosDeviceLabel: iosDeviceLabel, iosPublicKey: iosPublicKey, idempotencyKey: idempotencyKey)
         client = broker
         return response
     }

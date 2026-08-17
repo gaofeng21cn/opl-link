@@ -55,7 +55,7 @@ Ably adapter 当前不实现。真正切换时先在独立 cohort 证明 `Remote
 ## 加密与重放保护
 
 源码中配对时 desktop 和 iPhone 为每个 pair 生成 X25519 key pair，使用 HKDF-SHA256 派生两个方向的
-AES-256-GCM key。AEAD associated data 绑定 protocol version、pair ID、device ID、key epoch、
+AES-256-GCM key。AEAD associated data 绑定 protocol version、pair ID、sender device ID、recipient device ID、key epoch、
 sender sequence 和方向；每个方向使用随机 96-bit nonce，并以 key epoch、单调 sender sequence
 和 request ID 拒绝重放。重新配对或显式 rekey 生成新 key material。桌面 connector 必须与该字段
 保持相同的规范化顺序，否则密文认证会失败。

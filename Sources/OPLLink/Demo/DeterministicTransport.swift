@@ -214,7 +214,7 @@ final class DemoPairingBroker: PairingBroker {
         BrokerPairingResponse(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: material.ios.pairID, desktopPairToken: "demo-desktop-token", claimSecret: "DEMO-PAIR", manualCode: "DEMO-PAIR", expiresAt: Date().addingTimeInterval(300), brokerURL: URL(string: "https://demo.invalid")!)
     }
 
-    func claim(qr: PairingQRCode, iosDeviceID: String, iosDeviceLabel: String, iosPublicKey: String) async throws -> BrokerClaimResponse {
+    func claim(qr: PairingQRCode, iosDeviceID: String, iosDeviceLabel: String, iosPublicKey: String, idempotencyKey: String) async throws -> BrokerClaimResponse {
         claimed = true
         return BrokerClaimResponse(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: material.ios.pairID, iosClaimToken: "demo-claim-token", state: "awaiting_desktop_confirmation", authenticationString: "MANGO-ORBIT-EMBER-NOVA", expiresAt: Date().addingTimeInterval(300))
     }
