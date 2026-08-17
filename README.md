@@ -8,10 +8,11 @@ OPL runtime，也不建立第二份 conversation history、云端工作台或任
 envelope、Keychain/storage、配对与撤销流程，以及 unit/UI tests。deterministic fake
 transport 已在 Simulator 验证真实 UI action 到加密 request/event 的纵向链路，官方 Tencent IM
 iOS SDK source 也已接入 CocoaPods workspace；但 `TaskListView`、`TaskSummary`、`canonical_task.*`
-仍是旧任务命名下的实现别名，向 canonical conversation/thread 的迁移是 active gap。这不等于
-Cloud broker、Tencent app credentials、live provider readback、桌面 connector、签名、TestFlight
-或 App Store 已配置。跨端产品真相继续由 `one-person-lab-app/contracts/app-remote-companion.json`
-持有，本仓合同补充 iOS 侧的 conversation 对象边界。
+仍是旧任务命名下的实现别名，向 canonical conversation/thread 的迁移是 active gap。Cloud broker
+与桌面 connector 已有 canonical source，但 Tencent app credentials、真实跨仓 pair、live provider
+readback、签名、TestFlight 或 App Store 仍未配置或证明。跨端产品真相继续由
+`one-person-lab-app/contracts/app-remote-companion.json` 持有，本仓合同补充 iOS 侧的 conversation
+对象边界。
 
 ## 当前决定
 

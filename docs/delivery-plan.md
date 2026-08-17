@@ -9,8 +9,8 @@ State: provider-neutral source and deterministic fake/demo exist; conversation m
 腾讯首发约束、邀请/席位消费语义和跨仓交付边界。当前已有 Xcode project、客户端 source、
 deterministic fake transport 和既有 Simulator unit/UI 证据；官方 Tencent SDK source 已集成，但
 Swift 的 `TaskListView`、`TaskSummary`、`canonical_task.*` 仍是实现别名，conversation 迁移尚未完成。
-Cloud broker、Tencent app credentials、desktop connector、Apple 签名、TestFlight 和真实运行时仍未
-配置或未证明。
+Cloud broker 与 desktop connector 已有 canonical source；Tencent app credentials、真实跨仓 pair、
+Apple 签名、TestFlight 和安装后运行时仍未配置或未证明。
 
 交付按最小纵向链路推进。每阶段必须以 source/tests 和真实 owner readback 验收，不能把本文的
 状态文字、合同 parse 通过或 mock 演示当成下一层终态。
@@ -43,15 +43,15 @@ iPhone viewport 的完整矩阵仍是后续 Apple carrier QA；该阶段不声�
 custom encrypted messages、reconnect、heartbeat/timeout 和 generic push signal。用本地 broker
 fixture 和 Tencent test app 做可回收集成测试，不引入 Ably runtime 依赖。
 
-当前 source 已在 adapter 内接入官方 Tencent IM iOS SDK；未链接 CocoaPods workspace 的裸工程仍明确返回 unavailable。Tencent app credentials、Cloud broker 和真实 provider readback 尚未配置。验收：provider SDK 类型不泄漏到 UI/domain；SecretKey 不在 repo/binary/log；断网、UserSig 过期、
+当前 source 已在 adapter 内接入官方 Tencent IM iOS SDK；未链接 CocoaPods workspace 的裸工程仍明确返回 unavailable。Tencent app credentials、live Cloud broker endpoint 和真实 provider readback 尚未配置。验收：provider SDK 类型不泄漏到 UI/domain；SecretKey 不在 repo/binary/log；断网、UserSig 过期、
 重复消息、乱序、未知发送结果和 revoke 后重连均符合合同；provider history 不参与 canonical conversation read。
 
 ## Phase 4：跨仓真实 pair
 
-Cloud owner 落地邀请、40 席原子预留、Tencent identity provisioning、UserSig broker、delete
-readback 与 revoke/reclaim；Shell owner 落地 desktop connector 和 App read/action bridge。本仓只
-实现对应客户端，并以一台真实 desktop + 一台 iPhone 跑通邀请、扫码、认证短语、首同步、发送、
-流式输出、停止、允许审批和撤销。
+Cloud owner 已实现邀请、40 席原子预留、Tencent identity provisioning、UserSig broker、delete
+readback 与 revoke/reclaim 的 canonical source；Shell owner 已实现 desktop connector 和 App
+read/action bridge source。本仓实现对应客户端。剩余工作是配置真实 Tencent application，并以一台
+真实 desktop + 一台 iPhone 跑通邀请、扫码、认证短语、首同步、发送、流式输出、停止、允许审批和撤销。
 
 吸收顺序由真实接口依赖决定，但各仓独立完成 source/tests。任何一仓的 mock 通过都不能替代
 Cloud/Shell/App canonical main 和目标环境 readback。
@@ -84,6 +84,8 @@ App 可以正常上架和被发现，但未获邀请或达到 40 active pair sea
 
 - App：canonical product contract 已决定；后续动作/页面变化仍先更新 App authority。
 - OPL Link：provider-neutral iOS source、官方 Tencent SDK source、确定性单元/UI 测试和本地 Simulator build 已实现并验证；`TaskListView`/`TaskSummary`/`canonical_task.*` 到 canonical conversation/thread 的迁移仍未实现；Tencent app credentials、真实 Cloud/Shell pair、provider readback、签名、TestFlight 和 App Store carrier 尚未实现或证明。
-- Cloud：invite、seat ledger、UserSig、Tencent identity/revoke 尚未实现。
-- Shell：desktop connector、pairing Settings 和 action bridge 尚未实现。
+- Cloud：broker source 已实现；真实 Tencent application/Secret 配置、provider identity/absence readback
+  与部署运行证据尚未完成。
+- Shell：desktop connector、pairing Settings 和 action bridge source 已实现；真实 provider 配置下的
+  installed/runtime pair readback 尚未完成。
 - External：腾讯 IM application、Apple namespace、APNs/TestFlight/App Store 尚未配置。

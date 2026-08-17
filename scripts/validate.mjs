@@ -21,13 +21,12 @@ assert.deepEqual(profile.product_identity, {
   product_role: 'native_ios_conversation_connector',
 });
 assert.deepEqual(profile.conversation_model, {
-  canonical_object: 'codex_conversation_thread',
+  product_model_ref: 'https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json#surface_boundary.conversation_model',
+  primary_object: 'canonical_codex_conversation',
   canonical_identity: 'canonical_thread_id',
   canonical_authority: 'codex_app_server_and_desktop_opl_app',
-  task_role: ['conversation_metadata', 'virtual_grouping', 'optional_external_references'],
-  optional_external_reference_domains: ['opl_flow', 'ledger', 'linear'],
+  client_role: 'read_only_projection_and_allowlisted_conversation_actions',
   task_control_plane: false,
-  task_fields_not_managed: ['owner', 'deadline', 'dependency', 'stage', 'lifecycle'],
   provider_history_is_conversation_truth: false,
 });
 assert.equal(profile.implementation_gap.status, 'active_gap');
@@ -61,16 +60,13 @@ assert.equal(transport.strategy.production_provider, 'tencent_cloud_im');
 assert.equal(transport.strategy.single_provider_per_release_cohort, true);
 assert.equal(transport.strategy.runtime_dual_write, false);
 assert.equal(transport.strategy.automatic_provider_fallback, false);
-assert.deepEqual(transport.conversation_model, {
-  canonical_object: 'codex_conversation_thread',
+assert.deepEqual(transport.payload_semantics, {
+  product_model_ref: 'https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json#surface_boundary.conversation_model',
+  primary_object: 'canonical_codex_conversation',
   canonical_identity: 'canonical_thread_id',
-  canonical_authority: 'codex_app_server_and_desktop_opl_app',
-  task_role: 'metadata_virtual_grouping_or_optional_external_reference_only',
-  optional_external_reference_domains: ['opl_flow', 'ledger', 'linear'],
-  task_control_plane: false,
-  task_fields_not_managed: ['owner', 'deadline', 'dependency', 'stage', 'lifecycle'],
-  legacy_implementation_aliases: ['TaskListView', 'TaskSummary', 'canonical_task.*'],
-  migration_status: 'active_gap',
+  canonical_identity_location: 'inside_the_encrypted_payload_only',
+  legacy_implementation_aliases: ['canonical_task.*', 'task.snapshot', 'task.list_snapshot'],
+  legacy_alias_policy: 'v1_wire_compatibility_only_not_product_or_task_control_plane_authority',
 });
 assert.equal(transport.envelope.provider_plaintext_conversation_content, false);
 assert.equal(transport.envelope.provider_history_is_conversation_truth, false);
@@ -88,15 +84,10 @@ assert.equal(transport.adapters.ably.production_enabled, false);
 assert.equal(pairing.schema, 'opl_link_pairing_client.v1');
 assert.equal(pairing.authority.client_allocates_or_reclaims_seats, false);
 assert.equal(pairing.conversation_binding.canonical_identity, 'canonical_thread_id');
-assert.equal(pairing.conversation_binding.task_control_plane, false);
-assert.deepEqual(pairing.conversation_binding.task_fields_not_managed, [
-  'owner',
-  'deadline',
-  'dependency',
-  'stage',
-  'lifecycle',
-]);
-assert.equal(pairing.conversation_binding.migration_status, 'active_gap');
+assert.equal(
+  pairing.conversation_binding.pairing_does_not_grant,
+  'conversation_history_or_task_control_plane_authority',
+);
 assert.equal(pairing.entry.provider_identity_created_on_install, false);
 assert.equal(pairing.entry.fallback_method, 'paste_full_pairing_payload');
 assert.equal(pairing.entry.short_manual_code, 'deferred_not_implemented');

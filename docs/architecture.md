@@ -7,7 +7,8 @@ State: provider-neutral client boundary exists; canonical conversation migration
 
 OPL Link 是 desktop-authoritative 的薄客户端，核心对象是 Codex canonical conversation/thread。
 当前仓库已有 provider-neutral client、E2EE envelope、配对状态和 deterministic fake vertical path；
-官方 Tencent SDK source 已集成，但 Cloud broker、Tencent app credentials 和 desktop connector 仍未配置。
+官方 Tencent SDK source 已集成，Cloud broker 与 desktop connector 也已有 canonical source，但 Tencent
+app credentials 和真实跨仓 pair 仍未配置或证明。
 iPhone 和桌面都只向云服务发起出站连接，因此用户电脑不需要公网 IP、端口转发、VPN、Tailscale 或
 局域网配置。腾讯云 IM 首发只承担加密 envelope 的可达性；Cloud broker 只承担邀请、席位、pair
 provisioning、短时 UserSig 和撤销。两者都不成为 conversation history、action execution 或明文

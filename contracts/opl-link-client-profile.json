@@ -10,27 +10,12 @@
     "product_role": "native_ios_conversation_connector"
   },
   "conversation_model": {
-    "canonical_object": "codex_conversation_thread",
+    "product_model_ref": "https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json#surface_boundary.conversation_model",
+    "primary_object": "canonical_codex_conversation",
     "canonical_identity": "canonical_thread_id",
     "canonical_authority": "codex_app_server_and_desktop_opl_app",
-    "task_role": [
-      "conversation_metadata",
-      "virtual_grouping",
-      "optional_external_references"
-    ],
-    "optional_external_reference_domains": [
-      "opl_flow",
-      "ledger",
-      "linear"
-    ],
+    "client_role": "read_only_projection_and_allowlisted_conversation_actions",
     "task_control_plane": false,
-    "task_fields_not_managed": [
-      "owner",
-      "deadline",
-      "dependency",
-      "stage",
-      "lifecycle"
-    ],
     "provider_history_is_conversation_truth": false
   },
   "implementation_gap": {

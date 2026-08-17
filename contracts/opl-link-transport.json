@@ -11,30 +11,17 @@
     "provider_types_outside_adapter": false,
     "switch_policy": "ship_one_replacement_adapter_then_require_explicit_pair_repair_after_cohort_cutover"
   },
-  "conversation_model": {
-    "canonical_object": "codex_conversation_thread",
+  "payload_semantics": {
+    "product_model_ref": "https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json#surface_boundary.conversation_model",
+    "primary_object": "canonical_codex_conversation",
     "canonical_identity": "canonical_thread_id",
-    "canonical_authority": "codex_app_server_and_desktop_opl_app",
-    "task_role": "metadata_virtual_grouping_or_optional_external_reference_only",
-    "optional_external_reference_domains": [
-      "opl_flow",
-      "ledger",
-      "linear"
-    ],
-    "task_control_plane": false,
-    "task_fields_not_managed": [
-      "owner",
-      "deadline",
-      "dependency",
-      "stage",
-      "lifecycle"
-    ],
+    "canonical_identity_location": "inside_the_encrypted_payload_only",
     "legacy_implementation_aliases": [
-      "TaskListView",
-      "TaskSummary",
-      "canonical_task.*"
+      "canonical_task.*",
+      "task.snapshot",
+      "task.list_snapshot"
     ],
-    "migration_status": "active_gap"
+    "legacy_alias_policy": "v1_wire_compatibility_only_not_product_or_task_control_plane_authority"
   },
   "client_interface": {
     "commands": [

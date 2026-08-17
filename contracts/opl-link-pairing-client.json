@@ -1,7 +1,7 @@
 {
   "schema": "opl_link_pairing_client.v1",
   "owner": "opl-link",
-  "state": "source_implemented_demo_verified_conversation_migration_pending_cloud_pending",
+  "state": "source_implemented_demo_verified_conversation_migration_pending_live_cloud_integration_pending",
   "authority": {
     "invite_and_capacity_owner": "one-person-lab-cloud",
     "cross_surface_pairing_policy_owner": "one-person-lab-app",
@@ -9,29 +9,11 @@
     "client_allocates_or_reclaims_seats": false
   },
   "conversation_binding": {
-    "canonical_object": "codex_conversation_thread",
+    "product_model_ref": "https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json#surface_boundary.conversation_model",
     "canonical_identity": "canonical_thread_id",
     "authority": "codex_app_server_and_desktop_opl_app",
-    "task_role": "metadata_virtual_grouping_or_optional_external_reference_only",
-    "optional_external_reference_domains": [
-      "opl_flow",
-      "ledger",
-      "linear"
-    ],
-    "task_control_plane": false,
-    "task_fields_not_managed": [
-      "owner",
-      "deadline",
-      "dependency",
-      "stage",
-      "lifecycle"
-    ],
-    "legacy_implementation_aliases": [
-      "TaskListView",
-      "TaskSummary",
-      "canonical_task.*"
-    ],
-    "migration_status": "active_gap"
+    "pairing_grants": "access_to_the_desktop_owned_conversation_projection",
+    "pairing_does_not_grant": "conversation_history_or_task_control_plane_authority"
   },
   "entry": {
     "account_required": false,
