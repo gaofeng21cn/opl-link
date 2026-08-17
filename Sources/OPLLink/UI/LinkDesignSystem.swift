@@ -120,15 +120,9 @@ struct LinkBrandMark: View {
     var size: CGFloat = 44
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: LinkTheme.cornerRadius, style: .continuous)
-                .fill(LinkTheme.accentStrong)
-            Text("OPL")
-                .font(.system(size: size * 0.28, weight: .black, design: .rounded))
-                .foregroundStyle(.white)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-        }
+        Image("LinkLogo")
+            .resizable()
+            .scaledToFit()
         .frame(width: size, height: size)
         .accessibilityHidden(true)
     }

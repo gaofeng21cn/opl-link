@@ -9,32 +9,34 @@
 /* Begin PBXBuildFile section */
 		02965E61F92D5D5313F0AF4A /* BrokerClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22E5692F0F35639DC5936EE1 /* BrokerClient.swift */; };
 		040C97653C289EAA6A7F52BB /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4AC13009A401F42C91BFC79 /* RootView.swift */; };
-		118D77E51B62AB8271B6B375 /* ConversationListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BE828A8494D36A2015DA8F1 /* ConversationListView.swift */; };
+		1B5FA1095F6E92F7571AA31D /* ConversationListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D2A445541A65481B03484F1 /* ConversationListView.swift */; };
+		205613E2500F4C8297F1D9D1 /* Pods_OPLLinkTests.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 01CDE516F46B673AC49CDA91 /* Pods_OPLLinkTests.framework */; };
 		20586E563FF212B18793310C /* ConversationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1C176F1CDF3EA49EF400F58 /* ConversationView.swift */; };
 		236A56264588411E1DD35980 /* LinkDesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 864909BD83763923485545A3 /* LinkDesignSystem.swift */; };
+		23C899EA255929E7E55652B8 /* PushNotifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BF633A06DEA6DD1FE871E69 /* PushNotifications.swift */; };
 		2B6B6BA02A826D0D5286975F /* ProtectedAppStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15B63EC5FB0ED5D412C0CA4E /* ProtectedAppStorage.swift */; };
 		31233106C411FB3AAF5CF493 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04A0084D630B4F36EF937710 /* SettingsView.swift */; };
 		49048D3AA9E88FDA0B808981 /* BrokerWireTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B9880DAF208A640603FE0E4 /* BrokerWireTests.swift */; };
 		591677CD31D8A400D07C7AB9 /* RemoteSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7B3A1BE2878CD37782FEEBE /* RemoteSession.swift */; };
-		600BE37DB9DDB49E140BAF81 /* Pods_OPLLinkUITests.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C4D850679B7C6E2A91E5164C /* Pods_OPLLinkUITests.framework */; };
 		6DF7D89B09C5C1AD2E78EA0D /* ModelFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45440EBF6652F973C1125566 /* ModelFlowTests.swift */; };
 		71F570F1D2DEB4FEEC010BC1 /* StateAndPrivacyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 104F9E6C873D5691E00F313E /* StateAndPrivacyTests.swift */; };
 		75D8341A9B10FD20D705F417 /* TencentIMTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BDC2573DC468290AC657A5D /* TencentIMTransport.swift */; };
-		7E1ABDE62BFD168C399E3292 /* Pods_OPLLinkTests.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 571283E576867C1586577087 /* Pods_OPLLinkTests.framework */; };
 		836D1B600DDEEEE8243490CE /* DeterministicTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37B4B326CFBB1362548CE815 /* DeterministicTransport.swift */; };
-		951BA85E38131949D7643374 /* Pods_OPLLink.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = FD29D2B6A89378B808F4A55C /* Pods_OPLLink.framework */; };
-		A7C1E9F0A5D348C8B7E1F2D3 /* TencentIMTransportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8D2F0A1C6E749D9A8F3E4C5 /* TencentIMTransportTests.swift */; };
+		894F0DAF816C11908D3C4A4E /* Pods_OPLLink.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 28973DFA6297BAB41F007BF6 /* Pods_OPLLink.framework */; };
 		B2CB7FA49641AC0D8C684F08 /* AppEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8AD81E8D1F70CFAC73AADBB /* AppEnvironment.swift */; };
 		BD5F28B4127FF7EE3C4091A3 /* PairingState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D5810484EA37A6BD992685E /* PairingState.swift */; };
 		C64149D694815F91CEB4DE0D /* EnvelopeCrypto.swift in Sources */ = {isa = PBXBuildFile; fileRef = 593393A29C841F83CAF04AEB /* EnvelopeCrypto.swift */; };
+		C9FB1BD37AD99980F1D1E681 /* Pods_OPLLinkUITests.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F67153CB5630A39D7B3FF02B /* Pods_OPLLinkUITests.framework */; };
 		CFA1C435E90186D7E20A2389 /* EnvelopeCryptoTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE5602E75D336C64866BA0A /* EnvelopeCryptoTests.swift */; };
 		D29129A66BAF2BC89F351861 /* LinkAppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3D5A0BED0CD7137621258DC /* LinkAppModel.swift */; };
 		DFF2FA9B234EB533D50876EB /* OPLLinkUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FBEEC6F8FFA66A6243200B8 /* OPLLinkUITests.swift */; };
 		E8D632EFB85C8A0B827073B6 /* PairingViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB36B18C6E49954F1E07AAF9 /* PairingViews.swift */; };
+		EAEB56D0FE5D167C0AAB68D1 /* TencentIMTransportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC8C527F587A0D8886567202 /* TencentIMTransportTests.swift */; };
 		EC01BEC0AB459245D4F6CF74 /* OPLLinkApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8868FCEC6370842B5725842 /* OPLLinkApp.swift */; };
 		EFA7A15A9238DBA16A443453 /* RemoteTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51112B703A2FB623B3CC7E2D /* RemoteTransport.swift */; };
 		F2DC493C1B5A8D92C1F3DC90 /* RemoteWire.swift in Sources */ = {isa = PBXBuildFile; fileRef = 374FF2A182326E4D678428DE /* RemoteWire.swift */; };
 		F51DA9298073DF04D1603114 /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6A32737564FBB94DFC59D75 /* KeychainStore.swift */; };
+		F8AC0A8985F03E19C8BCDDB5 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 51F30E5B968EC70A5B308DD5 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -55,74 +57,89 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		01CDE516F46B673AC49CDA91 /* Pods_OPLLinkTests.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_OPLLinkTests.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		04A0084D630B4F36EF937710 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
-		0BE828A8494D36A2015DA8F1 /* ConversationListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationListView.swift; sourceTree = "<group>"; };
 		0FBEEC6F8FFA66A6243200B8 /* OPLLinkUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OPLLinkUITests.swift; sourceTree = "<group>"; };
 		104F9E6C873D5691E00F313E /* StateAndPrivacyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StateAndPrivacyTests.swift; sourceTree = "<group>"; };
 		15B63EC5FB0ED5D412C0CA4E /* ProtectedAppStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProtectedAppStorage.swift; sourceTree = "<group>"; };
+		1D2A445541A65481B03484F1 /* ConversationListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationListView.swift; sourceTree = "<group>"; };
 		22E5692F0F35639DC5936EE1 /* BrokerClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrokerClient.swift; sourceTree = "<group>"; };
+		28973DFA6297BAB41F007BF6 /* Pods_OPLLink.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_OPLLink.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		374FF2A182326E4D678428DE /* RemoteWire.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteWire.swift; sourceTree = "<group>"; };
 		37B4B326CFBB1362548CE815 /* DeterministicTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeterministicTransport.swift; sourceTree = "<group>"; };
 		3A408C919CA8C0B7C1C33613 /* OPLLink.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = OPLLink.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		3D5810484EA37A6BD992685E /* PairingState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingState.swift; sourceTree = "<group>"; };
-		40B11DC1CB37DC7F6A1DC00E /* Pods-OPLLinkTests.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-OPLLinkTests.debug.xcconfig"; path = "Target Support Files/Pods-OPLLinkTests/Pods-OPLLinkTests.debug.xcconfig"; sourceTree = "<group>"; };
+		439CF67C5EB54014576030DA /* Pods-OPLLink.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-OPLLink.release.xcconfig"; path = "Target Support Files/Pods-OPLLink/Pods-OPLLink.release.xcconfig"; sourceTree = "<group>"; };
 		45440EBF6652F973C1125566 /* ModelFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelFlowTests.swift; sourceTree = "<group>"; };
 		51112B703A2FB623B3CC7E2D /* RemoteTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteTransport.swift; sourceTree = "<group>"; };
-		571283E576867C1586577087 /* Pods_OPLLinkTests.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_OPLLinkTests.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		51F30E5B968EC70A5B308DD5 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		593393A29C841F83CAF04AEB /* EnvelopeCrypto.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EnvelopeCrypto.swift; sourceTree = "<group>"; };
 		59441092961778B49D1BFC52 /* OPLLinkUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = OPLLinkUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		759EF6F81EA0A6331F7B433C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
-		7E4B8FDB167599B8361F1AE7 /* Pods-OPLLink.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-OPLLink.release.xcconfig"; path = "Target Support Files/Pods-OPLLink/Pods-OPLLink.release.xcconfig"; sourceTree = "<group>"; };
+		5DBA70729853F6CF27B692EA /* Pods-OPLLinkTests.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-OPLLinkTests.release.xcconfig"; path = "Target Support Files/Pods-OPLLinkTests/Pods-OPLLinkTests.release.xcconfig"; sourceTree = "<group>"; };
+		6D93E50CE0DC19BF9FDD2E92 /* Pods-OPLLinkUITests.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-OPLLinkUITests.debug.xcconfig"; path = "Target Support Files/Pods-OPLLinkUITests/Pods-OPLLinkUITests.debug.xcconfig"; sourceTree = "<group>"; };
 		864909BD83763923485545A3 /* LinkDesignSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkDesignSystem.swift; sourceTree = "<group>"; };
 		87927EF6B66C2B2FAB2E70F3 /* OPLLinkTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = OPLLinkTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		8BDC2573DC468290AC657A5D /* TencentIMTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TencentIMTransport.swift; sourceTree = "<group>"; };
-		96326F2BEA076847DBD74986 /* Pods-OPLLink.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-OPLLink.debug.xcconfig"; path = "Target Support Files/Pods-OPLLink/Pods-OPLLink.debug.xcconfig"; sourceTree = "<group>"; };
+		98D4073530A777949C6D5CA2 /* Pods-OPLLinkTests.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-OPLLinkTests.debug.xcconfig"; path = "Target Support Files/Pods-OPLLinkTests/Pods-OPLLinkTests.debug.xcconfig"; sourceTree = "<group>"; };
 		9B9880DAF208A640603FE0E4 /* BrokerWireTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrokerWireTests.swift; sourceTree = "<group>"; };
+		9BF633A06DEA6DD1FE871E69 /* PushNotifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushNotifications.swift; sourceTree = "<group>"; };
 		A3D5A0BED0CD7137621258DC /* LinkAppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkAppModel.swift; sourceTree = "<group>"; };
 		B8868FCEC6370842B5725842 /* OPLLinkApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OPLLinkApp.swift; sourceTree = "<group>"; };
-		B8D2F0A1C6E749D9A8F3E4C5 /* TencentIMTransportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TencentIMTransportTests.swift; sourceTree = "<group>"; };
 		C1C176F1CDF3EA49EF400F58 /* ConversationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationView.swift; sourceTree = "<group>"; };
-		C4D850679B7C6E2A91E5164C /* Pods_OPLLinkUITests.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_OPLLinkUITests.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		C76F9795B82C1A16EC9EAE64 /* Pods-OPLLink.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-OPLLink.debug.xcconfig"; path = "Target Support Files/Pods-OPLLink/Pods-OPLLink.debug.xcconfig"; sourceTree = "<group>"; };
 		C7B3A1BE2878CD37782FEEBE /* RemoteSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteSession.swift; sourceTree = "<group>"; };
-		D1222208DCFF7643EDEDFA5F /* Pods-OPLLinkUITests.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-OPLLinkUITests.release.xcconfig"; path = "Target Support Files/Pods-OPLLinkUITests/Pods-OPLLinkUITests.release.xcconfig"; sourceTree = "<group>"; };
-		D188BB0565928A3206D76688 /* Pods-OPLLinkTests.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-OPLLinkTests.release.xcconfig"; path = "Target Support Files/Pods-OPLLinkTests/Pods-OPLLinkTests.release.xcconfig"; sourceTree = "<group>"; };
 		D4AC13009A401F42C91BFC79 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		D6A32737564FBB94DFC59D75 /* KeychainStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainStore.swift; sourceTree = "<group>"; };
 		D8AD81E8D1F70CFAC73AADBB /* AppEnvironment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppEnvironment.swift; sourceTree = "<group>"; };
 		EB36B18C6E49954F1E07AAF9 /* PairingViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingViews.swift; sourceTree = "<group>"; };
-		F0B4A20A04579BF94DEDD488 /* Pods-OPLLinkUITests.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-OPLLinkUITests.debug.xcconfig"; path = "Target Support Files/Pods-OPLLinkUITests/Pods-OPLLinkUITests.debug.xcconfig"; sourceTree = "<group>"; };
+		F67153CB5630A39D7B3FF02B /* Pods_OPLLinkUITests.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_OPLLinkUITests.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		F6C7D87E283D67F1CC43ABCB /* Pods-OPLLinkUITests.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-OPLLinkUITests.release.xcconfig"; path = "Target Support Files/Pods-OPLLinkUITests/Pods-OPLLinkUITests.release.xcconfig"; sourceTree = "<group>"; };
 		FAE5602E75D336C64866BA0A /* EnvelopeCryptoTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EnvelopeCryptoTests.swift; sourceTree = "<group>"; };
-		FD29D2B6A89378B808F4A55C /* Pods_OPLLink.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_OPLLink.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		FC8C527F587A0D8886567202 /* TencentIMTransportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TencentIMTransportTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
-		437FD2C6C875CE59C384E13F /* Frameworks */ = {
+		3DF4EB92BCD4F110337041C9 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				600BE37DB9DDB49E140BAF81 /* Pods_OPLLinkUITests.framework in Frameworks */,
+				C9FB1BD37AD99980F1D1E681 /* Pods_OPLLinkUITests.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		8AB7D2C76C1D43C15936BF9E /* Frameworks */ = {
+		5A28466A52CD73B04751B548 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				7E1ABDE62BFD168C399E3292 /* Pods_OPLLinkTests.framework in Frameworks */,
+				205613E2500F4C8297F1D9D1 /* Pods_OPLLinkTests.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		B024943C2339492750016E16 /* Frameworks */ = {
+		A5861591B72DDD81C8F1F6DE /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				951BA85E38131949D7643374 /* Pods_OPLLink.framework in Frameworks */,
+				894F0DAF816C11908D3C4A4E /* Pods_OPLLink.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		151956E8BA595FB9616C4E2E /* Pods */ = {
+			isa = PBXGroup;
+			children = (
+				C76F9795B82C1A16EC9EAE64 /* Pods-OPLLink.debug.xcconfig */,
+				439CF67C5EB54014576030DA /* Pods-OPLLink.release.xcconfig */,
+				98D4073530A777949C6D5CA2 /* Pods-OPLLinkTests.debug.xcconfig */,
+				5DBA70729853F6CF27B692EA /* Pods-OPLLinkTests.release.xcconfig */,
+				6D93E50CE0DC19BF9FDD2E92 /* Pods-OPLLinkUITests.debug.xcconfig */,
+				F6C7D87E283D67F1CC43ABCB /* Pods-OPLLinkUITests.release.xcconfig */,
+			);
+			name = Pods;
+			path = Pods;
+			sourceTree = "<group>";
+		};
 		1880A26ADB9544BD6BC8A8DD /* Broker */ = {
 			isa = PBXGroup;
 			children = (
@@ -137,24 +154,14 @@
 				D8AD81E8D1F70CFAC73AADBB /* AppEnvironment.swift */,
 				A3D5A0BED0CD7137621258DC /* LinkAppModel.swift */,
 				B8868FCEC6370842B5725842 /* OPLLinkApp.swift */,
+				9BF633A06DEA6DD1FE871E69 /* PushNotifications.swift */,
 			);
 			path = App;
-			sourceTree = "<group>";
-		};
-		25573E2B7197530E294F1A27 /* Frameworks */ = {
-			isa = PBXGroup;
-			children = (
-				FD29D2B6A89378B808F4A55C /* Pods_OPLLink.framework */,
-				571283E576867C1586577087 /* Pods_OPLLinkTests.framework */,
-				C4D850679B7C6E2A91E5164C /* Pods_OPLLinkUITests.framework */,
-			);
-			name = Frameworks;
 			sourceTree = "<group>";
 		};
 		2F944DEF057EA932433EB834 /* OPLLink */ = {
 			isa = PBXGroup;
 			children = (
-				759EF6F81EA0A6331F7B433C /* Info.plist */,
 				1F0ECE4B80AE5254A112FC4B /* App */,
 				1880A26ADB9544BD6BC8A8DD /* Broker */,
 				6BD2734E89D60D2A70C0E66A /* Demo */,
@@ -183,7 +190,7 @@
 				FAE5602E75D336C64866BA0A /* EnvelopeCryptoTests.swift */,
 				45440EBF6652F973C1125566 /* ModelFlowTests.swift */,
 				104F9E6C873D5691E00F313E /* StateAndPrivacyTests.swift */,
-				B8D2F0A1C6E749D9A8F3E4C5 /* TencentIMTransportTests.swift */,
+				FC8C527F587A0D8886567202 /* TencentIMTransportTests.swift */,
 			);
 			path = OPLLinkTests;
 			sourceTree = "<group>";
@@ -199,12 +206,12 @@
 		6BFEE3C26E643BC4AEDC08A4 /* UI */ = {
 			isa = PBXGroup;
 			children = (
+				1D2A445541A65481B03484F1 /* ConversationListView.swift */,
 				C1C176F1CDF3EA49EF400F58 /* ConversationView.swift */,
 				864909BD83763923485545A3 /* LinkDesignSystem.swift */,
 				EB36B18C6E49954F1E07AAF9 /* PairingViews.swift */,
 				D4AC13009A401F42C91BFC79 /* RootView.swift */,
 				04A0084D630B4F36EF937710 /* SettingsView.swift */,
-				0BE828A8494D36A2015DA8F1 /* ConversationListView.swift */,
 			);
 			path = UI;
 			sourceTree = "<group>";
@@ -217,18 +224,12 @@
 			path = Persistence;
 			sourceTree = "<group>";
 		};
-		8A5D814DFF07F12899C136E4 /* Pods */ = {
+		91692D25BA478C3B8E06B2A7 /* Resources */ = {
 			isa = PBXGroup;
 			children = (
-				96326F2BEA076847DBD74986 /* Pods-OPLLink.debug.xcconfig */,
-				7E4B8FDB167599B8361F1AE7 /* Pods-OPLLink.release.xcconfig */,
-				40B11DC1CB37DC7F6A1DC00E /* Pods-OPLLinkTests.debug.xcconfig */,
-				D188BB0565928A3206D76688 /* Pods-OPLLinkTests.release.xcconfig */,
-				F0B4A20A04579BF94DEDD488 /* Pods-OPLLinkUITests.debug.xcconfig */,
-				D1222208DCFF7643EDEDFA5F /* Pods-OPLLinkUITests.release.xcconfig */,
+				51F30E5B968EC70A5B308DD5 /* Assets.xcassets */,
 			);
-			name = Pods;
-			path = Pods;
+			path = Resources;
 			sourceTree = "<group>";
 		};
 		9307F99F3DC773B5EB8BB3E7 /* Tests */ = {
@@ -285,14 +286,25 @@
 			path = OPLLinkUITests;
 			sourceTree = "<group>";
 		};
+		F00CA7D323EB972887F0FD8F /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				28973DFA6297BAB41F007BF6 /* Pods_OPLLink.framework */,
+				01CDE516F46B673AC49CDA91 /* Pods_OPLLinkTests.framework */,
+				F67153CB5630A39D7B3FF02B /* Pods_OPLLinkUITests.framework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
 		FB040BF1032E0343F9CB58B4 = {
 			isa = PBXGroup;
 			children = (
+				91692D25BA478C3B8E06B2A7 /* Resources */,
 				D203B866B093CFFFAD849F45 /* Sources */,
 				9307F99F3DC773B5EB8BB3E7 /* Tests */,
 				CC8B02E042E660991C8A507F /* Products */,
-				8A5D814DFF07F12899C136E4 /* Pods */,
-				25573E2B7197530E294F1A27 /* Frameworks */,
+				151956E8BA595FB9616C4E2E /* Pods */,
+				F00CA7D323EB972887F0FD8F /* Frameworks */,
 			);
 			sourceTree = "<group>";
 		};
@@ -303,11 +315,11 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 21BE9EFD749E779C835260BE /* Build configuration list for PBXNativeTarget "OPLLinkUITests" */;
 			buildPhases = (
-				F647C65AA10BF2BBBDABC9B8 /* [CP] Check Pods Manifest.lock */,
+				35930E2F37A8EC13369B3AB9 /* [CP] Check Pods Manifest.lock */,
 				23735EC6A625C645516CD100 /* Sources */,
-				437FD2C6C875CE59C384E13F /* Frameworks */,
-				9EE99E44402F34A3E4BB6B61 /* [CP] Embed Pods Frameworks */,
-				B88B8B6430B18E43A1AF1177 /* [CP] Copy Pods Resources */,
+				3DF4EB92BCD4F110337041C9 /* Frameworks */,
+				33C8B68C7F0A3B8769B7FFF8 /* [CP] Embed Pods Frameworks */,
+				3D918EFA5A9CBD8401AC9EDD /* [CP] Copy Pods Resources */,
 			);
 			buildRules = (
 			);
@@ -323,11 +335,11 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 126960916B1E7D353C1498EF /* Build configuration list for PBXNativeTarget "OPLLinkTests" */;
 			buildPhases = (
-				6DB58ED9480D79A735681E99 /* [CP] Check Pods Manifest.lock */,
+				B97D3A30A42E4C5FD3B28AC1 /* [CP] Check Pods Manifest.lock */,
 				9B2AB9B476DBEA8C87B85650 /* Sources */,
-				8AB7D2C76C1D43C15936BF9E /* Frameworks */,
-				8893AE08C723752157A608FF /* [CP] Embed Pods Frameworks */,
-				A09338A573C8E411B070618E /* [CP] Copy Pods Resources */,
+				5A28466A52CD73B04751B548 /* Frameworks */,
+				268210278A83560A05F4BDEE /* [CP] Embed Pods Frameworks */,
+				D69091D6DCDD4B49D03D58A4 /* [CP] Copy Pods Resources */,
 			);
 			buildRules = (
 			);
@@ -343,11 +355,12 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 2686F456B447DA55D6DFF871 /* Build configuration list for PBXNativeTarget "OPLLink" */;
 			buildPhases = (
-				92A1B1797BCC46DB0EF71295 /* [CP] Check Pods Manifest.lock */,
+				5D901B0C9E54C5BB47DA1319 /* [CP] Check Pods Manifest.lock */,
 				2A1CF8AC70A58117D19EC9C1 /* Sources */,
-				B024943C2339492750016E16 /* Frameworks */,
-				AB736C41A22972BD52AD7CEA /* [CP] Embed Pods Frameworks */,
-				8CD5B7B030FC41A6678AB36F /* [CP] Copy Pods Resources */,
+				2A6054DC3271F4AC1ACED1BD /* Resources */,
+				A5861591B72DDD81C8F1F6DE /* Frameworks */,
+				4D746C3593A377271C73FDF1 /* [CP] Embed Pods Frameworks */,
+				FEF7F2E2475F5F62CF674B00 /* [CP] Copy Pods Resources */,
 			);
 			buildRules = (
 			);
@@ -368,7 +381,17 @@
 				LastUpgradeCheck = 1430;
 				TargetAttributes = {
 					3FF0C0A0B02CCCFACF7EDFD3 = {
+						DevelopmentTeam = SVVC4TA784;
+						ProvisioningStyle = Automatic;
 						TestTargetID = 70A104C73080A24CD492EE07;
+					};
+					6E720198E6E780B8A7691298 = {
+						DevelopmentTeam = SVVC4TA784;
+						ProvisioningStyle = Automatic;
+					};
+					70A104C73080A24CD492EE07 = {
+						DevelopmentTeam = SVVC4TA784;
+						ProvisioningStyle = Automatic;
 					};
 				};
 			};
@@ -393,30 +416,19 @@
 		};
 /* End PBXProject section */
 
-/* Begin PBXShellScriptBuildPhase section */
-		6DB58ED9480D79A735681E99 /* [CP] Check Pods Manifest.lock */ = {
-			isa = PBXShellScriptBuildPhase;
+/* Begin PBXResourcesBuildPhase section */
+		2A6054DC3271F4AC1ACED1BD /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-			);
-			inputFileListPaths = (
-			);
-			inputPaths = (
-				"${PODS_PODFILE_DIR_PATH}/Podfile.lock",
-				"${PODS_ROOT}/Manifest.lock",
-			);
-			name = "[CP] Check Pods Manifest.lock";
-			outputFileListPaths = (
-			);
-			outputPaths = (
-				"$(DERIVED_FILE_DIR)/Pods-OPLLinkTests-checkManifestLockResult.txt",
+				F8AC0A8985F03E19C8BCDDB5 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null\nif [ $? != 0 ] ; then\n    # print error to STDERR\n    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2\n    exit 1\nfi\n# This output is used by Xcode 'outputs' to avoid re-running this script phase.\necho \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"\n";
-			showEnvVarsInLog = 0;
 		};
-		8893AE08C723752157A608FF /* [CP] Embed Pods Frameworks */ = {
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		268210278A83560A05F4BDEE /* [CP] Embed Pods Frameworks */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -433,46 +445,7 @@
 			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-OPLLinkTests/Pods-OPLLinkTests-frameworks.sh\"\n";
 			showEnvVarsInLog = 0;
 		};
-		8CD5B7B030FC41A6678AB36F /* [CP] Copy Pods Resources */ = {
-			isa = PBXShellScriptBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-				"${PODS_ROOT}/Target Support Files/Pods-OPLLink/Pods-OPLLink-resources-${CONFIGURATION}-input-files.xcfilelist",
-			);
-			name = "[CP] Copy Pods Resources";
-			outputFileListPaths = (
-				"${PODS_ROOT}/Target Support Files/Pods-OPLLink/Pods-OPLLink-resources-${CONFIGURATION}-output-files.xcfilelist",
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-OPLLink/Pods-OPLLink-resources.sh\"\n";
-			showEnvVarsInLog = 0;
-		};
-		92A1B1797BCC46DB0EF71295 /* [CP] Check Pods Manifest.lock */ = {
-			isa = PBXShellScriptBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-			);
-			inputPaths = (
-				"${PODS_PODFILE_DIR_PATH}/Podfile.lock",
-				"${PODS_ROOT}/Manifest.lock",
-			);
-			name = "[CP] Check Pods Manifest.lock";
-			outputFileListPaths = (
-			);
-			outputPaths = (
-				"$(DERIVED_FILE_DIR)/Pods-OPLLink-checkManifestLockResult.txt",
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null\nif [ $? != 0 ] ; then\n    # print error to STDERR\n    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2\n    exit 1\nfi\n# This output is used by Xcode 'outputs' to avoid re-running this script phase.\necho \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"\n";
-			showEnvVarsInLog = 0;
-		};
-		9EE99E44402F34A3E4BB6B61 /* [CP] Embed Pods Frameworks */ = {
+		33C8B68C7F0A3B8769B7FFF8 /* [CP] Embed Pods Frameworks */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -489,58 +462,7 @@
 			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-OPLLinkUITests/Pods-OPLLinkUITests-frameworks.sh\"\n";
 			showEnvVarsInLog = 0;
 		};
-		A09338A573C8E411B070618E /* [CP] Copy Pods Resources */ = {
-			isa = PBXShellScriptBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-				"${PODS_ROOT}/Target Support Files/Pods-OPLLinkTests/Pods-OPLLinkTests-resources-${CONFIGURATION}-input-files.xcfilelist",
-			);
-			name = "[CP] Copy Pods Resources";
-			outputFileListPaths = (
-				"${PODS_ROOT}/Target Support Files/Pods-OPLLinkTests/Pods-OPLLinkTests-resources-${CONFIGURATION}-output-files.xcfilelist",
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-OPLLinkTests/Pods-OPLLinkTests-resources.sh\"\n";
-			showEnvVarsInLog = 0;
-		};
-		AB736C41A22972BD52AD7CEA /* [CP] Embed Pods Frameworks */ = {
-			isa = PBXShellScriptBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-				"${PODS_ROOT}/Target Support Files/Pods-OPLLink/Pods-OPLLink-frameworks-${CONFIGURATION}-input-files.xcfilelist",
-			);
-			name = "[CP] Embed Pods Frameworks";
-			outputFileListPaths = (
-				"${PODS_ROOT}/Target Support Files/Pods-OPLLink/Pods-OPLLink-frameworks-${CONFIGURATION}-output-files.xcfilelist",
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-OPLLink/Pods-OPLLink-frameworks.sh\"\n";
-			showEnvVarsInLog = 0;
-		};
-		B88B8B6430B18E43A1AF1177 /* [CP] Copy Pods Resources */ = {
-			isa = PBXShellScriptBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-				"${PODS_ROOT}/Target Support Files/Pods-OPLLinkUITests/Pods-OPLLinkUITests-resources-${CONFIGURATION}-input-files.xcfilelist",
-			);
-			name = "[CP] Copy Pods Resources";
-			outputFileListPaths = (
-				"${PODS_ROOT}/Target Support Files/Pods-OPLLinkUITests/Pods-OPLLinkUITests-resources-${CONFIGURATION}-output-files.xcfilelist",
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-OPLLinkUITests/Pods-OPLLinkUITests-resources.sh\"\n";
-			showEnvVarsInLog = 0;
-		};
-		F647C65AA10BF2BBBDABC9B8 /* [CP] Check Pods Manifest.lock */ = {
+		35930E2F37A8EC13369B3AB9 /* [CP] Check Pods Manifest.lock */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -562,6 +484,118 @@
 			shellScript = "diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null\nif [ $? != 0 ] ; then\n    # print error to STDERR\n    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2\n    exit 1\nfi\n# This output is used by Xcode 'outputs' to avoid re-running this script phase.\necho \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"\n";
 			showEnvVarsInLog = 0;
 		};
+		3D918EFA5A9CBD8401AC9EDD /* [CP] Copy Pods Resources */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-OPLLinkUITests/Pods-OPLLinkUITests-resources-${CONFIGURATION}-input-files.xcfilelist",
+			);
+			name = "[CP] Copy Pods Resources";
+			outputFileListPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-OPLLinkUITests/Pods-OPLLinkUITests-resources-${CONFIGURATION}-output-files.xcfilelist",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-OPLLinkUITests/Pods-OPLLinkUITests-resources.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
+		4D746C3593A377271C73FDF1 /* [CP] Embed Pods Frameworks */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-OPLLink/Pods-OPLLink-frameworks-${CONFIGURATION}-input-files.xcfilelist",
+			);
+			name = "[CP] Embed Pods Frameworks";
+			outputFileListPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-OPLLink/Pods-OPLLink-frameworks-${CONFIGURATION}-output-files.xcfilelist",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-OPLLink/Pods-OPLLink-frameworks.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
+		5D901B0C9E54C5BB47DA1319 /* [CP] Check Pods Manifest.lock */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"${PODS_PODFILE_DIR_PATH}/Podfile.lock",
+				"${PODS_ROOT}/Manifest.lock",
+			);
+			name = "[CP] Check Pods Manifest.lock";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/Pods-OPLLink-checkManifestLockResult.txt",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null\nif [ $? != 0 ] ; then\n    # print error to STDERR\n    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2\n    exit 1\nfi\n# This output is used by Xcode 'outputs' to avoid re-running this script phase.\necho \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"\n";
+			showEnvVarsInLog = 0;
+		};
+		B97D3A30A42E4C5FD3B28AC1 /* [CP] Check Pods Manifest.lock */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"${PODS_PODFILE_DIR_PATH}/Podfile.lock",
+				"${PODS_ROOT}/Manifest.lock",
+			);
+			name = "[CP] Check Pods Manifest.lock";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/Pods-OPLLinkTests-checkManifestLockResult.txt",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null\nif [ $? != 0 ] ; then\n    # print error to STDERR\n    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2\n    exit 1\nfi\n# This output is used by Xcode 'outputs' to avoid re-running this script phase.\necho \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"\n";
+			showEnvVarsInLog = 0;
+		};
+		D69091D6DCDD4B49D03D58A4 /* [CP] Copy Pods Resources */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-OPLLinkTests/Pods-OPLLinkTests-resources-${CONFIGURATION}-input-files.xcfilelist",
+			);
+			name = "[CP] Copy Pods Resources";
+			outputFileListPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-OPLLinkTests/Pods-OPLLinkTests-resources-${CONFIGURATION}-output-files.xcfilelist",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-OPLLinkTests/Pods-OPLLinkTests-resources.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
+		FEF7F2E2475F5F62CF674B00 /* [CP] Copy Pods Resources */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-OPLLink/Pods-OPLLink-resources-${CONFIGURATION}-input-files.xcfilelist",
+			);
+			name = "[CP] Copy Pods Resources";
+			outputFileListPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-OPLLink/Pods-OPLLink-resources-${CONFIGURATION}-output-files.xcfilelist",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-OPLLink/Pods-OPLLink-resources.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -579,6 +613,7 @@
 			files = (
 				B2CB7FA49641AC0D8C684F08 /* AppEnvironment.swift in Sources */,
 				02965E61F92D5D5313F0AF4A /* BrokerClient.swift in Sources */,
+				1B5FA1095F6E92F7571AA31D /* ConversationListView.swift in Sources */,
 				20586E563FF212B18793310C /* ConversationView.swift in Sources */,
 				836D1B600DDEEEE8243490CE /* DeterministicTransport.swift in Sources */,
 				C64149D694815F91CEB4DE0D /* EnvelopeCrypto.swift in Sources */,
@@ -589,12 +624,12 @@
 				BD5F28B4127FF7EE3C4091A3 /* PairingState.swift in Sources */,
 				E8D632EFB85C8A0B827073B6 /* PairingViews.swift in Sources */,
 				2B6B6BA02A826D0D5286975F /* ProtectedAppStorage.swift in Sources */,
+				23C899EA255929E7E55652B8 /* PushNotifications.swift in Sources */,
 				591677CD31D8A400D07C7AB9 /* RemoteSession.swift in Sources */,
 				EFA7A15A9238DBA16A443453 /* RemoteTransport.swift in Sources */,
 				F2DC493C1B5A8D92C1F3DC90 /* RemoteWire.swift in Sources */,
 				040C97653C289EAA6A7F52BB /* RootView.swift in Sources */,
 				31233106C411FB3AAF5CF493 /* SettingsView.swift in Sources */,
-				118D77E51B62AB8271B6B375 /* ConversationListView.swift in Sources */,
 				75D8341A9B10FD20D705F417 /* TencentIMTransport.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -607,7 +642,7 @@
 				CFA1C435E90186D7E20A2389 /* EnvelopeCryptoTests.swift in Sources */,
 				6DF7D89B09C5C1AD2E78EA0D /* ModelFlowTests.swift in Sources */,
 				71F570F1D2DEB4FEEC010BC1 /* StateAndPrivacyTests.swift in Sources */,
-				A7C1E9F0A5D348C8B7E1F2D3 /* TencentIMTransportTests.swift in Sources */,
+				EAEB56D0FE5D167C0AAB68D1 /* TencentIMTransportTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -629,10 +664,12 @@
 /* Begin XCBuildConfiguration section */
 		3A8C44E4E6BBEB14D0326049 /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 96326F2BEA076847DBD74986 /* Pods-OPLLink.debug.xcconfig */;
+			baseConfigurationReference = C76F9795B82C1A16EC9EAE64 /* Pods-OPLLink.debug.xcconfig */;
 			buildSettings = {
+				APS_ENVIRONMENT = development;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_ENTITLEMENTS = Sources/OPLLink/OPLLink.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
 				INFOPLIST_FILE = Sources/OPLLink/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -647,10 +684,12 @@
 		};
 		507A2E4D0846104B17C404FC /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 7E4B8FDB167599B8361F1AE7 /* Pods-OPLLink.release.xcconfig */;
+			baseConfigurationReference = 439CF67C5EB54014576030DA /* Pods-OPLLink.release.xcconfig */;
 			buildSettings = {
+				APS_ENVIRONMENT = production;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_ENTITLEMENTS = Sources/OPLLink/OPLLink.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Distribution";
 				INFOPLIST_FILE = Sources/OPLLink/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -665,7 +704,7 @@
 		};
 		5D5A57CA5B7BA03DCEA08A53 /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 40B11DC1CB37DC7F6A1DC00E /* Pods-OPLLinkTests.debug.xcconfig */;
+			baseConfigurationReference = 98D4073530A777949C6D5CA2 /* Pods-OPLLinkTests.debug.xcconfig */;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				GENERATE_INFOPLIST_FILE = YES;
@@ -683,7 +722,7 @@
 		};
 		601FE3F02FD54B31BFB0804E /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = D188BB0565928A3206D76688 /* Pods-OPLLinkTests.release.xcconfig */;
+			baseConfigurationReference = 5DBA70729853F6CF27B692EA /* Pods-OPLLinkTests.release.xcconfig */;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				GENERATE_INFOPLIST_FILE = YES;
@@ -732,11 +771,11 @@
 				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
-				CODE_SIGNING_ALLOWED = NO;
-				CODE_SIGNING_REQUIRED = NO;
-				CODE_SIGN_IDENTITY = "";
+				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = SVVC4TA784;
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
@@ -748,6 +787,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -791,11 +831,11 @@
 				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
-				CODE_SIGNING_ALLOWED = NO;
-				CODE_SIGNING_REQUIRED = NO;
-				CODE_SIGN_IDENTITY = "";
+				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = SVVC4TA784;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
@@ -813,6 +853,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -826,7 +867,7 @@
 		};
 		8CF9AE2545E9AF5C78491547 /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = F0B4A20A04579BF94DEDD488 /* Pods-OPLLinkUITests.debug.xcconfig */;
+			baseConfigurationReference = 6D93E50CE0DC19BF9FDD2E92 /* Pods-OPLLinkUITests.debug.xcconfig */;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				GENERATE_INFOPLIST_FILE = YES;
@@ -844,7 +885,7 @@
 		};
 		F27A94C32EFBD301D5CAD89C /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = D1222208DCFF7643EDEDFA5F /* Pods-OPLLinkUITests.release.xcconfig */;
+			baseConfigurationReference = F6C7D87E283D67F1CC43ABCB /* Pods-OPLLinkUITests.release.xcconfig */;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				GENERATE_INFOPLIST_FILE = YES;

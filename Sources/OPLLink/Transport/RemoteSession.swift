@@ -40,6 +40,10 @@ final class RemoteSession {
         try await transport.refreshCredentials()
     }
 
+    func setPushToken(_ token: Data) async {
+        await transport.setPushToken(token)
+    }
+
     private func receive(_ transportEvent: RemoteTransportEvent) {
         switch transportEvent {
         case .encryptedEvent(let envelope):

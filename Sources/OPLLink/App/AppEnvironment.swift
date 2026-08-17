@@ -27,8 +27,36 @@ struct AppEnvironment {
     let protectedStorage: ProtectedAppStorage
     let transportFactory: (PairKeyMaterial, @escaping () async throws -> TransportCredential) -> RemoteTransport
     let demoMaterial: DemoPairingMaterial?
+    let pushCoordinator: PushSignalCoordinator?
 
-    static func live(arguments: [String] = ProcessInfo.processInfo.arguments) -> AppEnvironment {
+    init(
+        mode: AppLaunchMode,
+        startPaired: Bool,
+        resetLocalState: Bool,
+        broker: PairingBroker,
+        keychain: KeychainStore,
+        secretStore: PairSecretStore,
+        protectedStorage: ProtectedAppStorage,
+        transportFactory: @escaping (PairKeyMaterial, @escaping () async throws -> TransportCredential) -> RemoteTransport,
+        demoMaterial: DemoPairingMaterial?,
+        pushCoordinator: PushSignalCoordinator? = nil
+    ) {
+        self.mode = mode
+        self.startPaired = startPaired
+        self.resetLocalState = resetLocalState
+        self.broker = broker
+        self.keychain = keychain
+        self.secretStore = secretStore
+        self.protectedStorage = protectedStorage
+        self.transportFactory = transportFactory
+        self.demoMaterial = demoMaterial
+        self.pushCoordinator = pushCoordinator
+    }
+
+    static func live(
+        arguments: [String] = ProcessInfo.processInfo.arguments,
+        pushCoordinator: PushSignalCoordinator? = nil
+    ) -> AppEnvironment {
         let mode = AppLaunchMode(arguments: arguments)
         let keychain: KeychainStore = mode == .production ? SystemKeychainStore() : InMemoryKeychainStore()
         let secretStore = PairSecretStore(keychain: keychain)
@@ -50,7 +78,8 @@ struct AppEnvironment {
                 transportFactory: { pairMaterial, _ in
                     DeterministicRemoteTransport(desktop: FakeDesktop(material: material.desktop))
                 },
-                demoMaterial: material
+                demoMaterial: material,
+                pushCoordinator: pushCoordinator
             )
         case .production:
             return AppEnvironment(
@@ -62,7 +91,8 @@ struct AppEnvironment {
                 secretStore: secretStore,
                 protectedStorage: storage,
                 transportFactory: Self.productionTransport,
-                demoMaterial: nil
+                demoMaterial: nil,
+                pushCoordinator: pushCoordinator
             )
         }
     }

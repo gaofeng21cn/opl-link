@@ -8,9 +8,10 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
-    CODE_SIGNING_ALLOWED: "NO"
-    CODE_SIGNING_REQUIRED: "NO"
-    CODE_SIGN_IDENTITY: ""
+    DEVELOPMENT_TEAM: SVVC4TA784
+    CODE_SIGN_STYLE: Automatic
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
 targets:
   OPLLink:
     type: application
@@ -19,16 +20,32 @@ targets:
       - path: Sources/OPLLink
         includes:
           - "**/*.swift"
+      - path: Resources
     info:
       path: Sources/OPLLink/Info.plist
       properties:
         NSCameraUsageDescription: 用于扫描桌面 OPL App 生成的一次性配对二维码。
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: {}
+    entitlements:
+      path: Sources/OPLLink/OPLLink.entitlements
+      properties:
+        aps-environment: "$(APS_ENVIRONMENT)"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.onepersonlab.link
         PRODUCT_NAME: OPL Link
         TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_ENTITLEMENTS: Sources/OPLLink/OPLLink.entitlements
+      configs:
+        Debug:
+          APS_ENVIRONMENT: development
+          CODE_SIGN_IDENTITY: Apple Development
+        Release:
+          APS_ENVIRONMENT: production
+          CODE_SIGN_IDENTITY: Apple Distribution
     scheme:
       testTargets:
         - OPLLinkTests

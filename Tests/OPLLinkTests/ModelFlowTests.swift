@@ -39,6 +39,40 @@ final class ModelFlowTests: XCTestCase {
         XCTAssertEqual(transport?.sendCount, 3, "初始同步、未知发送、刷新各是一条加密 command")
     }
 
+    func testGenericPushSignalRefreshesCanonicalProjection() async throws {
+        let material = DemoPairingMaterial.make(pairID: "pair-push-signal")
+        let coordinator = PushSignalCoordinator()
+        let keychain = InMemoryKeychainStore()
+        let secretStore = PairSecretStore(keychain: keychain)
+        let storage = ProtectedAppStorage(directory: FileManager.default.temporaryDirectory.appendingPathComponent("opl-link-push-signal-\(UUID().uuidString)"))
+        var transport: TestRemoteTransport?
+        let environment = AppEnvironment(
+            mode: .demo,
+            startPaired: true,
+            resetLocalState: true,
+            broker: DemoPairingBroker(material: material),
+            keychain: keychain,
+            secretStore: secretStore,
+            protectedStorage: storage,
+            transportFactory: { _, _ in
+                let value = TestRemoteTransport(desktopMaterial: material.desktop)
+                transport = value
+                return value
+            },
+            demoMaterial: material,
+            pushCoordinator: coordinator
+        )
+        let model = environment.makeModel()
+        await model.start()
+        let initialSendCount = try XCTUnwrap(transport?.sendCount)
+
+        coordinator.receiveGenericSignal()
+        for _ in 0..<4 { await Task.yield() }
+
+        XCTAssertEqual(transport?.sendCount, initialSendCount + 1)
+        XCTAssertEqual(model.pairingState, .pairedReady)
+    }
+
     func testBackgroundSnapshotCannotRetargetExplicitConversationCommand() async throws {
         let material = DemoPairingMaterial.make()
         let keychain = InMemoryKeychainStore()
@@ -708,6 +742,8 @@ private final class TestRemoteTransport: RemoteTransport {
     func refreshCredentials() async throws -> TransportCredential {
         TransportCredential(provider: "tencent_cloud_im", sdkAppID: 0, providerUserID: "ios-demo-user", peerProviderUserID: "desktop-demo-user", usersig: "demo-usersig", expiresAt: Date().addingTimeInterval(300))
     }
+
+    func setPushToken(_ token: Data) async {}
 }
 
 @MainActor

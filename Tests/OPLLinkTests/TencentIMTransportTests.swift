@@ -112,6 +112,42 @@ final class TencentIMTransportTests: XCTestCase {
         client.emit(.kickedOffline)
         XCTAssertTrue(events.contains { if case .terminal(.kickedOffline) = $0 { return true }; return false })
     }
+
+    func testPushTokenConfigurationHandlesEitherArrivalOrderAndDeduplicates() async throws {
+        let token = Data(repeating: 0x42, count: 32)
+        let credential = TransportCredential(
+            provider: "tencent_cloud_im",
+            sdkAppID: 123,
+            providerUserID: "ios-user",
+            peerProviderUserID: "desktop-user",
+            usersig: "sig",
+            expiresAt: Date().addingTimeInterval(300),
+            pushBusinessID: 271
+        )
+
+        let tokenFirstClient = RecordingTencentIMClient()
+        let tokenFirst = TencentIMTransport(client: tokenFirstClient) {
+            throw RemoteTransportError.credentialsExpired
+        }
+        await tokenFirst.setPushToken(token)
+        XCTAssertTrue(tokenFirstClient.apnsCalls.isEmpty)
+        try await tokenFirst.connect(using: credential)
+        await tokenFirst.setPushToken(token)
+        XCTAssertEqual(tokenFirstClient.apnsCalls.count, 1)
+        XCTAssertEqual(tokenFirstClient.apnsCalls[0].token, token)
+        XCTAssertEqual(tokenFirstClient.apnsCalls[0].businessID, 271)
+
+        let credentialFirstClient = RecordingTencentIMClient()
+        let credentialFirst = TencentIMTransport(client: credentialFirstClient) {
+            throw RemoteTransportError.credentialsExpired
+        }
+        try await credentialFirst.connect(using: credential)
+        XCTAssertTrue(credentialFirstClient.apnsCalls.isEmpty)
+        await credentialFirst.setPushToken(token)
+        XCTAssertEqual(credentialFirstClient.apnsCalls.count, 1)
+        XCTAssertEqual(credentialFirstClient.apnsCalls[0].token, token)
+        XCTAssertEqual(credentialFirstClient.apnsCalls[0].businessID, 271)
+    }
 }
 
 @MainActor
@@ -127,6 +163,7 @@ private final class RecordingTencentIMClient: TencentIMClient {
     var loginCalls: [LoginCall] = []
     var lastSendUserID: String?
     var nextSendError: Error?
+    var apnsCalls: [(token: Data, businessID: Int32)] = []
 
     func login(sdkAppID: UInt64, userID: String, usersig: String) async throws {
         loginCalls.append(LoginCall(sdkAppID: sdkAppID, userID: userID, usersig: usersig))
@@ -140,6 +177,10 @@ private final class RecordingTencentIMClient: TencentIMClient {
             self.nextSendError = nil
             throw nextSendError
         }
+    }
+
+    func setAPNSToken(_ token: Data, businessID: Int32) async throws {
+        apnsCalls.append((token: token, businessID: businessID))
     }
 
     func emitMessage(sender: String, data: Data) {

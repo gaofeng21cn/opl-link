@@ -7,6 +7,25 @@ struct TransportCredential: Sendable, Equatable {
     let peerProviderUserID: String
     let usersig: String
     let expiresAt: Date
+    let pushBusinessID: Int32?
+
+    init(
+        provider: String,
+        sdkAppID: UInt64,
+        providerUserID: String,
+        peerProviderUserID: String,
+        usersig: String,
+        expiresAt: Date,
+        pushBusinessID: Int32? = nil
+    ) {
+        self.provider = provider
+        self.sdkAppID = sdkAppID
+        self.providerUserID = providerUserID
+        self.peerProviderUserID = peerProviderUserID
+        self.usersig = usersig
+        self.expiresAt = expiresAt
+        self.pushBusinessID = pushBusinessID
+    }
 }
 
 enum TransportConnectionState: Equatable, Sendable {
@@ -53,6 +72,7 @@ protocol RemoteTransport: AnyObject {
     func disconnect() async
     func send(_ envelope: EncryptedEnvelope) async throws
     func refreshCredentials() async throws -> TransportCredential
+    func setPushToken(_ token: Data) async
 }
 
 @MainActor
@@ -75,4 +95,6 @@ final class UnconfiguredRemoteTransport: RemoteTransport {
     func refreshCredentials() async throws -> TransportCredential {
         throw RemoteTransportError.unavailable("实时 transport 尚未配置")
     }
+
+    func setPushToken(_ token: Data) async {}
 }

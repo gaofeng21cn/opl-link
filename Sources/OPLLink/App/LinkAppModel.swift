@@ -10,6 +10,7 @@ final class LinkAppModel {
     private let secretStore: PairSecretStore
     private let storage: ProtectedAppStorage
     private let transportFactory: (PairKeyMaterial, @escaping () async throws -> TransportCredential) -> RemoteTransport
+    private var pushCoordinator: PushSignalCoordinator?
     private let deviceID: String
 
     private var stateMachine: PairingStateMachine
@@ -21,6 +22,7 @@ final class LinkAppModel {
     private var started = false
     private var lifecycleTask: Task<Void, Never>?
     private var canonicalRefreshTask: Task<Void, Never>?
+    private var pushToken: Data?
 
     var pairingState: PairingState
     var conversations: [ConversationSummary] = []
@@ -40,7 +42,9 @@ final class LinkAppModel {
         self.secretStore = environment.secretStore
         self.storage = environment.protectedStorage
         self.transportFactory = environment.transportFactory
+        self.pushCoordinator = environment.pushCoordinator
         self.deviceID = "ios-\(UUID().uuidString.lowercased())"
+        self.pushToken = environment.pushCoordinator?.deviceToken
         self.stateMachine = PairingStateMachine()
         self.pairingState = .inviteRequired
 
@@ -77,6 +81,8 @@ final class LinkAppModel {
         } else if !environment.resetLocalState {
             try? secretStore.clearPending()
         }
+
+        bindPushCoordinator()
     }
 
     var isPaired: Bool {
@@ -324,7 +330,7 @@ final class LinkAppModel {
             guard credential.providerUserID == activation.providerUserID,
                   credential.peerProviderUserID == activation.peerProviderUserID
             else { throw BrokerClientError.invalidResponse }
-            let transportCredential = try validatedTransportCredential(credential)
+            let transportCredential = try validatedTransportCredential(credential, fallbackPushBusinessID: activation.pushBusinessID)
             let material = try makeMaterial(pairingID: pairingID, activation: activation, activeCredential: activeCredential)
             try secretStore.save(material)
             try secretStore.clearPending()
@@ -427,6 +433,9 @@ final class LinkAppModel {
             if session == nil || session?.connectionState != .connected {
                 try await restoreActiveSession()
             }
+            if environment.mode == .production {
+                await pushCoordinator?.requestAuthorizationAndRegister()
+            }
             await refreshCanonicalState()
         } catch {
             markUnavailableAfterRestoreFailure(error)
@@ -475,6 +484,26 @@ final class LinkAppModel {
     }
 
     func clearError() { lastError = nil }
+
+    func attachPushCoordinator(_ coordinator: PushSignalCoordinator) {
+        guard pushCoordinator !== coordinator else { return }
+        pushCoordinator = coordinator
+        pushToken = coordinator.deviceToken
+        bindPushCoordinator()
+    }
+
+    private func bindPushCoordinator() {
+        pushCoordinator?.tokenHandler = { [weak self] token in
+            Task { @MainActor [weak self] in
+                await self?.receivePushToken(token)
+            }
+        }
+        pushCoordinator?.signalHandler = { [weak self] in
+            Task { @MainActor [weak self] in
+                await self?.refreshCanonicalState()
+            }
+        }
+    }
 
     private func establishDemoSession(material: PairKeyMaterial) async throws {
         let credential = TransportCredential(provider: "tencent_cloud_im", sdkAppID: 0, providerUserID: "ios-demo-user", peerProviderUserID: "desktop-demo-user", usersig: "demo-usersig", expiresAt: Date().addingTimeInterval(3600))
@@ -563,6 +592,19 @@ final class LinkAppModel {
         }
         try await session.connect(using: credential)
         self.session = session
+        if let pushToken {
+            await session.setPushToken(pushToken)
+        }
+        if environment.mode == .production {
+            await pushCoordinator?.requestAuthorizationAndRegister()
+        }
+    }
+
+    private func receivePushToken(_ token: Data) async {
+        pushToken = token
+        if let session {
+            await session.setPushToken(token)
+        }
     }
 
     @discardableResult
@@ -795,7 +837,10 @@ final class LinkAppModel {
         return try validatedTransportCredential(response)
     }
 
-    private func validatedTransportCredential(_ response: BrokerCredentialResponse) throws -> TransportCredential {
+    private func validatedTransportCredential(
+        _ response: BrokerCredentialResponse,
+        fallbackPushBusinessID: Int32? = nil
+    ) throws -> TransportCredential {
         guard response.protocolVersion == EncryptedEnvelope.protocolVersion,
               response.provider == "tencent_cloud_im",
               response.sdkAppID > 0 || environment.mode != .production,
@@ -812,7 +857,8 @@ final class LinkAppModel {
             providerUserID: response.providerUserID,
             peerProviderUserID: response.peerProviderUserID,
             usersig: response.usersig,
-            expiresAt: response.usersigExpiresAt
+            expiresAt: response.usersigExpiresAt,
+            pushBusinessID: response.pushBusinessID ?? fallbackPushBusinessID
         )
     }
 

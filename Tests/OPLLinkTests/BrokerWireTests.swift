@@ -63,6 +63,43 @@ final class BrokerWireTests: XCTestCase {
         XCTAssertEqual(object["peer_provider_user_id"] as? String, "desktop-user")
     }
 
+    func testPushBusinessIDIsOptionalAndUsesTheBrokerWireKey() throws {
+        let response = BrokerCredentialResponse(
+            protocolVersion: EncryptedEnvelope.protocolVersion,
+            provider: "tencent_cloud_im",
+            sdkAppID: 123,
+            providerUserID: "ios-user",
+            peerProviderUserID: "desktop-user",
+            usersig: "short-lived",
+            usersigExpiresAt: Date().addingTimeInterval(300),
+            pushBusinessID: 271
+        )
+        let encoded = try WireJSON.encoder().encode(response)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        XCTAssertEqual(object["push_business_id"] as? Int, 271)
+        XCTAssertNil(object["pushBusinessID"])
+
+        let decoded = try WireJSON.decoder().decode(BrokerCredentialResponse.self, from: encoded)
+        XCTAssertEqual(decoded.pushBusinessID, 271)
+
+        let activation = DeviceActivation(
+            deviceID: "ios-1",
+            deviceLabel: "我的 iPhone",
+            peerDeviceID: "desktop-1",
+            peerDeviceLabel: "我的桌面",
+            providerUserID: "ios-user",
+            peerProviderUserID: "desktop-user",
+            peerPublicKey: "peer-public-key",
+            sdkAppID: 123,
+            usersig: "short-lived",
+            usersigExpiresAt: Date().addingTimeInterval(300),
+            pushBusinessID: 271
+        )
+        let activationData = try WireJSON.encoder().encode(activation)
+        let decodedActivation = try WireJSON.decoder().decode(DeviceActivation.self, from: activationData)
+        XCTAssertEqual(decodedActivation.pushBusinessID, 271)
+    }
+
     func testRemoteProjectionAndCommandFieldsUseCanonicalWireNames() throws {
         let conversation = ConversationSummary(id: "thread-1", title: "标题", status: .running, updatedAt: Date(timeIntervalSince1970: 1), needsUserAction: true, activeTurnID: "turn-1")
         let conversationObject = try XCTUnwrap(JSONSerialization.jsonObject(with: WireJSON.encoder().encode(conversation)) as? [String: Any])

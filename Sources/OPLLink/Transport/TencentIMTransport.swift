@@ -21,6 +21,7 @@ protocol TencentIMClient: AnyObject {
     func login(sdkAppID: UInt64, userID: String, usersig: String) async throws
     func logout() async
     func sendCustomMessage(to userID: String, data: Data) async throws
+    func setAPNSToken(_ token: Data, businessID: Int32) async throws
 }
 
 #if canImport(ImSDK_Plus)
@@ -104,6 +105,23 @@ final class TencentIMSDKClient: NSObject, TencentIMClient, @preconcurrency V2TIM
         }
     }
 
+    func setAPNSToken(_ token: Data, businessID: Int32) async throws {
+        let config = V2TIMAPNSConfig()
+        config.token = token
+        config.businessID = businessID
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            manager.setAPNS(
+                config: config,
+                succ: {
+                    continuation.resume(returning: ())
+                },
+                fail: { code, desc in
+                    continuation.resume(throwing: Self.mapFailure(code: Int(code), message: desc))
+                }
+            )
+        }
+    }
+
     func onConnecting() {
         eventHandler?(.connectionChanged(.connecting))
     }
@@ -157,6 +175,8 @@ final class TencentIMSDKClient: TencentIMClient {
     func sendCustomMessage(to userID: String, data: Data) async throws {
         throw RemoteTransportError.unavailable("Tencent IM SDK 未链接；请使用 CocoaPods workspace 构建")
     }
+
+    func setAPNSToken(_ token: Data, businessID: Int32) async throws {}
 }
 #endif
 
@@ -166,8 +186,15 @@ final class TencentIMTransport: RemoteTransport {
     private let credentialRefresher: () async throws -> TransportCredential
     private var credential: TransportCredential?
     private var peerProviderUserID: String?
+    private var pushToken: Data?
+    private var configuredPush: PushConfiguration?
     private(set) var state: TransportConnectionState = .disconnected
     var eventHandler: ((RemoteTransportEvent) -> Void)?
+
+    private struct PushConfiguration: Equatable {
+        let token: Data
+        let businessID: Int32
+    }
 
     init(client: TencentIMClient, credentialRefresher: @escaping () async throws -> TransportCredential) {
         self.client = client
@@ -203,6 +230,7 @@ final class TencentIMTransport: RemoteTransport {
         do {
             try await client.login(sdkAppID: credential.sdkAppID, userID: credential.providerUserID, usersig: credential.usersig)
             self.credential = credential
+            await configurePushIfReady()
             if state != .connected {
                 state = .connected
                 eventHandler?(.connectionChanged(.connected))
@@ -218,6 +246,7 @@ final class TencentIMTransport: RemoteTransport {
         await client.logout()
         credential = nil
         peerProviderUserID = nil
+        configuredPush = nil
         state = .disconnected
         eventHandler?(.connectionChanged(.disconnected))
     }
@@ -250,6 +279,7 @@ final class TencentIMTransport: RemoteTransport {
         do {
             try await client.login(sdkAppID: refreshed.sdkAppID, userID: refreshed.providerUserID, usersig: refreshed.usersig)
             credential = refreshed
+            await configurePushIfReady()
             state = .connected
             eventHandler?(.connectionChanged(.connected))
             return refreshed
@@ -257,6 +287,27 @@ final class TencentIMTransport: RemoteTransport {
             state = .unavailable
             eventHandler?(.connectionChanged(.unavailable))
             throw error
+        }
+    }
+
+    func setPushToken(_ token: Data) async {
+        guard !token.isEmpty else { return }
+        pushToken = token
+        await configurePushIfReady()
+    }
+
+    private func configurePushIfReady() async {
+        guard let pushToken,
+              let credential,
+              let businessID = credential.pushBusinessID
+        else { return }
+        let configuration = PushConfiguration(token: pushToken, businessID: businessID)
+        guard configuredPush != configuration else { return }
+        do {
+            try await client.setAPNSToken(pushToken, businessID: businessID)
+            configuredPush = configuration
+        } catch {
+            // Push is optional; foreground transport remains usable when APNs is unavailable.
         }
     }
 

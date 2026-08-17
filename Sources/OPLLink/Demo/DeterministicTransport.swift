@@ -77,6 +77,8 @@ final class DeterministicRemoteTransport: RemoteTransport {
         guard let credential else { throw RemoteTransportError.credentialsExpired }
         return credential
     }
+
+    func setPushToken(_ token: Data) async {}
 }
 
 @MainActor

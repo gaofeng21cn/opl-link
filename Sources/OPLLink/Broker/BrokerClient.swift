@@ -194,6 +194,33 @@ struct DeviceActivation: Codable, Equatable, Sendable {
     let sdkAppID: UInt64
     let usersig: String
     let usersigExpiresAt: Date
+    let pushBusinessID: Int32?
+
+    init(
+        deviceID: String,
+        deviceLabel: String,
+        peerDeviceID: String,
+        peerDeviceLabel: String,
+        providerUserID: String,
+        peerProviderUserID: String,
+        peerPublicKey: String,
+        sdkAppID: UInt64,
+        usersig: String,
+        usersigExpiresAt: Date,
+        pushBusinessID: Int32? = nil
+    ) {
+        self.deviceID = deviceID
+        self.deviceLabel = deviceLabel
+        self.peerDeviceID = peerDeviceID
+        self.peerDeviceLabel = peerDeviceLabel
+        self.providerUserID = providerUserID
+        self.peerProviderUserID = peerProviderUserID
+        self.peerPublicKey = peerPublicKey
+        self.sdkAppID = sdkAppID
+        self.usersig = usersig
+        self.usersigExpiresAt = usersigExpiresAt
+        self.pushBusinessID = pushBusinessID
+    }
 
     enum CodingKeys: String, CodingKey {
         case deviceID = "device_id"
@@ -206,6 +233,7 @@ struct DeviceActivation: Codable, Equatable, Sendable {
         case sdkAppID = "sdk_app_id"
         case usersig
         case usersigExpiresAt = "usersig_expires_at"
+        case pushBusinessID = "push_business_id"
     }
 }
 
@@ -235,6 +263,27 @@ struct BrokerCredentialResponse: Codable, Equatable, Sendable {
     let peerProviderUserID: String
     let usersig: String
     let usersigExpiresAt: Date
+    let pushBusinessID: Int32?
+
+    init(
+        protocolVersion: String,
+        provider: String,
+        sdkAppID: UInt64,
+        providerUserID: String,
+        peerProviderUserID: String,
+        usersig: String,
+        usersigExpiresAt: Date,
+        pushBusinessID: Int32? = nil
+    ) {
+        self.protocolVersion = protocolVersion
+        self.provider = provider
+        self.sdkAppID = sdkAppID
+        self.providerUserID = providerUserID
+        self.peerProviderUserID = peerProviderUserID
+        self.usersig = usersig
+        self.usersigExpiresAt = usersigExpiresAt
+        self.pushBusinessID = pushBusinessID
+    }
 
     enum CodingKeys: String, CodingKey {
         case protocolVersion = "protocol_version"
@@ -244,6 +293,7 @@ struct BrokerCredentialResponse: Codable, Equatable, Sendable {
         case peerProviderUserID = "peer_provider_user_id"
         case usersig
         case usersigExpiresAt = "usersig_expires_at"
+        case pushBusinessID = "push_business_id"
     }
 }
 

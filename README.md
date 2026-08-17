@@ -1,43 +1,98 @@
-# OPL Link
+<p align="center">
+  <img src="assets/branding/opl-link-logo.png" alt="OPL Link logo" width="144" />
+</p>
 
-OPL Link 是 One Person Lab 的原生 iOS 对话连接器。它连接用户自己电脑上正在运行的
-OPL App，显示并继续桌面 Codex 的 canonical conversation/thread；它不在 iPhone 上运行
-OPL runtime，也不建立第二份 conversation history、云端工作台或任务控制面。
+<h1 align="center">OPL Link</h1>
 
-当前仓库已包含 iOS 17+ Xcode 工程、SwiftUI source、provider-neutral transport、E2EE
-envelope、Keychain/storage、配对与撤销流程，以及 unit/UI tests。deterministic fake
-transport 已在 Simulator 验证真实 UI action 到加密 request/event 的纵向链路，官方 Tencent IM
-iOS SDK source 也已接入 CocoaPods workspace。产品 model、双页签 UI 和本地 projection 已统一为
-conversation/thread 语义；`canonical_task.*`、`task.snapshot`、`task.list_snapshot` 与 payload
-`task`/`tasks` 仅作为 `opl_remote_transport.v1` 兼容值保留在 adapter 边界。Cloud broker 与桌面
-connector 已有 canonical source，但 Tencent app credentials、真实跨仓 pair、live provider readback、
-签名、TestFlight 或 App Store 仍未配置或证明。跨端产品真相继续由
-`one-person-lab-app/contracts/app-remote-companion.json` 持有，本仓合同补充 iOS 侧的 conversation
-对象边界。
+<p align="center"><strong>把 iPhone 安全连接到电脑上正在运行的 OPL App</strong></p>
+<p align="center">随时查看和继续桌面 Codex 对话，而不在手机上复制一套 OPL runtime、历史记录或任务控制面。</p>
 
-## 当前决定
+<!--
+Owner: `opl-link`
+Purpose: `public_ios_product_entry`
+State: `source_implemented_live_release_qualification_in_progress`
+Machine boundary: Human-readable product entry. Current behavior and readiness come from contracts, source, tests, signed artifacts, provider readback, TestFlight/App Store Connect, and real-device network qualification.
+-->
 
-- App Store 与主屏名称均为 **OPL Link**，应用内母品牌为 **One Person Lab**。
-- 首发 transport 是腾讯云 IM 体验版；生产只运行一个 provider adapter。
-- `opl_remote_transport.v1`、E2EE envelope、配对生命周期和动作语义保持 provider-neutral。
-- Ably 是后续替换候选，不在 MVP 中双写、自动 fallback 或同步实现第二条生产路径。
-- App 可公开上架；邀请资格和 Cloud broker 的 active pair seat 才是准入边界。TestFlight
-  只承担 Beta 分发，不承担长期容量控制。
-- `task` 只表示桌面对话元数据或虚拟分组，也可引用 OPL Flow、Ledger、Linear；OPL Link
-  不管理 owner、deadline、dependency、stage 或 lifecycle。
+## 为什么需要 OPL Link
 
-## 仓库边界
+OPL App 和 Codex App 一样以对话驱动。用户离开电脑后，真正需要的不是在手机上再建一套工作台，
+而是快速回到电脑上的 canonical conversation/thread：看进展、继续输入、停止当前 turn、处理允许的
+审批，并在必要时撤销连接。
 
-本仓拥有 iOS source、SwiftUI 页面与状态、客户端加密存储、transport adapter API、
-iOS 测试、签名和 App Store/TestFlight carrier。它不拥有桌面 connector、Codex runtime、
-canonical conversation history、Cloud 邀请/席位账本、腾讯账号管理或跨端产品动作清单。
+OPL Link 因此是一款原生 iOS 对话连接器，也可以理解为面向 OPL App 的定制化远程 WebUI：
+手机提供适合小屏和移动网络的原生交互，电脑继续拥有 runtime、模型、权限、文件、Package 和完整
+conversation history。`task` 只可能是桌面对话的元数据、虚拟分组或外部引用，不是由 OPL Link
+管理的独立工作对象。
 
-从以下文档开始：
+## 用户可以完成什么
+
+- 使用桌面 OPL App 生成的一次性邀请完成扫码配对，并核对两端认证短语。
+- 查看、搜索、新建和打开电脑上的 Codex 对话。
+- 继续发送文字、查看流式结果、停止当前 turn，并处理桌面明确投影的低/中影响审批。
+- 在网络恢复或 App 回到前台后重新连接并刷新 canonical conversation；离线时只显示带时间戳的
+  加密只读投影和本地草稿，不排队执行命令。
+- 接收不包含对话文本、路径或审批内容的通用更新信号，并在打开 App 后拉取真实内容。
+- 从任一端撤销配对，清除 iPhone 上的 pair material；再次使用必须重新邀请和配对。
+
+OPL Link 不提供模型、权限、终端、文件系统、Package 生命周期或任务 owner/deadline/dependency/
+stage 管理。这些能力继续留在桌面 OPL App、OPL Flow、OPL Ledger 或 Linear 等各自的 owner 中。
+
+## 系统边界
+
+| 组成 | 负责什么 | 不负责什么 |
+| --- | --- | --- |
+| **OPL Link on iPhone** | 原生对话 UI、加密只读投影、草稿、允许的远程动作、配对与撤销 | Codex runtime、第二份 history、离线命令队列 |
+| **Tencent Cloud IM** | 传递端到端加密的 C2C envelope 和通用推送信号 | 明文对话、canonical history、产品动作执行 |
+| **OPL Cloud broker** | 邀请、pair seat、短时 UserSig、provider identity 生命周期、revoke/reclaim | 对话内容、桌面状态、iPhone 本地密钥 |
+| **Desktop OPL App** | canonical conversation readback、turn 执行、模型与权限、文件和 Package truth | 把业务 authority 交给云端 transport |
+
+iPhone 和电脑都只向云服务发起出站连接，因此用户电脑不需要公网 IP、端口转发、VPN、Tailscale
+或局域网配置。业务内容在离开两端前加密；腾讯云 IM 和 OPL Cloud 不成为 conversation authority。
+
+## 当前状态
+
+仓库已包含 iOS 17+ SwiftUI 工程、对话列表与详情、配对/撤销、E2EE envelope、Keychain 与受保护
+projection、provider-neutral `RemoteTransport`、Tencent IM adapter、APNs 通用信号注册入口、
+deterministic demo，以及 unit/UI tests。`canonical_task.*`、`task.snapshot`、`task.list_snapshot` 和
+payload `task`/`tasks` 仅作为 `opl_remote_transport.v1` 的兼容值保留在 adapter 边界。
+
+这些是源码与本地测试能力，不是发布完成证明。以下资格仍必须由真实外部 readback 闭合：
+
+- 腾讯云 IM 应用、Secret、账号创建/删除、UserSig 刷新与真实消息投递；
+- OPL Cloud broker 公网部署，以及 iPhone 与桌面 OPL App 的实机配对和完整对话操作；
+- production APNs 的前台、后台和终止态通用通知；
+- exact signed build 的 TestFlight 上传、安装与版本/build 回读；
+- 中国移动、中国联通、中国电信及 Wi-Fi 切换验证。
+
+在这些证据完成前，本仓不得被描述为 Tencent live-ready、TestFlight-ready、App Store-ready 或
+三网已通过。TestFlight 只承担 Beta 分发；用户准入和 40 个 active pair seats 由 Cloud invitation
+与 broker 管理。
+
+## 开发与验证
+
+生成 Xcode 工程并安装 Tencent IM SDK 依赖：
+
+```bash
+xcodegen generate
+pod install
+open OPLLink.xcworkspace
+```
+
+检查合同、仓内链接和 secret 边界：
+
+```bash
+npm test
+```
+
+本地合同或 Simulator 测试通过只证明对应 source 路径。签名、APNs、TestFlight、provider 和真实网络
+状态必须分别从 Apple、Tencent、Cloud、已安装构建和实机读取。
+
+## 文档
 
 - [产品体验](docs/product.md)
 - [系统架构](docs/architecture.md)
-- [交付计划](docs/delivery-plan.md)
-
-机器边界位于 [`contracts/`](contracts/)。运行 `npm test` 可检查 JSON 可解析性、合同间的
-确定性引用、conversation/task boundary 字段、仓内链接和明显 secret 泄漏；它不裁决 Markdown 的产品语义，也不证明任何
-运行时、云端或发布状态。
+- [交付与发布资格](docs/delivery-plan.md)
+- [iOS client profile](contracts/opl-link-client-profile.json)
+- [transport contract](contracts/opl-link-transport.json)
+- [pairing client contract](contracts/opl-link-pairing-client.json)
