@@ -2,6 +2,15 @@
 
 始终用中文回复，先给结论；最新直接用户指令是任务 SSOT。
 
+## 产品对象边界
+
+- OPL Link 是 OPL App 的原生 iOS 对话连接器。用户可见、可恢复的核心对象是 Codex
+  canonical conversation/thread；iOS 不拥有第二份 conversation history、runtime 或任务控制面。
+- `task` 只可作为桌面对话元数据或虚拟分组，也可携带可选的 OPL Flow、Ledger、Linear 外部引用。
+  OPL Link 不管理 owner、deadline、dependency、stage 或 lifecycle。
+- 当前 Swift 实现中的 `TaskListView`、`TaskSummary` 和 `canonical_task.*` wire 名称是待迁移的
+  实现别名与 active gap，不是本合同的产品 authority；文档和合同不得把它们写成独立任务实体或控制面。
+
 ## Authority
 
 - `one-person-lab-app/contracts/app-remote-companion.json` 唯一拥有跨端产品身份、用户可见
@@ -12,7 +21,7 @@
   state/action bridge。
 - `one-person-lab-cloud` 拥有邀请资格、pair seat 原子预留、UserSig broker、腾讯 IM 身份
   创建/删除/回读和 revoke/reclaim。
-- Codex App Server 与桌面 OPL runtime 始终拥有任务历史、执行、模型、权限和 Package truth。
+- Codex App Server 与桌面 OPL runtime 始终拥有 conversation history、turn 执行、模型、权限和 Package truth。
 
 若本仓合同与 App 产品合同冲突，先按最新用户指令修订 App 产品合同，再更新本仓实现；不得
 让 iOS source、腾讯 SDK 默认值、Ably 方案或 Git 历史反向成为产品 authority。
@@ -23,10 +32,10 @@
   决定前只保留接口兼容和规划，不实现双写或运行时自动 fallback。
 - provider SDK 只能存在于 adapter 边界。页面、状态 reducer、加密 envelope、request
   dedupe、pair/revoke 语义不得依赖腾讯或 Ably 类型。
-- iPhone 只缓存加密的只读 projection 和用户草稿；不得离线排队发送命令，不得把 provider
-  history 当任务 truth，不得嵌入腾讯 SecretKey 或任何长期服务凭据。
-- 所有 task content 在离开 desktop/iPhone 前端到端加密。推送只携带通用更新信号，不含
-  task 文本、workspace 路径、审批内容或密钥。
+- iPhone 只缓存加密的只读 conversation projection 和用户草稿；不得离线排队发送命令，不得把
+  provider history 当 conversation/thread truth，不得嵌入腾讯 SecretKey 或任何长期服务凭据。
+- 所有 conversation content 在离开 desktop/iPhone 前端到端加密。推送只携带通用更新信号，不含
+  conversation 文本、workspace 路径、审批内容或密钥。
 - Cloud 返回准入/配对状态，客户端只渲染状态；不得在本地分配、回收或推断 pair seat。
 - 未存在真实 caller 前不增加 provider registry、迁移框架、后台常驻连接或第二套协议。
 

@@ -1,16 +1,32 @@
 # 系统架构
 
 Owner: `opl-link`（iOS implementation architecture）
-State: architecture approved, client source and Tencent SDK source integrated; live Cloud/Tencent/Shell path unconfigured
+State: provider-neutral client boundary exists; canonical conversation migration and live Cloud/Tencent/Shell path remain open
 
 ## 结论
 
-OPL Link 是 desktop-authoritative 的薄客户端。当前仓库已实现 provider-neutral client、E2EE
-envelope、配对状态和 deterministic fake vertical path；官方 Tencent SDK source 已集成，但 Cloud
-broker、Tencent app credentials 和 desktop connector 仍未配置。iPhone 和桌面都只向云服务发起出站连接，因此
-用户电脑不需要公网 IP、端口转发、VPN、Tailscale 或局域网配置。腾讯云 IM 首发只承担加密
-envelope 的可达性；Cloud broker 只承担邀请、席位、pair provisioning、短时 UserSig 和撤销。
-两者都不成为 task history、action execution 或明文业务内容 authority。
+OPL Link 是 desktop-authoritative 的薄客户端，核心对象是 Codex canonical conversation/thread。
+当前仓库已有 provider-neutral client、E2EE envelope、配对状态和 deterministic fake vertical path；
+官方 Tencent SDK source 已集成，但 Cloud broker、Tencent app credentials 和 desktop connector 仍未配置。
+iPhone 和桌面都只向云服务发起出站连接，因此用户电脑不需要公网 IP、端口转发、VPN、Tailscale 或
+局域网配置。腾讯云 IM 首发只承担加密 envelope 的可达性；Cloud broker 只承担邀请、席位、pair
+provisioning、短时 UserSig 和撤销。两者都不成为 conversation history、action execution 或明文
+业务内容 authority。
+
+`task` 在 iOS 侧只能是桌面对话元数据、虚拟分组或可选 OPL Flow/Ledger/Linear 外部引用。owner、
+deadline、dependency、stage、lifecycle 仍归对应桌面/外部 owner，OPL Link 不复制或管理这些字段。
+
+## Conversation 模型与迁移缺口
+
+目标模型只有一个 canonical identity：`canonical_thread_id`，由桌面 Codex App Server/OPL App
+readback 提供。列表行可以带标题、状态、更新时间、needs-user-action 等投影元数据，但这些字段
+不能产生第二个 history 或控制面。`task` 仅是兼容显示/分组标签或外部引用容器。
+
+当前 Swift source 仍暴露 `TaskListView`、`TaskSummary` 和 `canonical_task.*`（包括 list/read/refresh/
+start/send_text）名称，`task.snapshot`/`task.list_snapshot` 事件也仍存在。这些是实现别名与 active
+gap；本轮只收敛产品文档和合同，不声称 Swift wire/UI 已迁移。迁移必须保持 canonical thread identity、
+E2EE、request dedupe、unknown-result refresh 和桌面 action bridge，不得借机加入任务 owner/deadline/
+dependency/stage/lifecycle 状态。
 
 ## Authority 图
 
@@ -20,7 +36,7 @@ envelope 的可达性；Cloud broker 只承担邀请、席位、pair provisionin
 | iOS UI、状态、加密存储、adapter API、Apple carrier | `opl-link` | 持有 |
 | desktop connector、canonical read/action bridge | `opl-aion-shell` 或已准入 successor | 消费 projection |
 | 邀请、pair seat、UserSig、腾讯账号、revoke/reclaim | `one-person-lab-cloud` | 渲染 broker 状态 |
-| task history、执行、模型、权限、Package | Codex App Server + desktop OPL runtime | 只读 projection/有限 action |
+| conversation/thread history、turn 执行、模型、权限、Package | Codex App Server + desktop OPL runtime | 只读 projection/有限 action |
 | 实时消息投递 | 当前 provider adapter | 不成为业务 truth |
 
 ## 数据路径
@@ -35,7 +51,7 @@ flowchart LR
 ```
 
 腾讯 IM 和 Cloud broker 只能看到路由所需的不透明 pair/device 标识、密文、时间和有限生命周期
-状态。task 文本、workspace 路径、审批正文和 pair master key 不得以明文进入云端。
+状态。conversation 文本、workspace 路径、审批正文和 pair master key 不得以明文进入云端。
 
 ## Provider-neutral transport
 

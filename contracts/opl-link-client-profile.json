@@ -1,13 +1,55 @@
 {
   "schema": "opl_link_ios_client_profile.v1",
   "owner": "opl-link",
-  "state": "source_implemented_demo_verified_external_carriers_unconfigured",
+  "state": "source_implemented_demo_verified_conversation_migration_pending_external_carriers_unconfigured",
   "product_identity": {
     "app_store_name": "OPL Link",
     "home_screen_name": "OPL Link",
     "in_app_brand_name": "One Person Lab",
     "internal_surface_id": "remote_companion",
-    "product_role": "native_ios_remote_companion"
+    "product_role": "native_ios_conversation_connector"
+  },
+  "conversation_model": {
+    "canonical_object": "codex_conversation_thread",
+    "canonical_identity": "canonical_thread_id",
+    "canonical_authority": "codex_app_server_and_desktop_opl_app",
+    "task_role": [
+      "conversation_metadata",
+      "virtual_grouping",
+      "optional_external_references"
+    ],
+    "optional_external_reference_domains": [
+      "opl_flow",
+      "ledger",
+      "linear"
+    ],
+    "task_control_plane": false,
+    "task_fields_not_managed": [
+      "owner",
+      "deadline",
+      "dependency",
+      "stage",
+      "lifecycle"
+    ],
+    "provider_history_is_conversation_truth": false
+  },
+  "implementation_gap": {
+    "status": "active_gap",
+    "target": "canonical_conversation_thread",
+    "legacy_implementation_aliases": [
+      "TaskListView",
+      "TaskSummary",
+      "canonical_task.*"
+    ],
+    "legacy_event_aliases": [
+      "task.snapshot",
+      "task.list_snapshot"
+    ],
+    "source_paths": [
+      "Sources/OPLLink/UI/TaskViews.swift",
+      "Sources/OPLLink/Domain/RemoteWire.swift"
+    ],
+    "source_migration_in_this_change": false
   },
   "authority_refs": {
     "cross_surface_product_contract": "https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json",
@@ -23,12 +65,13 @@
     "ios_tests_signing_testflight_and_app_store_carrier"
   ],
   "must_not_own": [
-    "codex_runtime_or_task_history",
+    "codex_runtime_or_conversation_history",
     "desktop_connector_or_canonical_action_execution",
     "invite_entitlement_or_pair_seat_registry",
     "tencent_usersig_secret_or_provider_account_lifecycle",
     "model_permission_or_package_configuration",
-    "cloud_task_store_or_offline_command_queue"
+    "cloud_conversation_store_or_offline_command_queue",
+    "task_control_plane_or_task_lifecycle_state"
   ],
   "distribution": {
     "beta": "testflight",
@@ -49,6 +92,9 @@
     "tencent_adapter_boundary_implemented": true,
     "tencent_adapter_implemented": true,
     "tencent_sdk_source_integrated": true,
+    "canonical_conversation_contract_migrated": false,
+    "legacy_task_aliases_present": true,
+    "task_control_plane_implemented": false,
     "tencent_app_credentials_configured": false,
     "tencent_live_provider_readback_verified": false,
     "ably_adapter_implemented": false,

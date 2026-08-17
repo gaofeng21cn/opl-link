@@ -2,7 +2,7 @@
   "schema": "opl_link_transport_adapter.v1",
   "owner": "opl-link",
   "protocol": "opl_remote_transport.v1",
-  "state": "source_implemented_tencent_sdk_integrated_unconfigured",
+  "state": "source_implemented_tencent_sdk_integrated_conversation_migration_pending_unconfigured",
   "strategy": {
     "production_provider": "tencent_cloud_im",
     "single_provider_per_release_cohort": true,
@@ -10,6 +10,31 @@
     "automatic_provider_fallback": false,
     "provider_types_outside_adapter": false,
     "switch_policy": "ship_one_replacement_adapter_then_require_explicit_pair_repair_after_cohort_cutover"
+  },
+  "conversation_model": {
+    "canonical_object": "codex_conversation_thread",
+    "canonical_identity": "canonical_thread_id",
+    "canonical_authority": "codex_app_server_and_desktop_opl_app",
+    "task_role": "metadata_virtual_grouping_or_optional_external_reference_only",
+    "optional_external_reference_domains": [
+      "opl_flow",
+      "ledger",
+      "linear"
+    ],
+    "task_control_plane": false,
+    "task_fields_not_managed": [
+      "owner",
+      "deadline",
+      "dependency",
+      "stage",
+      "lifecycle"
+    ],
+    "legacy_implementation_aliases": [
+      "TaskListView",
+      "TaskSummary",
+      "canonical_task.*"
+    ],
+    "migration_status": "active_gap"
   },
   "client_interface": {
     "commands": [
@@ -32,6 +57,7 @@
       "key_epoch",
       "request_id",
       "sender_sequence",
+      "canonical_thread_id",
       "encrypted_payload"
     ]
   },
@@ -39,8 +65,8 @@
     "content_encryption": "x25519_hkdf_sha256_directional_aes_256_gcm",
     "associated_data": "protocol_version_pair_id_sender_device_id_recipient_device_id_key_epoch_sender_sequence_channel_direction",
     "replay_protection": "key_epoch_sender_sequence_and_request_id",
-    "provider_plaintext_task_content": false,
-    "provider_history_is_business_truth": false,
+    "provider_plaintext_conversation_content": false,
+    "provider_history_is_conversation_truth": false,
     "offline_command_queue": false
   },
   "adapters": {
@@ -52,7 +78,7 @@
       "live_provider_readback_verified": false,
       "edition": "trial",
       "message_route": "pair_specific_c2c_custom_messages",
-      "command_delivery": "online_only_then_refresh_canonical_state_after_unknown_result",
+      "command_delivery": "online_only_then_refresh_canonical_thread_after_unknown_result",
       "credentials": "pair_specific_user_id_and_short_lived_usersig_from_opl_cloud",
       "secret_key_in_client": false,
       "presence": "encrypted_heartbeat_and_timeout_not_provider_presence",

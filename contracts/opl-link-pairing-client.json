@@ -1,12 +1,37 @@
 {
   "schema": "opl_link_pairing_client.v1",
   "owner": "opl-link",
-  "state": "source_implemented_demo_verified_cloud_pending",
+  "state": "source_implemented_demo_verified_conversation_migration_pending_cloud_pending",
   "authority": {
     "invite_and_capacity_owner": "one-person-lab-cloud",
     "cross_surface_pairing_policy_owner": "one-person-lab-app",
     "client_role": "render_broker_state_and_protect_pair_credentials",
     "client_allocates_or_reclaims_seats": false
+  },
+  "conversation_binding": {
+    "canonical_object": "codex_conversation_thread",
+    "canonical_identity": "canonical_thread_id",
+    "authority": "codex_app_server_and_desktop_opl_app",
+    "task_role": "metadata_virtual_grouping_or_optional_external_reference_only",
+    "optional_external_reference_domains": [
+      "opl_flow",
+      "ledger",
+      "linear"
+    ],
+    "task_control_plane": false,
+    "task_fields_not_managed": [
+      "owner",
+      "deadline",
+      "dependency",
+      "stage",
+      "lifecycle"
+    ],
+    "legacy_implementation_aliases": [
+      "TaskListView",
+      "TaskSummary",
+      "canonical_task.*"
+    ],
+    "migration_status": "active_gap"
   },
   "entry": {
     "account_required": false,
@@ -38,7 +63,7 @@
   ],
   "rules": {
     "capacity_unavailable": "do_not_retry_reservation_automatically_and_do_not_create_provider_identity",
-    "awaiting_desktop_confirmation": "show_pair_authentication_string_without_task_or_secret_material",
+    "awaiting_desktop_confirmation": "show_pair_authentication_string_without_conversation_or_secret_material",
     "paired_syncing": "complete_canonical_refresh_before_enabling_send",
     "stale_projection": "show_read_only_stale_state_and_require_refresh_before_command",
     "revoking": "remove_local_access_only_after_broker_terminal_revoke_then_clear_keychain_material",
@@ -54,12 +79,13 @@
       "pending_revocation_receipt"
     ],
     "encrypted_app_storage": [
-      "read_only_task_projection",
+      "read_only_conversation_projection",
       "unsent_user_draft"
     ],
     "forbidden": [
       "provider_secret_key",
-      "canonical_task_history_authority",
+      "canonical_conversation_history_authority",
+      "task_control_plane_or_task_lifecycle_state",
       "seat_counter_or_invite_registry",
       "offline_command_queue"
     ]
