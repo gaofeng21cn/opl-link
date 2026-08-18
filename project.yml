@@ -25,6 +25,7 @@ targets:
       path: Sources/OPLLink/Info.plist
       properties:
         NSCameraUsageDescription: 用于扫描桌面 OPL App 生成的一次性配对二维码。
+        OPLLinkServiceURL: "$(OPL_LINK_SERVICE_URL)"
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: {}
@@ -39,6 +40,7 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_ENTITLEMENTS: Sources/OPLLink/OPLLink.entitlements
+        OPL_LINK_SERVICE_URL: ""
       configs:
         Debug:
           APS_ENVIRONMENT: development

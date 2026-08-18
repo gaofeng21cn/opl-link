@@ -189,7 +189,9 @@ final class LinkAppModel {
     }
 
     func claim(rawCode: String) async {
-        guard pairingState == .readyToScan else { return }
+        guard pairingState == .readyToScan, !isBusy else { return }
+        isBusy = true
+        defer { isBusy = false }
         do {
             let qr: PairingQRCode
             let pendingKeys: PendingPairingKeys
@@ -214,6 +216,8 @@ final class LinkAppModel {
             } else {
                 if environment.mode != .production && rawCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == "DEMO-PAIR" {
                     qr = demoQRCode()
+                } else if let manualCode = PairingQRCode.normalizeManualCode(rawCode) {
+                    qr = try await broker.resolveManualCode(manualCode)
                 } else {
                     qr = try PairingQRCode(rawPayload: rawCode)
                 }
@@ -236,7 +240,6 @@ final class LinkAppModel {
             }
 
             try transition(.beginClaim)
-            isBusy = true
             if pendingPairing?.operationID != pending.operationID {
                 try secretStore.savePending(pending)
                 pendingPairing = pending
@@ -287,7 +290,6 @@ final class LinkAppModel {
                 lastError = display(error)
             }
         }
-        isBusy = false
     }
 
     func completeDesktopConfirmation() async {

@@ -82,11 +82,12 @@ struct AppEnvironment {
                 pushCoordinator: pushCoordinator
             )
         case .production:
+            let linkServiceURL = configuredLinkServiceURL()
             return AppEnvironment(
                 mode: mode,
                 startPaired: false,
                 resetLocalState: resetLocalState,
-                broker: BrokerClientFromQR(),
+                broker: BrokerClientFromQR(defaultRoute: linkServiceURL),
                 keychain: keychain,
                 secretStore: secretStore,
                 protectedStorage: storage,
@@ -95,6 +96,21 @@ struct AppEnvironment {
                 pushCoordinator: pushCoordinator
             )
         }
+    }
+
+    static func configuredLinkServiceURL(infoDictionary: [String: Any] = Bundle.main.infoDictionary ?? [:]) -> URL? {
+        guard let rawValue = infoDictionary["OPLLinkServiceURL"] as? String else { return nil }
+        let value = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty,
+              !value.contains("$("),
+              let url = URL(string: value),
+              url.scheme?.lowercased() == "https",
+              url.host != nil,
+              url.path.isEmpty || url.path == "/",
+              url.query == nil,
+              url.fragment == nil
+        else { return nil }
+        return url
     }
 
     private static func productionTransport(

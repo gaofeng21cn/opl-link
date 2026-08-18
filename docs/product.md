@@ -21,7 +21,7 @@ App Store 和主屏名称均使用 **OPL Link**。首次打开直接进入连接
 ## 核心流程
 
 1. 用户从邀请入口取得一次性资格，在桌面 OPL App 的 Settings 中选择“连接 OPL Link”。
-2. iPhone 扫描桌面生成的短时一次性 QR；无相机权限时粘贴桌面提供的完整配对内容。12 字符手动码因客户端仍需完整 pairing payload，暂未作为独立 lookup 流程开放。
+2. iPhone 扫描桌面生成的短时一次性 QR；无相机权限时可输入桌面显示的 12 位配对码，或粘贴完整配对内容。短码只经配置的 Link Service origin 解析出一次性 pairing context，再走同一 claim、认证短语和桌面确认流程。
 3. 两端显示同一认证短语，用户在桌面本地确认后，Link Service 才创建 pair-specific 腾讯 IM 身份。
 4. iPhone 首次同步桌面 canonical conversation projection；同步完成前保持只读。
 5. 用户进入 conversation、发送文本或执行允许动作。未知终态先刷新 canonical thread，不盲目重发。
@@ -37,7 +37,7 @@ readback。当前 iOS 产品 model 和 UI 已统一为 canonical conversation/th
 
 ### 连接
 
-未配对时只显示邀请验证、扫码/完整配对内容粘贴、认证短语确认和明确错误状态。容量已满、邀请无效、
+未配对时只显示邀请验证、扫码/12 位短码/完整配对内容粘贴、认证短语确认和明确错误状态。容量已满、邀请无效、
 二维码过期、桌面拒绝和网络错误必须是不同状态；不得用假在线状态掩盖 Link Service 失败。
 
 ### 对话入口
@@ -74,7 +74,7 @@ canonical thread readback，不能从 task 标签或 provider history 推断。
 ## 可访问性与隐私
 
 所有核心动作必须有 VoiceOver label、Dynamic Type、足够对比度和不依赖颜色的状态表达。扫码必须
-有完整配对内容粘贴 fallback；12 字符手动码暂未实现。日志过滤同时覆盖 conversation 与旧 v1 task
+有 12 位短码和完整配对内容粘贴 fallback。日志过滤同时覆盖 conversation 与旧 v1 task
 字段，只记录不透明 ID、状态和错误分类，不记录 conversation 文本、workspace 路径、密钥、UserSig
 或邀请凭据。通知、系统截图和 app switcher snapshot 的 carrier 级隐私验收仍属于 TestFlight 前工作，
 当前本地 source/test 不能替代该证据。

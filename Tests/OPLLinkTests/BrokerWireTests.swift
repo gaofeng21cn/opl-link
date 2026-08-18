@@ -48,6 +48,37 @@ final class BrokerWireTests: XCTestCase {
         XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
     }
 
+    func testManualCodeResolutionUsesConfiguredServiceAndReturnsCanonicalPairingContext() async throws {
+        let http = RecordingBrokerHTTPClient()
+        let publicKey = Base64URL.encode(Data(repeating: 9, count: 32))
+        http.rawResponseData = Data(#"{"protocol_version":"opl_remote_transport.v1","pairing_id":"pair-manual","broker_url":"https://broker.example","desktop_public_key":"\#(publicKey)","expires_at":"2099-01-01T00:00:00Z"}"#.utf8)
+        let client = BrokerClient(baseURL: URL(string: "https://broker.example")!, http: http)
+
+        let resolved = try await client.resolveManualCode("01ab-cdef-ghjk")
+
+        XCTAssertEqual(resolved.pairingID, "pair-manual")
+        XCTAssertEqual(resolved.claimSecret, "01ABCDEFGHJK")
+        XCTAssertEqual(resolved.desktopPublicKey, publicKey)
+        let request = try XCTUnwrap(http.lastRequest)
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.url?.path, "/v1/remote-companion/pairings/resolve")
+        XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        XCTAssertEqual(Set(object.keys), ["protocol_version", "manual_code"])
+        XCTAssertEqual(object["manual_code"] as? String, "01ABCDEFGHJK")
+    }
+
+    @MainActor
+    func testConfiguredLinkServiceURLRequiresAPathlessHTTPSOrigin() {
+        XCTAssertEqual(
+            AppEnvironment.configuredLinkServiceURL(infoDictionary: ["OPLLinkServiceURL": "https://link.example.test"]),
+            URL(string: "https://link.example.test")
+        )
+        XCTAssertNil(AppEnvironment.configuredLinkServiceURL(infoDictionary: ["OPLLinkServiceURL": "http://link.example.test"]))
+        XCTAssertNil(AppEnvironment.configuredLinkServiceURL(infoDictionary: ["OPLLinkServiceURL": "https://link.example.test/path"]))
+        XCTAssertNil(AppEnvironment.configuredLinkServiceURL(infoDictionary: ["OPLLinkServiceURL": "$(OPL_LINK_SERVICE_URL)"]))
+    }
+
     func testCredentialResponsesCarryDistinctLocalAndPeerProviderIDs() async throws {
         let http = RecordingBrokerHTTPClient()
         http.response = BrokerCredentialResponse(
@@ -191,10 +222,16 @@ final class BrokerWireTests: XCTestCase {
 private final class RecordingBrokerHTTPClient: BrokerHTTPClient {
     var lastRequest: URLRequest?
     var response: Encodable?
+    var rawResponseData: Data?
 
     func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         lastRequest = request
-        let data = try WireJSON.encoder().encode(AnyEncodable(response ?? BrokerClaimResponse(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: "pair", iosClaimToken: "token", state: "claimed", authenticationString: "AUTH", expiresAt: Date().addingTimeInterval(300))))
+        let data: Data
+        if let rawResponseData {
+            data = rawResponseData
+        } else {
+            data = try WireJSON.encoder().encode(AnyEncodable(response ?? BrokerClaimResponse(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: "pair", iosClaimToken: "token", state: "claimed", authenticationString: "AUTH", expiresAt: Date().addingTimeInterval(300))))
+        }
         return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
     }
 }

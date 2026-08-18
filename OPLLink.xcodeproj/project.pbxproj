@@ -675,6 +675,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				OPL_LINK_SERVICE_URL = "";
 				PRODUCT_BUNDLE_IDENTIFIER = com.onepersonlab.link;
 				PRODUCT_NAME = "OPL Link";
 				SDKROOT = iphoneos;
@@ -694,6 +695,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				OPL_LINK_SERVICE_URL = "";
 				PRODUCT_BUNDLE_IDENTIFIER = com.onepersonlab.link;
 				PRODUCT_NAME = "OPL Link";
 				SDKROOT = iphoneos;

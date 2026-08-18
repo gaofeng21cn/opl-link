@@ -39,7 +39,7 @@ credential refresh 不会伪装成可用。
 
 ## Wire 与状态
 
-所有 POST 请求都必须携带 `protocol_version: opl_remote_transport.v1`、`Idempotency-Key`，并拒绝未知 JSON 字段和 trailing JSON value。邀请创建额外要求 `Authorization: Bearer $OPL_LINK_OPERATOR_TOKEN`；pairing create/claim 返回一次性明文 token，服务只持久化带随机 salt 的 HMAC hash。后续读取、确认、刷新和撤销使用 pair/device scoped bearer，不能用 operator token 替代。
+所有会改变状态的 POST 请求都必须携带 `protocol_version: opl_remote_transport.v1` 与 `Idempotency-Key`，并拒绝未知 JSON 字段和 trailing JSON value。邀请创建额外要求 `Authorization: Bearer $OPL_LINK_OPERATOR_TOKEN`；pairing create/claim 返回一次性明文 token，服务只持久化带随机 salt 的 HMAC hash。iOS 可向已配置的公开 origin 提交 12 位短码到 `POST /pairings/resolve`，但只在 pairing 尚未被领取的 `reserved` 状态可解析；该只读解析只返回 pairing ID、broker URL、desktop public key 和 expiry。随后 iOS 使用同一短码调用既有 claim，解析响应绝不包含 claim secret、desktop token、iOS token 或 provider credential。后续读取、确认、刷新和撤销使用 pair/device scoped bearer，不能用 operator token 替代。
 
 服务执行以下状态边界：邀请只能消费一次；pairing create 在单事务中回收过期 reservation、检查并递增 40-seat 上限；任何后续 read/claim/confirm/credential/revoke 也会先执行过期判断，过期 reservation 进入 `expired` 并撤销其 device credentials，同时释放 seat。operator 可通过 `GET /v1/remote-companion/capacity` 读取当前 seat、35-seat warning threshold 和 40-seat hard limit。claim 成功进入 `awaiting_desktop_confirmation`，认证短语绑定 pair ID 和两端 public key；只有桌面确认后才调用 Tencent `account_import` 和 account absence readback。
 

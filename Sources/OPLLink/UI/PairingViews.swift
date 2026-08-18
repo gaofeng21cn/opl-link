@@ -165,7 +165,7 @@ private struct ScanReadyView: View {
                     Rectangle()
                         .fill(LinkTheme.hairline)
                         .frame(height: 1)
-                    Text("或粘贴配对内容")
+                    Text("或手动输入")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize()
@@ -175,7 +175,7 @@ private struct ScanReadyView: View {
                 }
 
                 HStack(alignment: .center, spacing: 10) {
-                    TextField("完整配对内容", text: $manualCode)
+                    TextField("12 位配对码或完整配对内容", text: $manualCode)
                         .textInputAutocapitalization(.characters)
                         .autocorrectionDisabled()
                         .submitLabel(.continue)
@@ -335,7 +335,7 @@ struct PairingScannerSheet: View {
                         VStack(alignment: .leading, spacing: 12) {
                             Label("手动配对", systemImage: "text.cursor")
                                 .font(.headline)
-                            TextField("粘贴完整配对内容", text: $manualCode)
+                            TextField("12 位配对码或完整配对内容", text: $manualCode)
                                 .textInputAutocapitalization(.characters)
                                 .autocorrectionDisabled()
                                 .submitLabel(.continue)

@@ -80,7 +80,7 @@
     "deterministic_demo_verified": true,
     "simulator_unit_and_ui_verified": true,
     "full_pairing_payload_paste_fallback_implemented": true,
-    "short_manual_code_implemented": false,
+    "short_manual_code_implemented": true,
     "tencent_adapter_boundary_implemented": true,
     "tencent_adapter_implemented": true,
     "tencent_sdk_source_integrated": true,

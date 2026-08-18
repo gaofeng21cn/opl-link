@@ -31,6 +31,7 @@ func (s *HTTPServer) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/remote-companion/invitations", s.createInvitation)
 	mux.HandleFunc("GET /v1/remote-companion/capacity", s.readCapacity)
 	mux.HandleFunc("POST /v1/remote-companion/pairings", s.createPairing)
+	mux.HandleFunc("POST /v1/remote-companion/pairings/resolve", s.resolvePairing)
 	mux.HandleFunc("POST /v1/remote-companion/pairings/claim", s.claimPairing)
 	mux.HandleFunc("GET /v1/remote-companion/pairings/{pairingID}", s.readPairing)
 	mux.HandleFunc("POST /v1/remote-companion/pairings/{pairingID}/confirm", s.confirmPairing)
@@ -87,6 +88,11 @@ type claimRequest struct {
 	IOSPublicKey            string `json:"ios_public_key"`
 }
 
+type resolvePairingRequest struct {
+	ProtocolVersion string `json:"protocol_version"`
+	ManualCode      string `json:"manual_code"`
+}
+
 type confirmRequest struct {
 	ProtocolVersion      string `json:"protocol_version"`
 	AuthenticationString string `json:"authentication_string"`
@@ -127,6 +133,14 @@ type claimHTTPResponse struct {
 	State                string `json:"state"`
 	AuthenticationString string `json:"authentication_string"`
 	ExpiresAt            string `json:"expires_at"`
+}
+
+type resolvePairingHTTPResponse struct {
+	ProtocolVersion  string `json:"protocol_version"`
+	PairingID        string `json:"pairing_id"`
+	BrokerURL        string `json:"broker_url"`
+	DesktopPublicKey string `json:"desktop_public_key"`
+	ExpiresAt        string `json:"expires_at"`
 }
 
 type confirmHTTPResponse struct {
@@ -256,6 +270,25 @@ func (s *HTTPServer) claimPairing(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, claimHTTPResponse{ProtocolVersion: ProtocolVersion, PairingID: claimed.PairingResponse.PairingID, IOSClaimToken: claimed.IOSCredential, State: claimed.PairingResponse.State, AuthenticationString: claimed.PairingResponse.AuthenticationString, ExpiresAt: claimed.PairingResponse.ExpiresAt})
+}
+
+func (s *HTTPServer) resolvePairing(w http.ResponseWriter, r *http.Request) {
+	var input resolvePairingRequest
+	if !decodeJSON(w, r, &input) || !requireProtocol(w, input.ProtocolVersion) {
+		return
+	}
+	resolved, err := s.broker.resolveManualCode(r.Context(), input.ManualCode)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resolvePairingHTTPResponse{
+		ProtocolVersion:  ProtocolVersion,
+		PairingID:        resolved.PairingResponse.PairingID,
+		BrokerURL:        resolved.BrokerURL,
+		DesktopPublicKey: resolved.PairingResponse.DesktopPublicKey,
+		ExpiresAt:        resolved.PairingResponse.ExpiresAt,
+	})
 }
 
 func (s *HTTPServer) readPairing(w http.ResponseWriter, r *http.Request) {

@@ -20,12 +20,13 @@
     "account_required": false,
     "invitation_required": true,
     "primary_method": "scan_desktop_one_time_qr",
-    "fallback_method": "paste_full_pairing_payload",
-    "short_manual_code": "deferred_not_implemented",
+    "fallback_method": "enter_short_manual_code_or_paste_full_pairing_payload",
+    "short_manual_code": "implemented_via_configured_link_service_origin_then_normal_claim",
     "provider_identity_created_on_install": false
   },
   "verification": {
     "deterministic_fake_pairing_and_revoke_verified": true,
+    "short_manual_code_source_verified": true,
     "service_pairing_verified": false,
     "provider_identity_readback_verified": false
   },

@@ -51,6 +51,38 @@ func loadPairing(ctx context.Context, q queryer, id string) (pairing, error) {
 	return scanPairing(q.QueryRowContext(ctx, "SELECT "+pairingColumns+" FROM pairings WHERE id = ?", id))
 }
 
+func loadPendingPairingByManualCode(ctx context.Context, q queryer, tokenHashKey []byte, manualCode string) (pairing, error) {
+	manualCode, valid := normalizeManualCode(manualCode)
+	if !valid {
+		return pairing{}, errClaimMismatch
+	}
+	rows, err := q.QueryContext(ctx, `SELECT id, manual_code_hash, manual_code_salt FROM pairings WHERE state = 'reserved' AND seat_released = 0`)
+	if err != nil {
+		return pairing{}, err
+	}
+	defer rows.Close()
+	matchedID := ""
+	for rows.Next() {
+		var id, hash, salt string
+		if err := rows.Scan(&id, &hash, &salt); err != nil {
+			return pairing{}, err
+		}
+		if tokenMatches(tokenHashKey, hash, salt, manualCode) {
+			if matchedID != "" {
+				return pairing{}, errClaimMismatch
+			}
+			matchedID = id
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return pairing{}, err
+	}
+	if matchedID == "" {
+		return pairing{}, errClaimMismatch
+	}
+	return loadPairing(ctx, q, matchedID)
+}
+
 func scanCredential(row *sql.Row) (deviceCredential, error) {
 	var result deviceCredential
 	return result, row.Scan(&result.ID, &result.PairingID, &result.DeviceID, &result.Role, &result.CredentialHash, &result.Status, &result.ProviderUserID, &result.IssuedAt, &result.RevokedAt)

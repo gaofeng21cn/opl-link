@@ -212,6 +212,26 @@ func (b *Broker) replayPairingCreate(ctx context.Context, item pairing, idempote
 	}, nil
 }
 
+type pairingResolutionResponse struct {
+	PairingResponse pairingResponse
+	BrokerURL       string
+}
+
+func (b *Broker) resolveManualCode(ctx context.Context, manualCode string) (pairingResolutionResponse, error) {
+	item, err := loadPendingPairingByManualCode(ctx, b.db, b.cfg.TokenHashKey, manualCode)
+	if err != nil {
+		return pairingResolutionResponse{}, err
+	}
+	if err := b.expirePendingPairing(ctx, item); err != nil {
+		return pairingResolutionResponse{}, err
+	}
+	result, err := b.pairingResponse(ctx, item)
+	if err != nil {
+		return pairingResolutionResponse{}, err
+	}
+	return pairingResolutionResponse{PairingResponse: result, BrokerURL: b.cfg.BrokerURL}, nil
+}
+
 func (b *Broker) claimPairing(ctx context.Context, pairingID, claimValue, iosDeviceID, iosDeviceLabel, iosPublicKey, idempotencyKey string) (claimResponse, error) {
 	if !validID(pairingID, "pair-") || strings.TrimSpace(idempotencyKey) == "" {
 		return claimResponse{}, errClaimMismatch
@@ -221,8 +241,9 @@ func (b *Broker) claimPairing(ctx context.Context, pairingID, claimValue, iosDev
 		return claimResponse{}, errClaimMismatch
 	}
 	claimSecret, manualCode := claimValue, ""
-	if len(claimValue) == 12 {
-		claimSecret, manualCode = "", claimValue
+	compactCode := compactManualCode(claimValue)
+	if len(compactCode) == 12 {
+		claimSecret, manualCode = "", compactCode
 	}
 	if err := validatePublicKey(iosPublicKey); err != nil {
 		return claimResponse{}, err

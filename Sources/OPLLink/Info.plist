@@ -20,6 +20,8 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>NSCameraUsageDescription</key>
 	<string>用于扫描桌面 OPL App 生成的一次性配对二维码。</string>
+	<key>OPLLinkServiceURL</key>
+	<string>$(OPL_LINK_SERVICE_URL)</string>
 	<key>UILaunchScreen</key>
 	<dict/>
 </dict>

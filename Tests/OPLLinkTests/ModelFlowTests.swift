@@ -387,6 +387,36 @@ final class ModelFlowTests: XCTestCase {
         XCTAssertTrue(keychain.isEmpty)
     }
 
+    func testShortManualCodeResolvesIntoTheExistingClaimFlow() async throws {
+        let broker = RecordingPairingBroker(pairID: "pair-manual-code")
+        let keychain = InMemoryKeychainStore()
+        let secretStore = PairSecretStore(keychain: keychain)
+        let storage = ProtectedAppStorage(directory: FileManager.default.temporaryDirectory.appendingPathComponent("opl-link-manual-code-\(UUID().uuidString)"))
+        let environment = AppEnvironment(
+            mode: .production,
+            startPaired: false,
+            resetLocalState: true,
+            broker: broker,
+            keychain: keychain,
+            secretStore: secretStore,
+            protectedStorage: storage,
+            transportFactory: { material, _ in
+                makeRecordingTransport(material: material, desktopPrivateKey: Data(repeating: 0x31, count: 32))
+            },
+            demoMaterial: nil
+        )
+        let model = environment.makeModel()
+
+        model.invitationAccepted()
+        await model.claim(rawCode: "01ab-cdef-ghjk")
+
+        XCTAssertEqual(model.pairingState, .awaitingDesktopConfirmation)
+        XCTAssertEqual(broker.resolvedManualCode, "01ABCDEFGHJK")
+        XCTAssertEqual(broker.claimedQR?.pairingID, broker.pairID)
+        XCTAssertEqual(broker.claimedQR?.claimSecret, "01ABCDEFGHJK")
+        XCTAssertEqual(try secretStore.loadPending()?.pairingID, broker.pairID)
+    }
+
     func testPendingPairingResumesDesktopConfirmationAfterRestart() async throws {
         let desktopPrivateKey = Data(repeating: 0x31, count: 32)
         let desktopPublicKey = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: desktopPrivateKey).publicKey.rawRepresentation
@@ -789,6 +819,8 @@ private final class RecordingPairingBroker: PairingBroker {
     let pairID: String
     var claimedIOSPublicKey: String?
     var claimedDeviceID: String?
+    var claimedQR: PairingQRCode?
+    var resolvedManualCode: String?
     var revokeAuthorizationToken: String?
     var claimCallCount = 0
     var readPairingCallCount = 0
@@ -808,8 +840,21 @@ private final class RecordingPairingBroker: PairingBroker {
         BrokerPairingResponse(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: pairID, desktopPairToken: "desktop-token", claimSecret: "claim", manualCode: "claim", expiresAt: Date().addingTimeInterval(300), brokerURL: URL(string: "https://broker.example")!)
     }
 
+    func resolveManualCode(_ manualCode: String) async throws -> PairingQRCode {
+        resolvedManualCode = manualCode
+        let desktopPublicKey = try! Curve25519.KeyAgreement.PrivateKey(rawRepresentation: Data(repeating: 0x31, count: 32)).publicKey.rawRepresentation
+        return PairingQRCode(
+            brokerURL: URL(string: "https://broker.example")!,
+            pairingID: pairID,
+            claimSecret: manualCode,
+            desktopPublicKey: Base64URL.encode(desktopPublicKey),
+            expiresAt: Date().addingTimeInterval(300)
+        )
+    }
+
     func claim(qr: PairingQRCode, iosDeviceID: String, iosDeviceLabel: String, iosPublicKey: String, idempotencyKey: String) async throws -> BrokerClaimResponse {
         claimCallCount += 1
+        claimedQR = qr
         claimedIOSPublicKey = iosPublicKey
         claimedDeviceID = iosDeviceID
         return BrokerClaimResponse(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: pairID, iosClaimToken: "claim-token", state: "awaiting_desktop_confirmation", authenticationString: "MANGO-ORBIT-EMBER-NOVA", expiresAt: Date().addingTimeInterval(300))

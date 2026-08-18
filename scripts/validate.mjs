@@ -55,7 +55,7 @@ assert.equal(profile.implementation_status.ios_source_implemented, true);
 assert.equal(profile.implementation_status.deterministic_demo_verified, true);
 assert.equal(profile.implementation_status.simulator_unit_and_ui_verified, true);
 assert.equal(profile.implementation_status.full_pairing_payload_paste_fallback_implemented, true);
-assert.equal(profile.implementation_status.short_manual_code_implemented, false);
+assert.equal(profile.implementation_status.short_manual_code_implemented, true);
 assert.equal(profile.implementation_status.tencent_adapter_boundary_implemented, true);
 assert.equal(profile.implementation_status.tencent_adapter_implemented, true);
 assert.equal(profile.implementation_status.tencent_sdk_source_integrated, true);
@@ -111,8 +111,9 @@ assert.equal(
   'conversation_history_or_task_control_plane_authority',
 );
 assert.equal(pairing.entry.provider_identity_created_on_install, false);
-assert.equal(pairing.entry.fallback_method, 'paste_full_pairing_payload');
-assert.equal(pairing.entry.short_manual_code, 'deferred_not_implemented');
+assert.equal(pairing.entry.fallback_method, 'enter_short_manual_code_or_paste_full_pairing_payload');
+assert.equal(pairing.entry.short_manual_code, 'implemented_via_configured_link_service_origin_then_normal_claim');
+assert.equal(pairing.verification.short_manual_code_source_verified, true);
 assert.equal(pairing.state, 'source_implemented_conversation_model_demo_verified_live_service_integration_pending');
 assert.equal(pairing.verification.deterministic_fake_pairing_and_revoke_verified, true);
 assert.equal(pairing.verification.service_pairing_verified, false);

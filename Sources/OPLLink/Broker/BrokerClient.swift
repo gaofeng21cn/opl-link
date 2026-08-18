@@ -77,6 +77,17 @@ struct PairingQRCode: Codable, Equatable, Sendable {
         }
         guard expiresAt > Date() else { throw BrokerClientError.pairingExpired }
     }
+
+    static func normalizeManualCode(_ rawValue: String) -> String? {
+        let compact = rawValue
+            .uppercased()
+            .filter { !$0.isWhitespace && $0 != "-" }
+        let alphabet = CharacterSet(charactersIn: "0123456789ABCDEFGHJKMNPQRSTVWXYZ")
+        guard compact.count == 12,
+              compact.unicodeScalars.allSatisfy({ alphabet.contains($0) })
+        else { return nil }
+        return compact
+    }
 }
 
 enum WireDate {
@@ -179,6 +190,22 @@ struct BrokerClaimResponse: Codable, Equatable, Sendable {
         case iosClaimToken = "ios_claim_token"
         case state
         case authenticationString = "authentication_string"
+        case expiresAt = "expires_at"
+    }
+}
+
+private struct BrokerManualPairingResolution: Codable, Equatable, Sendable {
+    let protocolVersion: String
+    let pairingID: String
+    let brokerURL: URL
+    let desktopPublicKey: String
+    let expiresAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case protocolVersion = "protocol_version"
+        case pairingID = "pairing_id"
+        case brokerURL = "broker_url"
+        case desktopPublicKey = "desktop_public_key"
         case expiresAt = "expires_at"
     }
 }
@@ -371,6 +398,7 @@ final class UnavailablePairingBroker: PairingBroker {
     private func unavailable<T>() throws -> T { throw BrokerClientError.unavailable }
 
     func createDesktopPairing(invitationCode: String, desktopDeviceID: String, desktopDeviceLabel: String, desktopPublicKey: String) async throws -> BrokerPairingResponse { try unavailable() }
+    func resolveManualCode(_ manualCode: String) async throws -> PairingQRCode { try unavailable() }
     func claim(qr: PairingQRCode, iosDeviceID: String, iosDeviceLabel: String, iosPublicKey: String, idempotencyKey: String) async throws -> BrokerClaimResponse { try unavailable() }
     func readPairing(pairingID: String, authorizationToken: String) async throws -> BrokerPairingStatus { try unavailable() }
     func confirmDesktop(pairingID: String, desktopPairToken: String, authenticationString: String) async throws -> BrokerPairingStatus { try unavailable() }
@@ -393,12 +421,19 @@ final class URLSessionBrokerHTTPClient: BrokerHTTPClient {
 
 protocol PairingBroker: AnyObject {
     func createDesktopPairing(invitationCode: String, desktopDeviceID: String, desktopDeviceLabel: String, desktopPublicKey: String) async throws -> BrokerPairingResponse
+    func resolveManualCode(_ manualCode: String) async throws -> PairingQRCode
     func claim(qr: PairingQRCode, iosDeviceID: String, iosDeviceLabel: String, iosPublicKey: String, idempotencyKey: String) async throws -> BrokerClaimResponse
     func readPairing(pairingID: String, authorizationToken: String) async throws -> BrokerPairingStatus
     func confirmDesktop(pairingID: String, desktopPairToken: String, authenticationString: String) async throws -> BrokerPairingStatus
     func credentials(pairingID: String, deviceID: String, activeCredential: String) async throws -> BrokerCredentialResponse
     func revoke(pairingID: String, authorizationToken: String) async throws -> BrokerRevokeResponse
     func readRevocation(receiptID: String, receiptToken: String) async throws -> BrokerRevocationStatus
+}
+
+extension PairingBroker {
+    func resolveManualCode(_ manualCode: String) async throws -> PairingQRCode {
+        throw BrokerClientError.unavailable
+    }
 }
 
 final class BrokerClient: PairingBroker {
@@ -418,6 +453,29 @@ final class BrokerClient: PairingBroker {
             authorizationToken: nil,
             response: BrokerPairingResponse.self
         )
+    }
+
+    func resolveManualCode(_ manualCode: String) async throws -> PairingQRCode {
+        guard let normalized = PairingQRCode.normalizeManualCode(manualCode) else {
+            throw BrokerClientError.invalidQRPayload
+        }
+        let response = try await request(
+            method: "POST",
+            path: "/pairings/resolve",
+            body: ResolveManualCodeBody(protocolVersion: EncryptedEnvelope.protocolVersion, manualCode: normalized),
+            authorizationToken: nil,
+            response: BrokerManualPairingResolution.self
+        )
+        let qr = PairingQRCode(
+            brokerURL: response.brokerURL,
+            pairingID: response.pairingID,
+            claimSecret: normalized,
+            desktopPublicKey: response.desktopPublicKey,
+            expiresAt: response.expiresAt,
+            protocolVersion: response.protocolVersion
+        )
+        try qr.validate()
+        return qr
     }
 
     func claim(qr: PairingQRCode, iosDeviceID: String, iosDeviceLabel: String, iosPublicKey: String, idempotencyKey: String) async throws -> BrokerClaimResponse {
@@ -478,7 +536,12 @@ final class BrokerClient: PairingBroker {
 /// Resolves the broker endpoint from the one-time QR payload and keeps that
 /// endpoint for the remainder of the active pairing lifecycle.
 final class BrokerClientFromQR: PairingBroker {
+    private let defaultRoute: URL?
     private var client: BrokerClient?
+
+    init(defaultRoute: URL? = nil) {
+        self.defaultRoute = defaultRoute
+    }
 
     func restore(route: URL) throws {
         guard route.scheme?.lowercased() == "https" || route.host == "demo.invalid" else {
@@ -489,6 +552,14 @@ final class BrokerClientFromQR: PairingBroker {
 
     func createDesktopPairing(invitationCode: String, desktopDeviceID: String, desktopDeviceLabel: String, desktopPublicKey: String) async throws -> BrokerPairingResponse {
         throw BrokerClientError.unavailable
+    }
+
+    func resolveManualCode(_ manualCode: String) async throws -> PairingQRCode {
+        guard let defaultRoute else { throw BrokerClientError.unavailable }
+        let broker = BrokerClient(baseURL: defaultRoute)
+        let qr = try await broker.resolveManualCode(manualCode)
+        client = broker
+        return qr
     }
 
     func claim(qr: PairingQRCode, iosDeviceID: String, iosDeviceLabel: String, iosPublicKey: String, idempotencyKey: String) async throws -> BrokerClaimResponse {
@@ -539,6 +610,16 @@ private struct CreatePairingBody: Encodable {
         case desktopDeviceID = "desktop_device_id"
         case desktopDeviceLabel = "desktop_device_label"
         case desktopPublicKey = "desktop_public_key"
+    }
+}
+
+private struct ResolveManualCodeBody: Encodable {
+    let protocolVersion: String
+    let manualCode: String
+
+    enum CodingKeys: String, CodingKey {
+        case protocolVersion = "protocol_version"
+        case manualCode = "manual_code"
     }
 }
 

@@ -27,7 +27,7 @@ conversation history。`task` 只可能是桌面对话的元数据、虚拟分�
 
 ## 用户可以完成什么
 
-- 使用桌面 OPL App 生成的一次性邀请完成扫码配对，并核对两端认证短语。
+- 使用桌面 OPL App 生成的一次性邀请完成扫码、12 位短码或完整配对内容粘贴，并核对两端认证短语。
 - 查看、搜索、新建和打开电脑上的 Codex 对话。
 - 继续发送文字、查看流式结果、停止当前 turn，并处理桌面明确投影的低/中影响审批。
 - 在网络恢复或 App 回到前台后重新连接并刷新 canonical conversation；离线时只显示带时间戳的
@@ -53,7 +53,7 @@ conversation authority。
 
 ## 当前状态
 
-仓库已包含 iOS 17+ SwiftUI 工程、独立 Go Link Service、对话列表与详情、配对/撤销、E2EE envelope、Keychain 与受保护
+仓库已包含 iOS 17+ SwiftUI 工程、独立 Go Link Service、对话列表与详情、扫码/短码/完整内容配对、撤销、E2EE envelope、Keychain 与受保护
 projection、provider-neutral `RemoteTransport`、Tencent IM adapter、APNs 通用信号注册入口、
 deterministic demo，以及 unit/UI tests。`canonical_task.*`、`task.snapshot`、`task.list_snapshot` 和
 payload `task`/`tasks` 仅作为 `opl_remote_transport.v1` 的兼容值保留在 adapter 边界。

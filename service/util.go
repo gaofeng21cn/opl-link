@@ -119,6 +119,32 @@ func stableManualCode(key []byte, pairingID, idempotencyKey string) string {
 	return manualCodeFromBytes(hmacDigest(key, []byte("manual-code:"+pairingID), []byte(idempotencyKey)))
 }
 
+func compactManualCode(value string) string {
+	value = strings.ToUpper(strings.TrimSpace(value))
+	return strings.Map(func(char rune) rune {
+		switch char {
+		case ' ', '-', '\t', '\r', '\n':
+			return -1
+		default:
+			return char
+		}
+	}, value)
+}
+
+func normalizeManualCode(value string) (string, bool) {
+	value = compactManualCode(value)
+	if len(value) != 12 {
+		return value, false
+	}
+	const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+	for _, char := range value {
+		if !strings.ContainsRune(alphabet, char) {
+			return value, false
+		}
+	}
+	return value, true
+}
+
 func authenticationString(pairingID, desktopPublicKey, iosPublicKey string) string {
 	serialize := func(name, value string) string {
 		return fmt.Sprintf("%s=%d:%s", name, len([]byte(value)), value)

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -235,6 +236,102 @@ func TestHTTPWireLifecycleRestartAndExactCredentialReplay(t *testing.T) {
 	restartedCredential := jsonRequest(t, restartedHTTP.Handler(), http.MethodPost, "/v1/remote-companion/pairings/"+pairingID+"/credentials", credentialBody, credentialHeaders)
 	if restartedCredential.Code != http.StatusOK || restartedCredential.Body.String() != credential.Body.String() {
 		t.Fatalf("restart credential replay changed response: first=%s replay=%s", credential.Body.String(), restartedCredential.Body.String())
+	}
+}
+
+func TestManualCodeResolutionClaimAndAttemptLimit(t *testing.T) {
+	app := newTestApp(t)
+	defer app.close()
+
+	createPending := func(suffix string) map[string]any {
+		t.Helper()
+		invite := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/invitations", protocolBody(nil), map[string]string{
+			"Authorization":   "Bearer " + app.cfg.OperatorToken,
+			"Idempotency-Key": "manual-invite-" + suffix,
+		})
+		if invite.Code != http.StatusCreated {
+			t.Fatalf("manual invite status=%d body=%s", invite.Code, invite.Body.String())
+		}
+		created := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/pairings", protocolBody(map[string]any{
+			"invitation_code":    wireBody(t, invite)["invitation_code"],
+			"desktop_device_id":  "desktop-" + suffix,
+			"desktop_public_key": testDesktopPublicKey,
+		}), map[string]string{"Idempotency-Key": "manual-pair-" + suffix})
+		if created.Code != http.StatusCreated {
+			t.Fatalf("manual pairing status=%d body=%s", created.Code, created.Body.String())
+		}
+		return wireBody(t, created)
+	}
+
+	created := createPending("resolve")
+	manualCode := created["manual_code"].(string)
+	formattedCode := strings.ToLower(manualCode[:4] + "-" + manualCode[4:8] + "-" + manualCode[8:])
+	resolved := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/pairings/resolve", protocolBody(map[string]any{
+		"manual_code": formattedCode,
+	}), nil)
+	if resolved.Code != http.StatusOK {
+		t.Fatalf("manual resolve status=%d body=%s", resolved.Code, resolved.Body.String())
+	}
+	resolvedBody := wireBody(t, resolved)
+	if len(resolvedBody) != 5 ||
+		resolvedBody["pairing_id"] != created["pairing_id"] ||
+		resolvedBody["broker_url"] != app.cfg.BrokerURL ||
+		resolvedBody["desktop_public_key"] != testDesktopPublicKey ||
+		resolvedBody["expires_at"] != created["expires_at"] {
+		t.Fatalf("manual resolve body=%#v", resolvedBody)
+	}
+	for _, forbidden := range []string{"manual_code", "claim_secret", "desktop_pair_token", "ios_claim_token"} {
+		if _, found := resolvedBody[forbidden]; found {
+			t.Fatalf("manual resolve exposed %s", forbidden)
+		}
+	}
+
+	claimed := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/pairings/claim", protocolBody(map[string]any{
+		"pairing_id":                  resolvedBody["pairing_id"],
+		"claim_secret_or_manual_code": formattedCode,
+		"ios_device_id":               "ios-manual",
+		"ios_public_key":              testIOSPublicKey,
+	}), map[string]string{"Idempotency-Key": "manual-claim"})
+	if claimed.Code != http.StatusOK || wireBody(t, claimed)["state"] != "awaiting_desktop_confirmation" {
+		t.Fatalf("manual claim status=%d body=%s", claimed.Code, claimed.Body.String())
+	}
+	resolvedAfterClaim := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/pairings/resolve", protocolBody(map[string]any{
+		"manual_code": manualCode,
+	}), nil)
+	if resolvedAfterClaim.Code != http.StatusConflict || wireBody(t, resolvedAfterClaim)["error_code"] != "claim_invalid" {
+		t.Fatalf("manual resolve after claim=%d body=%s", resolvedAfterClaim.Code, resolvedAfterClaim.Body.String())
+	}
+
+	invalidResolve := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/pairings/resolve", protocolBody(map[string]any{
+		"manual_code": "IIII-IIII-IIII",
+	}), nil)
+	if invalidResolve.Code != http.StatusConflict || wireBody(t, invalidResolve)["error_code"] != "claim_invalid" {
+		t.Fatalf("invalid manual resolve=%d body=%s", invalidResolve.Code, invalidResolve.Body.String())
+	}
+
+	attempted := createPending("attempts")
+	for attempt := 1; attempt <= manualAttempts; attempt++ {
+		response := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/pairings/claim", protocolBody(map[string]any{
+			"pairing_id":                  attempted["pairing_id"],
+			"claim_secret_or_manual_code": "0000-0000-0000",
+			"ios_device_id":               "ios-attempt",
+			"ios_public_key":              testIOSPublicKey,
+		}), map[string]string{"Idempotency-Key": fmt.Sprintf("manual-attempt-%d", attempt)})
+		wantCode := "claim_invalid"
+		if attempt == manualAttempts {
+			wantCode = "claim_attempts_exhausted"
+		}
+		if response.Code != http.StatusConflict || wireBody(t, response)["error_code"] != wantCode {
+			t.Fatalf("manual attempt %d=%d body=%s", attempt, response.Code, response.Body.String())
+		}
+	}
+	var state string
+	var seatReleased int
+	if err := app.broker.db.QueryRow(`SELECT state, seat_released FROM pairings WHERE id = ?`, attempted["pairing_id"]).Scan(&state, &seatReleased); err != nil {
+		t.Fatal(err)
+	}
+	if state != "expired" || seatReleased != 1 {
+		t.Fatalf("attempt exhausted state=%s released=%d", state, seatReleased)
 	}
 }
 

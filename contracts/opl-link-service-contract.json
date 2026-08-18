@@ -45,6 +45,7 @@
       {"method": "POST", "path": "/v1/remote-companion/invitations", "auth": "operator_bearer", "response": ["invitation_code", "expires_at"]},
       {"method": "GET", "path": "/v1/remote-companion/capacity", "auth": "operator_bearer", "response": ["protocol_version", "seat_count", "seat_limit", "warning_threshold", "warning"]},
       {"method": "POST", "path": "/v1/remote-companion/pairings", "auth": "none", "response": ["protocol_version", "pairing_id", "desktop_pair_token", "claim_secret", "manual_code", "expires_at", "broker_url"]},
+      {"method": "POST", "path": "/v1/remote-companion/pairings/resolve", "auth": "manual_code_in_body", "allowed_pairing_state": "reserved", "response": ["protocol_version", "pairing_id", "broker_url", "desktop_public_key", "expires_at"]},
       {"method": "POST", "path": "/v1/remote-companion/pairings/claim", "auth": "claim_secret_or_manual_code", "response": ["protocol_version", "pairing_id", "ios_claim_token", "state", "authentication_string", "expires_at"]},
       {"method": "GET", "path": "/v1/remote-companion/pairings/{pairing_id}", "auth": "device_bearer", "response": ["protocol_version", "pairing_id", "state", "authentication_string", "expires_at", "device_activation"], "pre_active_device_activation": null},
       {"method": "POST", "path": "/v1/remote-companion/pairings/{pairing_id}/confirm", "auth": "desktop_bearer", "response": ["protocol_version", "pairing_id", "state"]},
@@ -60,7 +61,10 @@
       "length": 12,
       "alphabet": "crockford_base32_without_lookalikes",
       "max_attempts": 5,
-      "attempt_limit_effect": "revoke_pairing_and_release_reserved_seat_atomically"
+      "attempt_limit_effect": "revoke_pairing_and_release_reserved_seat_atomically",
+      "short_code_resolution": "configured_ios_client_origin_resolves_only_pairing_id_broker_url_desktop_public_key_and_expiry_then_reuses_the_same_code_in_the_normal_claim_request",
+      "short_code_resolution_eligibility": "reserved_pairing_before_first_claim_only",
+      "resolution_must_not_return": ["claim_secret", "desktop_pair_token", "ios_claim_token", "provider_credential"]
     },
     "reservation_ttl_minutes": 5,
     "authentication_string": "sha256_length_prefixed_pairing_id_and_both_public_keys_modulo_1000000_zero_padded_3_space_3",
