@@ -45,7 +45,7 @@ func LoadConfigFromEnv() (Config, error) {
 	}
 	brokerURL := strings.TrimRight(strings.TrimSpace(os.Getenv("OPL_REMOTE_COMPANION_BROKER_URL")), "/")
 	parsedBrokerURL, err := url.Parse(brokerURL)
-	if err != nil || parsedBrokerURL.Scheme != "https" || parsedBrokerURL.Host == "" || parsedBrokerURL.User != nil || parsedBrokerURL.RawQuery != "" || parsedBrokerURL.Fragment != "" {
+	if err != nil || parsedBrokerURL.Scheme != "https" || parsedBrokerURL.Host == "" || parsedBrokerURL.User != nil || parsedBrokerURL.Path != "" || parsedBrokerURL.RawPath != "" || parsedBrokerURL.Opaque != "" || parsedBrokerURL.RawQuery != "" || parsedBrokerURL.ForceQuery || parsedBrokerURL.Fragment != "" {
 		return Config{}, errors.New("OPL_REMOTE_COMPANION_BROKER_URL must be an HTTPS origin")
 	}
 	sdkAppID, err := parsePositiveInt64(os.Getenv("OPL_TENCENT_IM_SDK_APP_ID"))
