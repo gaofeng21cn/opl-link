@@ -1,0 +1,44 @@
+# OPL Link Service
+
+Owner: `opl-link/service`
+
+OPL Link Service 是独立的轻量 Go HTTP 服务，持有 `/v1/remote-companion` 的邀请、pair seat、设备 bearer、UserSig 和 Tencent IM identity 生命周期。它不运行桌面 runtime 或 conversation history，也不依赖云端 session。桌面 connector 仍由 `opl-aion-shell` 持有，iOS 客户端只消费本仓 wire。
+
+## 本地运行
+
+先复制 `service/env.example` 为 `service/.env`，只在本机或受保护运行环境填入 secret；仓库不提交任何值。
+
+```bash
+cd service
+go test ./...
+go test -race ./...
+go run ./cmd/opllink-service
+```
+
+默认监听 `:8080`，SQLite 文件默认位于 `/data/opl-link.sqlite`。可用 `OPL_LINK_DB_PATH` 指向本地临时文件。启动时会自动应用 `service/migrations/`，服务只使用一个 SQLite 持久卷和一个 Go 进程。
+
+容器方式：
+
+```bash
+cd service
+cp env.example .env
+docker compose up --build
+```
+
+Compose 的持久卷挂载到 `/data`；`/healthz` 只证明进程和 HTTP 可响应，`/readyz` 还要求 SQLite 可用且 Tencent adapter 已配置。没有真实 Tencent Secret 时，服务不会生成 synthetic UserSig，配对确认和 credential refresh 会返回 `provider_unavailable`。
+
+## Wire 与状态
+
+所有 POST 请求都必须携带 `protocol_version: opl_remote_transport.v1`、`Idempotency-Key`，并拒绝未知 JSON 字段和 trailing JSON value。邀请创建额外要求 `Authorization: Bearer $OPL_LINK_OPERATOR_TOKEN`；pairing create/claim 返回一次性明文 token，服务只持久化带随机 salt 的 HMAC hash。后续读取、确认、刷新和撤销使用 pair/device scoped bearer，不能用 operator token 替代。
+
+服务执行以下状态边界：邀请只能消费一次；pairing create 在单事务中回收过期 reservation、检查并递增 40-seat 上限；过期 reservation 进入 `expired` 并撤销其 device credentials，同时释放 seat；35 seat 之后由容量投影触发 warning。claim 成功进入 `awaiting_desktop_confirmation`，认证短语绑定 pair ID 和两端 public key；只有桌面确认后才调用 Tencent `account_import` 和 account absence readback。
+
+UserSig refresh 将请求身份、provider identity、SDKAppID、签发时间和过期时间存入 `credential_operations`，不存 raw UserSig。相同 pairing/device/idempotency key 在进程重启后重建完全相同的 UserSig；身份或请求漂移会在 provider signing 前拒绝。
+
+撤销顺序固定为 kick、delete、absence readback。任一 provider identity 尚未被权威读回为 absent 时，服务保留 `provider_reclaim_pending` 和 seat，不撤销最终访问凭据；重复 DELETE 可重试未完成 reclaim。两端均 absent 后才进入 `revoked`、释放 seat、撤销 device credentials，并通过 revocation receipt 提供只读回读。
+
+首发只有 `TencentProvider`。不实现 Ably、双写或运行时自动 fallback；切换 provider 必须先有新的明确产品决定和独立 adapter 合同。
+
+## 外部验收边界
+
+本地 `go test`、race test、httptest 和 fake provider 只证明 service source、SQLite 事务、wire 和重启幂等。Tencent app、Secret、真实账号创建/删除/absence、APNs business ID、TLS 入口、桌面 connector、iOS 实机和发布状态必须分别从各自 owner 读取；本仓不把本地测试写成 live 或 release 证明。

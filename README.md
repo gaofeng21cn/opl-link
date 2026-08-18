@@ -44,15 +44,16 @@ stage 管理。这些能力继续留在桌面 OPL App、OPL Flow、OPL Ledger �
 | --- | --- | --- |
 | **OPL Link on iPhone** | 原生对话 UI、加密只读投影、草稿、允许的远程动作、配对与撤销 | Codex runtime、第二份 history、离线命令队列 |
 | **Tencent Cloud IM** | 传递端到端加密的 C2C envelope 和通用推送信号 | 明文对话、canonical history、产品动作执行 |
-| **OPL Cloud broker** | 邀请、pair seat、短时 UserSig、provider identity 生命周期、revoke/reclaim | 对话内容、桌面状态、iPhone 本地密钥 |
+| **OPL Link Service** | 邀请、pair seat、短时 UserSig、provider identity 生命周期、revoke/reclaim | 对话内容、桌面状态、iPhone 本地密钥 |
 | **Desktop OPL App** | canonical conversation readback、turn 执行、模型与权限、文件和 Package truth | 把业务 authority 交给云端 transport |
 
-iPhone 和电脑都只向云服务发起出站连接，因此用户电脑不需要公网 IP、端口转发、VPN、Tailscale
-或局域网配置。业务内容在离开两端前加密；腾讯云 IM 和 OPL Cloud 不成为 conversation authority。
+iPhone 和电脑都只向远端服务发起出站连接，因此用户电脑不需要公网 IP、端口转发、VPN、Tailscale
+或局域网配置。业务内容在离开两端前加密；Tencent Cloud IM 和 OPL Link Service 不成为
+conversation authority。
 
 ## 当前状态
 
-仓库已包含 iOS 17+ SwiftUI 工程、对话列表与详情、配对/撤销、E2EE envelope、Keychain 与受保护
+仓库已包含 iOS 17+ SwiftUI 工程、独立 Go Link Service、对话列表与详情、配对/撤销、E2EE envelope、Keychain 与受保护
 projection、provider-neutral `RemoteTransport`、Tencent IM adapter、APNs 通用信号注册入口、
 deterministic demo，以及 unit/UI tests。`canonical_task.*`、`task.snapshot`、`task.list_snapshot` 和
 payload `task`/`tasks` 仅作为 `opl_remote_transport.v1` 的兼容值保留在 adapter 边界。
@@ -60,14 +61,14 @@ payload `task`/`tasks` 仅作为 `opl_remote_transport.v1` 的兼容值保留在
 这些是源码与本地测试能力，不是发布完成证明。以下资格仍必须由真实外部 readback 闭合：
 
 - 腾讯云 IM 应用、Secret、账号创建/删除、UserSig 刷新与真实消息投递；
-- OPL Cloud broker 公网部署，以及 iPhone 与桌面 OPL App 的实机配对和完整对话操作；
+- OPL Link Service 的运行实例，以及 iPhone 与桌面 OPL App 的实机配对和完整对话操作；
 - production APNs 的前台、后台和终止态通用通知；
 - exact signed build 的 TestFlight 上传、安装与版本/build 回读；
 - 中国移动、中国联通、中国电信及 Wi-Fi 切换验证。
 
 在这些证据完成前，本仓不得被描述为 Tencent live-ready、TestFlight-ready、App Store-ready 或
-三网已通过。TestFlight 只承担 Beta 分发；用户准入和 40 个 active pair seats 由 Cloud invitation
-与 broker 管理。
+三网已通过。TestFlight 只承担 Beta 分发；用户准入和 40 个 active pair seats 由 Link Service
+的 invitation 与 service-owned seat 状态管理。
 
 ## 开发与验证
 
@@ -85,14 +86,15 @@ open OPLLink.xcworkspace
 npm test
 ```
 
-本地合同或 Simulator 测试通过只证明对应 source 路径。签名、APNs、TestFlight、provider 和真实网络
-状态必须分别从 Apple、Tencent、Cloud、已安装构建和实机读取。
+本地合同或 Simulator 测试通过只证明对应 source 路径。签名、APNs、TestFlight、provider、service
+运行状态和真实网络必须分别从 Apple、Tencent、Link Service、已安装构建和实机读取。
 
 ## 文档
 
 - [产品体验](docs/product.md)
 - [系统架构](docs/architecture.md)
 - [交付与发布资格](docs/delivery-plan.md)
+- [Link Service 运行与 wire](docs/service.md)
 - [iOS client profile](contracts/opl-link-client-profile.json)
 - [transport contract](contracts/opl-link-transport.json)
 - [pairing client contract](contracts/opl-link-pairing-client.json)

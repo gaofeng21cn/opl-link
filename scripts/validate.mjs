@@ -97,7 +97,6 @@ assert.equal(transport.state, 'source_implemented_tencent_sdk_integrated_unconfi
 assert.equal(transport.adapters.tencent_cloud_im.status, 'source_integrated_sdk_unconfigured');
 assert.equal(transport.adapters.tencent_cloud_im.official_sdk_source_integrated, true);
 assert.equal(transport.adapters.tencent_cloud_im.app_credentials_configured, false);
-assert.equal(transport.adapters.tencent_cloud_im.cloud_broker_configured, false);
 assert.equal(transport.adapters.tencent_cloud_im.live_provider_readback_verified, false);
 assert.equal(transport.adapters.tencent_cloud_im.secret_key_in_client, false);
 assert.equal(transport.adapters.ably.status, 'replacement_candidate_not_implemented');
@@ -113,9 +112,9 @@ assert.equal(
 assert.equal(pairing.entry.provider_identity_created_on_install, false);
 assert.equal(pairing.entry.fallback_method, 'paste_full_pairing_payload');
 assert.equal(pairing.entry.short_manual_code, 'deferred_not_implemented');
-assert.equal(pairing.state, 'source_implemented_conversation_model_demo_verified_live_cloud_integration_pending');
+assert.equal(pairing.state, 'source_implemented_conversation_model_demo_verified_live_service_integration_pending');
 assert.equal(pairing.verification.deterministic_fake_pairing_and_revoke_verified, true);
-assert.equal(pairing.verification.cloud_pairing_verified, false);
+assert.equal(pairing.verification.service_pairing_verified, false);
 assert.equal(pairing.verification.provider_identity_readback_verified, false);
 assert(pairing.states.includes('capacity_unavailable'));
 assert(pairing.states.includes('revoking'));

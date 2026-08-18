@@ -1,11 +1,12 @@
 {
   "schema": "opl_link_pairing_client.v1",
   "owner": "opl-link",
-  "state": "source_implemented_conversation_model_demo_verified_live_cloud_integration_pending",
+  "state": "source_implemented_conversation_model_demo_verified_live_service_integration_pending",
   "authority": {
-    "invite_and_capacity_owner": "one-person-lab-cloud",
+    "invite_and_capacity_owner": "opl-link/service",
+    "service_contract_ref": "contracts/opl-link-service-contract.json",
     "cross_surface_pairing_policy_owner": "one-person-lab-app",
-    "client_role": "render_broker_state_and_protect_pair_credentials",
+    "client_role": "render_service_state_and_protect_pair_credentials",
     "client_allocates_or_reclaims_seats": false
   },
   "conversation_binding": {
@@ -25,7 +26,7 @@
   },
   "verification": {
     "deterministic_fake_pairing_and_revoke_verified": true,
-    "cloud_pairing_verified": false,
+    "service_pairing_verified": false,
     "provider_identity_readback_verified": false
   },
   "states": [
@@ -48,7 +49,7 @@
     "awaiting_desktop_confirmation": "show_pair_authentication_string_without_conversation_or_secret_material",
     "paired_syncing": "complete_canonical_refresh_before_enabling_send",
     "stale_projection": "show_read_only_stale_state_and_require_refresh_before_command",
-    "revoking": "remove_local_access_only_after_broker_terminal_revoke_then_clear_keychain_material",
+    "revoking": "remove_local_access_only_after_service_terminal_revoke_then_clear_keychain_material",
     "revoked": "require_a_new_invited_pairing_flow"
   },
   "local_persistence": {

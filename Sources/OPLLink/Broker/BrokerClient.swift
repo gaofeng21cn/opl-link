@@ -359,10 +359,10 @@ enum BrokerClientError: Error, Equatable, LocalizedError, Sendable {
         case .invalidQRPayload: return "二维码内容无效"
         case .unsupportedProtocol: return "二维码协议版本不受支持"
         case .pairingExpired: return "二维码已过期"
-        case .unavailable: return "Cloud broker 尚未配置"
-        case .http(_, let code): return "Cloud broker 返回错误：\(code)"
-        case .invalidResponse: return "Cloud broker 返回内容无法识别"
-        case .insecureURL: return "Cloud broker 必须使用 HTTPS"
+        case .unavailable: return "Link Service 尚未配置"
+        case .http(_, let code): return "Link Service 返回错误：\(code)"
+        case .invalidResponse: return "Link Service 返回内容无法识别"
+        case .insecureURL: return "Link Service 必须使用 HTTPS"
         }
     }
 }

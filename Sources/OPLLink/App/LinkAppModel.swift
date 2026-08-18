@@ -471,7 +471,7 @@ final class LinkAppModel {
             }
             let status = try await broker.readRevocation(receiptID: receipt.id, receiptToken: receipt.token)
             guard status.state == "revoked", status.seatReleased, status.desktopProviderIdentityAbsent, status.iosProviderIdentityAbsent else {
-                lastError = "撤销仍在进行，Cloud 尚未确认 provider 身份已清理。"
+                lastError = "撤销仍在进行，Link Service 尚未确认 provider 身份已清理。"
                 isBusy = false
                 return
             }
@@ -547,7 +547,7 @@ final class LinkAppModel {
         do {
             let status = try await broker.readRevocation(receiptID: receipt.id, receiptToken: receipt.token)
             guard status.state == "revoked", status.seatReleased, status.desktopProviderIdentityAbsent, status.iosProviderIdentityAbsent else {
-                lastError = "撤销仍在进行，Cloud 尚未确认 provider 身份已清理。"
+                lastError = "撤销仍在进行，Link Service 尚未确认 provider 身份已清理。"
                 isBusy = false
                 return true
             }

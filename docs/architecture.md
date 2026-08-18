@@ -1,17 +1,17 @@
 # 系统架构
 
 Owner: `opl-link`（iOS implementation architecture）
-State: canonical conversation client boundary and deterministic path are verified; live Cloud/Tencent/Shell path remains open
+State: canonical conversation client boundary and deterministic path are verified; live Link Service/Tencent/Shell path remains open
 
 ## 结论
 
 OPL Link 是 desktop-authoritative 的薄客户端，核心对象是 Codex canonical conversation/thread。
 当前仓库已有 canonical conversation 产品模型、双页签 SwiftUI client、provider-neutral transport、
-E2EE envelope、配对状态和 deterministic fake vertical path；官方 Tencent SDK source 已集成，Cloud
-broker 与 desktop connector 也已有 canonical source，但 Tencent app credentials 和真实跨仓 pair 仍未
+E2EE envelope、配对状态和 deterministic fake vertical path；官方 Tencent SDK source 已集成，Link Service
+与 desktop connector 也已有 canonical source，但 Tencent app credentials 和真实跨仓 pair 仍未
 配置或证明。
 iPhone 和桌面都只向云服务发起出站连接，因此用户电脑不需要公网 IP、端口转发、VPN、Tailscale 或
-局域网配置。腾讯云 IM 首发只承担加密 envelope 的可达性；Cloud broker 只承担邀请、席位、pair
+局域网配置。腾讯云 IM 首发只承担加密 envelope 的可达性；Link Service 只承担邀请、席位、pair
 provisioning、短时 UserSig 和撤销。两者都不成为 conversation history、action execution 或明文
 业务内容 authority。
 
@@ -40,7 +40,7 @@ bridge，不增加 task owner、deadline、dependency、stage、lifecycle 状态
 | 跨端产品身份、动作与安全边界 | `one-person-lab-app` | 消费并实现 |
 | iOS UI、状态、加密存储、adapter API、Apple carrier | `opl-link` | 持有 |
 | desktop connector、canonical read/action bridge | `opl-aion-shell` 或已准入 successor | 消费 projection |
-| 邀请、pair seat、UserSig、腾讯账号、revoke/reclaim | `one-person-lab-cloud` | 渲染 broker 状态 |
+| 邀请、pair seat、UserSig、腾讯账号、revoke/reclaim | `opl-link/service` | 渲染 service 状态 |
 | conversation/thread history、turn 执行、模型、权限、Package | Codex App Server + desktop OPL runtime | 只读 projection/有限 action |
 | 实时消息投递 | 当前 provider adapter | 不成为业务 truth |
 
@@ -50,13 +50,13 @@ bridge，不增加 task owner、deadline、dependency、stage、lifecycle 状态
 flowchart LR
   I["OPL Link on iPhone"] -->|"outbound TLS/WSS; E2EE envelope"| T["Tencent Cloud IM"]
   D["Desktop OPL connector"] -->|"outbound TLS/WSS; E2EE envelope"| T
-  I -->|"invite, pair, UserSig, revoke"| C["OPL Cloud broker"]
+  I -->|"invite, pair, UserSig, revoke"| C["OPL Link Service"]
   D -->|"pair confirmation and revoke"| C
   D -->|"canonical read/action"| R["Desktop OPL runtime + Codex App Server"]
 ```
 
-腾讯 IM 和 Cloud broker 只能看到路由所需的不透明 pair/device 标识、密文、时间和有限生命周期
-状态。conversation 文本、workspace 路径、审批正文和 pair master key 不得以明文进入云端。
+腾讯 IM 和 Link Service 只能看到路由所需的不透明 pair/device 标识、密文、时间和有限生命周期
+状态。conversation 文本、workspace 路径、审批正文和 pair master key 不得以明文进入服务或 provider。
 
 ## Provider-neutral transport
 
@@ -64,7 +64,7 @@ flowchart LR
 command、接收加密 event、heartbeat、credential refresh 和 terminal error。Provider SDK 类型、
 channel/topic 命名、presence、history 与 push API 不得越过 adapter。
 
-首发 Tencent adapter source 使用 pair-specific desktop/iOS `UserID`、C2C custom message 和 Cloud
+首发 Tencent adapter source 使用 pair-specific desktop/iOS `UserID`、C2C custom message 和 Link Service
 签发的短时 `UserSig`；真实 Tencent application 与凭据尚未配置。command 按在线投递处理；断线或未知终态依赖 canonical refresh，不使用
 腾讯漫游消息或离线队列作为业务 history。在线状态由加密 heartbeat + timeout 投影，不依赖可能受
 版本限制的 provider presence。APNs/腾讯推送放在单独的可选 generic-signal adapter 中。
@@ -89,21 +89,21 @@ key、pair master key 和邀请明文都不得持久化在客户端或日志中�
 
 腾讯云 IM 体验版的规划快照以 100 个注册 UserID、峰值 DAU 100 为上限；该数字属于 provider
 官方文档的 dated planning input，不是本仓 runtime truth，接近 Beta 和公开发布前必须重新核验。
-Cloud 将一个 active pair seat 映射为一对 pair-specific desktop/iOS UserID：40 席最多占用 80 个
+Link Service 将一个 active pair seat 映射为一对 pair-specific desktop/iOS UserID：40 席最多占用 80 个
 UserID，余量用于审核、内测、换机和回收；35 席预警，40 席停止新配对。
 
-邀请发放不占席位。Cloud 在 claim 时原子预留一个 seat，短 TTL 过期自动释放；只有确认流程进入
+邀请发放不占席位。Link Service 在 pairing create 时原子预留一个 seat，短 TTL 过期自动释放；只有确认流程进入
 provisioning 才创建 provider identities。撤销时先禁止新 UserSig、踢下线并 detach desktop；只有
 两个 Tencent UserID 的删除和 owner readback 都成功后才释放 seat。iOS 只消费
 `capacity_unavailable`、`revoking` 等 broker 状态，不维护本地计数器。
 
 ## 故障边界
 
-- Broker 不可达：不新建/撤销 pair，不猜测席位，但现有桌面工作台不受影响。
+- Link Service 不可达：不新建/撤销 pair，不猜测席位，但现有桌面工作台不受影响。
 - Tencent 不可达：显示 transport unavailable；保留只读 projection/草稿，不重路由到 Ably。
 - Desktop 不可达：状态标记 stale；不接受新 command，直到 canonical refresh 成功。
-- UserSig 过期：向 broker 刷新；失败时停止发送，不嵌入或降级使用长期密钥。
-- Revoke 部分完成：保持 `revoking` 且 seat 不释放，由 Cloud owner reconcile。
+- UserSig 过期：向 Link Service 刷新；失败时停止发送，不嵌入或降级使用长期密钥。
+- Revoke 部分完成：保持 `provider_reclaim_pending` 且 seat 不释放，由 Link Service owner reconcile。
 - Push 失败/未授权：前台功能继续可用，打开 App 后主动 resync。
 
 ## Provider 参考

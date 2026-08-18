@@ -20,8 +20,8 @@
   Apple carrier。
 - `opl-aion-shell` 或其已准入 successor 拥有 desktop connector 与 canonical App
   state/action bridge。
-- `one-person-lab-cloud` 拥有邀请资格、pair seat 原子预留、UserSig broker、腾讯 IM 身份
-  创建/删除/回读和 revoke/reclaim。
+- `opl-link/service` 拥有邀请资格、pair seat 原子预留、UserSig、腾讯 IM 身份创建/删除/回读和
+  revoke/reclaim；服务独立运行，不依赖桌面或云端 session。
 - Codex App Server 与桌面 OPL runtime 始终拥有 conversation history、turn 执行、模型、权限和 Package truth。
 
 若本仓合同与 App 产品合同冲突，先按最新用户指令修订 App 产品合同，再更新本仓实现；不得
@@ -37,7 +37,7 @@
   provider history 当 conversation/thread truth，不得嵌入腾讯 SecretKey 或任何长期服务凭据。
 - 所有 conversation content 在离开 desktop/iPhone 前端到端加密。推送只携带通用更新信号，不含
   conversation 文本、workspace 路径、审批内容或密钥。
-- Cloud 返回准入/配对状态，客户端只渲染状态；不得在本地分配、回收或推断 pair seat。
+- Link Service 返回准入/配对状态，客户端只渲染状态；不得在本地分配、回收或推断 pair seat。
 - 未存在真实 caller 前不增加 provider registry、迁移框架、后台常驻连接或第二套协议。
 
 ## Documentation And Verification

@@ -2,7 +2,7 @@
 
 Owner: `opl-link`（iOS 体验实施）
 Cross-surface authority: `one-person-lab-app/contracts/app-remote-companion.json`
-State: canonical conversation source and deterministic demo are verified; Cloud/Tencent live path remains open
+State: canonical conversation source and deterministic demo are verified; Link Service/Tencent live path remains open
 
 ## 产品定位
 
@@ -21,14 +21,14 @@ App Store 和主屏名称均使用 **OPL Link**。首次打开直接进入连接
 ## 核心流程
 
 1. 用户从邀请入口取得一次性资格，在桌面 OPL App 的 Settings 中选择“连接 OPL Link”。
-2. iPhone 扫描桌面生成的短时一次性 QR；无相机权限时粘贴桌面提供的完整配对内容。12 字符手动码因缺少 broker URL、pair ID、desktop public key 且 Cloud 没有 lookup 协议，暂未实现。
-3. 两端显示同一认证短语，用户在桌面本地确认后，Cloud 才创建 pair-specific 腾讯 IM 身份。
+2. iPhone 扫描桌面生成的短时一次性 QR；无相机权限时粘贴桌面提供的完整配对内容。12 字符手动码因客户端仍需完整 pairing payload，暂未作为独立 lookup 流程开放。
+3. 两端显示同一认证短语，用户在桌面本地确认后，Link Service 才创建 pair-specific 腾讯 IM 身份。
 4. iPhone 首次同步桌面 canonical conversation projection；同步完成前保持只读。
 5. 用户进入 conversation、发送文本或执行允许动作。未知终态先刷新 canonical thread，不盲目重发。
 6. 任一端撤销配对后，iPhone 清除 Keychain pair material；再次使用必须重新受邀配对。
 
-上述流程的本地实现由 deterministic fake broker/transport 覆盖；官方 Tencent SDK source 已接入，
-但真实 Cloud、Tencent app credentials、桌面 connector 和 Tencent IM provider readback 仍需跨仓 owner
+上述流程的本地实现由 deterministic fake service/transport 覆盖；官方 Tencent SDK source 已接入，
+但真实 Link Service、Tencent app credentials、桌面 connector 和 Tencent IM provider readback 仍需跨仓 owner
 readback。当前 iOS 产品 model 和 UI 已统一为 canonical conversation/thread；v1 协议中的 task-named
 值只承担桌面兼容，不进入用户信息架构，也不形成任务控制面。安装、启动或查看邀请页都不创建
 腾讯 IM UserID，也不占用 active pair seat。TestFlight 名额不参与产品准入判断。
@@ -38,7 +38,7 @@ readback。当前 iOS 产品 model 和 UI 已统一为 canonical conversation/th
 ### 连接
 
 未配对时只显示邀请验证、扫码/完整配对内容粘贴、认证短语确认和明确错误状态。容量已满、邀请无效、
-二维码过期、桌面拒绝和网络错误必须是不同状态；不得用假在线状态掩盖 broker 失败。
+二维码过期、桌面拒绝和网络错误必须是不同状态；不得用假在线状态掩盖 Link Service 失败。
 
 ### 对话入口
 
@@ -69,7 +69,7 @@ canonical thread readback，不能从 task 标签或 provider history 推断。
 - command 返回未知终态时禁用重复发送，先刷新对应 canonical thread。
 - desktop 不可达时保留草稿和只读 projection，不创建云端命令队列。
 - 推送只说“OPL Link 有更新”；用户打开 App 后重新拉取真实内容。
-- invite/capacity/revoke 的终态来自 Cloud broker，客户端不得本地推断席位已释放。
+- invite/capacity/revoke 的终态来自 Link Service，客户端不得本地推断席位已释放。
 
 ## 可访问性与隐私
 

@@ -1,0 +1,103 @@
+{
+  "schema": "opl_link_service.v1",
+  "owner": "opl-link/service",
+  "state": "source_implemented_local_http_sqlite_tests_external_tencent_readback_pending",
+  "runtime": {
+    "process": "single_go_net_http_process",
+    "persistence": "single_sqlite_database_on_one_persistent_volume",
+    "cloud_runtime_dependency": false,
+    "cloud_session_dependency": false,
+    "desktop_connector_owner": "opl-aion-shell",
+    "mobile_client_owner": "opl-link"
+  },
+  "configuration": {
+    "secrets_from_environment_only": [
+      "OPL_LINK_TOKEN_HASH_KEY",
+      "OPL_LINK_OPERATOR_TOKEN",
+      "OPL_TENCENT_IM_SECRET"
+    ],
+    "stable_token_hash_key_min_bytes": 32,
+    "operator_invitation_authentication": "Authorization_Bearer_OPL_LINK_OPERATOR_TOKEN",
+    "optional_push_business_id": {
+      "env": "OPL_TENCENT_IM_APNS_BUSINESS_ID",
+      "type": "positive_int32",
+      "omitted_when_unset_or_invalid": true
+    }
+  },
+  "http": {
+    "base_path": "/v1/remote-companion",
+    "protocol_version": "opl_remote_transport.v1",
+    "request_case": "snake_case",
+    "mutation_header": "Idempotency-Key",
+    "strict_json": {
+      "unknown_fields_rejected": true,
+      "trailing_values_rejected": true,
+      "request_body_limit_bytes": 1048576,
+      "error_envelope": ["protocol_version", "error_code", "retryable", "request_id"]
+    },
+    "routes": [
+      {"method": "POST", "path": "/v1/remote-companion/invitations", "auth": "operator_bearer", "response": ["invitation_code", "expires_at"]},
+      {"method": "POST", "path": "/v1/remote-companion/pairings", "auth": "none", "response": ["protocol_version", "pairing_id", "desktop_pair_token", "claim_secret", "manual_code", "expires_at", "broker_url"]},
+      {"method": "POST", "path": "/v1/remote-companion/pairings/claim", "auth": "claim_secret_or_manual_code", "response": ["protocol_version", "pairing_id", "ios_claim_token", "state", "authentication_string", "expires_at"]},
+      {"method": "GET", "path": "/v1/remote-companion/pairings/{pairing_id}", "auth": "device_bearer", "response": ["protocol_version", "pairing_id", "state", "authentication_string", "expires_at", "device_activation"]},
+      {"method": "POST", "path": "/v1/remote-companion/pairings/{pairing_id}/confirm", "auth": "desktop_bearer", "response": ["protocol_version", "pairing_id", "state"]},
+      {"method": "POST", "path": "/v1/remote-companion/pairings/{pairing_id}/credentials", "auth": "device_bearer", "response": ["protocol_version", "provider", "sdk_app_id", "push_business_id", "provider_user_id", "peer_provider_user_id", "usersig", "usersig_expires_at"]},
+      {"method": "DELETE", "path": "/v1/remote-companion/pairings/{pairing_id}", "auth": "device_bearer", "response": ["protocol_version", "pairing_id", "state", "revocation_receipt_id", "revocation_receipt_token"]},
+      {"method": "GET", "path": "/v1/remote-companion/revocations/{revocation_receipt_id}", "auth": "revocation_receipt_bearer", "response": ["protocol_version", "pairing_id", "state", "desktop_provider_identity_absent", "ios_provider_identity_absent", "seat_released"]}
+    ]
+  },
+  "pairing": {
+    "invitation_single_use": true,
+    "token_storage": "salted_server_keyed_hmac_sha256_hash_only",
+    "manual_code": {
+      "length": 12,
+      "alphabet": "crockford_base32_without_lookalikes",
+      "max_attempts": 5,
+      "attempt_limit_effect": "revoke_pairing_and_release_reserved_seat_atomically"
+    },
+    "reservation_ttl_minutes": 5,
+    "authentication_string": "sha256_length_prefixed_pairing_id_and_both_public_keys_modulo_1000000_zero_padded_3_space_3",
+    "provider_provisioning": "only_after_desktop_confirmation",
+    "bearer_scope": "pairing_and_device_credential",
+    "seat": {
+      "active_limit": 40,
+      "warning_threshold": 35,
+      "reservation_and_invitation_consumption_transaction": true,
+      "expired_reservation_reclaim": true,
+      "expired_reservation_state": "expired",
+      "expired_reservation_device_credentials": "revoked"
+    }
+  },
+  "credentials": {
+    "provider": "tencent_cloud_im",
+    "usersig_ttl_minutes": 60,
+    "raw_usersig_persisted": false,
+    "idempotency": {
+      "operation_id": "stable_sha256_pairing_id_device_id_idempotency_key",
+      "persisted_facts": ["request_hash", "idempotency_key_hash", "issued_at", "usersig_expires_at", "provider_user_id", "peer_provider_user_id", "sdk_app_id"],
+      "restart_replays_exact_provider_signature": true,
+      "identity_or_request_drift_rejected": true
+    }
+  },
+  "revocation": {
+    "states": ["revoking", "provider_reclaim_pending", "revoked"],
+    "reclaim_order": ["kick_provider_sessions", "delete_provider_user", "read_provider_absence"],
+    "seat_release_requires_both_provider_identities_absent": true,
+    "partial_receipt_retry": true,
+    "terminal_effect": "revoke_device_credentials_and_deny_future_broker_authentication"
+  },
+  "provider": {
+    "adapter": "TencentProvider",
+    "automatic_fallback": false,
+    "dual_write": false,
+    "account_readback_states": ["Imported", "NotImported"],
+    "usersig_format": "Tencent_TLS_v2_JSON_zlib_then_provider_url_safe_base64_substitutions",
+    "unconfigured_behavior": "provider_unavailable_without_synthetic_usersig"
+  },
+  "operations": {
+    "health": "GET /healthz",
+    "readiness": "GET /readyz requires sqlite and configured Tencent adapter",
+    "container": "service/compose.yaml",
+    "persistent_volume": "/data"
+  }
+}

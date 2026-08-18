@@ -61,13 +61,13 @@
     "invite_entitlement_or_pair_seat_registry",
     "tencent_usersig_secret_or_provider_account_lifecycle",
     "model_permission_or_package_configuration",
-    "cloud_conversation_store_or_offline_command_queue",
+    "link_service_conversation_store_or_offline_command_queue",
     "task_control_plane_or_task_lifecycle_state"
   ],
   "distribution": {
     "beta": "testflight",
     "public_carrier": "apple_app_store",
-    "long_term_access_gate": "cloud_broker_invitation_and_pair_seat",
+    "long_term_access_gate": "opl_link_service_invitation_and_pair_seat",
     "testflight_is_capacity_authority": false,
     "app_install_creates_provider_identity": false,
     "successful_pairing_creates_provider_identity": true

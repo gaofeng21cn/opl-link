@@ -7,3 +7,6 @@ Pods/
 xcuserdata/
 .env
 .env.*
+service/.env
+service/*.sqlite
+service/.data/

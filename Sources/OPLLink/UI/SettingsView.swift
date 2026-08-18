@@ -73,7 +73,7 @@ struct SettingsView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("Cloud 确认连接身份和席位已清理后，手机才会删除本地配对密钥。")
+            Text("Link Service 确认连接身份和席位已清理后，手机才会删除本地配对密钥。")
         }
     }
 
