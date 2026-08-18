@@ -328,6 +328,54 @@ func TestExpiredReservationIsReclaimedBeforeNewSeat(t *testing.T) {
 	}
 }
 
+func TestPendingPairExpiresOnReadAndClaimReplay(t *testing.T) {
+	app := newTestApp(t)
+	defer app.close()
+	invite := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/invitations", protocolBody(nil), map[string]string{"Authorization": "Bearer " + app.cfg.OperatorToken, "Idempotency-Key": "expire-read-invite"})
+	created := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/pairings", protocolBody(map[string]any{"invitation_code": wireBody(t, invite)["invitation_code"], "desktop_device_id": "desktop-expiring", "desktop_public_key": "desktop-key"}), map[string]string{"Idempotency-Key": "expire-read-pair"})
+	createdBody := wireBody(t, created)
+	pairingID := createdBody["pairing_id"].(string)
+	claimBody := protocolBody(map[string]any{"pairing_id": pairingID, "claim_secret_or_manual_code": createdBody["claim_secret"], "ios_device_id": "ios-expiring", "ios_public_key": "ios-key"})
+	claimed := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/pairings/claim", claimBody, map[string]string{"Idempotency-Key": "expire-read-claim"})
+	if claimed.Code != http.StatusOK {
+		t.Fatalf("claim status=%d body=%s", claimed.Code, claimed.Body.String())
+	}
+	deadline, err := parseTimestamp(wireBody(t, claimed)["expires_at"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.broker.now = func() time.Time { return deadline.Add(time.Second) }
+	read := jsonRequest(t, app.handler, http.MethodGet, "/v1/remote-companion/pairings/"+pairingID, nil, map[string]string{"Authorization": "Bearer " + createdBody["desktop_pair_token"].(string)})
+	if read.Code != http.StatusGone || wireBody(t, read)["error_code"] != "pairing_expired" {
+		t.Fatalf("expired read=%d %s", read.Code, read.Body.String())
+	}
+	replay := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/pairings/claim", claimBody, map[string]string{"Idempotency-Key": "expire-read-claim"})
+	if replay.Code != http.StatusGone || wireBody(t, replay)["error_code"] != "pairing_expired" {
+		t.Fatalf("expired claim replay=%d %s", replay.Code, replay.Body.String())
+	}
+	var count int
+	if err := app.broker.db.QueryRow(`SELECT seat_count FROM seat_capacity WHERE id = ?`, seatCapacityID).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("seat count=%d want 0", count)
+	}
+}
+
+func TestOperatorCapacityReadback(t *testing.T) {
+	app := newTestApp(t)
+	defer app.close()
+	unauthorized := jsonRequest(t, app.handler, http.MethodGet, "/v1/remote-companion/capacity", nil, nil)
+	if unauthorized.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthorized capacity status=%d", unauthorized.Code)
+	}
+	read := jsonRequest(t, app.handler, http.MethodGet, "/v1/remote-companion/capacity", nil, map[string]string{"Authorization": "Bearer " + app.cfg.OperatorToken})
+	body := wireBody(t, read)
+	if read.Code != http.StatusOK || body["seat_count"] != float64(0) || body["seat_limit"] != float64(40) || body["warning_threshold"] != float64(35) || body["warning"] != false {
+		t.Fatalf("capacity readback=%d %#v", read.Code, body)
+	}
+}
+
 func TestPartialRevokeRetryReceiptAndCredentialDenial(t *testing.T) {
 	app := newTestApp(t)
 	defer app.close()

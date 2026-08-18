@@ -29,6 +29,7 @@ func (s *HTTPServer) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /readyz", s.ready)
 	mux.HandleFunc("POST /v1/remote-companion/invitations", s.createInvitation)
+	mux.HandleFunc("GET /v1/remote-companion/capacity", s.readCapacity)
 	mux.HandleFunc("POST /v1/remote-companion/pairings", s.createPairing)
 	mux.HandleFunc("POST /v1/remote-companion/pairings/claim", s.claimPairing)
 	mux.HandleFunc("GET /v1/remote-companion/pairings/{pairingID}", s.readPairing)
@@ -99,6 +100,14 @@ type credentialRequest struct {
 type invitationHTTPResponse struct {
 	InvitationCode string `json:"invitation_code"`
 	ExpiresAt      string `json:"expires_at"`
+}
+
+type capacityHTTPResponse struct {
+	ProtocolVersion  string `json:"protocol_version"`
+	SeatCount        int    `json:"seat_count"`
+	SeatLimit        int    `json:"seat_limit"`
+	WarningThreshold int    `json:"warning_threshold"`
+	Warning          bool   `json:"warning"`
 }
 
 type createPairingHTTPResponse struct {
@@ -195,6 +204,24 @@ func (s *HTTPServer) createInvitation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, invitationHTTPResponse{InvitationCode: created.Code, ExpiresAt: created.ExpiresAt})
+}
+
+func (s *HTTPServer) readCapacity(w http.ResponseWriter, r *http.Request) {
+	if !s.requireOperator(w, r) {
+		return
+	}
+	seat, err := loadSeat(r.Context(), s.broker.db)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, capacityHTTPResponse{
+		ProtocolVersion:  ProtocolVersion,
+		SeatCount:        seat.Count,
+		SeatLimit:        seat.Limit,
+		WarningThreshold: seat.WarningThreshold,
+		Warning:          seat.Count >= seat.WarningThreshold,
+	})
 }
 
 func (s *HTTPServer) createPairing(w http.ResponseWriter, r *http.Request) {

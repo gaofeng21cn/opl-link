@@ -31,7 +31,7 @@ Compose 的持久卷挂载到 `/data`；`/healthz` 只证明进程和 HTTP 可�
 
 所有 POST 请求都必须携带 `protocol_version: opl_remote_transport.v1`、`Idempotency-Key`，并拒绝未知 JSON 字段和 trailing JSON value。邀请创建额外要求 `Authorization: Bearer $OPL_LINK_OPERATOR_TOKEN`；pairing create/claim 返回一次性明文 token，服务只持久化带随机 salt 的 HMAC hash。后续读取、确认、刷新和撤销使用 pair/device scoped bearer，不能用 operator token 替代。
 
-服务执行以下状态边界：邀请只能消费一次；pairing create 在单事务中回收过期 reservation、检查并递增 40-seat 上限；过期 reservation 进入 `expired` 并撤销其 device credentials，同时释放 seat；35 seat 之后由容量投影触发 warning。claim 成功进入 `awaiting_desktop_confirmation`，认证短语绑定 pair ID 和两端 public key；只有桌面确认后才调用 Tencent `account_import` 和 account absence readback。
+服务执行以下状态边界：邀请只能消费一次；pairing create 在单事务中回收过期 reservation、检查并递增 40-seat 上限；任何后续 read/claim/confirm/credential/revoke 也会先执行过期判断，过期 reservation 进入 `expired` 并撤销其 device credentials，同时释放 seat。operator 可通过 `GET /v1/remote-companion/capacity` 读取当前 seat、35-seat warning threshold 和 40-seat hard limit。claim 成功进入 `awaiting_desktop_confirmation`，认证短语绑定 pair ID 和两端 public key；只有桌面确认后才调用 Tencent `account_import` 和 account absence readback。
 
 UserSig refresh 将请求身份、provider identity、SDKAppID、签发时间和过期时间存入 `credential_operations`，不存 raw UserSig。相同 pairing/device/idempotency key 在进程重启后重建完全相同的 UserSig；身份或请求漂移会在 provider signing 前拒绝。
 

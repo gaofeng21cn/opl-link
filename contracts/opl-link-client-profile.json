@@ -46,7 +46,8 @@
     "cross_surface_product_contract": "https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json",
     "app_product_profile": "https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-product-profile.json",
     "client_transport_contract": "contracts/opl-link-transport.json",
-    "client_pairing_contract": "contracts/opl-link-pairing-client.json"
+    "client_pairing_contract": "contracts/opl-link-pairing-client.json",
+    "link_service_contract": "contracts/opl-link-service-contract.json"
   },
   "owns": [
     "native_ios_source_and_xcode_project",

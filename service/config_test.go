@@ -36,3 +36,24 @@ func TestLoadConfigRequiresHTTPSOrigin(t *testing.T) {
 		t.Fatalf("broker URL = %q", config.BrokerURL)
 	}
 }
+
+func TestLoadConfigRequiresHTTPSOriginForTencentAPI(t *testing.T) {
+	for _, baseURL := range []string{
+		"http://tencent.example.test",
+		"https://tencent.example.test/path",
+		"https://user@tencent.example.test",
+		"https://tencent.example.test?query=1",
+	} {
+		setValidConfigEnv(t, "https://link.example.test")
+		t.Setenv("OPL_TENCENT_IM_BASE_URL", baseURL)
+		if _, err := LoadConfigFromEnv(); err == nil {
+			t.Fatalf("accepted non-origin Tencent API URL %q", baseURL)
+		}
+	}
+
+	setValidConfigEnv(t, "https://link.example.test")
+	t.Setenv("OPL_TENCENT_IM_BASE_URL", "")
+	if _, err := LoadConfigFromEnv(); err != nil {
+		t.Fatalf("empty Tencent API URL should keep the provider unconfigured: %v", err)
+	}
+}

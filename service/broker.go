@@ -234,6 +234,9 @@ func (b *Broker) claimPairing(ctx context.Context, pairingID, claimValue, iosDev
 	}
 	requestHash := requestHash(ProtocolVersion, pairingID, claimSecret, manualCode, iosDeviceID, iosDeviceLabel, iosPublicKey)
 	if existing, err := loadPairing(ctx, b.db, pairingID); err == nil {
+		if err := b.expirePendingPairing(ctx, existing); err != nil {
+			return claimResponse{}, err
+		}
 		if existing.ClaimIdempotencyKey != "" {
 			if existing.ClaimIdempotencyKey != idempotencyKey || existing.ClaimRequestHash != requestHash || existing.IOSPublicKey != iosPublicKey {
 				return claimResponse{}, errInvalidRequest
@@ -347,6 +350,9 @@ func (b *Broker) authenticateDevice(ctx context.Context, pairingID, bearer, devi
 	if err != nil {
 		return pairing{}, deviceCredential{}, err
 	}
+	if err := b.expirePendingPairing(ctx, item); err != nil {
+		return pairing{}, deviceCredential{}, err
+	}
 	if item.State == "expired" || item.SeatReleased && item.RevocationReceiptID == "" {
 		return pairing{}, deviceCredential{}, errClaimExpired
 	}
@@ -367,6 +373,9 @@ func (b *Broker) authenticateForRevoke(ctx context.Context, pairingID, bearer st
 	if err != nil {
 		return pairing{}, deviceCredential{}, err
 	}
+	if err := b.expirePendingPairing(ctx, item); err != nil {
+		return pairing{}, deviceCredential{}, err
+	}
 	if item.State == "expired" || item.SeatReleased && item.RevocationReceiptID == "" {
 		return pairing{}, deviceCredential{}, errClaimExpired
 	}
@@ -374,6 +383,38 @@ func (b *Broker) authenticateForRevoke(ctx context.Context, pairingID, bearer st
 		return b.findCredential(ctx, item, bearer, "", true)
 	}
 	return b.findCredential(ctx, item, bearer, "", false)
+}
+
+func (b *Broker) expirePendingPairing(ctx context.Context, item pairing) error {
+	if item.State == "expired" || item.SeatReleased && item.RevocationReceiptID == "" {
+		return errClaimExpired
+	}
+	if item.State != "reserved" && item.State != "awaiting_desktop_confirmation" {
+		return nil
+	}
+	deadline, err := parseTimestamp(item.ReservationExpiresAt)
+	if err == nil && deadline.After(b.now().UTC()) {
+		return nil
+	}
+	now := b.now().UTC()
+	err = b.withTx(ctx, func(tx *sql.Tx) error {
+		current, loadErr := loadPairing(ctx, tx, item.ID)
+		if loadErr != nil {
+			return loadErr
+		}
+		if current.SeatReleased || current.State != "reserved" && current.State != "awaiting_desktop_confirmation" {
+			return nil
+		}
+		currentDeadline, parseErr := parseTimestamp(current.ReservationExpiresAt)
+		if parseErr == nil && currentDeadline.After(now) {
+			return nil
+		}
+		return b.releaseSeatTx(ctx, tx, current, now)
+	})
+	if err != nil {
+		return err
+	}
+	return errClaimExpired
 }
 
 func (b *Broker) findCredential(ctx context.Context, item pairing, bearer, deviceID string, activeOnly bool) (pairing, deviceCredential, error) {

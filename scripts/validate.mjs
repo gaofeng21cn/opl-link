@@ -10,6 +10,7 @@ const readJson = (relativePath) => JSON.parse(read(relativePath));
 const profile = readJson('contracts/opl-link-client-profile.json');
 const transport = readJson('contracts/opl-link-transport.json');
 const pairing = readJson('contracts/opl-link-pairing-client.json');
+const service = readJson('contracts/opl-link-service-contract.json');
 
 assert.equal(profile.schema, 'opl_link_ios_client_profile.v1');
 assert.equal(profile.owner, 'opl-link');
@@ -122,9 +123,29 @@ assert(pairing.local_persistence.encrypted_app_storage.includes('read_only_conve
 assert(pairing.local_persistence.forbidden.includes('offline_command_queue'));
 assert(pairing.local_persistence.forbidden.includes('task_control_plane_or_task_lifecycle_state'));
 
+assert.equal(service.schema, 'opl_link_service.v1');
+assert.equal(service.owner, 'opl-link/service');
+assert.equal(service.runtime.cloud_runtime_dependency, false);
+assert.equal(service.runtime.cloud_session_dependency, false);
+assert.equal(service.configuration.operator_invitation_authentication, 'Authorization_Bearer_OPL_LINK_OPERATOR_TOKEN');
+assert.equal(service.pairing.seat.active_limit, 40);
+assert.equal(service.pairing.seat.warning_threshold, 35);
+const capacityRoute = service.http.routes.find(
+  (route) => route.method === 'GET' && route.path === '/v1/remote-companion/capacity',
+);
+assert.deepEqual(capacityRoute, {
+  method: 'GET',
+  path: '/v1/remote-companion/capacity',
+  auth: 'operator_bearer',
+  response: ['protocol_version', 'seat_count', 'seat_limit', 'warning_threshold', 'warning'],
+});
+assert.equal(service.provider.automatic_fallback, false);
+assert.equal(service.provider.dual_write, false);
+
 for (const ref of [
   profile.authority_refs.client_transport_contract,
   profile.authority_refs.client_pairing_contract,
+  profile.authority_refs.link_service_contract,
 ]) {
   assert(fs.existsSync(path.join(root, ref)), 'Missing contract reference: ' + ref);
 }
@@ -133,7 +154,7 @@ for (const sourcePath of profile.wire_compatibility.source_paths) {
   assert(fs.existsSync(path.join(root, sourcePath)), 'Missing compatibility source: ' + sourcePath);
 }
 
-const markdownFiles = ['README.md', 'docs/product.md', 'docs/architecture.md', 'docs/delivery-plan.md'];
+const markdownFiles = ['README.md', 'docs/product.md', 'docs/architecture.md', 'docs/delivery-plan.md', 'docs/service.md'];
 const localLink = /\[[^\]]+\]\((?!https?:\/\/|#)([^)]+)\)/g;
 for (const relativePath of markdownFiles) {
   const source = read(relativePath);
@@ -154,6 +175,7 @@ const trackedText = [
   'contracts/opl-link-client-profile.json',
   'contracts/opl-link-transport.json',
   'contracts/opl-link-pairing-client.json',
+  'contracts/opl-link-service-contract.json',
   'scripts/validate.mjs',
 ].map((relativePath) => read(relativePath)).join('\n');
 const secretPatterns = [

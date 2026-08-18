@@ -37,6 +37,7 @@
     },
     "routes": [
       {"method": "POST", "path": "/v1/remote-companion/invitations", "auth": "operator_bearer", "response": ["invitation_code", "expires_at"]},
+      {"method": "GET", "path": "/v1/remote-companion/capacity", "auth": "operator_bearer", "response": ["protocol_version", "seat_count", "seat_limit", "warning_threshold", "warning"]},
       {"method": "POST", "path": "/v1/remote-companion/pairings", "auth": "none", "response": ["protocol_version", "pairing_id", "desktop_pair_token", "claim_secret", "manual_code", "expires_at", "broker_url"]},
       {"method": "POST", "path": "/v1/remote-companion/pairings/claim", "auth": "claim_secret_or_manual_code", "response": ["protocol_version", "pairing_id", "ios_claim_token", "state", "authentication_string", "expires_at"]},
       {"method": "GET", "path": "/v1/remote-companion/pairings/{pairing_id}", "auth": "device_bearer", "response": ["protocol_version", "pairing_id", "state", "authentication_string", "expires_at", "device_activation"]},
@@ -48,7 +49,7 @@
   },
   "pairing": {
     "invitation_single_use": true,
-    "token_storage": "salted_server_keyed_hmac_sha256_hash_only",
+    "token_storage": "salted_server_keyed_hmac_sha256_for_invitation_claim_manual_and_receipt_tokens; sha256_for_256_bit_active_device_bearers",
     "manual_code": {
       "length": 12,
       "alphabet": "crockford_base32_without_lookalikes",

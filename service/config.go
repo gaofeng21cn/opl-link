@@ -44,8 +44,7 @@ func LoadConfigFromEnv() (Config, error) {
 		return Config{}, errors.New("OPL_LINK_OPERATOR_TOKEN is required")
 	}
 	brokerURL := strings.TrimRight(strings.TrimSpace(os.Getenv("OPL_REMOTE_COMPANION_BROKER_URL")), "/")
-	parsedBrokerURL, err := url.Parse(brokerURL)
-	if err != nil || parsedBrokerURL.Scheme != "https" || parsedBrokerURL.Host == "" || parsedBrokerURL.User != nil || parsedBrokerURL.Path != "" || parsedBrokerURL.RawPath != "" || parsedBrokerURL.Opaque != "" || parsedBrokerURL.RawQuery != "" || parsedBrokerURL.ForceQuery || parsedBrokerURL.Fragment != "" {
+	if !isHTTPSOrigin(brokerURL) {
 		return Config{}, errors.New("OPL_REMOTE_COMPANION_BROKER_URL must be an HTTPS origin")
 	}
 	sdkAppID, err := parsePositiveInt64(os.Getenv("OPL_TENCENT_IM_SDK_APP_ID"))
@@ -59,6 +58,10 @@ func LoadConfigFromEnv() (Config, error) {
 			return Config{}, errors.New("OPL_TENCENT_IM_APNS_BUSINESS_ID must be a positive int32")
 		}
 	}
+	tencentBaseURL := strings.TrimRight(strings.TrimSpace(os.Getenv("OPL_TENCENT_IM_BASE_URL")), "/")
+	if tencentBaseURL != "" && !isHTTPSOrigin(tencentBaseURL) {
+		return Config{}, errors.New("OPL_TENCENT_IM_BASE_URL must be an HTTPS origin")
+	}
 	return Config{
 		ListenAddr:    firstEnv("OPL_LINK_LISTEN_ADDR", DefaultListen),
 		DBPath:        firstEnv("OPL_LINK_DB_PATH", DefaultDBPath),
@@ -70,9 +73,14 @@ func LoadConfigFromEnv() (Config, error) {
 			PushBusinessID:  pushBusinessID,
 			AdminIdentifier: strings.TrimSpace(os.Getenv("OPL_TENCENT_IM_ADMIN_IDENTIFIER")),
 			Secret:          os.Getenv("OPL_TENCENT_IM_SECRET"),
-			BaseURL:         strings.TrimRight(strings.TrimSpace(os.Getenv("OPL_TENCENT_IM_BASE_URL")), "/"),
+			BaseURL:         tencentBaseURL,
 		},
 	}, nil
+}
+
+func isHTTPSOrigin(value string) bool {
+	parsed, err := url.Parse(value)
+	return err == nil && parsed.Scheme == "https" && parsed.Host != "" && parsed.User == nil && parsed.Path == "" && parsed.RawPath == "" && parsed.Opaque == "" && parsed.RawQuery == "" && !parsed.ForceQuery && parsed.Fragment == ""
 }
 
 func (c Config) ProviderConfigured() bool {
