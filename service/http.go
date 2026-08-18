@@ -161,12 +161,12 @@ type activationHTTPResponse struct {
 }
 
 type readPairingHTTPResponse struct {
-	ProtocolVersion      string                 `json:"protocol_version"`
-	PairingID            string                 `json:"pairing_id"`
-	State                string                 `json:"state"`
-	AuthenticationString string                 `json:"authentication_string"`
-	ExpiresAt            string                 `json:"expires_at"`
-	DeviceActivation     activationHTTPResponse `json:"device_activation"`
+	ProtocolVersion      string                  `json:"protocol_version"`
+	PairingID            string                  `json:"pairing_id"`
+	State                string                  `json:"state"`
+	AuthenticationString string                  `json:"authentication_string"`
+	ExpiresAt            string                  `json:"expires_at"`
+	DeviceActivation     *activationHTTPResponse `json:"device_activation"`
 }
 
 type revokeHTTPResponse struct {
@@ -269,7 +269,11 @@ func (s *HTTPServer) readPairing(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, readPairingHTTPResponse{ProtocolVersion: ProtocolVersion, PairingID: result.PairingID, State: result.State, AuthenticationString: result.AuthenticationString, ExpiresAt: result.ExpiresAt, DeviceActivation: activationHTTPResponse{DeviceID: activation.DeviceID, DeviceLabel: activation.DeviceLabel, PeerDeviceID: activation.PeerDeviceID, PeerDeviceLabel: activation.PeerDeviceLabel, ProviderUserID: activation.ProviderUserID, PeerProviderUserID: activation.PeerProviderUserID, PeerPublicKey: activation.PeerPublicKey, SDKAppID: activation.SDKAppID, PushBusinessID: activation.PushBusinessID, UserSig: activation.UserSig, UserSigExpiresAt: activation.UserSigExpiresAt}})
+	var deviceActivation *activationHTTPResponse
+	if activation != nil {
+		deviceActivation = &activationHTTPResponse{DeviceID: activation.DeviceID, DeviceLabel: activation.DeviceLabel, PeerDeviceID: activation.PeerDeviceID, PeerDeviceLabel: activation.PeerDeviceLabel, ProviderUserID: activation.ProviderUserID, PeerProviderUserID: activation.PeerProviderUserID, PeerPublicKey: activation.PeerPublicKey, SDKAppID: activation.SDKAppID, PushBusinessID: activation.PushBusinessID, UserSig: activation.UserSig, UserSigExpiresAt: activation.UserSigExpiresAt}
+	}
+	writeJSON(w, http.StatusOK, readPairingHTTPResponse{ProtocolVersion: ProtocolVersion, PairingID: result.PairingID, State: result.State, AuthenticationString: result.AuthenticationString, ExpiresAt: result.ExpiresAt, DeviceActivation: deviceActivation})
 }
 
 func (s *HTTPServer) confirmPairing(w http.ResponseWriter, r *http.Request) {
@@ -308,12 +312,7 @@ func (s *HTTPServer) refreshCredentials(w http.ResponseWriter, r *http.Request) 
 	if !decodeJSON(w, r, &input) || !requireProtocol(w, input.ProtocolVersion) {
 		return
 	}
-	item, device, err := s.broker.authenticateDevice(r.Context(), r.PathValue("pairingID"), bearer, input.DeviceID)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	credentials, err := s.broker.issueCredentials(r.Context(), item, device, key)
+	credentials, err := s.broker.refreshCredentials(r.Context(), r.PathValue("pairingID"), bearer, input.DeviceID, key)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -461,6 +460,7 @@ func errorDetails(err error) (int, string, bool) {
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(value)
 }

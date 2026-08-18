@@ -237,6 +237,9 @@ func (b *Broker) claimPairing(ctx context.Context, pairingID, claimValue, iosDev
 		if err := b.expirePendingPairing(ctx, existing); err != nil {
 			return claimResponse{}, err
 		}
+		if existing.State == "expired" || existing.SeatReleased {
+			return claimResponse{}, errClaimExpired
+		}
 		if existing.ClaimIdempotencyKey != "" {
 			if existing.ClaimIdempotencyKey != idempotencyKey || existing.ClaimRequestHash != requestHash || existing.IOSPublicKey != iosPublicKey {
 				return claimResponse{}, errInvalidRequest
@@ -446,23 +449,26 @@ func (b *Broker) findCredential(ctx context.Context, item pairing, bearer, devic
 	return item, match, nil
 }
 
-func (b *Broker) readPairing(ctx context.Context, pairingID, bearer string) (pairingResponse, activationResponse, error) {
+func (b *Broker) readPairing(ctx context.Context, pairingID, bearer string) (pairingResponse, *activationResponse, error) {
+	b.providerLifecycle.Lock()
+	defer b.providerLifecycle.Unlock()
+
 	item, device, err := b.authenticateDevice(ctx, pairingID, bearer, "")
 	if err != nil {
-		return pairingResponse{}, activationResponse{}, err
+		return pairingResponse{}, nil, err
 	}
 	activation, err := b.deviceActivation(ctx, item, device)
 	if err != nil {
-		return pairingResponse{}, activationResponse{}, err
+		return pairingResponse{}, nil, err
 	}
 	response, err := b.pairingResponse(ctx, item)
 	return response, activation, err
 }
 
-func (b *Broker) deviceActivation(ctx context.Context, item pairing, device deviceCredential) (activationResponse, error) {
+func (b *Broker) deviceActivation(ctx context.Context, item pairing, device deviceCredential) (*activationResponse, error) {
 	providerUserID, peerProviderUserID, peerPublicKey, err := providerIdentity(item, device)
 	if err != nil {
-		return activationResponse{}, err
+		return nil, err
 	}
 	activation := activationResponse{
 		DeviceID:           device.DeviceID,
@@ -482,18 +488,18 @@ func (b *Broker) deviceActivation(ctx context.Context, item pairing, device devi
 		activation.PeerDeviceLabel = item.DesktopDeviceLabel
 	}
 	if item.State != "active" {
-		return activation, nil
+		return nil, nil
 	}
 	if providerUserID == "" {
-		return activationResponse{}, errNotConfirmed
+		return nil, errNotConfirmed
 	}
 	sig, expires, err := b.provider.SignUserSig(ctx, providerUserID, b.now().UTC(), userSigTTL)
 	if err != nil {
-		return activationResponse{}, err
+		return nil, err
 	}
 	activation.UserSig = sig
 	activation.UserSigExpiresAt = formatTimestamp(expires)
-	return activation, nil
+	return &activation, nil
 }
 
 func providerIdentity(item pairing, device deviceCredential) (providerUserID, peerProviderUserID, peerPublicKey string, err error) {
@@ -536,6 +542,7 @@ func (b *Broker) confirmPairing(ctx context.Context, pairingID, bearer, authStri
 		return pairingResponse{}, errRevoked
 	}
 	now := b.now().UTC()
+	plannedPair := b.provider.PairIDs(pairingID)
 	err = b.withTx(ctx, func(tx *sql.Tx) error {
 		current, err := loadPairing(ctx, tx, pairingID)
 		if err != nil {
@@ -556,7 +563,10 @@ func (b *Broker) confirmPairing(ctx context.Context, pairingID, bearer, authStri
 				return errClaimExpired
 			}
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE pairings SET state = 'provisioning', confirm_idempotency_key = ?, confirm_request_hash = ?, updated_at = ? WHERE id = ?`, idempotencyKey, requestHash, formatTimestamp(now), pairingID)
+		if _, err := tx.ExecContext(ctx, `UPDATE pairings SET state = 'provisioning', desktop_provider_user_id = ?, ios_provider_user_id = ?, desktop_provider_absent = 0, ios_provider_absent = 0, confirm_idempotency_key = ?, confirm_request_hash = ?, updated_at = ? WHERE id = ?`, plannedPair.DesktopUserID, plannedPair.IOSUserID, idempotencyKey, requestHash, formatTimestamp(now), pairingID); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE device_credentials SET provider_user_id = CASE role WHEN 'desktop' THEN ? WHEN 'ios' THEN ? ELSE provider_user_id END, updated_at = ? WHERE pairing_id = ?`, plannedPair.DesktopUserID, plannedPair.IOSUserID, formatTimestamp(now), pairingID)
 		return err
 	})
 	if err != nil {
@@ -564,7 +574,9 @@ func (b *Broker) confirmPairing(ctx context.Context, pairingID, bearer, authStri
 	}
 	providerPair, err := b.provider.ProvisionPair(ctx, pairingID)
 	if err != nil {
-		_ = b.persistProviderReclaimPending(ctx, pairingID, providerPair)
+		if persistErr := b.persistProviderReclaimPending(ctx, pairingID, providerPair); persistErr != nil {
+			return pairingResponse{}, errors.Join(err, persistErr)
+		}
 		return pairingResponse{}, err
 	}
 	now = b.now().UTC()
@@ -591,12 +603,18 @@ func (b *Broker) confirmPairing(ctx context.Context, pairingID, bearer, authStri
 		return err
 	})
 	if err != nil {
+		if persistErr := b.persistProviderReclaimPending(ctx, pairingID, providerPair); persistErr != nil {
+			return pairingResponse{}, errors.Join(err, persistErr)
+		}
 		return pairingResponse{}, err
 	}
 	return b.pairingResponse(ctx, active)
 }
 
 func (b *Broker) persistProviderReclaimPending(ctx context.Context, pairingID string, providerPair providerPair) error {
+	if providerPair.DesktopUserID == "" || providerPair.IOSUserID == "" {
+		providerPair = b.provider.PairIDs(pairingID)
+	}
 	now := b.now().UTC()
 	_, err := b.db.ExecContext(ctx, `UPDATE pairings SET state = 'provider_reclaim_pending', desktop_provider_user_id = ?, ios_provider_user_id = ?, desktop_provider_absent = 0, ios_provider_absent = 0, updated_at = ? WHERE id = ? AND seat_released = 0`, providerPair.DesktopUserID, providerPair.IOSUserID, formatTimestamp(now), pairingID)
 	return err
@@ -726,6 +744,17 @@ func (b *Broker) issueCredentials(ctx context.Context, item pairing, device devi
 	}, nil
 }
 
+func (b *Broker) refreshCredentials(ctx context.Context, pairingID, bearer, deviceID, idempotencyKey string) (credentialResponse, error) {
+	b.providerLifecycle.Lock()
+	defer b.providerLifecycle.Unlock()
+
+	item, device, err := b.authenticateDevice(ctx, pairingID, bearer, deviceID)
+	if err != nil {
+		return credentialResponse{}, err
+	}
+	return b.issueCredentials(ctx, item, device, idempotencyKey)
+}
+
 func (b *Broker) revokePairing(ctx context.Context, pairingID, bearer, idempotencyKey string) (revokeResponse, int, error) {
 	b.providerLifecycle.Lock()
 	defer b.providerLifecycle.Unlock()
@@ -781,8 +810,16 @@ func (b *Broker) revokePairing(ctx context.Context, pairingID, bearer, idempoten
 		if err != nil {
 			return err
 		}
-		desktopAbsent = desktopAbsent || current.DesktopProviderAbsent || current.DesktopProviderUserID == ""
-		iosAbsent = iosAbsent || current.IOSProviderAbsent || current.IOSProviderUserID == ""
+		if current.DesktopProviderUserID == "" {
+			desktopAbsent = true
+		} else {
+			desktopAbsent = desktopAbsent || current.DesktopProviderAbsent
+		}
+		if current.IOSProviderUserID == "" {
+			iosAbsent = true
+		} else {
+			iosAbsent = iosAbsent || current.IOSProviderAbsent
+		}
 		state := "provider_reclaim_pending"
 		revokedAt := current.RevokedAt
 		seatReleased := current.SeatReleased

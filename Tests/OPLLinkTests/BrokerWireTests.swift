@@ -24,6 +24,13 @@ final class BrokerWireTests: XCTestCase {
         }
     }
 
+    func testPreActivePairingStatusAcceptsNullDeviceActivation() throws {
+        let data = Data(#"{"protocol_version":"opl_remote_transport.v1","pairing_id":"pair-1","state":"reserved","authentication_string":"","expires_at":"2026-08-18T10:03:04Z","device_activation":null}"#.utf8)
+        let response = try WireJSON.decoder().decode(BrokerPairingStatus.self, from: data)
+        XCTAssertEqual(response.state, "reserved")
+        XCTAssertNil(response.deviceActivation)
+    }
+
     func testClaimRequestUsesCanonicalPathAndLowerSnakeBody() async throws {
         let http = RecordingBrokerHTTPClient()
         http.response = BrokerClaimResponse(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: "pair-1", iosClaimToken: "claim-token", state: "awaiting_desktop_confirmation", authenticationString: "MANGO-ORBIT", expiresAt: Date().addingTimeInterval(300))

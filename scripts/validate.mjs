@@ -127,6 +127,12 @@ assert.equal(service.schema, 'opl_link_service.v1');
 assert.equal(service.owner, 'opl-link/service');
 assert.equal(service.runtime.cloud_runtime_dependency, false);
 assert.equal(service.runtime.cloud_session_dependency, false);
+assert.deepEqual(service.configuration.public_base_url, {
+  env: 'OPL_LINK_PUBLIC_BASE_URL',
+  type: 'https_origin',
+  required: true,
+  purpose: 'base_url_embedded_in_one_time_pairing_payload',
+});
 assert.equal(service.configuration.operator_invitation_authentication, 'Authorization_Bearer_OPL_LINK_OPERATOR_TOKEN');
 assert.equal(service.pairing.seat.active_limit, 40);
 assert.equal(service.pairing.seat.warning_threshold, 35);

@@ -22,6 +22,7 @@ type Provider interface {
 	Configured() bool
 	SDKAppID() int64
 	PushBusinessID() int64
+	PairIDs(string) providerPair
 	ProvisionPair(context.Context, string) (providerPair, error)
 	KickUser(context.Context, string) error
 	DeleteUser(context.Context, string) error
@@ -46,8 +47,12 @@ func (p *TencentProvider) SDKAppID() int64 { return p.config.SDKAppID }
 
 func (p *TencentProvider) PushBusinessID() int64 { return p.config.PushBusinessID }
 
+func (p *TencentProvider) PairIDs(pairingID string) providerPair {
+	return providerPair{DesktopUserID: tencentPairUserID(pairingID, "desktop"), IOSUserID: tencentPairUserID(pairingID, "ios")}
+}
+
 func (p *TencentProvider) ProvisionPair(ctx context.Context, pairingID string) (providerPair, error) {
-	pair := providerPair{DesktopUserID: tencentPairUserID(pairingID, "desktop"), IOSUserID: tencentPairUserID(pairingID, "ios")}
+	pair := p.PairIDs(pairingID)
 	if !p.Configured() {
 		return pair, errProviderNotConfig
 	}

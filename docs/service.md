@@ -6,12 +6,17 @@ OPL Link Service 是独立的轻量 Go HTTP 服务，持有 `/v1/remote-companio
 
 ## 本地运行
 
-先复制 `service/env.example` 为 `service/.env`，只在本机或受保护运行环境填入 secret；仓库不提交任何值。
+先复制 `service/env.example` 为 `service/.env`，把 `OPL_LINK_PUBLIC_BASE_URL` 改成服务实际可访问的
+HTTPS origin，并只在本机或受保护运行环境填入 secret；仓库不提交任何值。这个 origin 会写入桌面生成的
+一次性配对内容，不能使用 localhost、局域网地址或带 path/query 的 URL。
 
 ```bash
 cd service
 go test ./...
 go test -race ./...
+set -a
+. ./.env
+set +a
 go run ./cmd/opllink-service
 ```
 
@@ -26,6 +31,11 @@ docker compose up --build
 ```
 
 Compose 的持久卷挂载到 `/data`；`/healthz` 只证明进程和 HTTP 可响应，`/readyz` 还要求 SQLite 可用且 Tencent adapter 已配置。没有真实 Tencent Secret 时，服务不会生成 synthetic UserSig，配对确认和 credential refresh 会返回 `provider_unavailable`。
+
+`OPL_LINK_PUBLIC_BASE_URL`、`OPL_LINK_TOKEN_HASH_KEY` 和 `OPL_LINK_OPERATOR_TOKEN` 是启动必需配置；Tencent 的
+`OPL_TENCENT_IM_SDK_APP_ID`、`OPL_TENCENT_IM_ADMIN_IDENTIFIER`、`OPL_TENCENT_IM_SECRET` 和
+`OPL_TENCENT_IM_BASE_URL` 在真实 provider 验收前可以留空，留空时服务仍可启动，但 `/readyz`、配对确认和
+credential refresh 不会伪装成可用。
 
 ## Wire 与状态
 

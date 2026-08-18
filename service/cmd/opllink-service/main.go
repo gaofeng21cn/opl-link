@@ -35,7 +35,14 @@ func main() {
 		logger.Error("http server unavailable", "error", err)
 		os.Exit(1)
 	}
-	server := &http.Server{Addr: cfg.ListenAddr, Handler: handler.Handler(), ReadHeaderTimeout: 5 * time.Second}
+	server := &http.Server{
+		Addr:              cfg.ListenAddr,
+		Handler:           handler.Handler(),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
 	logger.Info("opl link service listening", "addr", cfg.ListenAddr, "provider", service.ProviderName, "provider_configured", broker.ProviderReady())
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		logger.Error("http server stopped", "error", err)

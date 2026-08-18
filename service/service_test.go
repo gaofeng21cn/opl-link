@@ -13,6 +13,10 @@ import (
 )
 
 const testHashKey = "01234567890123456789012345678901"
+const (
+	testDesktopPublicKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	testIOSPublicKey     = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE"
+)
 
 type fakeProvider struct {
 	mu                        sync.Mutex
@@ -20,6 +24,7 @@ type fakeProvider struct {
 	failDeleteFor             map[string]bool
 	failProvision             bool
 	failProvisionAfterDesktop bool
+	afterProvision            func()
 	secret                    string
 }
 
@@ -30,6 +35,9 @@ func newFakeProvider() *fakeProvider {
 func (p *fakeProvider) Configured() bool      { return true }
 func (p *fakeProvider) SDKAppID() int64       { return 1400000000 }
 func (p *fakeProvider) PushBusinessID() int64 { return 24680 }
+func (p *fakeProvider) PairIDs(pairingID string) providerPair {
+	return providerPair{DesktopUserID: tencentPairUserID(pairingID, "desktop"), IOSUserID: tencentPairUserID(pairingID, "ios")}
+}
 
 func (p *fakeProvider) ProvisionPair(_ context.Context, pairingID string) (providerPair, error) {
 	p.mu.Lock()
@@ -43,6 +51,9 @@ func (p *fakeProvider) ProvisionPair(_ context.Context, pairingID string) (provi
 		return pair, errProviderUnavailable
 	}
 	p.users[pair.IOSUserID] = true
+	if p.afterProvision != nil {
+		p.afterProvision()
+	}
 	return pair, nil
 }
 
@@ -162,11 +173,11 @@ func TestHTTPWireLifecycleRestartAndExactCredentialReplay(t *testing.T) {
 	inviteCode := wireBody(t, invite)["invitation_code"].(string)
 
 	createHeaders := map[string]string{"Idempotency-Key": "pair-1"}
-	created := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/pairings", protocolBody(map[string]any{"invitation_code": inviteCode, "desktop_device_id": "desktop-1", "desktop_device_label": "Desktop", "desktop_public_key": "desktop-key"}), createHeaders)
+	created := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/pairings", protocolBody(map[string]any{"invitation_code": inviteCode, "desktop_device_id": "desktop-1", "desktop_device_label": "Desktop", "desktop_public_key": testDesktopPublicKey}), createHeaders)
 	if created.Code != http.StatusCreated {
 		t.Fatalf("create status = %d, body = %s", created.Code, created.Body.String())
 	}
-	createReplay := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/pairings", protocolBody(map[string]any{"invitation_code": inviteCode, "desktop_device_id": "desktop-1", "desktop_device_label": "Desktop", "desktop_public_key": "desktop-key"}), createHeaders)
+	createReplay := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/pairings", protocolBody(map[string]any{"invitation_code": inviteCode, "desktop_device_id": "desktop-1", "desktop_device_label": "Desktop", "desktop_public_key": testDesktopPublicKey}), createHeaders)
 	if createReplay.Code != http.StatusCreated || createReplay.Body.String() != created.Body.String() {
 		t.Fatalf("pair replay changed response: first=%s replay=%s", created.Body.String(), createReplay.Body.String())
 	}
@@ -174,11 +185,11 @@ func TestHTTPWireLifecycleRestartAndExactCredentialReplay(t *testing.T) {
 	pairingID := createdBody["pairing_id"].(string)
 	desktopToken := createdBody["desktop_pair_token"].(string)
 	claimHeaders := map[string]string{"Idempotency-Key": "claim-1"}
-	claimed := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/pairings/claim", protocolBody(map[string]any{"pairing_id": pairingID, "claim_secret_or_manual_code": createdBody["claim_secret"], "ios_device_id": "ios-1", "ios_device_label": "iPhone", "ios_public_key": "ios-key"}), claimHeaders)
+	claimed := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/pairings/claim", protocolBody(map[string]any{"pairing_id": pairingID, "claim_secret_or_manual_code": createdBody["claim_secret"], "ios_device_id": "ios-1", "ios_device_label": "iPhone", "ios_public_key": testIOSPublicKey}), claimHeaders)
 	if claimed.Code != http.StatusOK {
 		t.Fatalf("claim status = %d, body = %s", claimed.Code, claimed.Body.String())
 	}
-	claimReplay := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/pairings/claim", protocolBody(map[string]any{"pairing_id": pairingID, "claim_secret_or_manual_code": createdBody["claim_secret"], "ios_device_id": "ios-1", "ios_device_label": "iPhone", "ios_public_key": "ios-key"}), claimHeaders)
+	claimReplay := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/pairings/claim", protocolBody(map[string]any{"pairing_id": pairingID, "claim_secret_or_manual_code": createdBody["claim_secret"], "ios_device_id": "ios-1", "ios_device_label": "iPhone", "ios_public_key": testIOSPublicKey}), claimHeaders)
 	if claimReplay.Code != http.StatusOK || claimReplay.Body.String() != claimed.Body.String() {
 		t.Fatalf("claim replay changed response: first=%s replay=%s", claimed.Body.String(), claimReplay.Body.String())
 	}
@@ -227,6 +238,39 @@ func TestHTTPWireLifecycleRestartAndExactCredentialReplay(t *testing.T) {
 	}
 }
 
+func TestPreActivePairingReturnsNullActivationAndNoStore(t *testing.T) {
+	app := newTestApp(t)
+	defer app.close()
+	invite := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/invitations", protocolBody(nil), map[string]string{"Authorization": "Bearer " + app.cfg.OperatorToken, "Idempotency-Key": "pre-active-invite"})
+	created := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/pairings", protocolBody(map[string]any{"invitation_code": wireBody(t, invite)["invitation_code"], "desktop_public_key": testDesktopPublicKey}), map[string]string{"Idempotency-Key": "pre-active-pair"})
+	createdBody := wireBody(t, created)
+	read := jsonRequest(t, app.handler, http.MethodGet, "/v1/remote-companion/pairings/"+createdBody["pairing_id"].(string), nil, map[string]string{"Authorization": "Bearer " + createdBody["desktop_pair_token"].(string)})
+	if read.Code != http.StatusOK || read.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("pre-active read=%d cache=%q body=%s", read.Code, read.Header().Get("Cache-Control"), read.Body.String())
+	}
+	body := wireBody(t, read)
+	if body["state"] != "reserved" || body["device_activation"] != nil {
+		t.Fatalf("pre-active body=%#v", body)
+	}
+}
+
+func TestInvalidPublicKeyIsRejectedBeforeSeatReservation(t *testing.T) {
+	app := newTestApp(t)
+	defer app.close()
+	invite := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/invitations", protocolBody(nil), map[string]string{"Authorization": "Bearer " + app.cfg.OperatorToken, "Idempotency-Key": "invalid-key-invite"})
+	created := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/pairings", protocolBody(map[string]any{"invitation_code": wireBody(t, invite)["invitation_code"], "desktop_public_key": "desktop-key"}), map[string]string{"Idempotency-Key": "invalid-key-pair"})
+	if created.Code != http.StatusBadRequest || wireBody(t, created)["error_code"] != "invalid_request" {
+		t.Fatalf("invalid key response=%d body=%s", created.Code, created.Body.String())
+	}
+	var count int
+	if err := app.broker.db.QueryRow(`SELECT seat_count FROM seat_capacity WHERE id = ?`, seatCapacityID).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("invalid key consumed seat=%d", count)
+	}
+}
+
 func TestSeatLimitAndInvitationSingleUseAreAtomicUnderHTTPConcurrency(t *testing.T) {
 	app := newTestApp(t)
 	defer app.close()
@@ -245,7 +289,7 @@ func TestSeatLimitAndInvitationSingleUseAreAtomicUnderHTTPConcurrency(t *testing
 		wg.Add(1)
 		go func(index int, invitationCode string) {
 			defer wg.Done()
-			response := jsonRequest(t, handler, http.MethodPost, "/v1/remote-companion/pairings", protocolBody(map[string]any{"invitation_code": invitationCode, "desktop_device_id": "desktop-" + string(rune('a'+index)), "desktop_public_key": "key"}), map[string]string{"Idempotency-Key": "seat-pair-" + string(rune('a'+index))})
+			response := jsonRequest(t, handler, http.MethodPost, "/v1/remote-companion/pairings", protocolBody(map[string]any{"invitation_code": invitationCode, "desktop_device_id": "desktop-" + string(rune('a'+index)), "desktop_public_key": testDesktopPublicKey}), map[string]string{"Idempotency-Key": "seat-pair-" + string(rune('a'+index))})
 			results <- response.Code
 		}(i, code)
 	}
@@ -274,7 +318,7 @@ func TestSeatLimitAndInvitationSingleUseAreAtomicUnderHTTPConcurrency(t *testing
 
 	// A consumed invitation cannot create a second pairing even with a new key.
 	firstInvite := invites[0]
-	second := jsonRequest(t, handler, http.MethodPost, "/v1/remote-companion/pairings", protocolBody(map[string]any{"invitation_code": firstInvite, "desktop_device_id": "other", "desktop_public_key": "key"}), map[string]string{"Idempotency-Key": "seat-pair-retry"})
+	second := jsonRequest(t, handler, http.MethodPost, "/v1/remote-companion/pairings", protocolBody(map[string]any{"invitation_code": firstInvite, "desktop_device_id": "other", "desktop_public_key": testDesktopPublicKey}), map[string]string{"Idempotency-Key": "seat-pair-retry"})
 	if second.Code != http.StatusConflict && second.Code != http.StatusBadRequest {
 		t.Fatalf("single-use invitation status=%d body=%s", second.Code, second.Body.String())
 	}
@@ -285,7 +329,7 @@ func TestExpiredReservationIsReclaimedBeforeNewSeat(t *testing.T) {
 	defer app.close()
 	invite := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/invitations", protocolBody(nil), map[string]string{"Authorization": "Bearer " + app.cfg.OperatorToken, "Idempotency-Key": "expire-invite-1"})
 	code := wireBody(t, invite)["invitation_code"].(string)
-	created := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/pairings", protocolBody(map[string]any{"invitation_code": code, "desktop_public_key": "desktop-key"}), map[string]string{"Idempotency-Key": "expire-pair-1"})
+	created := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/pairings", protocolBody(map[string]any{"invitation_code": code, "desktop_public_key": testDesktopPublicKey}), map[string]string{"Idempotency-Key": "expire-pair-1"})
 	if created.Code != http.StatusCreated {
 		t.Fatalf("create status=%d body=%s", created.Code, created.Body.String())
 	}
@@ -300,7 +344,7 @@ func TestExpiredReservationIsReclaimedBeforeNewSeat(t *testing.T) {
 	app.broker.now = func() time.Time { return deadline.Add(time.Second) }
 	secondInvite := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/invitations", protocolBody(nil), map[string]string{"Authorization": "Bearer " + app.cfg.OperatorToken, "Idempotency-Key": "expire-invite-2"})
 	secondCode := wireBody(t, secondInvite)["invitation_code"].(string)
-	second := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/pairings", protocolBody(map[string]any{"invitation_code": secondCode, "desktop_public_key": "desktop-key"}), map[string]string{"Idempotency-Key": "expire-pair-2"})
+	second := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/pairings", protocolBody(map[string]any{"invitation_code": secondCode, "desktop_public_key": testDesktopPublicKey}), map[string]string{"Idempotency-Key": "expire-pair-2"})
 	if second.Code != http.StatusCreated {
 		t.Fatalf("reclaim create status=%d body=%s", second.Code, second.Body.String())
 	}
@@ -332,10 +376,10 @@ func TestPendingPairExpiresOnReadAndClaimReplay(t *testing.T) {
 	app := newTestApp(t)
 	defer app.close()
 	invite := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/invitations", protocolBody(nil), map[string]string{"Authorization": "Bearer " + app.cfg.OperatorToken, "Idempotency-Key": "expire-read-invite"})
-	created := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/pairings", protocolBody(map[string]any{"invitation_code": wireBody(t, invite)["invitation_code"], "desktop_device_id": "desktop-expiring", "desktop_public_key": "desktop-key"}), map[string]string{"Idempotency-Key": "expire-read-pair"})
+	created := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/pairings", protocolBody(map[string]any{"invitation_code": wireBody(t, invite)["invitation_code"], "desktop_device_id": "desktop-expiring", "desktop_public_key": testDesktopPublicKey}), map[string]string{"Idempotency-Key": "expire-read-pair"})
 	createdBody := wireBody(t, created)
 	pairingID := createdBody["pairing_id"].(string)
-	claimBody := protocolBody(map[string]any{"pairing_id": pairingID, "claim_secret_or_manual_code": createdBody["claim_secret"], "ios_device_id": "ios-expiring", "ios_public_key": "ios-key"})
+	claimBody := protocolBody(map[string]any{"pairing_id": pairingID, "claim_secret_or_manual_code": createdBody["claim_secret"], "ios_device_id": "ios-expiring", "ios_public_key": testIOSPublicKey})
 	claimed := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/pairings/claim", claimBody, map[string]string{"Idempotency-Key": "expire-read-claim"})
 	if claimed.Code != http.StatusOK {
 		t.Fatalf("claim status=%d body=%s", claimed.Code, claimed.Body.String())
@@ -414,9 +458,9 @@ func createConfirmedHTTPPairing(t *testing.T, app *testApp) confirmedHTTPPairing
 	t.Helper()
 	invite := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/invitations", protocolBody(nil), map[string]string{"Authorization": "Bearer " + app.cfg.OperatorToken, "Idempotency-Key": "confirm-invite"})
 	inviteCode := wireBody(t, invite)["invitation_code"].(string)
-	created := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/pairings", protocolBody(map[string]any{"invitation_code": inviteCode, "desktop_device_id": "desktop", "desktop_public_key": "desktop-key"}), map[string]string{"Idempotency-Key": "confirm-pair"})
+	created := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/pairings", protocolBody(map[string]any{"invitation_code": inviteCode, "desktop_device_id": "desktop", "desktop_public_key": testDesktopPublicKey}), map[string]string{"Idempotency-Key": "confirm-pair"})
 	createdBody := wireBody(t, created)
-	claimed := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/pairings/claim", protocolBody(map[string]any{"pairing_id": createdBody["pairing_id"], "claim_secret_or_manual_code": createdBody["claim_secret"], "ios_device_id": "ios", "ios_public_key": "ios-key"}), map[string]string{"Idempotency-Key": "confirm-claim"})
+	claimed := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/pairings/claim", protocolBody(map[string]any{"pairing_id": createdBody["pairing_id"], "claim_secret_or_manual_code": createdBody["claim_secret"], "ios_device_id": "ios", "ios_public_key": testIOSPublicKey}), map[string]string{"Idempotency-Key": "confirm-claim"})
 	claimBody := wireBody(t, claimed)
 	jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/pairings/"+createdBody["pairing_id"].(string)+"/confirm", protocolBody(map[string]any{"authentication_string": claimBody["authentication_string"]}), map[string]string{"Authorization": "Bearer " + createdBody["desktop_pair_token"].(string), "Idempotency-Key": "confirm-confirm"})
 	var iosProviderID string
@@ -463,6 +507,41 @@ func TestProviderProvisionFailureLeavesReclaimableState(t *testing.T) {
 	}
 }
 
+func TestProviderSuccessBeforeDatabaseFailureIsReclaimableAfterRestart(t *testing.T) {
+	app := newTestApp(t)
+	defer app.close()
+	created := createPairingUntilClaimed(t, app)
+	app.provider.afterProvision = func() { _ = app.db.Close() }
+	confirmed := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/pairings/"+created.pairingID+"/confirm", protocolBody(map[string]any{"authentication_string": created.authString}), map[string]string{"Authorization": "Bearer " + created.desktopToken, "Idempotency-Key": "crash-confirm"})
+	if confirmed.Code != http.StatusInternalServerError {
+		t.Fatalf("database failure status=%d body=%s", confirmed.Code, confirmed.Body.String())
+	}
+	restartedDB, err := OpenDB(context.Background(), app.cfg.DBPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.db = restartedDB
+	restartedBroker, err := NewBroker(restartedDB, app.cfg, app.provider)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restartedHTTP, err := NewHTTPServer(restartedBroker, app.cfg.OperatorToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.broker = restartedBroker
+	app.handler = restartedHTTP.Handler()
+	revoke := jsonRequest(t, app.handler, http.MethodDelete, "/v1/remote-companion/pairings/"+created.pairingID, nil, map[string]string{"Authorization": "Bearer " + created.desktopToken, "Idempotency-Key": "crash-revoke"})
+	if revoke.Code != http.StatusOK || wireBody(t, revoke)["state"] != "revoked" {
+		t.Fatalf("recovery revoke=%d body=%s", revoke.Code, revoke.Body.String())
+	}
+	app.provider.mu.Lock()
+	defer app.provider.mu.Unlock()
+	if len(app.provider.users) != 0 {
+		t.Fatalf("provider users after recovery=%v", app.provider.users)
+	}
+}
+
 type claimedHTTPPairing struct {
 	pairingID, desktopToken, authString string
 }
@@ -471,9 +550,9 @@ func createPairingUntilClaimed(t *testing.T, app *testApp) claimedHTTPPairing {
 	t.Helper()
 	invite := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/invitations", protocolBody(nil), map[string]string{"Authorization": "Bearer " + app.cfg.OperatorToken, "Idempotency-Key": "fail-invite"})
 	inviteCode := wireBody(t, invite)["invitation_code"].(string)
-	created := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/pairings", protocolBody(map[string]any{"invitation_code": inviteCode, "desktop_device_id": "desktop", "desktop_public_key": "desktop-key"}), map[string]string{"Idempotency-Key": "fail-pair"})
+	created := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/pairings", protocolBody(map[string]any{"invitation_code": inviteCode, "desktop_device_id": "desktop", "desktop_public_key": testDesktopPublicKey}), map[string]string{"Idempotency-Key": "fail-pair"})
 	createdBody := wireBody(t, created)
-	claimed := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/pairings/claim", protocolBody(map[string]any{"pairing_id": createdBody["pairing_id"], "claim_secret_or_manual_code": createdBody["claim_secret"], "ios_device_id": "ios", "ios_public_key": "ios-key"}), map[string]string{"Idempotency-Key": "fail-claim"})
+	claimed := jsonRequest(t, app.handler, http.MethodPost, "/v1/remote-companion/pairings/claim", protocolBody(map[string]any{"pairing_id": createdBody["pairing_id"], "claim_secret_or_manual_code": createdBody["claim_secret"], "ios_device_id": "ios", "ios_public_key": testIOSPublicKey}), map[string]string{"Idempotency-Key": "fail-claim"})
 	claimBody := wireBody(t, claimed)
 	return claimedHTTPPairing{pairingID: createdBody["pairing_id"].(string), desktopToken: createdBody["desktop_pair_token"].(string), authString: claimBody["authentication_string"].(string)}
 }

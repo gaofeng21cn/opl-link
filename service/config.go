@@ -43,13 +43,18 @@ func LoadConfigFromEnv() (Config, error) {
 	if operator == "" {
 		return Config{}, errors.New("OPL_LINK_OPERATOR_TOKEN is required")
 	}
-	brokerURL := strings.TrimRight(strings.TrimSpace(os.Getenv("OPL_REMOTE_COMPANION_BROKER_URL")), "/")
+	brokerURL := strings.TrimRight(strings.TrimSpace(os.Getenv("OPL_LINK_PUBLIC_BASE_URL")), "/")
 	if !isHTTPSOrigin(brokerURL) {
-		return Config{}, errors.New("OPL_REMOTE_COMPANION_BROKER_URL must be an HTTPS origin")
+		return Config{}, errors.New("OPL_LINK_PUBLIC_BASE_URL must be an HTTPS origin")
 	}
-	sdkAppID, err := parsePositiveInt64(os.Getenv("OPL_TENCENT_IM_SDK_APP_ID"))
-	if err != nil {
-		return Config{}, fmt.Errorf("invalid OPL_TENCENT_IM_SDK_APP_ID")
+	sdkAppID := int64(0)
+	sdkAppIDValue := strings.TrimSpace(os.Getenv("OPL_TENCENT_IM_SDK_APP_ID"))
+	var err error
+	if sdkAppIDValue != "" {
+		sdkAppID, err = parsePositiveInt64(sdkAppIDValue)
+		if err != nil || sdkAppID > maxBusinessID {
+			return Config{}, fmt.Errorf("invalid OPL_TENCENT_IM_SDK_APP_ID")
+		}
 	}
 	pushBusinessID := int64(0)
 	if value := strings.TrimSpace(os.Getenv("OPL_TENCENT_IM_APNS_BUSINESS_ID")); value != "" {

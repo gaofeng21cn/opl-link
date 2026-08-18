@@ -6,7 +6,7 @@ func setValidConfigEnv(t *testing.T, brokerURL string) {
 	t.Helper()
 	t.Setenv("OPL_LINK_TOKEN_HASH_KEY", "01234567890123456789012345678901")
 	t.Setenv("OPL_LINK_OPERATOR_TOKEN", "operator-test-token")
-	t.Setenv("OPL_REMOTE_COMPANION_BROKER_URL", brokerURL)
+	t.Setenv("OPL_LINK_PUBLIC_BASE_URL", brokerURL)
 	t.Setenv("OPL_TENCENT_IM_SDK_APP_ID", "1400000000")
 	t.Setenv("OPL_TENCENT_IM_APNS_BUSINESS_ID", "")
 	t.Setenv("OPL_TENCENT_IM_ADMIN_IDENTIFIER", "admin")
@@ -16,6 +16,7 @@ func setValidConfigEnv(t *testing.T, brokerURL string) {
 
 func TestLoadConfigRequiresHTTPSOrigin(t *testing.T) {
 	for _, brokerURL := range []string{
+		"",
 		"http://link.example.test",
 		"https://link.example.test/path",
 		"https://link.example.test?query=1",
@@ -34,6 +35,34 @@ func TestLoadConfigRequiresHTTPSOrigin(t *testing.T) {
 	}
 	if config.BrokerURL != "https://link.example.test" {
 		t.Fatalf("broker URL = %q", config.BrokerURL)
+	}
+}
+
+func TestLoadConfigAllowsProviderUnconfiguredAndValidatesProviderBounds(t *testing.T) {
+	setValidConfigEnv(t, "https://link.example.test")
+	t.Setenv("OPL_TENCENT_IM_SDK_APP_ID", "")
+	t.Setenv("OPL_TENCENT_IM_ADMIN_IDENTIFIER", "")
+	t.Setenv("OPL_TENCENT_IM_SECRET", "")
+	t.Setenv("OPL_TENCENT_IM_BASE_URL", "")
+	config, err := LoadConfigFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.ProviderConfigured() {
+		t.Fatal("provider unexpectedly configured without Tencent credentials")
+	}
+
+	for _, sdkAppID := range []string{"2147483648", "-1", "not-an-id"} {
+		setValidConfigEnv(t, "https://link.example.test")
+		t.Setenv("OPL_TENCENT_IM_SDK_APP_ID", sdkAppID)
+		if _, err := LoadConfigFromEnv(); err == nil {
+			t.Fatalf("accepted SDKAppID %q", sdkAppID)
+		}
+	}
+	setValidConfigEnv(t, "https://link.example.test")
+	t.Setenv("OPL_TENCENT_IM_BASE_URL", "http://tencent.example.test")
+	if _, err := LoadConfigFromEnv(); err == nil {
+		t.Fatal("accepted HTTP Tencent base URL")
 	}
 }
 

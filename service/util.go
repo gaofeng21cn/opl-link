@@ -146,13 +146,9 @@ func validID(value, prefix string) bool {
 }
 
 func validatePublicKey(value string) error {
-	if value == "" || len(value) > 512 {
+	decoded, err := base64.RawURLEncoding.DecodeString(value)
+	if err != nil || len(decoded) != 32 {
 		return errInvalidPublicKey
-	}
-	for _, char := range value {
-		if char < 0x21 || char > 0x7e {
-			return errInvalidPublicKey
-		}
 	}
 	return nil
 }
