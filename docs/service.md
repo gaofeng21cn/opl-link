@@ -32,8 +32,9 @@ projection 并提供 canonical App bridge。该目标 Package 尚未实现，当
 目标部署只需要 Worker、D1 binding 和 HTTPS route。服务端 secrets 是
 `OPL_LINK_TOKEN_HASH_KEY`、`OPL_LINK_IDEMPOTENCY_ENCRYPTION_KEY`、`OPL_LINK_OPERATOR_TOKEN` 与
 `ABLY_API_KEY`；D1 binding 为 `OPL_LINK_DB`。这些值只进入 Cloudflare secret bindings，不进入仓库、
-iOS、desktop binary、QR、JWT payload 或日志。Wrangler vars 只放 cohort、非 secret 限额和
-`OPL_LINK_SERVICE_ORIGIN`；真实 origin 未提供时只能使用 validation placeholder，不能当作已部署。
+iOS、desktop binary、QR、JWT payload 或日志。环境、cohort、origin、20/15 限额和 TTL 只从仓库根
+`release-cohort.json` 打包；`wrangler.toml` 不复制这些值。真实 origin 未提供时只能使用 validation
+placeholder，不能当作已部署。
 
 Worker 必须从部署配置得到 canonical `service_url`，并把它写入一次性 pairing payload。localhost、
 LAN 地址、Tunnel 临时地址和带 query 的 URL 都不是发布配置。

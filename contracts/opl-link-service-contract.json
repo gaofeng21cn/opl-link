@@ -39,7 +39,7 @@
     "provider_secret_in_client": false,
     "operator_invitation_authentication": "Authorization_Bearer_worker_secret",
     "push_admin_capability_in_client": false,
-    "service_origin_generation": "OPL_LINK_SERVICE_ORIGIN_or_explicit_validation_placeholder",
+    "service_origin_generation": "repository_root_release_cohort_generated_from_OPL_LINK_SERVICE_ORIGIN_or_explicit_validation_placeholder",
     "idempotency_response_encryption": {
       "algorithm": "AES-256-GCM",
       "aad": "route_actor_request_digest",

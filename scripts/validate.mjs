@@ -13,6 +13,7 @@ const transport = readJson('contracts/opl-link-transport.json');
 const pairing = readJson('contracts/opl-link-pairing-client.json');
 const service = readJson('contracts/opl-link-service-contract.json');
 const releaseCohort = readJson('release-cohort.json');
+const wranglerConfig = read('worker/wrangler.toml');
 
 assert.equal(releaseCohort.provider, 'ably');
 assert.equal(releaseCohort.protocol_version, 'opl_remote_transport.v1');
@@ -225,6 +226,25 @@ assert.equal(service.configuration.d1_binding, 'OPL_LINK_DB');
 assert.equal(service.configuration.public_service_url.type, 'https_origin');
 assert.equal(service.configuration.provider_secret_in_client, false);
 assert.equal(service.configuration.push_admin_capability_in_client, false);
+assert.equal(
+  service.configuration.service_origin_generation,
+  'repository_root_release_cohort_generated_from_OPL_LINK_SERVICE_ORIGIN_or_explicit_validation_placeholder',
+);
+assert.equal(fs.existsSync(path.join(root, 'worker/release-cohort.json')), false);
+assert.equal(/^\[vars\]$/m.test(wranglerConfig), false);
+for (const duplicatedField of [
+  'OPL_LINK_ENVIRONMENT',
+  'OPL_LINK_COHORT_ID',
+  'OPL_LINK_SERVICE_ORIGIN',
+  'OPL_LINK_ACTIVE_PAIR_LIMIT',
+  'OPL_LINK_WARNING_THRESHOLD',
+]) {
+  assert.equal(
+    new RegExp(`^${duplicatedField}\\s*=`, 'm').test(wranglerConfig),
+    false,
+    `${duplicatedField} must come from the repository release cohort lock`,
+  );
+}
 
 const findRoute = (method, routePath) =>
   service.http.routes.find((route) => route.method === method && route.path === routePath);
