@@ -26,6 +26,72 @@ private final class AblyPushDelegate: NSObject, ARTPushRegistererDelegate {
     }
 }
 
+protocol AblyPushChannelClient: AnyObject {
+    func subscribeDevice(_ callback: @escaping (String?) -> Void)
+    func unsubscribeDevice()
+}
+
+private final class ARTRealtimePushChannelClient: AblyPushChannelClient {
+    private let channel: ARTPushChannel
+
+    init(channel: ARTPushChannel) {
+        self.channel = channel
+    }
+
+    func subscribeDevice(_ callback: @escaping (String?) -> Void) {
+        channel.subscribeDevice { error in
+            callback(error.map { $0.message.isEmpty ? $0.localizedDescription : $0.message })
+        }
+    }
+
+    func unsubscribeDevice() {
+        channel.unsubscribeDevice()
+    }
+}
+
+@MainActor
+final class AblyPushSubscriptionCoordinator {
+    private let channel: AblyPushChannelClient
+    private var generation: UInt64 = 0
+    private(set) var isSubscribed = false
+    private(set) var isSubscriptionInFlight = false
+    var successHandler: (() -> Void)?
+    var failureHandler: ((String) -> Void)?
+
+    init(channel: AblyPushChannelClient) {
+        self.channel = channel
+    }
+
+    func subscribeIfNeeded() {
+        guard !isSubscribed, !isSubscriptionInFlight else { return }
+        isSubscriptionInFlight = true
+        let requestGeneration = generation
+        channel.subscribeDevice { [weak self] message in
+            Task { @MainActor [weak self] in
+                guard let self, self.generation == requestGeneration else { return }
+                self.isSubscriptionInFlight = false
+                if let message {
+                    self.failureHandler?(message)
+                } else {
+                    self.isSubscribed = true
+                    self.successHandler?()
+                }
+            }
+        }
+    }
+
+    func unsubscribeBestEffort() {
+        detach()
+        channel.unsubscribeDevice()
+    }
+
+    func detach() {
+        generation &+= 1
+        isSubscriptionInFlight = false
+        isSubscribed = false
+    }
+}
+
 @MainActor
 final class AblyRemoteTransport: RemoteTransport {
     private let credentialRefresher: () async throws -> TransportCredential
@@ -36,6 +102,8 @@ final class AblyRemoteTransport: RemoteTransport {
     private var inboundListener: ARTEventListener?
     private var credential: TransportCredential?
     private var pushDelegate: AblyPushDelegate?
+    private var pushSubscriptionCoordinator: AblyPushSubscriptionCoordinator?
+    private var pushDeactivationStarted = false
     private var connectContinuation: CheckedContinuation<Void, Error>?
     private(set) var state: TransportConnectionState = .disconnected
     var eventHandler: ((RemoteTransportEvent) -> Void)?
@@ -116,6 +184,15 @@ final class AblyRemoteTransport: RemoteTransport {
         let inbound = realtime.channels.get(credential.inboundChannel)
         self.outboundChannel = outbound
         self.inboundChannel = inbound
+        pushSubscriptionCoordinator = AblyPushSubscriptionCoordinator(
+            channel: ARTRealtimePushChannelClient(channel: inbound.push)
+        )
+        pushSubscriptionCoordinator?.successHandler = { [weak self] in
+            self?.emitActivePushRegistration()
+        }
+        pushSubscriptionCoordinator?.failureHandler = { [weak self] message in
+            self?.eventHandler?(.pushRegistrationChanged(.unavailable(message)))
+        }
         inboundListener = inbound.subscribe { [weak self] message in
             Task { @MainActor in self?.receive(message) }
         }
@@ -129,6 +206,11 @@ final class AblyRemoteTransport: RemoteTransport {
     func disconnect() async {
         connectContinuation?.resume(throwing: RemoteTransportError.disconnected)
         connectContinuation = nil
+        // A realtime disconnect also happens when the app enters background.
+        // Keep the server-side device activation and channel push subscription;
+        // only revoke or explicit pairing removal may unsubscribe/deactivate it.
+        pushSubscriptionCoordinator?.detach()
+        pushSubscriptionCoordinator = nil
         inboundChannel?.unsubscribe(inboundListener)
         inboundListener = nil
         connectionListener = nil
@@ -188,6 +270,7 @@ final class AblyRemoteTransport: RemoteTransport {
 
     func activatePush() async {
         guard let realtime else { return }
+        pushDeactivationStarted = false
         eventHandler?(.pushRegistrationChanged(.activating))
         // Ably reports the result through ARTPushRegistererDelegate. Returning
         // here keeps a provider callback or network request from blocking the
@@ -200,21 +283,26 @@ final class AblyRemoteTransport: RemoteTransport {
             eventHandler?(.pushRegistrationChanged(.inactive))
             return
         }
+        pushSubscriptionCoordinator?.unsubscribeBestEffort()
+        pushDeactivationStarted = true
         // Deactivation is best effort. The SDK starts its DELETE request here;
         // completion is reported asynchronously by the delegate.
         realtime.push.deactivate()
     }
 
     private func handlePushActivation(_ error: ARTErrorInfo?) {
-        guard let error else {
-            guard let realtime, !realtime.device.id.isEmpty else {
-                eventHandler?(.pushRegistrationChanged(.unavailable("Ably Push 未返回设备 ID")))
-                return
-            }
-            eventHandler?(.pushRegistrationChanged(.active(recipientID: realtime.device.id)))
+        guard !pushDeactivationStarted else { return }
+        guard error == nil else {
+            eventHandler?(.pushRegistrationChanged(.unavailable(pushErrorMessage(error!))))
             return
         }
-        eventHandler?(.pushRegistrationChanged(.unavailable(pushErrorMessage(error))))
+        pushDeactivationStarted = false
+        pushSubscriptionCoordinator?.subscribeIfNeeded()
+        if pushSubscriptionCoordinator == nil {
+            eventHandler?(.pushRegistrationChanged(.unavailable("Ably Push channel 尚未建立")))
+        } else if pushSubscriptionCoordinator?.isSubscribed == true {
+            emitActivePushRegistration()
+        }
     }
 
     private func handlePushUpdate(_ error: ARTErrorInfo?) {
@@ -236,6 +324,14 @@ final class AblyRemoteTransport: RemoteTransport {
     private func pushErrorMessage(_ error: ARTErrorInfo) -> String {
         let message = error.message.trimmingCharacters(in: .whitespacesAndNewlines)
         return message.isEmpty ? error.localizedDescription : message
+    }
+
+    private func emitActivePushRegistration() {
+        guard let realtime, !realtime.device.id.isEmpty else {
+            eventHandler?(.pushRegistrationChanged(.unavailable("Ably Push 未返回设备 ID")))
+            return
+        }
+        eventHandler?(.pushRegistrationChanged(.active(recipientID: realtime.device.id)))
     }
 
     private func handleConnectionChange(_ change: ARTConnectionStateChange) {
