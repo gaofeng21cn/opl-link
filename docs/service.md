@@ -86,6 +86,20 @@ desktop connector 只能用已撤销的旧 desktop credential 调用 detach ACK�
 D1 schema、Ably JWT issuer 和本地验证已存在；真实 endpoint、真实 origin、Cloudflare secret/D1
 binding、Ably probe、跨端 pair/message/revoke 与 owner readback 仍未完成。
 
+## 免费额度与依赖证据
+
+2026-08-19 官方回读基线：Ably Free 为 600 万消息/月、200 并发连接、200 并发频道、500 msg/s；
+Workers Free 为 10 万请求/日、每次 HTTP 请求 10 ms CPU 和 50 个 subrequest；D1 Free 为 500 万行读/日、
+10 万行写/日、5 GB 总存储、单库 500 MB。精确数字和官方链接归
+`contracts/opl-link-service-contract.json#free_quota_snapshot`；这些额度只证明免费验证容量，不证明大陆网络
+可达、服务等级或发布资格。
+
+JS、Swift 与 Worker 工具链版本分别以 Connector `package-lock.json`、Xcode `Package.resolved` 和
+`worker/package-lock.json` 为唯一依赖锁。Ably 官方建议客户端使用短期、细粒度 JWT，SDK 可通过 auth
+callback 自动刷新；Push 的 APNs 注册由 iPhone 与 Ably 直接完成，Worker 只接收 opaque
+`push_recipient_id`。最终 IPA 的 Privacy Manifest、第三方 framework 与出口加密仍须重新检查；不能预设
+`ITSAppUsesNonExemptEncryption=NO`。
+
 本地 Worker tests/typecheck/dry-run、Go tests 或 JSON contracts 通过，不能证明真实 Workers/D1、
 Ably、APNs、跨端 pair 或 release qualification。真实部署前必须提供 Cloudflare account/project、
 D1 database id、真实 HTTPS origin、四个 secret bindings，以及大陆三网和实机 APNs 探针结果。

@@ -323,7 +323,27 @@ assert.equal(
 assert.equal(service.free_quota_snapshot.checked_on, '2026-08-19');
 assert.equal(service.free_quota_snapshot.ably_monthly_messages, 6000000);
 assert.equal(service.free_quota_snapshot.ably_peak_connections, 200);
+assert.equal(service.free_quota_snapshot.ably_peak_channels, 200);
 assert.equal(service.free_quota_snapshot.ably_messages_per_second, 500);
+assert.equal(service.free_quota_snapshot.workers_requests_per_day, 100000);
+assert.equal(service.free_quota_snapshot.workers_cpu_milliseconds_per_http_request, 10);
+assert.equal(service.free_quota_snapshot.workers_subrequests_per_invocation, 50);
+assert.equal(service.free_quota_snapshot.d1_rows_read_per_day, 5000000);
+assert.equal(service.free_quota_snapshot.d1_rows_written_per_day, 100000);
+assert.equal(service.free_quota_snapshot.d1_storage_per_account_gb, 5);
+assert.equal(service.free_quota_snapshot.d1_maximum_database_size_mb, 500);
+assert.equal(service.free_quota_snapshot.d1_databases_per_free_account, 10);
+assert.equal(service.free_quota_snapshot.d1_queries_per_worker_invocation, 50);
+assert.deepEqual(service.free_quota_snapshot.official_refs, [
+  'https://ably.com/docs/platform/pricing/free',
+  'https://ably.com/docs/auth/token',
+  'https://ably.com/docs/push/configure/device',
+  'https://developers.cloudflare.com/workers/platform/limits/',
+  'https://developers.cloudflare.com/workers/platform/pricing/',
+  'https://developers.cloudflare.com/d1/platform/pricing/',
+  'https://developers.cloudflare.com/d1/platform/limits/',
+  'https://developer.apple.com/help/app-store-connect/reference/export-compliance-documentation-for-encryption',
+]);
 assert.equal(service.free_quota_snapshot.recheck_before_beta_and_public_release, true);
 assert.equal(service.operations.persistent_volume_required, false);
 assert.equal(service.operations.always_on_process_monitoring_required, false);

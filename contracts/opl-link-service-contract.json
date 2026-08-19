@@ -367,10 +367,26 @@
     "checked_on": "2026-08-19",
     "ably_monthly_messages": 6000000,
     "ably_peak_connections": 200,
+    "ably_peak_channels": 200,
     "ably_messages_per_second": 500,
-    "workers_and_d1_limits_ref": [
+    "workers_requests_per_day": 100000,
+    "workers_cpu_milliseconds_per_http_request": 10,
+    "workers_subrequests_per_invocation": 50,
+    "d1_rows_read_per_day": 5000000,
+    "d1_rows_written_per_day": 100000,
+    "d1_storage_per_account_gb": 5,
+    "d1_maximum_database_size_mb": 500,
+    "d1_databases_per_free_account": 10,
+    "d1_queries_per_worker_invocation": 50,
+    "official_refs": [
+      "https://ably.com/docs/platform/pricing/free",
+      "https://ably.com/docs/auth/token",
+      "https://ably.com/docs/push/configure/device",
+      "https://developers.cloudflare.com/workers/platform/limits/",
       "https://developers.cloudflare.com/workers/platform/pricing/",
-      "https://developers.cloudflare.com/d1/platform/pricing/"
+      "https://developers.cloudflare.com/d1/platform/pricing/",
+      "https://developers.cloudflare.com/d1/platform/limits/",
+      "https://developer.apple.com/help/app-store-connect/reference/export-compliance-documentation-for-encryption"
     ],
     "recheck_before_beta_and_public_release": true
   },
