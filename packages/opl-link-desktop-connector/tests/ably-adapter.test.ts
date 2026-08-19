@@ -4,12 +4,14 @@ import { AblyTransport } from '../dist/index.js';
 
 const CREDENTIAL = {
   provider: 'ably',
-  transport_client_id: 'desktop-client',
-  publish_channel: 'desktop-channel',
-  subscribe_channel: 'ios-channel',
-  channel_epoch: 1,
-  capability_token: 'token',
-  capability_expires_at: '2099-01-01T00:00:00.000Z',
+  opaque_payload: JSON.stringify({
+    transport_client_id: 'desktop-client',
+    publish_channel: 'desktop-channel',
+    subscribe_channel: 'ios-channel',
+    capability_token: 'token',
+  }),
+  key_epoch: 1,
+  expires_at: '2099-01-01T00:00:00.000Z',
   push_recipient_id: 'ios-push-recipient',
 } as const;
 
@@ -46,12 +48,27 @@ class FakeRealtime {
 
 const channel = new FakeChannel();
 
+test('rejects static-token-only Ably connections', async () => {
+  const transport = new AblyTransport({
+    realtimeFactory: (_options) => new FakeRealtime() as never,
+  });
+  await assert.rejects(() => transport.connect(CREDENTIAL), /Worker-backed credential refresh callback/);
+});
+
 test('publishes encrypted body with generic background refresh push extras', async () => {
   channel.published.length = 0;
   const transport = new AblyTransport({
     realtimeFactory: (_options) => new FakeRealtime() as never,
   });
-  await transport.connect(CREDENTIAL);
+  await transport.connect(CREDENTIAL, { refreshCredential: async () => ({
+    ...CREDENTIAL,
+    opaque_payload: JSON.stringify({
+      transport_client_id: 'desktop-client',
+      publish_channel: 'desktop-channel',
+      subscribe_channel: 'ios-channel',
+      capability_token: 'refreshed-token',
+    }),
+  }) });
 
   const encryptedBody = JSON.stringify({ ciphertext: 'opaque-encrypted-body' });
   await transport.publish(encryptedBody);
@@ -85,6 +102,54 @@ test('publishes encrypted body with generic background refresh push extras', asy
         },
       },
     },
+  });
+  await transport.disconnect();
+});
+
+test('configures Ably authCallback to obtain a fresh Worker token', async () => {
+  let options: any = null;
+  const transport = new AblyTransport({
+    realtimeFactory: (clientOptions) => {
+      options = clientOptions;
+      return new FakeRealtime() as never;
+    },
+  });
+  await transport.connect(CREDENTIAL, { refreshCredential: async () => ({
+    ...CREDENTIAL,
+    opaque_payload: JSON.stringify({
+      transport_client_id: 'desktop-client',
+      publish_channel: 'desktop-channel',
+      subscribe_channel: 'ios-channel',
+      capability_token: 'refreshed-token',
+    }),
+  }) });
+  assert.equal(typeof options.authCallback, 'function');
+  const result = await new Promise<{ error: unknown; token: unknown }>((resolve) => {
+    options.authCallback({}, (error: unknown, token: unknown) => resolve({ error, token }));
+  });
+  assert.equal(result.error, null);
+  assert.equal(result.token, 'refreshed-token');
+  await transport.disconnect();
+});
+
+test('does not attach push extras to heartbeat publishes', async () => {
+  channel.published.length = 0;
+  const transport = new AblyTransport({
+    realtimeFactory: (_options) => new FakeRealtime() as never,
+  });
+  await transport.connect(CREDENTIAL, { refreshCredential: async () => ({
+    ...CREDENTIAL,
+    opaque_payload: JSON.stringify({
+      transport_client_id: 'desktop-client',
+      publish_channel: 'desktop-channel',
+      subscribe_channel: 'ios-channel',
+      capability_token: 'refreshed-token',
+    }),
+  }) });
+  await transport.publish(JSON.stringify({ heartbeat: true }), { push: false });
+  assert.deepEqual(channel.published[0], {
+    name: 'opl-remote-transport.v1',
+    data: JSON.stringify({ heartbeat: true }),
   });
   await transport.disconnect();
 });

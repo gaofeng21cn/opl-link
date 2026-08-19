@@ -65,7 +65,8 @@ export const SECRET_FIELD_NAMES = new Set([
     'device_credential',
     'private_key',
     'pair_master_key',
-    'capability_token',
-    'ably_api_key',
+    'transport_credential',
+    'opaque_payload',
+    'provider_secret',
     'qr_payload',
 ]);

@@ -39,6 +39,7 @@ class FakeTransport {
   connectCalls = 0;
   disconnectCalls = 0;
   published: string[] = [];
+  publishError: unknown = null;
   credentials: any[] = [];
   inbound: ((message: { name: string; body: string }) => void | Promise<void>) | null = null;
 
@@ -52,6 +53,7 @@ class FakeTransport {
   }
 
   async publish(body: string): Promise<void> {
+    if (this.publishError) throw this.publishError;
     this.published.push(body);
   }
 
@@ -60,8 +62,8 @@ class FakeTransport {
     return () => { this.inbound = null; };
   }
 
-  send(body: string, name = 'opl-remote-transport.v1'): void {
-    void this.inbound?.({ name, body });
+  send(body: string, name = 'opl-remote-transport.v1', extras?: any): void {
+    void this.inbound?.({ name, body, extras });
   }
 }
 
@@ -71,6 +73,9 @@ class FakeBridge {
   sendCalls = 0;
   sendError: unknown = null;
   observer: any = null;
+  listDelayMs = 0;
+  maxConcurrent = 0;
+  private concurrent = 0;
 
   private record(action: string, input: any): void {
     this.executions.push({ action, input });
@@ -78,6 +83,10 @@ class FakeBridge {
 
   async listDirectory(input: any): Promise<any> {
     this.record('canonical_task.list', input);
+    this.concurrent += 1;
+    this.maxConcurrent = Math.max(this.maxConcurrent, this.concurrent);
+    if (this.listDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, this.listDelayMs));
+    this.concurrent -= 1;
     return { listed: true };
   }
 
@@ -126,6 +135,8 @@ class FakeBridge {
 
 class FakeWorker {
   createCalls: any[] = [];
+  createKeys: string[] = [];
+  confirmKeys: string[] = [];
   confirmCalls: any[] = [];
   readCalls: any[] = [];
   refreshCalls = 0;
@@ -134,6 +145,13 @@ class FakeWorker {
   detachCalls = 0;
   readRevocationCalls = 0;
   detachError: unknown = null;
+  revokeErrorOnce: unknown = null;
+  detachErrorOnce: unknown = null;
+  revokeKeys: string[] = [];
+  detachKeys: string[] = [];
+  offlineTerminalAt: string | null = null;
+  createErrorOnce: unknown = null;
+  confirmErrorOnce: unknown = null;
   pairingReadResponse: any = {
     protocol_version: PROTOCOL,
     pairing_id: 'pair-1',
@@ -158,8 +176,14 @@ class FakeWorker {
     detachment_basis: 'desktop_ack',
   };
 
-  async createPairing(input: any): Promise<any> {
+  async createPairing(input: any, idempotencyKey?: string): Promise<any> {
     this.createCalls.push(input);
+    if (idempotencyKey) this.createKeys.push(idempotencyKey);
+    if (this.createErrorOnce) {
+      const error = this.createErrorOnce;
+      this.createErrorOnce = null;
+      throw error;
+    }
     return {
       protocol_version: PROTOCOL,
       pairing_id: 'pair-1',
@@ -176,8 +200,14 @@ class FakeWorker {
     return this.pairingReadResponse;
   }
 
-  async confirmPairing(pairingId: string, bearer: string, authenticationString: string): Promise<any> {
+  async confirmPairing(pairingId: string, bearer: string, authenticationString: string, idempotencyKey?: string): Promise<any> {
     this.confirmCalls.push({ pairingId, bearer, authenticationString });
+    if (idempotencyKey) this.confirmKeys.push(idempotencyKey);
+    if (this.confirmErrorOnce) {
+      const error = this.confirmErrorOnce;
+      this.confirmErrorOnce = null;
+      throw error;
+    }
     return this.confirmResponse;
   }
 
@@ -186,12 +216,14 @@ class FakeWorker {
     return {
       protocol_version: PROTOCOL,
       transport_provider: 'ably',
-      transport_client_id: 'ably-client',
-      publish_channel: 'desktop-channel',
-      subscribe_channel: 'ios-channel',
-      channel_epoch: 1,
-      capability_token: 'capability-token',
-      capability_expires_at: EXPIRY,
+      transport_credential: JSON.stringify({
+        transport_client_id: 'ably-client',
+        publish_channel: 'desktop-channel',
+        subscribe_channel: 'ios-channel',
+        capability_token: 'capability-token',
+      }),
+      key_epoch: 1,
+      credential_expires_at: EXPIRY,
       push_recipient_id: null,
     };
   }
@@ -206,14 +238,21 @@ class FakeWorker {
     };
   }
 
-  async revokePairing(): Promise<any> {
+  async revokePairing(_pairingId: string, _bearer: string, idempotencyKey?: string): Promise<any> {
     this.revokeCalls += 1;
+    if (idempotencyKey) this.revokeKeys.push(idempotencyKey);
+    if (this.revokeErrorOnce) {
+      const error = this.revokeErrorOnce;
+      this.revokeErrorOnce = null;
+      throw error;
+    }
     return {
       protocol_version: PROTOCOL,
       pairing_id: 'pair-1',
       state: 'revoking',
       revocation_receipt_id: 'receipt-1',
       revocation_receipt_token: 'receipt-token',
+      ...(this.offlineTerminalAt ? { offline_terminal_at: this.offlineTerminalAt } : {}),
     };
   }
 
@@ -222,8 +261,14 @@ class FakeWorker {
     return this.revocationReadResponse;
   }
 
-  async detachDesktopConnector(): Promise<any> {
+  async detachDesktopConnector(_receiptId: string, _bearer: string, idempotencyKey?: string): Promise<any> {
     this.detachCalls += 1;
+    if (idempotencyKey) this.detachKeys.push(idempotencyKey);
+    if (this.detachErrorOnce) {
+      const error = this.detachErrorOnce;
+      this.detachErrorOnce = null;
+      throw error;
+    }
     if (this.detachError) throw this.detachError;
     return this.revocationReadResponse;
   }
@@ -287,12 +332,14 @@ async function activeConnector(input: {
     keyEpoch: 1,
     transport: {
       provider: 'ably',
-      transport_client_id: 'ably-client',
-      publish_channel: 'desktop-channel',
-      subscribe_channel: 'ios-channel',
-      channel_epoch: 1,
-      capability_token: 'capability-token',
-      capability_expires_at: EXPIRY,
+      opaque_payload: JSON.stringify({
+        transport_client_id: 'ably-client',
+        publish_channel: 'desktop-channel',
+        subscribe_channel: 'ios-channel',
+        capability_token: 'capability-token',
+      }),
+      key_epoch: 1,
+      expires_at: EXPIRY,
       push_recipient_id: null,
     },
     now: NOW,
@@ -451,6 +498,8 @@ test('restart resumes a pending revocation with the persisted revoked credential
   const pending = JSON.parse(Buffer.from(first.blob.value!).toString('utf8')).pending_revocation;
   assert.equal(pending.receipt_id, 'receipt-1');
   assert.equal(pending.desktop_credential, 'desktop-token');
+  const detachKey = JSON.parse(Buffer.from(first.blob.value!).toString('utf8')).pending_operations
+    .find((operation: any) => operation.operation === 'pair.detach').idempotency_key;
   await first.connector.close();
 
   const secondWorker = new FakeWorker();
@@ -458,17 +507,43 @@ test('restart resumes a pending revocation with the persisted revoked credential
   assert.equal((await second.connector.remote_companion_access.read({})).status, 'unpaired');
   assert.equal(secondWorker.detachCalls, 1);
   assert.equal(secondWorker.readRevocationCalls, 1);
+  assert.equal(secondWorker.detachKeys[0], detachKey);
   assert.equal(first.blob.value, null);
   await second.connector.close();
 });
 
-test('handles a provider revocation control message without a body', async () => {
+test('handles an empty provider revocation control message by blocking locally until authorization expiry', async () => {
   const state = await activeConnector();
   state.transport.send('', 'pair.revocation_requested');
   await flush();
-  assert.equal(state.worker.revokeCalls, 1);
+  assert.equal(state.worker.revokeCalls, 0);
+  assert.equal(state.worker.detachCalls, 0);
+  assert.equal((await state.connector.remote_companion_access.read({})).status, 'revoking');
+  const saved = JSON.parse(Buffer.from(state.blob.value!).toString('utf8'));
+  assert.equal(saved.pending_revocation.receipt_id, null);
+  assert.equal(saved.pending_revocation.receipt_token, null);
+  await state.connector.close();
+});
+
+test('uses only non-secret receipt metadata for a provider revocation detach ACK', async () => {
+  const state = await activeConnector();
+  state.transport.send('', 'pair.revocation_requested', { revocation_receipt_id: 'receipt-1' });
+  await flush();
+  assert.equal(state.worker.revokeCalls, 0);
   assert.equal(state.worker.detachCalls, 1);
   assert.equal((await state.connector.remote_companion_access.read({})).status, 'unpaired');
+  assert.equal(state.blob.value, null);
+  await state.connector.close();
+});
+
+test('rejects revocation control metadata carrying conversation or secret fields', async () => {
+  const state = await activeConnector();
+  state.transport.send('', 'pair.revocation_requested', { revocation_receipt_id: 'receipt-1', body: 'conversation' });
+  await flush();
+  assert.equal(state.worker.revokeCalls, 0);
+  assert.equal(state.worker.detachCalls, 0);
+  const projection = await state.connector.remote_companion_access.read({});
+  assert.equal(projection.status, 'attention');
   await state.connector.close();
 });
 
@@ -532,4 +607,172 @@ test('rejects tampered inbound envelopes before canonical dispatch', async () =>
   await flush();
   assert.equal(state.bridge.executions.length, before);
   await state.connector.close();
+});
+
+test('serializes inbound commands and outbound sequence persistence', async () => {
+  const bridge = new FakeBridge();
+  bridge.listDelayMs = 30;
+  const state = await activeConnector({ bridge });
+  try {
+    state.transport.send(inboundCommand(state.iosKeys, state.desktopKeys, 1, 'serial-1', 'canonical_task.list'));
+    state.transport.send(inboundCommand(state.iosKeys, state.desktopKeys, 2, 'serial-2', 'canonical_task.list'));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(bridge.executions.length, 2);
+    assert.equal(bridge.maxConcurrent, 1);
+    assert.deepEqual(state.transport.published.map((body) => JSON.parse(body).sender_sequence), [1, 2]);
+  } finally {
+    await state.connector.close();
+  }
+});
+
+test('drops an out-of-order duplicate without executing it twice', async () => {
+  const state = await activeConnector();
+  try {
+    state.transport.send(inboundCommand(state.iosKeys, state.desktopKeys, 2, 'gap-2', 'canonical_task.list'));
+    state.transport.send(inboundCommand(state.iosKeys, state.desktopKeys, 1, 'gap-1', 'canonical_task.list'));
+    await flush();
+    assert.equal(state.bridge.executions.length, 1);
+    assert.equal(state.bridge.refreshCalls, 1);
+  } finally {
+    await state.connector.close();
+  }
+});
+
+test('reuses a current-process pair.start idempotency key after a lost response without persisting secrets', async () => {
+  const worker = new FakeWorker();
+  worker.createErrorOnce = new Error('network_error');
+  const state = await startConnector({ worker });
+  try {
+    await assert.rejects(() => state.connector.remote_companion_access.execute({
+      action_ref: `${ACTION_REF}pair.start`,
+      input: { invitation_code: 'invite', display_name: 'Desktop' },
+    }));
+    await state.connector.remote_companion_access.execute({
+      action_ref: `${ACTION_REF}pair.start`,
+      input: { invitation_code: 'invite', display_name: 'Desktop' },
+    });
+    assert.equal(worker.createKeys.length, 2);
+    assert.equal(worker.createKeys[0], worker.createKeys[1]);
+    const saved = JSON.parse(Buffer.from(state.blob.value!).toString('utf8'));
+    assert.equal('pending_pairing' in saved, false);
+    assert.equal('pending_operations' in saved, true);
+    assert.deepEqual(saved.pending_operations, []);
+    assert.equal('claim_secret' in saved, false);
+    assert.equal('invitation_code' in saved, false);
+  } finally {
+    await state.connector.close();
+  }
+});
+
+test('reuses a current-process pair.confirm idempotency key without persisting authentication digits', async () => {
+  const worker = new FakeWorker();
+  worker.confirmErrorOnce = new Error('network_error');
+  worker.confirmResponse = {
+    protocol_version: PROTOCOL,
+    pairing_id: 'pair-1',
+    state: 'awaiting_desktop_confirmation',
+  };
+  const state = await startConnector({ worker });
+  try {
+    await state.connector.remote_companion_access.execute({
+      action_ref: `${ACTION_REF}pair.start`,
+      input: { invitation_code: 'invite', display_name: 'Desktop' },
+    });
+    await assert.rejects(() => state.connector.remote_companion_access.execute({
+      action_ref: `${ACTION_REF}pair.confirm`,
+      input: { pairing_id: 'pair-1', authentication_digits: '123456' },
+    }));
+    await state.connector.remote_companion_access.execute({
+      action_ref: `${ACTION_REF}pair.confirm`,
+      input: { pairing_id: 'pair-1', authentication_digits: '123456' },
+    });
+    assert.equal(worker.confirmKeys.length, 2);
+    assert.equal(worker.confirmKeys[0], worker.confirmKeys[1]);
+    const saved = JSON.parse(Buffer.from(state.blob.value!).toString('utf8'));
+    assert.deepEqual(saved.pending_operations, []);
+    assert.equal('authentication_digits' in saved, false);
+  } finally {
+    await state.connector.close();
+  }
+});
+
+test('persists only revoke and detach idempotency operations across restart', async () => {
+  const firstWorker = new FakeWorker();
+  firstWorker.revokeErrorOnce = new Error('network_error');
+  const first = await activeConnector({ worker: firstWorker });
+  await assert.rejects(() => first.connector.remote_companion_access.execute({
+    action_ref: `${ACTION_REF}pair.revoke`,
+    input: { pairing_id: 'pair-1' },
+  }));
+  const saved = JSON.parse(Buffer.from(first.blob.value!).toString('utf8'));
+  assert.equal(saved.pending_operations.length, 1);
+  assert.equal(saved.pending_operations[0].operation, 'pair.revoke');
+  const firstKey = saved.pending_operations[0].idempotency_key;
+  await first.connector.close();
+
+  const secondWorker = new FakeWorker();
+  const second = await activeConnector({ blob: first.blob, worker: secondWorker });
+  try {
+    await second.connector.remote_companion_access.execute({
+      action_ref: `${ACTION_REF}pair.revoke`,
+      input: { pairing_id: 'pair-1' },
+    });
+    assert.equal(secondWorker.revokeKeys[0], firstKey);
+  } finally {
+    await second.connector.close();
+  }
+});
+
+test('refreshes canonical state when a stream delta publish fails', async () => {
+  const state = await activeConnector();
+  state.transport.publishError = new Error('publish_failed');
+  try {
+    state.bridge.observer.onEvent({
+      event_type: 'turn.delta',
+      request_id: 'stream-1',
+      canonical_revision: '1',
+      payload: { thread_id: 'thread-1', turn_id: 'turn-1', delta: 'hello' },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 140));
+    assert.equal(state.bridge.refreshCalls, 1);
+    const projection = await state.connector.remote_companion_access.read({});
+    assert.equal(projection.status, 'attention');
+    assert.equal(projection.stale, true);
+  } finally {
+    await state.connector.close();
+  }
+});
+
+test('does not re-execute a command after its response publish fails', async () => {
+  const state = await activeConnector();
+  try {
+    state.transport.publishError = new Error('publish_failed');
+    state.transport.send(inboundCommand(state.iosKeys, state.desktopKeys, 1, 'publish-once', 'canonical_task.list'));
+    await flush();
+    assert.equal(state.bridge.executions.length, 1);
+    state.transport.publishError = null;
+    state.transport.send(inboundCommand(state.iosKeys, state.desktopKeys, 2, 'publish-once', 'canonical_task.list'));
+    await flush();
+    assert.equal(state.bridge.executions.length, 1);
+    assert.equal(state.transport.published.length, 1);
+  } finally {
+    await state.connector.close();
+  }
+});
+
+test('converges locally when the revocation receipt is already past its offline deadline', async () => {
+  const worker = new FakeWorker();
+  worker.offlineTerminalAt = '2000-01-01T00:00:00.000Z';
+  const state = await activeConnector({ worker });
+  try {
+    const result = await state.connector.remote_companion_access.execute({
+      action_ref: `${ACTION_REF}pair.revoke`,
+      input: { pairing_id: 'pair-1' },
+    });
+    assert.equal(result.projection.status, 'unpaired');
+    assert.equal(worker.detachCalls, 0);
+    assert.equal(state.blob.value, null);
+  } finally {
+    await state.connector.close();
+  }
 });

@@ -68,16 +68,13 @@ function parseDeviceActivation(value) {
         'peer_device_label',
         'peer_public_key',
         'transport_provider',
-        'transport_client_id',
-        'publish_channel',
-        'subscribe_channel',
-        'channel_epoch',
-        'capability_token',
-        'capability_expires_at',
+        'transport_credential',
+        'key_epoch',
+        'credential_expires_at',
         'push_recipient_id',
     ], 'device_activation');
     const provider = object.transport_provider;
-    if (provider !== undefined && provider !== null && provider !== 'ably') {
+    if (provider !== undefined && provider !== null && (typeof provider !== 'string' || !provider.trim())) {
         throw new WorkerError({ status: 502, errorCode: 'unsupported_provider' });
     }
     const activation = {
@@ -88,20 +85,17 @@ function parseDeviceActivation(value) {
         ['peer_device_id', object.peer_device_id],
         ['peer_device_label', object.peer_device_label],
         ['peer_public_key', object.peer_public_key],
-        ['transport_client_id', object.transport_client_id],
-        ['publish_channel', object.publish_channel],
-        ['subscribe_channel', object.subscribe_channel],
-        ['capability_token', object.capability_token],
-        ['capability_expires_at', object.capability_expires_at],
+        ['transport_credential', object.transport_credential],
+        ['credential_expires_at', object.credential_expires_at],
     ]) {
         if (value !== undefined && value !== null) {
             activation[key] = nonEmptyString(value, key);
         }
     }
     if (provider !== undefined && provider !== null)
-        activation.transport_provider = 'ably';
-    if (object.channel_epoch !== undefined && object.channel_epoch !== null) {
-        activation.channel_epoch = safeInteger(object.channel_epoch, 'channel_epoch');
+        activation.transport_provider = provider.trim();
+    if (object.key_epoch !== undefined && object.key_epoch !== null) {
+        activation.key_epoch = safeInteger(object.key_epoch, 'key_epoch');
     }
     if (object.push_recipient_id !== undefined) {
         activation.push_recipient_id = optionalString(object.push_recipient_id, 'push_recipient_id');
@@ -171,19 +165,16 @@ function parseCredentials(value) {
     exactKeys(object, [
         'protocol_version',
         'transport_provider',
-        'transport_client_id',
-        'publish_channel',
-        'subscribe_channel',
-        'channel_epoch',
-        'capability_token',
-        'capability_expires_at',
+        'transport_credential',
+        'key_epoch',
+        'credential_expires_at',
         'push_recipient_id',
     ], 'credentials');
     protocolValue(object.protocol_version);
-    if (object.transport_provider !== 'ably') {
+    if (typeof object.transport_provider !== 'string' || !object.transport_provider.trim()) {
         throw new WorkerError({ status: 502, errorCode: 'unsupported_provider' });
     }
-    const expires = expiresAt(object.capability_expires_at);
+    const expires = expiresAt(object.credential_expires_at);
     const now = Date.now();
     const ttl = Date.parse(expires) - now;
     if (ttl <= 0 || ttl > 60 * 60 * 1000) {
@@ -191,13 +182,10 @@ function parseCredentials(value) {
     }
     return {
         protocol_version: PROTOCOL_VERSION,
-        transport_provider: 'ably',
-        transport_client_id: nonEmptyString(object.transport_client_id, 'transport_client_id'),
-        publish_channel: nonEmptyString(object.publish_channel, 'publish_channel'),
-        subscribe_channel: nonEmptyString(object.subscribe_channel, 'subscribe_channel'),
-        channel_epoch: safeInteger(object.channel_epoch, 'channel_epoch'),
-        capability_token: nonEmptyString(object.capability_token, 'capability_token'),
-        capability_expires_at: expires,
+        transport_provider: object.transport_provider.trim(),
+        transport_credential: nonEmptyString(object.transport_credential, 'transport_credential'),
+        key_epoch: safeInteger(object.key_epoch, 'key_epoch'),
+        credential_expires_at: expires,
         push_recipient_id: optionalString(object.push_recipient_id, 'push_recipient_id'),
     };
 }
@@ -209,6 +197,7 @@ function parseRevoke(value) {
         'state',
         'revocation_receipt_id',
         'revocation_receipt_token',
+        'offline_terminal_at',
     ], 'revoke');
     protocolValue(object.protocol_version);
     const state = nonEmptyString(object.state, 'state');
@@ -221,6 +210,9 @@ function parseRevoke(value) {
         state,
         revocation_receipt_id: nonEmptyString(object.revocation_receipt_id, 'revocation_receipt_id'),
         revocation_receipt_token: nonEmptyString(object.revocation_receipt_token, 'revocation_receipt_token'),
+        offline_terminal_at: object.offline_terminal_at === undefined || object.offline_terminal_at === null
+            ? null
+            : expiresAt(object.offline_terminal_at),
     };
 }
 function parseRevocationRead(value) {
@@ -234,6 +226,7 @@ function parseRevocationRead(value) {
         'desktop_connector_detached',
         'pair_admission_released',
         'detachment_basis',
+        'offline_terminal_at',
     ], 'revocation_read');
     protocolValue(object.protocol_version);
     const state = nonEmptyString(object.state, 'state');
@@ -254,6 +247,9 @@ function parseRevocationRead(value) {
         desktop_connector_detached: bool('desktop_connector_detached'),
         pair_admission_released: bool('pair_admission_released'),
         detachment_basis: optionalString(object.detachment_basis, 'detachment_basis'),
+        offline_terminal_at: object.offline_terminal_at === undefined || object.offline_terminal_at === null
+            ? null
+            : expiresAt(object.offline_terminal_at),
     };
 }
 function parseRenameDevice(value) {
@@ -276,7 +272,7 @@ export class RemoteCompanionWorkerClient {
         this.fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init));
         this.requestId = options.requestId ?? (() => cryptoRandomId());
     }
-    async createPairing(input) {
+    async createPairing(input, idempotencyKey = this.requestId()) {
         const response = await this.request('/v1/remote-companion/pairings', {
             method: 'POST',
             body: {
@@ -286,7 +282,7 @@ export class RemoteCompanionWorkerClient {
                 desktop_device_label: input.desktopDeviceLabel,
                 desktop_public_key: input.desktopPublicKey,
             },
-            idempotencyKey: this.requestId(),
+            idempotencyKey,
         });
         return parsePairingStart(response);
     }
@@ -297,7 +293,7 @@ export class RemoteCompanionWorkerClient {
         });
         return parsePairingRead(response);
     }
-    async confirmPairing(pairingId, bearer, authenticationString) {
+    async confirmPairing(pairingId, bearer, authenticationString, idempotencyKey = this.requestId()) {
         const response = await this.request(`/v1/remote-companion/pairings/${encodeURIComponent(pairingId)}/confirm`, {
             method: 'POST',
             bearer,
@@ -305,7 +301,7 @@ export class RemoteCompanionWorkerClient {
                 protocol_version: PROTOCOL_VERSION,
                 authentication_string: authenticationString,
             },
-            idempotencyKey: this.requestId(),
+            idempotencyKey,
         });
         return parseConfirm(response);
     }
@@ -333,14 +329,14 @@ export class RemoteCompanionWorkerClient {
         });
         return parseRenameDevice(response);
     }
-    async revokePairing(pairingId, bearer) {
+    async revokePairing(pairingId, bearer, idempotencyKey = this.requestId()) {
         const response = await this.request(`/v1/remote-companion/pairings/${encodeURIComponent(pairingId)}`, {
             method: 'DELETE',
             bearer,
             body: {
                 protocol_version: PROTOCOL_VERSION,
             },
-            idempotencyKey: this.requestId(),
+            idempotencyKey,
         });
         return parseRevoke(response);
     }
@@ -351,7 +347,7 @@ export class RemoteCompanionWorkerClient {
         });
         return parseRevocationRead(response);
     }
-    async detachDesktopConnector(receiptId, bearer) {
+    async detachDesktopConnector(receiptId, bearer, idempotencyKey = this.requestId()) {
         const response = await this.request(`/v1/remote-companion/revocations/${encodeURIComponent(receiptId)}/desktop-detach`, {
             method: 'POST',
             bearer,
@@ -359,7 +355,7 @@ export class RemoteCompanionWorkerClient {
                 protocol_version: PROTOCOL_VERSION,
                 detachment_basis: 'desktop_ack',
             },
-            idempotencyKey: this.requestId(),
+            idempotencyKey,
         });
         return parseRevocationRead(response);
     }

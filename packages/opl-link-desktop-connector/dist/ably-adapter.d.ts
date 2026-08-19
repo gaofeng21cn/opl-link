@@ -1,5 +1,5 @@
 import * as Ably from 'ably';
-import type { ProviderNeutralTransport, TransportCredential, TransportMessage } from './types.js';
+import type { ProviderNeutralTransport, TransportConnectOptions, TransportCredential, TransportMessage, TransportPublishOptions } from './types.js';
 export type AblyRealtimeFactory = (options: Ably.ClientOptions) => Ably.Realtime;
 export type AblyTransportOptions = {
     realtimeFactory?: AblyRealtimeFactory;
@@ -16,9 +16,9 @@ export declare class AblyTransport implements ProviderNeutralTransport {
     private readonly statusListeners;
     private connectionListener;
     constructor(options?: AblyTransportOptions);
-    connect(credential: TransportCredential): Promise<void>;
+    connect(credential: TransportCredential, options?: TransportConnectOptions): Promise<void>;
     disconnect(): Promise<void>;
-    publish(body: string): Promise<void>;
+    publish(body: string, options?: TransportPublishOptions): Promise<void>;
     subscribe(listener: (message: TransportMessage) => void | Promise<void>): () => void;
     onStatus(listener: (status: 'connected' | 'disconnected' | 'attention') => void): () => void;
     private waitForConnected;

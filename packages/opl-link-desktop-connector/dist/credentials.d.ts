@@ -1,4 +1,4 @@
-import type { ActiveCredentialRecord, CredentialDocument, PendingRevocationRecord, ProtectedOpaqueBlobPort, RequestReceiptRecord, RuntimeContentConfig, TransportCredential, X25519KeyMaterial } from './types.js';
+import type { ActiveCredentialRecord, CredentialDocument, PendingRevocationRecord, PendingOperationRecord, ProtectedOpaqueBlobPort, RequestReceiptRecord, RuntimeContentConfig, TransportCredential, X25519KeyMaterial } from './types.js';
 export declare const ACTIVE_CREDENTIAL_BLOB_KEY = "opl-link-desktop-connector.active-credential.v1";
 export declare const MAX_REQUEST_RECEIPTS = 256;
 export declare class CredentialStoreError extends Error {
@@ -13,6 +13,7 @@ export declare class ProtectedCredentialStore {
     saveState(input: {
         active: ActiveCredentialRecord | null;
         pendingRevocation: PendingRevocationRecord | null;
+        pendingOperations: readonly PendingOperationRecord[];
         requestReceipts: readonly RequestReceiptRecord[];
     }): Promise<void>;
     setActive(active: ActiveCredentialRecord | null): Promise<void>;

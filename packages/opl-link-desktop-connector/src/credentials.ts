@@ -7,6 +7,8 @@ import type {
   EncryptedEvent,
   JsonObject,
   PendingRevocationRecord,
+  PendingOperationName,
+  PendingOperationRecord,
   ProtectedOpaqueBlobPort,
   RequestReceiptRecord,
   RuntimeContentConfig,
@@ -55,15 +57,14 @@ function dateValue(value: unknown, field: string): string {
 
 function parseTransport(value: unknown): TransportCredential {
   const object = objectValue(value, 'transport');
-  if (object.provider !== 'ably') throw new CredentialStoreError('transport provider is invalid.');
+  if (typeof object.provider !== 'string' || !object.provider.trim()) {
+    throw new CredentialStoreError('transport provider is invalid.');
+  }
   return {
-    provider: 'ably',
-    transport_client_id: stringValue(object.transport_client_id, 'transport_client_id'),
-    publish_channel: stringValue(object.publish_channel, 'publish_channel'),
-    subscribe_channel: stringValue(object.subscribe_channel, 'subscribe_channel'),
-    channel_epoch: integerValue(object.channel_epoch, 'channel_epoch'),
-    capability_token: stringValue(object.capability_token, 'capability_token'),
-    capability_expires_at: dateValue(object.capability_expires_at, 'capability_expires_at'),
+    provider: object.provider.trim(),
+    opaque_payload: stringValue(object.opaque_payload, 'opaque_payload'),
+    key_epoch: integerValue(object.key_epoch, 'key_epoch'),
+    expires_at: dateValue(object.expires_at, 'expires_at'),
     push_recipient_id: nullableString(object.push_recipient_id, 'push_recipient_id'),
   };
 }
@@ -105,12 +106,38 @@ function parsePendingRevocation(value: unknown): PendingRevocationRecord | null 
   const object = objectValue(value, 'pending_revocation');
   return {
     pair_id: stringValue(object.pair_id, 'pending_revocation.pair_id'),
-    receipt_id: stringValue(object.receipt_id, 'pending_revocation.receipt_id'),
-    receipt_token: stringValue(object.receipt_token, 'pending_revocation.receipt_token'),
+    receipt_id: nullableString(object.receipt_id, 'pending_revocation.receipt_id'),
+    receipt_token: nullableString(object.receipt_token, 'pending_revocation.receipt_token'),
     desktop_device_id: stringValue(object.desktop_device_id, 'pending_revocation.desktop_device_id'),
     desktop_credential: stringValue(object.desktop_credential, 'pending_revocation.desktop_credential'),
     display_name: nullableString(object.display_name, 'pending_revocation.display_name'),
+    terminal_deadline: dateValue(object.terminal_deadline ?? '1970-01-01T00:00:00.000Z', 'pending_revocation.terminal_deadline'),
   };
+}
+
+const PENDING_OPERATION_NAMES = new Set<PendingOperationName>(['pair.start', 'pair.confirm', 'pair.revoke', 'pair.detach']);
+
+function parsePendingOperations(value: unknown): PendingOperationRecord[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value) || value.length > 8) throw new CredentialStoreError('pending_operations is invalid.');
+  const seen = new Set<string>();
+  return value.map((entry, index) => {
+    const object = objectValue(entry, `pending_operations[${index}]`);
+    const operation = object.operation;
+    if (typeof operation !== 'string' || !PENDING_OPERATION_NAMES.has(operation as PendingOperationName)) {
+      throw new CredentialStoreError(`pending_operations[${index}].operation is invalid.`);
+    }
+    const record = {
+      operation: operation as PendingOperationName,
+      idempotency_key: stringValue(object.idempotency_key, `pending_operations[${index}].idempotency_key`),
+      request_digest: stringValue(object.request_digest, `pending_operations[${index}].request_digest`),
+      pairing_id: nullableString(object.pairing_id, `pending_operations[${index}].pairing_id`),
+      created_at: dateValue(object.created_at, `pending_operations[${index}].created_at`),
+    } satisfies PendingOperationRecord;
+    if (seen.has(record.operation)) throw new CredentialStoreError('pending_operations contains a duplicate operation.');
+    seen.add(record.operation);
+    return record;
+  });
 }
 
 function parseEvent(value: unknown): EncryptedEvent {
@@ -159,6 +186,7 @@ function parseDocument(value: unknown, runtimeLock: RuntimeContentConfig): Crede
     lock,
     active: parseActive(object.active),
     pending_revocation: parsePendingRevocation(object.pending_revocation),
+    pending_operations: parsePendingOperations(object.pending_operations),
     request_receipts: parseRequestReceipts(object.request_receipts),
   };
 }
@@ -192,6 +220,7 @@ export class ProtectedCredentialStore {
   async saveState(input: {
     active: ActiveCredentialRecord | null;
     pendingRevocation: PendingRevocationRecord | null;
+    pendingOperations: readonly PendingOperationRecord[];
     requestReceipts: readonly RequestReceiptRecord[];
   }): Promise<void> {
     await this.save({
@@ -199,6 +228,7 @@ export class ProtectedCredentialStore {
       lock: this.runtimeLock,
       active: input.active,
       pending_revocation: input.pendingRevocation,
+      pending_operations: [...input.pendingOperations],
       request_receipts: [...input.requestReceipts],
     });
   }
@@ -218,6 +248,7 @@ export class ProtectedCredentialStore {
       lock: this.runtimeLock,
       active: null,
       pending_revocation: null,
+      pending_operations: [],
       request_receipts: [],
     };
   }
@@ -237,7 +268,7 @@ export function createActiveCredential(input: {
   now?: Date;
 }): ActiveCredentialRecord {
   const now = input.now ?? new Date();
-  const expiresAt = Date.parse(input.transport.capability_expires_at);
+  const expiresAt = Date.parse(input.transport.expires_at);
   const ttl = expiresAt - now.getTime();
   if (!Number.isFinite(expiresAt) || ttl <= 0 || ttl > 60 * 60 * 1000) {
     throw new CredentialStoreError('transport credential TTL is outside the one-hour contract.');
@@ -259,7 +290,7 @@ export function createActiveCredential(input: {
     recent_inbound_nonces: [],
     transport: input.transport,
     jwt_refresh: {
-      expires_at: input.transport.capability_expires_at,
+      expires_at: input.transport.expires_at,
       refresh_after: refreshAfter,
       last_refreshed_at: now.toISOString(),
       refresh_failures: 0,
@@ -276,16 +307,17 @@ export function updateCredentialTransport(
   transport: TransportCredential,
   now = new Date(),
 ): ActiveCredentialRecord {
-  const expiresAt = Date.parse(transport.capability_expires_at);
+  const expiresAt = Date.parse(transport.expires_at);
   const ttl = expiresAt - now.getTime();
   if (!Number.isFinite(expiresAt) || ttl <= 0 || ttl > 60 * 60 * 1000) {
     throw new CredentialStoreError('transport credential TTL is outside the one-hour contract.');
   }
   return {
     ...active,
+    key_epoch: transport.key_epoch,
     transport,
     jwt_refresh: {
-      expires_at: transport.capability_expires_at,
+      expires_at: transport.expires_at,
       refresh_after: new Date(Math.max(now.getTime() + 1_000, expiresAt - REFRESH_LEAD_MS)).toISOString(),
       last_refreshed_at: now.toISOString(),
       refresh_failures: 0,

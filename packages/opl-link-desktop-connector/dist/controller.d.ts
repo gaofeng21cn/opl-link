@@ -14,6 +14,7 @@ export declare class RemoteCompanionConnector {
     private readonly projection;
     private readonly projectionListeners;
     private readonly requestResponses;
+    private readonly pendingOperations;
     private readonly now;
     private readonly randomId;
     private lock;
@@ -24,6 +25,7 @@ export declare class RemoteCompanionConnector {
     private pending;
     private pendingRevocation;
     private active;
+    private pairStartKeyMaterial;
     private desktopDeviceId;
     private started;
     private closed;
@@ -31,6 +33,9 @@ export declare class RemoteCompanionConnector {
     private transportDetachInbound;
     private bridgeDetach;
     private heartbeatTimer;
+    private inboundQueue;
+    private outboundQueue;
+    private credentialRefreshPromise;
     private readonly deltaBatcher;
     constructor(options?: ConnectorOptions);
     start(input: RemoteCompanionConnectorStartInput): Promise<{
@@ -53,18 +58,28 @@ export declare class RemoteCompanionConnector {
     private executeCanonicalAction;
     private connectActiveTransport;
     private refreshCredentialIfNeeded;
+    private refreshTransportCredential;
+    private enqueueInbound;
     private handleInbound;
+    private handleRevocationRequested;
     private handleCommand;
     private refreshCanonicalState;
     private publishCanonicalEvent;
-    private publishEvent;
+    private enqueueOutbound;
+    private publishEventNow;
+    private handlePublishFailure;
     private updateProjection;
     private activeProjection;
     private pendingInteraction;
     private persistState;
     private requestCacheKey;
+    private beginPendingOperation;
+    private completePendingOperation;
     private isTerminalRevocation;
+    private isRevocationExpired;
+    private finalizeRevocation;
     private assertPairingId;
+    private assertCredentialProvider;
     private assertRenameResponse;
     private disconnectTransport;
     private markOperationFailure;

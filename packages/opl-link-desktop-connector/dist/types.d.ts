@@ -8,7 +8,7 @@ export type RuntimeContentConfig = {
     environment: string;
     cohort_id: string;
     protocol_version: 'opl_remote_transport.v1';
-    provider: 'ably';
+    provider: string;
     service_origin: string;
     config_summary: JsonObject;
     config_digest: `sha256:${string}`;
@@ -20,14 +20,19 @@ export type X25519KeyMaterial = {
     public_key: string;
 };
 export type TransportCredential = {
-    provider: 'ably';
-    transport_client_id: string;
-    publish_channel: string;
-    subscribe_channel: string;
-    channel_epoch: number;
-    capability_token: string;
-    capability_expires_at: string;
+    /** Provider identity is cohort metadata; the payload remains adapter-owned. */
+    provider: string;
+    /** Serialized provider credential. Core code must not inspect this value. */
+    opaque_payload: string;
+    key_epoch: number;
+    expires_at: string;
     push_recipient_id: string | null;
+};
+export type TransportConnectOptions = {
+    refreshCredential?: () => Promise<TransportCredential>;
+};
+export type TransportPublishOptions = {
+    push?: boolean;
 };
 export type ActiveCredentialRecord = {
     schema: 'opl_link_desktop_connector_active_credential.v1';
@@ -53,11 +58,20 @@ export type ActiveCredentialRecord = {
 };
 export type PendingRevocationRecord = {
     pair_id: string;
-    receipt_id: string;
-    receipt_token: string;
+    receipt_id: string | null;
+    receipt_token: string | null;
     desktop_device_id: string;
     desktop_credential: string;
     display_name: string | null;
+    terminal_deadline: string;
+};
+export type PendingOperationName = 'pair.start' | 'pair.confirm' | 'pair.revoke' | 'pair.detach';
+export type PendingOperationRecord = {
+    operation: PendingOperationName;
+    idempotency_key: string;
+    request_digest: string;
+    pairing_id: string | null;
+    created_at: string;
 };
 export type RequestReceiptRecord = {
     pair_id: string;
@@ -70,6 +84,7 @@ export type CredentialDocument = {
     lock: RuntimeContentConfig;
     active: ActiveCredentialRecord | null;
     pending_revocation: PendingRevocationRecord | null;
+    pending_operations: PendingOperationRecord[];
     request_receipts: RequestReceiptRecord[];
 };
 export type ProtectedOpaqueBlobPort = {
@@ -86,7 +101,7 @@ export type CanonicalConversationEvent = {
 export type AccessProjection = {
     schema: 'opl_remote_companion_access.v1';
     package_id: 'opl-link-desktop-connector';
-    provider: 'ably';
+    provider: string;
     status: AccessStatus;
     pair_id: string | null;
     device_id: string | null;
@@ -111,7 +126,7 @@ export type RemoteCompanionActivationContext = {
     environment: string;
     cohort_id: string;
     protocol_version: 'opl_remote_transport.v1';
-    provider: 'ably';
+    provider: string;
     service_origin: string;
     config_summary: JsonObject;
     config_digest: string;
@@ -146,12 +161,13 @@ export type RemoteCompanionConnectorStartInput = {
 export type TransportMessage = {
     name: string;
     body: string;
+    extras?: JsonObject;
 };
 export type ProviderNeutralTransport = {
-    readonly provider: 'ably';
-    connect(credential: TransportCredential): Promise<void>;
+    readonly provider: string;
+    connect(credential: TransportCredential, options?: TransportConnectOptions): Promise<void>;
     disconnect(): Promise<void>;
-    publish(body: string): Promise<void>;
+    publish(body: string, options?: TransportPublishOptions): Promise<void>;
     subscribe(listener: (message: TransportMessage) => void | Promise<void>): () => void;
     onStatus?(listener: (status: 'connected' | 'disconnected' | 'attention') => void): () => void;
 };
@@ -178,13 +194,10 @@ export type DeviceActivation = {
     peer_device_id?: string | null;
     peer_device_label?: string | null;
     peer_public_key?: string | null;
-    transport_provider?: 'ably';
-    transport_client_id?: string;
-    publish_channel?: string;
-    subscribe_channel?: string;
-    channel_epoch?: number;
-    capability_token?: string;
-    capability_expires_at?: string;
+    transport_provider?: string;
+    transport_credential?: string;
+    key_epoch?: number;
+    credential_expires_at?: string;
     push_recipient_id?: string | null;
 };
 export type PairingConfirmResponse = {
@@ -194,13 +207,10 @@ export type PairingConfirmResponse = {
 };
 export type CredentialRefreshResponse = {
     protocol_version: 'opl_remote_transport.v1';
-    transport_provider: 'ably';
-    transport_client_id: string;
-    publish_channel: string;
-    subscribe_channel: string;
-    channel_epoch: number;
-    capability_token: string;
-    capability_expires_at: string;
+    transport_provider: string;
+    transport_credential: string;
+    key_epoch: number;
+    credential_expires_at: string;
     push_recipient_id: string | null;
 };
 export type RevokeResponse = {
@@ -209,6 +219,7 @@ export type RevokeResponse = {
     state: 'revoking' | 'revoked';
     revocation_receipt_id: string;
     revocation_receipt_token: string;
+    offline_terminal_at?: string | null;
 };
 export type RenameDeviceResponse = {
     protocol_version: 'opl_remote_transport.v1';
@@ -225,6 +236,7 @@ export type RevocationReadResponse = {
     desktop_connector_detached: boolean;
     pair_admission_released: boolean;
     detachment_basis?: string | null;
+    offline_terminal_at?: string | null;
 };
 export type EncryptedEnvelope = {
     protocol_version: 'opl_remote_transport.v1';

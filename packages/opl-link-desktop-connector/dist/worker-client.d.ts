@@ -27,14 +27,14 @@ export declare class RemoteCompanionWorkerClient {
         desktopDeviceId: string;
         desktopDeviceLabel: string;
         desktopPublicKey: string;
-    }): Promise<PairingStartResponse>;
+    }, idempotencyKey?: string): Promise<PairingStartResponse>;
     readPairing(pairingId: string, bearer: string): Promise<PairingReadResponse>;
-    confirmPairing(pairingId: string, bearer: string, authenticationString: string): Promise<PairingConfirmResponse>;
+    confirmPairing(pairingId: string, bearer: string, authenticationString: string, idempotencyKey?: string): Promise<PairingConfirmResponse>;
     refreshCredentials(pairingId: string, bearer: string, deviceId: string): Promise<CredentialRefreshResponse>;
     renameDevice(pairingId: string, bearer: string, deviceId: string, displayName: string): Promise<RenameDeviceResponse>;
-    revokePairing(pairingId: string, bearer: string): Promise<RevokeResponse>;
+    revokePairing(pairingId: string, bearer: string, idempotencyKey?: string): Promise<RevokeResponse>;
     readRevocation(receiptId: string, receiptToken: string): Promise<RevocationReadResponse>;
-    detachDesktopConnector(receiptId: string, bearer: string): Promise<RevocationReadResponse>;
+    detachDesktopConnector(receiptId: string, bearer: string, idempotencyKey?: string): Promise<RevocationReadResponse>;
     private request;
 }
 export {};

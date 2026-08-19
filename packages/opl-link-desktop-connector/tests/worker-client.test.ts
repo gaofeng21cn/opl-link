@@ -53,12 +53,14 @@ test('versions every desktop mutation, including DELETE revoke and detach ACK', 
           ? {
             protocol_version: 'opl_remote_transport.v1',
             transport_provider: 'ably',
-            transport_client_id: 'client',
-            publish_channel: 'out',
-            subscribe_channel: 'in',
-            channel_epoch: 1,
-            capability_token: 'capability',
-            capability_expires_at: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+            transport_credential: JSON.stringify({
+              transport_client_id: 'client',
+              publish_channel: 'out',
+              subscribe_channel: 'in',
+              capability_token: 'capability',
+            }),
+            key_epoch: 1,
+            credential_expires_at: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
             push_recipient_id: null,
           }
           : path.includes('/devices/')
@@ -130,15 +132,12 @@ test('redacts worker error bodies and rejects expired provider credentials', asy
   const expiredClient = new RemoteCompanionWorkerClient({
     origin: 'https://worker.example',
     fetchImpl: async () => new Response(JSON.stringify({
-      protocol_version: 'opl_remote_transport.v1',
-      transport_provider: 'ably',
-      transport_client_id: 'client',
-      publish_channel: 'out',
-      subscribe_channel: 'in',
-      channel_epoch: 1,
-      capability_token: secret,
-      capability_expires_at: '2000-01-01T00:00:00.000Z',
-      push_recipient_id: null,
+    protocol_version: 'opl_remote_transport.v1',
+    transport_provider: 'ably',
+    transport_credential: JSON.stringify({ capability: secret }),
+    key_epoch: 1,
+    credential_expires_at: '2000-01-01T00:00:00.000Z',
+    push_recipient_id: null,
     }), { status: 200 }),
   });
   await assert.rejects(() => expiredClient.refreshCredentials('pair-1', 'device-token', 'desktop-1'), /invalid_credential_ttl/);

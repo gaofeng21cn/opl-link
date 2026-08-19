@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   HEARTBEAT_INTERVAL_MS,
   PAIR_REVOCATION_REQUESTED_MESSAGE,
@@ -42,6 +43,8 @@ import type {
   JsonObject,
   PairingPending,
   PendingRevocationRecord,
+  PendingOperationName,
+  PendingOperationRecord,
   ProviderNeutralTransport,
   RemoteCompanionAccessController,
   RemoteCompanionConnectorStartInput,
@@ -49,12 +52,14 @@ import type {
   RequestReceiptRecord,
   RuntimeContentConfig,
   TransportCredential,
+  TransportMessage,
 } from './types.js';
 
 const CALLBACK_API_VERSION = '1.0.0' as const;
 const ACCESS_REF_PREFIX = 'remote_companion_access#';
 const ACCESS_DATA_REF = `${ACCESS_REF_PREFIX}state` as const;
 const ACTION_REFS = Object.freeze(SAFE_ACCESS_ACTIONS.map((action) => `${ACCESS_REF_PREFIX}${action}`));
+const COHORT_CLOCK_SKEW_MS = 5 * 60 * 1000;
 
 type PendingRevocation = PendingRevocationRecord;
 
@@ -103,6 +108,21 @@ function safeReason(error: unknown): string {
 
 function errorCode(error: unknown): string {
   return safeReason(error);
+}
+
+function parseRevocationSignal(body: string, extras?: JsonObject): string | null {
+  if (body.trim()) throw new ProtocolError('invalid_payload', 'Revocation control messages must not carry a data body.');
+  if (!extras) return null;
+  const object = objectValue(extras);
+  const keys = Object.keys(object);
+  if (keys.length !== 1 || keys[0] !== 'revocation_receipt_id') {
+    throw new ProtocolError('invalid_payload', 'Revocation control metadata contains unsupported fields.');
+  }
+  const receiptId = object.revocation_receipt_id;
+  if (typeof receiptId !== 'string' || !receiptId.trim() || receiptId.length > 256) {
+    throw new ProtocolError('invalid_payload', 'Revocation receipt id is invalid.');
+  }
+  return receiptId.trim();
 }
 
 function makeAccepted(actionId: string): EncryptedEvent {
@@ -180,6 +200,7 @@ export class RemoteCompanionConnector {
   private readonly projection = new AccessProjectionStore();
   private readonly projectionListeners = new Set<(projection: AccessProjection) => void>();
   private readonly requestResponses = new Map<string, RequestReceiptRecord>();
+  private readonly pendingOperations = new Map<PendingOperationName, PendingOperationRecord>();
   private readonly now: () => Date;
   private readonly randomId: () => string;
   private lock: RuntimeContentConfig | null = null;
@@ -190,6 +211,7 @@ export class RemoteCompanionConnector {
   private pending: PairingPending | null = null;
   private pendingRevocation: PendingRevocation | null = null;
   private active: ActiveCredentialRecord | null = null;
+  private pairStartKeyMaterial: ReturnType<typeof generateX25519KeyMaterial> | null = null;
   private desktopDeviceId: string | null = null;
   private started = false;
   private closed = false;
@@ -197,6 +219,9 @@ export class RemoteCompanionConnector {
   private transportDetachInbound: (() => void) | null = null;
   private bridgeDetach: (() => void) | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private inboundQueue: Promise<void> = Promise.resolve();
+  private outboundQueue: Promise<void> = Promise.resolve();
+  private credentialRefreshPromise: Promise<TransportCredential> | null = null;
   private readonly deltaBatcher: DeltaBatcher;
 
   constructor(options: ConnectorOptions = {}) {
@@ -299,9 +324,12 @@ export class RemoteCompanionConnector {
         receipt,
       );
     }
+    this.pendingOperations.clear();
+    for (const operation of document.pending_operations) this.pendingOperations.set(operation.operation, operation);
     this.pendingRevocation = document.pending_revocation;
     if (this.pendingRevocation) {
       this.active = null;
+      this.pending = null;
       this.requestResponses.clear();
       await this.updateProjection({
         status: 'revoking',
@@ -318,7 +346,19 @@ export class RemoteCompanionConnector {
       await this.updateProjection({ status: 'unpaired', stale: false, reason: null });
       return;
     }
+    this.assertCredentialProvider(document.active.transport.provider);
     this.active = document.active;
+    if (this.active) {
+      // A successful activation is persisted before the final journal cleanup.
+      // There is no reason to retry a completed start/confirm after restart.
+      this.pendingOperations.delete('pair.start');
+      this.pendingOperations.delete('pair.confirm');
+      await this.persistState();
+    }
+    if (!this.active) {
+      await this.updateProjection({ status: 'unpaired', stale: false, reason: null });
+      return;
+    }
     try {
       await this.connectActiveTransport();
       await this.updateProjection(this.activeProjection('active', false, null));
@@ -365,13 +405,20 @@ export class RemoteCompanionConnector {
     if (displayName.length > 256) throw new Error('display_name is too long.');
     if (!this.desktopDeviceId) throw new Error('Framework activation context desktop_device_id is required.');
     await this.updateProjection({ status: 'reserving', stale: false, reason: null, displayName });
-    const keyMaterial = generateX25519KeyMaterial();
+    const keyMaterial = this.pairStartKeyMaterial ?? generateX25519KeyMaterial();
+    this.pairStartKeyMaterial = keyMaterial;
+    const operation = await this.beginPendingOperation('pair.start', {
+      invitation_code: invitationCode,
+      display_name: displayName,
+      desktop_device_id: this.desktopDeviceId,
+      desktop_public_key: keyMaterial.public_key,
+    });
     const response = await this.requireWorker().createPairing({
       invitationCode,
       desktopDeviceId: this.desktopDeviceId,
       desktopDeviceLabel: displayName,
       desktopPublicKey: keyMaterial.public_key,
-    });
+    }, operation.idempotency_key);
     const qrPayload = buildPairingQrPayload({
       serviceUrl: response.service_url,
       pairingId: response.pairing_id,
@@ -394,6 +441,8 @@ export class RemoteCompanionConnector {
       authentication_string: null,
       state: 'reserved',
     };
+    await this.completePendingOperation('pair.start');
+    this.pairStartKeyMaterial = null;
     await this.updateProjection({ status: 'qr_ready', pairId: response.pairing_id, deviceId: this.desktopDeviceId, displayName, stale: false, reason: null });
     return {
       projection: this.projection.read(),
@@ -444,6 +493,7 @@ export class RemoteCompanionConnector {
         stale: false,
         reason: null,
       });
+      await this.persistState();
     } else if (response.state === 'expired' || response.state === 'revoked') {
       this.pending = null;
       await this.updateProjection({ status: 'unpaired', stale: false, reason: response.state });
@@ -460,13 +510,19 @@ export class RemoteCompanionConnector {
     this.assertPairingId(requiredString(input, 'pairing_id'), pending.pair_id);
     const digits = requiredString(input, 'authentication_digits');
     if (!/^\d{6}$/u.test(digits)) throw new Error('authentication_digits is invalid.');
+    const operation = await this.beginPendingOperation('pair.confirm', {
+      pairing_id: pending.pair_id,
+      authentication_digits: digits,
+    }, pending.pair_id);
     const response = await this.requireWorker().confirmPairing(
       pending.pair_id,
       pending.desktop_pair_token,
       `${digits.slice(0, 3)} ${digits.slice(3)}`,
+      operation.idempotency_key,
     );
     this.assertPairingId(response.pairing_id, pending.pair_id);
     pending.state = response.state;
+    await this.persistState();
     if (response.state === 'active') {
       const read = await this.requireWorker().readPairing(pending.pair_id, pending.desktop_pair_token);
       this.assertPairingId(read.pairing_id, pending.pair_id);
@@ -481,6 +537,7 @@ export class RemoteCompanionConnector {
         reason: null,
       });
     }
+    await this.completePendingOperation('pair.confirm');
     return { projection: this.projection.read() };
   }
 
@@ -498,6 +555,7 @@ export class RemoteCompanionConnector {
       pending.desktop_pair_token,
       pending.desktop_device_id,
       pending.display_name,
+      new Date(Date.parse(pending.expires_at) + COHORT_CLOCK_SKEW_MS).toISOString(),
     );
     this.pending = null;
     return { projection: this.projection.read() };
@@ -516,37 +574,29 @@ export class RemoteCompanionConnector {
     }
     let transport: TransportCredential;
     if (
-      activation.transport_provider === 'ably'
-      && activation.transport_client_id
-      && activation.publish_channel
-      && activation.subscribe_channel
-      && Number.isSafeInteger(activation.channel_epoch)
-      && activation.capability_token
-      && activation.capability_expires_at
+      activation.transport_provider
+      && activation.transport_credential
+      && Number.isSafeInteger(activation.key_epoch)
+      && activation.credential_expires_at
     ) {
       transport = {
-        provider: 'ably',
-        transport_client_id: activation.transport_client_id,
-        publish_channel: activation.publish_channel,
-        subscribe_channel: activation.subscribe_channel,
-        channel_epoch: activation.channel_epoch as number,
-        capability_token: activation.capability_token,
-        capability_expires_at: activation.capability_expires_at,
+        provider: activation.transport_provider,
+        opaque_payload: activation.transport_credential,
+        key_epoch: activation.key_epoch as number,
+        expires_at: activation.credential_expires_at,
         push_recipient_id: activation.push_recipient_id ?? null,
       };
     } else {
       const credentials = await this.requireWorker().refreshCredentials(pending.pair_id, pending.desktop_pair_token, deviceId);
       transport = {
-        provider: 'ably',
-        transport_client_id: credentials.transport_client_id,
-        publish_channel: credentials.publish_channel,
-        subscribe_channel: credentials.subscribe_channel,
-        channel_epoch: credentials.channel_epoch,
-        capability_token: credentials.capability_token,
-        capability_expires_at: credentials.capability_expires_at,
+        provider: credentials.transport_provider,
+        opaque_payload: credentials.transport_credential,
+        key_epoch: credentials.key_epoch,
+        expires_at: credentials.credential_expires_at,
         push_recipient_id: credentials.push_recipient_id,
       };
     }
+    this.assertCredentialProvider(transport.provider);
     const active = createActiveCredential({
       pairId: pending.pair_id,
       deviceId,
@@ -556,7 +606,7 @@ export class RemoteCompanionConnector {
       keyMaterial: pending.key_material,
       peerPublicKey,
       deviceCredential: pending.desktop_pair_token,
-      keyEpoch: transport.channel_epoch,
+      keyEpoch: transport.key_epoch,
       transport,
       now: this.now(),
     });
@@ -613,6 +663,7 @@ export class RemoteCompanionConnector {
       this.active.device_credential,
       this.active.device_id,
       this.active.display_name,
+      new Date(Date.parse(this.active.transport.expires_at) + COHORT_CLOCK_SKEW_MS).toISOString(),
     );
     return { projection: this.projection.read() };
   }
@@ -622,6 +673,7 @@ export class RemoteCompanionConnector {
     desktopCredential: string,
     desktopDeviceId: string,
     displayName: string | null,
+    terminalDeadline?: string,
   ): Promise<void> {
     await this.updateProjection({
       status: 'revoking',
@@ -631,7 +683,8 @@ export class RemoteCompanionConnector {
       stale: true,
       reason: null,
     });
-    const response = await this.requireWorker().revokePairing(pairId, desktopCredential);
+    const operation = await this.beginPendingOperation('pair.revoke', { pairing_id: pairId }, pairId);
+    const response = await this.requireWorker().revokePairing(pairId, desktopCredential, operation.idempotency_key);
     this.assertPairingId(response.pairing_id, pairId);
     this.pendingRevocation = {
       pair_id: pairId,
@@ -640,10 +693,14 @@ export class RemoteCompanionConnector {
       desktop_device_id: desktopDeviceId,
       desktop_credential: desktopCredential,
       display_name: displayName,
+      terminal_deadline: response.offline_terminal_at
+        ?? terminalDeadline
+        ?? new Date(this.now().getTime() + COHORT_CLOCK_SKEW_MS).toISOString(),
     };
     this.active = null;
+    this.pending = null;
     this.requestResponses.clear();
-    // Persist the old revoked desktop credential before disconnecting or deleting pair keys.
+    this.pendingOperations.delete('pair.revoke');
     await this.persistState();
     await this.disconnectTransport();
     await this.reconcileRevocation();
@@ -660,36 +717,47 @@ export class RemoteCompanionConnector {
       stale: true,
       reason: 'revocation_pending',
     });
+    if (Date.parse(pending.terminal_deadline) <= this.now().getTime()) {
+      await this.finalizeRevocation('revocation_receipt_expired');
+      return;
+    }
     let lastError: unknown = null;
-    try {
-      const detached = await this.requireWorker().detachDesktopConnector(pending.receipt_id, pending.desktop_credential);
-      this.assertPairingId(detached.pairing_id, pending.pair_id);
-    } catch (error) {
-      lastError = error;
+    let detached: Awaited<ReturnType<RemoteCompanionWorkerClient['detachDesktopConnector']>> | null = null;
+    if (pending.receipt_id) {
+      try {
+        const operation = await this.beginPendingOperation('pair.detach', { receipt_id: pending.receipt_id }, pending.pair_id);
+        detached = await this.requireWorker().detachDesktopConnector(pending.receipt_id, pending.desktop_credential, operation.idempotency_key);
+        this.assertPairingId(detached.pairing_id, pending.pair_id);
+        this.pendingOperations.delete('pair.detach');
+        await this.persistState();
+      } catch (error) {
+        lastError = error;
+      }
     }
     let status: Awaited<ReturnType<RemoteCompanionWorkerClient['readRevocation']>> | null = null;
-    try {
-      status = await this.requireWorker().readRevocation(pending.receipt_id, pending.receipt_token);
-      this.assertPairingId(status.pairing_id, pending.pair_id);
-    } catch (error) {
-      lastError = error;
-    }
-    if (status && this.isTerminalRevocation(status)) {
+    if (pending.receipt_id && pending.receipt_token) {
       try {
-        await this.requireStore().clear();
+        status = await this.requireWorker().readRevocation(pending.receipt_id, pending.receipt_token);
+        this.assertPairingId(status.pairing_id, pending.pair_id);
+        if (status.offline_terminal_at && status.offline_terminal_at !== pending.terminal_deadline) {
+          this.pendingRevocation = { ...pending, terminal_deadline: status.offline_terminal_at };
+          await this.persistState();
+        }
       } catch (error) {
-        await this.updateProjection({
-          status: 'revoking',
-          pairId: pending.pair_id,
-          deviceId: pending.desktop_device_id,
-          displayName: pending.display_name,
-          stale: true,
-          reason: safeReason(error),
-        });
-        return;
+        lastError = error;
       }
-      this.pendingRevocation = null;
-      await this.updateProjection({ status: 'unpaired', stale: false, reason: null });
+    }
+    if (this.isRevocationExpired(lastError)) {
+      await this.finalizeRevocation('revocation_receipt_expired');
+      return;
+    }
+    const effectiveDeadline = this.pendingRevocation?.terminal_deadline ?? pending.terminal_deadline;
+    if (Date.parse(effectiveDeadline) <= this.now().getTime()) {
+      await this.finalizeRevocation('revocation_receipt_expired');
+      return;
+    }
+    if ((detached && this.isTerminalRevocation(detached)) || (status && this.isTerminalRevocation(status))) {
+      await this.finalizeRevocation(null);
       return;
     }
     await this.updateProjection({
@@ -725,9 +793,11 @@ export class RemoteCompanionConnector {
   private async connectActiveTransport(): Promise<void> {
     if (!this.active || !this.transport) throw new Error('No active credential.');
     await this.refreshCredentialIfNeeded(false);
-    await this.transport.connect(this.active.transport);
+    await this.transport.connect(this.active.transport, {
+      refreshCredential: () => this.refreshTransportCredential(),
+    });
     this.transportDetachInbound?.();
-    this.transportDetachInbound = this.transport.subscribe((message) => this.handleInbound(message));
+    this.transportDetachInbound = this.transport.subscribe((message) => this.enqueueInbound(message));
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     this.heartbeatTimer = setInterval(() => {
       void this.publishCanonicalEvent({
@@ -742,37 +812,59 @@ export class RemoteCompanionConnector {
   private async refreshCredentialIfNeeded(force: boolean): Promise<void> {
     if (!this.active) throw new Error('OPL Link is not paired.');
     if (!force && !needsCredentialRefresh(this.active, this.now().getTime())) return;
+    if (this.credentialRefreshPromise) {
+      await this.credentialRefreshPromise;
+      return;
+    }
+    const refresh = (async () => {
+      try {
+        const active = this.active;
+        if (!active) throw new Error('OPL Link is not paired.');
+        const response = await this.requireWorker().refreshCredentials(active.pair_id, active.device_credential, active.device_id);
+        const transport: TransportCredential = {
+          provider: response.transport_provider,
+          opaque_payload: response.transport_credential,
+          key_epoch: response.key_epoch,
+          expires_at: response.credential_expires_at,
+          push_recipient_id: response.push_recipient_id,
+        };
+        this.assertCredentialProvider(transport.provider);
+        this.active = updateCredentialTransport(active, transport, this.now());
+        await this.persistState();
+        return transport;
+      } catch (error) {
+        await this.disconnectTransport();
+        if (this.active) await this.updateProjection(this.activeProjection('attention', true, safeReason(error)));
+        throw error;
+      }
+    })();
+    this.credentialRefreshPromise = refresh;
     try {
-      const response = await this.requireWorker().refreshCredentials(this.active.pair_id, this.active.device_credential, this.active.device_id);
-      const transport: TransportCredential = {
-        provider: 'ably',
-        transport_client_id: response.transport_client_id,
-        publish_channel: response.publish_channel,
-        subscribe_channel: response.subscribe_channel,
-        channel_epoch: response.channel_epoch,
-        capability_token: response.capability_token,
-        capability_expires_at: response.capability_expires_at,
-        push_recipient_id: response.push_recipient_id,
-      };
-      this.active = updateCredentialTransport(this.active, transport, this.now());
-      await this.persistState();
-    } catch (error) {
-      await this.disconnectTransport();
-      await this.updateProjection(this.activeProjection('attention', true, safeReason(error)));
-      throw error;
+      await refresh;
+    } finally {
+      if (this.credentialRefreshPromise === refresh) this.credentialRefreshPromise = null;
     }
   }
 
-  private async handleInbound(message: { name: string; body: string }): Promise<void> {
-    if (message.name === PAIR_REVOCATION_REQUESTED_MESSAGE && !message.body.trim()) {
-      if (this.pendingRevocation) await this.reconcileRevocation();
-      else if (this.active) {
-        await this.beginRevocation(
-          this.active.pair_id,
-          this.active.device_credential,
-          this.active.device_id,
-          this.active.display_name,
-        );
+  private async refreshTransportCredential(): Promise<TransportCredential> {
+    await this.refreshCredentialIfNeeded(true);
+    if (!this.active) throw new Error('OPL Link is not paired.');
+    return this.active.transport;
+  }
+
+  private enqueueInbound(message: TransportMessage): void {
+    const next = this.inboundQueue.then(() => this.handleInbound(message));
+    this.inboundQueue = next.catch(async (error) => {
+      if (!this.closed) await this.updateProjection(this.activeProjection('attention', true, safeReason(error)));
+    });
+  }
+
+  private async handleInbound(message: TransportMessage): Promise<void> {
+    if (message.name === PAIR_REVOCATION_REQUESTED_MESSAGE) {
+      try {
+        await this.handleRevocationRequested(parseRevocationSignal(message.body, message.extras));
+      } catch (error) {
+        await this.updateProjection(this.activeProjection('attention', true, safeReason(error)));
       }
       return;
     }
@@ -810,8 +902,48 @@ export class RemoteCompanionConnector {
       await this.persistState();
       if (payload.kind === 'command') await this.handleCommand(payload);
     } catch (error) {
-      if (!(error instanceof ProtocolError)) return;
-      await this.updateProjection(this.activeProjection('attention', true, error.code));
+      await this.updateProjection(this.activeProjection('attention', true, error instanceof ProtocolError ? error.code : safeReason(error)));
+    }
+  }
+
+  private async handleRevocationRequested(receiptId: string | null): Promise<void> {
+    if (!this.active && !this.pendingRevocation && !this.pending) return;
+    // Block command dispatch first. The signal carries no conversation body;
+    // receipt_id is optional non-secret control metadata for the detach ACK.
+    const active = this.active;
+    const existingRevocation = this.pendingRevocation;
+    const pairId = active?.pair_id ?? existingRevocation?.pair_id ?? this.pending?.pair_id ?? 'revoked-pair';
+    const desktopDeviceId = active?.device_id ?? existingRevocation?.desktop_device_id ?? this.pending?.desktop_device_id ?? this.desktopDeviceId ?? 'revoked-device';
+    const displayName = active?.display_name ?? existingRevocation?.display_name ?? this.pending?.display_name ?? null;
+    const desktopCredential = active?.device_credential ?? existingRevocation?.desktop_credential ?? null;
+    const terminalDeadline = active
+      ? new Date(Date.parse(active.transport.expires_at) + COHORT_CLOCK_SKEW_MS).toISOString()
+      : existingRevocation?.terminal_deadline ?? new Date(this.now().getTime() + COHORT_CLOCK_SKEW_MS).toISOString();
+    this.active = null;
+    this.pending = null;
+    this.pendingRevocation = desktopCredential
+      ? {
+        pair_id: pairId,
+        receipt_id: receiptId ?? existingRevocation?.receipt_id ?? null,
+        receipt_token: null,
+        desktop_device_id: desktopDeviceId,
+        desktop_credential: desktopCredential,
+        display_name: displayName,
+        terminal_deadline: terminalDeadline,
+      }
+      : null;
+    this.pendingOperations.clear();
+    this.requestResponses.clear();
+    if (receiptId && desktopCredential && this.pendingRevocation) {
+      await this.beginPendingOperation('pair.detach', { receipt_id: receiptId }, pairId);
+    } else {
+      await this.persistState();
+    }
+    await this.disconnectTransport();
+    if (this.pendingRevocation) {
+      await this.reconcileRevocation();
+    } else {
+      await this.finalizeRevocation('revocation_requested');
     }
   }
 
@@ -821,7 +953,11 @@ export class RemoteCompanionConnector {
     const requestCacheKey = this.requestCacheKey(activeAtReceipt.pair_id, activeAtReceipt.key_epoch, command.request_id);
     const existing = this.requestResponses.get(requestCacheKey);
     if (existing) {
-      await this.publishEvent(existing.response);
+      try {
+        await this.enqueueOutbound(existing.response);
+      } catch (error) {
+        await this.handlePublishFailure(error);
+      }
       return;
     }
     let response: EncryptedEvent;
@@ -853,13 +989,18 @@ export class RemoteCompanionConnector {
     });
     while (this.requestResponses.size > 256) this.requestResponses.delete(this.requestResponses.keys().next().value as string);
     await this.persistState();
-    await this.publishEvent(response);
+    try {
+      await this.enqueueOutbound(response);
+    } catch (error) {
+      await this.handlePublishFailure(error);
+    }
     if (revokeAfter && this.active) {
       await this.beginRevocation(
         this.active.pair_id,
         this.active.device_credential,
         this.active.device_id,
         this.active.display_name,
+        new Date(Date.parse(this.active.transport.expires_at) + COHORT_CLOCK_SKEW_MS).toISOString(),
       );
     }
   }
@@ -868,23 +1009,33 @@ export class RemoteCompanionConnector {
     try {
       await this.requireCallback().refresh({});
     } catch {
-      // The rejected response still carries refresh_required; a failed refresh is retried by the next read.
+      if (this.active) await this.updateProjection(this.activeProjection('attention', true, 'canonical_refresh_failed'));
     }
   }
 
   private async publishCanonicalEvent(event: CanonicalConversationEvent): Promise<void> {
     if (!this.active || this.closed) return;
-    await this.publishEvent({
-      kind: 'event',
-      event_id: this.randomId(),
-      request_id: event.request_id ?? null,
-      event_type: event.event_type,
-      canonical_revision: event.canonical_revision ?? null,
-      payload: event.payload,
-    });
+    try {
+      await this.enqueueOutbound({
+        kind: 'event',
+        event_id: this.randomId(),
+        request_id: event.request_id ?? null,
+        event_type: event.event_type,
+        canonical_revision: event.canonical_revision ?? null,
+        payload: event.payload,
+      }, { push: event.event_type !== 'desktop.heartbeat' });
+    } catch (error) {
+      await this.handlePublishFailure(error);
+    }
   }
 
-  private async publishEvent(event: EncryptedEvent): Promise<void> {
+  private enqueueOutbound(event: EncryptedEvent, options: { push?: boolean } = {}): Promise<void> {
+    const next = this.outboundQueue.then(() => this.publishEventNow(event, options));
+    this.outboundQueue = next.catch(() => undefined);
+    return next;
+  }
+
+  private async publishEventNow(event: EncryptedEvent, options: { push?: boolean } = {}): Promise<void> {
     if (!this.active || this.closed || !this.transport) return;
     const active = this.active;
     const shared = deriveSharedSecret(active.private_key, active.peer_public_key);
@@ -902,7 +1053,13 @@ export class RemoteCompanionConnector {
     });
     this.active = { ...active, next_outbound_sequence: sequence + 1 };
     await this.persistState();
-    await this.transport.publish(JSON.stringify(envelope));
+    await this.transport.publish(JSON.stringify(envelope), options);
+  }
+
+  private async handlePublishFailure(error: unknown): Promise<void> {
+    if (!this.active || this.closed) return;
+    await this.updateProjection(this.activeProjection('attention', true, safeReason(error)));
+    await this.refreshCanonicalState();
   }
 
   private async updateProjection(input: {
@@ -946,15 +1103,48 @@ export class RemoteCompanionConnector {
   }
 
   private async persistState(): Promise<void> {
+    const persistentOperations = [...this.pendingOperations.values()]
+      .filter((operation) => operation.operation === 'pair.revoke' || operation.operation === 'pair.detach');
     await this.requireStore().saveState({
       active: this.active,
       pendingRevocation: this.pendingRevocation,
+      pendingOperations: persistentOperations,
       requestReceipts: [...this.requestResponses.values()],
     });
   }
 
   private requestCacheKey(pairId: string, keyEpoch: number, requestId: string): string {
     return `${pairId}:${keyEpoch}:${requestId}`;
+  }
+
+  private async beginPendingOperation(
+    operation: PendingOperationName,
+    input: JsonObject,
+    pairingId: string | null = null,
+  ): Promise<PendingOperationRecord> {
+    const requestDigest = createHash('sha256').update(JSON.stringify(input), 'utf8').digest('hex');
+    const existing = this.pendingOperations.get(operation);
+    if (existing) {
+      if (existing.request_digest !== requestDigest || existing.pairing_id !== pairingId) {
+        throw new Error('idempotency_conflict');
+      }
+      return existing;
+    }
+    const record: PendingOperationRecord = {
+      operation,
+      idempotency_key: `opl-link-${operation}-${this.randomId()}`,
+      request_digest: requestDigest,
+      pairing_id: pairingId,
+      created_at: this.now().toISOString(),
+    };
+    this.pendingOperations.set(operation, record);
+    await this.persistState();
+    return record;
+  }
+
+  private async completePendingOperation(operation: PendingOperationName): Promise<void> {
+    this.pendingOperations.delete(operation);
+    await this.persistState();
   }
 
   private isTerminalRevocation(response: { state: string; device_authorization_revoked: boolean; token_renewal_denied: boolean; desktop_connector_detached: boolean; pair_admission_released: boolean }): boolean {
@@ -965,8 +1155,40 @@ export class RemoteCompanionConnector {
       && response.pair_admission_released;
   }
 
+  private isRevocationExpired(error: unknown): boolean {
+    const code = errorCode(error);
+    return code === 'revocation_expired' || code === 'receipt_expired' || code === 'revocation_not_found' || code === 'not_found';
+  }
+
+  private async finalizeRevocation(reason: string | null): Promise<void> {
+    try {
+      await this.requireStore().clear();
+    } catch (error) {
+      const pending = this.pendingRevocation;
+      await this.updateProjection({
+        status: 'revoking',
+        pairId: pending?.pair_id ?? null,
+        deviceId: pending?.desktop_device_id ?? null,
+        displayName: pending?.display_name ?? null,
+        stale: true,
+        reason: safeReason(error),
+      });
+      return;
+    }
+    this.active = null;
+    this.pending = null;
+    this.pendingRevocation = null;
+    this.pendingOperations.clear();
+    this.requestResponses.clear();
+    await this.updateProjection({ status: 'unpaired', stale: false, reason });
+  }
+
   private assertPairingId(actual: string, expected: string): void {
     if (actual !== expected) throw new Error('pairing_id does not match the active pairing.');
+  }
+
+  private assertCredentialProvider(provider: string): void {
+    if (!this.lock || provider !== this.lock.provider) throw new Error('transport_provider_mismatch');
   }
 
   private assertRenameResponse(response: { pairing_id: string; device_id: string; display_name: string }, pairId: string, deviceId: string, displayName: string): void {
