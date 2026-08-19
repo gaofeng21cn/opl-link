@@ -1,4 +1,20 @@
 import * as Ably from 'ably';
+const GENERIC_REFRESH_PUSH_EXTRAS = {
+    push: {
+        data: {
+            opl_link: 'refresh',
+        },
+        apns: {
+            aps: {
+                'content-available': 1,
+            },
+            'apns-headers': {
+                'apns-push-type': 'background',
+                'apns-priority': '5',
+            },
+        },
+    },
+};
 /** The only module allowed to import the Ably SDK. */
 export class AblyTransport {
     provider = 'ably';
@@ -58,7 +74,11 @@ export class AblyTransport {
     async publish(body) {
         if (!this.outboundChannel)
             throw new Error('Ably transport is not connected.');
-        await this.outboundChannel.publish({ name: 'opl-remote-transport.v1', data: body });
+        await this.outboundChannel.publish({
+            name: 'opl-remote-transport.v1',
+            data: body,
+            extras: GENERIC_REFRESH_PUSH_EXTRAS,
+        });
     }
     subscribe(listener) {
         const channel = this.inboundChannel;

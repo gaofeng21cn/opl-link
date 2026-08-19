@@ -8,6 +8,23 @@ export type AblyTransportOptions = {
   connectTimeoutMs?: number;
 };
 
+const GENERIC_REFRESH_PUSH_EXTRAS = {
+  push: {
+    data: {
+      opl_link: 'refresh',
+    },
+    apns: {
+      aps: {
+        'content-available': 1,
+      },
+      'apns-headers': {
+        'apns-push-type': 'background',
+        'apns-priority': '5',
+      },
+    },
+  },
+} as const;
+
 /** The only module allowed to import the Ably SDK. */
 export class AblyTransport implements ProviderNeutralTransport {
   readonly provider = 'ably' as const;
@@ -64,7 +81,11 @@ export class AblyTransport implements ProviderNeutralTransport {
 
   async publish(body: string): Promise<void> {
     if (!this.outboundChannel) throw new Error('Ably transport is not connected.');
-    await this.outboundChannel.publish({ name: 'opl-remote-transport.v1', data: body });
+    await this.outboundChannel.publish({
+      name: 'opl-remote-transport.v1',
+      data: body,
+      extras: GENERIC_REFRESH_PUSH_EXTRAS,
+    });
   }
 
   subscribe(listener: (message: TransportMessage) => void | Promise<void>): () => void {
