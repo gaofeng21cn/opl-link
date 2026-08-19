@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +12,22 @@ const profile = readJson('contracts/opl-link-client-profile.json');
 const transport = readJson('contracts/opl-link-transport.json');
 const pairing = readJson('contracts/opl-link-pairing-client.json');
 const service = readJson('contracts/opl-link-service-contract.json');
+const releaseCohort = readJson('release-cohort.json');
+
+assert.equal(releaseCohort.provider, 'ably');
+assert.equal(releaseCohort.protocol_version, 'opl_remote_transport.v1');
+assert.equal(releaseCohort.config_summary.active_pair_limit, 20);
+assert.equal(releaseCohort.config_summary.warning_threshold, 15);
+assert.equal(releaseCohort.deployment_state, 'not_live_qualified');
+const releaseCohortDigest = `sha256:${createHash('sha256').update(canonicalJson({
+  environment: releaseCohort.environment,
+  cohort_id: releaseCohort.cohort_id,
+  protocol_version: releaseCohort.protocol_version,
+  provider: releaseCohort.provider,
+  service_origin: releaseCohort.service_origin,
+  config_summary: releaseCohort.config_summary,
+})).digest('hex')}`;
+assert.equal(releaseCohort.config_digest, releaseCohortDigest);
 
 assert.equal(profile.schema, 'opl_link_ios_client_profile.v2');
 assert.equal(profile.owner, 'opl-link');
@@ -337,6 +354,7 @@ const trackedText = [
   'contracts/opl-link-transport.json',
   'contracts/opl-link-pairing-client.json',
   'contracts/opl-link-service-contract.json',
+  'release-cohort.json',
   'scripts/validate.mjs',
 ]
   .map((relativePath) => read(relativePath))
@@ -351,3 +369,9 @@ for (const pattern of secretPatterns) {
 }
 
 console.log('OPL Link serverless target contracts, links, and secret boundary: ok');
+
+function canonicalJson(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(',')}}`;
+}

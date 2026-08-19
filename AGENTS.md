@@ -48,7 +48,7 @@
 - Link Service 返回准入/配对状态，客户端只渲染状态；不得在本地分配、回收或推断 pair capacity。
   验证阶段的 pair admission 由 D1 固定为 20 个 active pair，15 个 active pair 触发 warning；
   这不是 provider seat limit，也不由 TestFlight 或客户端计数器决定。
-- desktop Connector 通过 App-owned `channel_access` 标准视图动态贡献设置；目标 Package 未就绪时
+- desktop Connector 通过 App-owned `remote_companion_access` 标准视图动态贡献设置；目标 Package 未就绪时
   App 必须完全隐藏入口，不能用静态设置项代替。独立配置面只包含结构化 projection 与 action refs，
   不携带任意 Swift/React UI。
 - 未存在真实 caller 前不增加 provider registry、迁移框架、后台常驻连接或第二套协议。

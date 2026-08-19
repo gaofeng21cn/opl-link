@@ -15,7 +15,7 @@ OPL Link Service 是部署在 Cloudflare Workers Free + D1 Free 上的轻量控�
 - revoke、token renewal denial 和 terminal readback。
 
 当前 successor source 位于 `worker/`，可用 Wrangler 本地 dry-run 和 Vitest/Miniflare 测试。它是
-validation cohort source，不是已部署或 live-qualified endpoint；`worker/release-cohort.json` 使用
+validation cohort source，不是已部署或 live-qualified endpoint；仓库根 `release-cohort.json` 使用
 `https://validation.invalid` 明确占位，并由 `npm run release:cohort` 在获得真实 origin 后确定性重算
 `config_digest`。旧 `service/*.go` 与 SQLite migration 保留为迁移回归，不是 runtime fallback。
 

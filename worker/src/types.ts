@@ -1,3 +1,5 @@
+import releaseCohort from '../../release-cohort.json';
+
 export interface Env {
   OPL_LINK_DB: D1Database;
   OPL_LINK_TOKEN_HASH_KEY: string;
@@ -102,12 +104,12 @@ export interface AuthContext {
   bearer: string;
 }
 
-export const PROTOCOL_VERSION = 'opl_remote_transport.v1';
-export const COHORT_LIMIT = 20;
-export const COHORT_WARNING = 15;
-export const IDEMPOTENCY_TTL_SECONDS = 10 * 60;
-export const PAIR_TTL_SECONDS = 5 * 60;
-export const INVITATION_DEFAULT_TTL_SECONDS = 72 * 60 * 60;
-export const INVITATION_MAX_TTL_SECONDS = 7 * 24 * 60 * 60;
-export const MANUAL_CODE_MAX_ATTEMPTS = 5;
-export const JWT_MAX_TTL_SECONDS = 60 * 60;
+export const PROTOCOL_VERSION = releaseCohort.protocol_version;
+export const COHORT_LIMIT = releaseCohort.config_summary.active_pair_limit;
+export const COHORT_WARNING = releaseCohort.config_summary.warning_threshold;
+export const IDEMPOTENCY_TTL_SECONDS = releaseCohort.config_summary.idempotency_response_ttl_seconds;
+export const PAIR_TTL_SECONDS = releaseCohort.config_summary.pair_ttl_seconds;
+export const INVITATION_DEFAULT_TTL_SECONDS = releaseCohort.config_summary.invitation_default_ttl_seconds;
+export const INVITATION_MAX_TTL_SECONDS = releaseCohort.config_summary.invitation_max_ttl_seconds;
+export const MANUAL_CODE_MAX_ATTEMPTS = releaseCohort.config_summary.manual_code_max_attempts;
+export const JWT_MAX_TTL_SECONDS = releaseCohort.config_summary.jwt_max_ttl_seconds;

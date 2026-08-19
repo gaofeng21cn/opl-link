@@ -25,7 +25,7 @@ Gate 0 只回答技术选型是否可达，不需要先完成全部 App。通过
 
 1. **建立 Package 边界**：在 `packages/opl-link-desktop-connector` 创建目标 Package，固定
    `opl-link-desktop-connector` identity 和 `remote_companion_connector` 类型；descriptor 只声明
-   capability、依赖、`channel_access` contribution 与 action refs，不创建第二个 Host，也不携带
+   capability、依赖、`remote_companion_access` contribution 与 action refs，不创建第二个 Host，也不携带
    任意 UI 代码。
 2. **迁移 provider-neutral 核心**：把 Shell
    `packages/desktop/src/process/services/remote-companion` 中的 protocol、E2EE envelope、pairing、
@@ -36,14 +36,15 @@ Gate 0 只回答技术选型是否可达，不需要先完成全部 App。通过
    和 Worker/D1 control-plane client。现有 Tencent adapter、broker credential wire 与 Go/SQLite
    client 只用于迁移回归，不能成为自动 fallback、双写或新的 Package 依赖。
 4. **接入唯一 Framework Host**：让 OPL Framework 从 current installed descriptor 动态发现、启用
-   和调用该 Package，并把 `channel_access` 与 canonical action refs 投影到
+   和调用该 Package，并把 `remote_companion_access` 与 canonical action refs 投影到
    `app_state.ui_contributions`。Framework、App 与 Shell 都不得增加 OPL Link Package ID 白名单。
 5. **切换真实 caller**：先用目标 Package 跑通 Gate 1 的 pair、JWT、加密 command/event 和 revoke，
    再把唯一 desktop production caller 从 Shell `remoteCompanionBridge` 切到 Framework-hosted Package。
    Package 不可用时只隐藏 OPL Link 设置并保持普通桌面工作台可用，不回退到旧 Tencent 路径。
 6. **退役旧实现**：caller 切换、真实 readback 和回归通过后，删除 Shell 中已经无调用者的 provider、
-   pairing、credential 和静态 OPL Link 设置源码；保留 canonical App bridge 与通用
-   `channel_access` renderer，不保留永久兼容层。
+   pairing、credential 和静态 OPL Link 设置源码；保留 canonical App bridge 与标准
+   `remote_companion_access` renderer。Weixin 继续使用既有 `channel_access` renderer，不保留 OPL Link
+   的永久兼容层。
 
 完成必须同时满足：
 
