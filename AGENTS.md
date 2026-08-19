@@ -18,8 +18,11 @@
   outcome、动作 allowlist、E2EE 与配对安全边界。
 - 本仓拥有 iOS 实现、客户端状态、SwiftUI 体验、transport adapter API、iOS 测试和
   Apple carrier。
-- `opl-aion-shell` 或其已准入 successor 拥有 desktop connector 与 canonical App
-  state/action bridge。
+- `packages/opl-link-desktop-connector` 是目标 desktop Connector Package，归类为 OPL Connect 的
+  `remote_companion_connector`；本仓持有其 provider adapter 与配对逻辑。
+- OPL Framework 唯一 Cordis Host 持有 Connector lifecycle/composition；`opl-aion-shell` 或其已准入
+  successor 只渲染 Framework projection 并提供 canonical App state/action bridge，不持有长期
+  Connector 业务逻辑，也不得创建第二个 Host。
 - `opl-link/service` 拥有邀请资格、pair seat 原子预留、UserSig、腾讯 IM 身份创建/删除/回读和
   revoke/reclaim；服务独立运行，不依赖桌面或云端 session。
 - Codex App Server 与桌面 OPL runtime 始终拥有 conversation history、turn 执行、模型、权限和 Package truth。
@@ -38,6 +41,9 @@
 - 所有 conversation content 在离开 desktop/iPhone 前端到端加密。推送只携带通用更新信号，不含
   conversation 文本、workspace 路径、审批内容或密钥。
 - Link Service 返回准入/配对状态，客户端只渲染状态；不得在本地分配、回收或推断 pair seat。
+- desktop Connector 通过 App-owned `channel_access` 标准视图动态贡献设置；目标 Package 未就绪时
+  App 必须完全隐藏入口，不能用静态设置项代替。独立配置页只包含结构化 projection 与 action refs，
+  不携带任意 Swift/React UI。
 - 未存在真实 caller 前不增加 provider registry、迁移框架、后台常驻连接或第二套协议。
 
 ## Documentation And Verification

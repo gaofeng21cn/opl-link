@@ -1,7 +1,7 @@
 # 系统架构
 
 Owner: `opl-link`（iOS implementation architecture）
-State: canonical conversation client boundary and deterministic path are verified; live Link Service/Tencent/Shell path remains open
+State: canonical conversation client boundary and deterministic path are verified; desktop Connector Package migration and live Link Service/provider path remain open
 
 ## 结论
 
@@ -39,17 +39,35 @@ bridge，不增加 task owner、deadline、dependency、stage、lifecycle 状态
 | --- | --- | --- |
 | 跨端产品身份、动作与安全边界 | `one-person-lab-app` | 消费并实现 |
 | iOS UI、状态、加密存储、adapter API、Apple carrier | `opl-link` | 持有 |
-| desktop connector、canonical read/action bridge | `opl-aion-shell` 或已准入 successor | 消费 projection |
+| desktop Connector Package 与 provider/pairing adapter | `opl-link/packages/opl-link-desktop-connector` | 归类为 OPL Connect 的 `remote_companion_connector` |
+| Connector lifecycle/composition | OPL Framework 唯一 Cordis Host | 动态托管 Package 并投影贡献 |
+| Shell renderer 与 canonical App bridge | `opl-aion-shell` 或已准入 successor | 只渲染投影和桥接 read/action |
 | 邀请、pair seat、UserSig、腾讯账号、revoke/reclaim | `opl-link/service` | 渲染 service 状态 |
 | conversation/thread history、turn 执行、模型、权限、Package | Codex App Server + desktop OPL runtime | 只读 projection/有限 action |
 | 实时消息投递 | 当前 provider adapter | 不成为业务 truth |
+
+## OPL Connect 与设置贡献
+
+OPL Connect 归类并托管的是 Connector Package，不接管被连接的完整产品。OPL Link iOS App 与
+`opl-link/service` 仍是独立 OPL Link 产品面；只有 desktop Connector 归入 OPL Connect。目标 Package
+ID 为 `opl-link-desktop-connector`，目标路径为 `packages/opl-link-desktop-connector`。
+
+该 Package 必须复用 OPL Framework 唯一 Cordis Host。Shell 只消费 `app_state.ui_contributions` 并通过
+canonical App action bridge 执行动作，不做独立 Package discovery、provider lifecycle 或配对状态持久化。
+当前 Connector 业务 source 仍在 Shell，目标 Package 尚未实现，因此这是明确的迁移缺口而非完成态。
+
+Connector 的配置通过 `channel_access` 标准声明式视图贡献到
+`设置 > 资源 > 消息与连接`。Package descriptor 当前、已安装、已启用、可调用，Framework Host 已接入，
+且 contribution/data/action refs 均有效时才显示。Connector 就绪但尚未连接时仍显示配对动作；Package
+或 Host 未就绪时完全隐藏。App renderer 拥有页面结构，Package 只提供结构化数据与 action refs，
+不下发任意 UI 代码。
 
 ## 数据路径
 
 ```mermaid
 flowchart LR
   I["OPL Link on iPhone"] -->|"outbound TLS/WSS; E2EE envelope"| T["Tencent Cloud IM"]
-  D["Desktop OPL connector"] -->|"outbound TLS/WSS; E2EE envelope"| T
+  D["opl-link-desktop-connector via Framework Host"] -->|"outbound TLS/WSS; E2EE envelope"| T
   I -->|"invite, pair, UserSig, revoke"| C["OPL Link Service"]
   D -->|"pair confirmation and revoke"| C
   D -->|"canonical read/action"| R["Desktop OPL runtime + Codex App Server"]

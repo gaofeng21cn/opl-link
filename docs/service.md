@@ -2,7 +2,7 @@
 
 Owner: `opl-link/service`
 
-OPL Link Service 是独立的轻量 Go HTTP 服务，持有 `/v1/remote-companion` 的邀请、pair seat、设备 bearer、UserSig 和 Tencent IM identity 生命周期。它不运行桌面 runtime 或 conversation history，也不依赖云端 session。桌面 connector 仍由 `opl-aion-shell` 持有，iOS 客户端只消费本仓 wire。
+OPL Link Service 是独立的轻量 Go HTTP 服务，持有 `/v1/remote-companion` 的邀请、pair seat、设备 bearer、UserSig 和 Tencent IM identity 生命周期。它不运行桌面 runtime 或 conversation history，也不依赖云端 session。目标 desktop Connector 是本仓 `packages/opl-link-desktop-connector`，由 OPL Framework 唯一 Cordis Host 托管；Shell 只渲染投影并提供 canonical App bridge。该目标 Package 尚未实现，当前 Shell source 仍是待迁移缺口。iOS 客户端只消费本仓 wire。
 
 ## 本地运行
 

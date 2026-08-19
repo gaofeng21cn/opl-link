@@ -7,7 +7,12 @@
     "persistence": "single_sqlite_database_on_one_persistent_volume",
     "cloud_runtime_dependency": false,
     "cloud_session_dependency": false,
-    "desktop_connector_owner": "opl-aion-shell",
+    "desktop_connector_owner": "opl-link/packages/opl-link-desktop-connector",
+    "desktop_connector_module": "opl_connect.remote_companion_connector",
+    "desktop_connector_runtime_host": "one-person-lab-framework_single_cordis_host",
+    "shell_role": "framework_projection_renderer_and_canonical_app_state_action_bridge_only",
+    "desktop_connector_target_package_implemented": false,
+    "legacy_shell_connector_migration_required": true,
     "mobile_client_owner": "opl-link"
   },
   "configuration": {

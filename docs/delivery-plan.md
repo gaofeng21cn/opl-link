@@ -31,7 +31,7 @@ conversation read。
 
 ## Gate 2：跨仓 live pair
 
-使用 canonical Link Service、Shell desktop connector 和 OPL Link client，在一台真实 desktop 与一台
+使用 canonical Link Service、Framework-hosted `opl-link-desktop-connector` Package 和 OPL Link client，在一台真实 desktop 与一台
 iPhone 上完成邀请、扫码或完整配对内容粘贴、认证短语、桌面确认、首次同步、新建/打开对话、发送、
 流式输出、停止、审批和撤销。
 
@@ -68,5 +68,7 @@ App 可以公开上架和被发现；未获邀请或达到 active pair seat 上�
 
 - OPL Link：真实 Tencent credentials/provider readback、真实跨端设备 QA、Apple 签名与 carrier。
 - Link Service：真实 Tencent application/Secret 配置、identity deletion/absence 与服务运行证据。
-- Shell：真实 provider 配置下的 installed/runtime pair readback。
+- Desktop Connector：实现 `packages/opl-link-desktop-connector`，从 Shell 迁出 provider/pairing 业务逻辑，
+  通过 OPL Framework 唯一 Cordis Host 动态投影 `channel_access`，再完成真实 provider 配置下的
+  installed/runtime pair readback。
 - External：Tencent application、Apple namespace、APNs、TestFlight 与 App Store。
