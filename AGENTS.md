@@ -25,7 +25,7 @@
   Connector 业务逻辑，也不得创建第二个 Host。
 - `opl-link/service` 的目标 owner surface 是 Cloudflare Workers + D1，拥有邀请资格、pair
   admission、短期 pair-scoped Ably JWT、设备授权、push registration 和 revoke；它不依赖桌面
-  session、OPL Cloud、TKE、Tunnel、本机常驻服务或用户维护的 24 小时服务器。
+  session、OPL Cloud、TKE、Tunnel、VPN、本机常驻服务或用户维护的 24 小时服务器。
 - Codex App Server 与桌面 OPL runtime 始终拥有 conversation history、turn 执行、模型、权限和 Package truth。
 
 若本仓合同与 App 产品合同冲突，先按最新用户指令修订 App 产品合同，再更新本仓实现；不得
@@ -46,6 +46,8 @@
 - 所有 conversation content 在离开 desktop/iPhone 前端到端加密。推送只携带通用更新信号，不含
   conversation 文本、workspace 路径、审批内容或密钥。
 - Link Service 返回准入/配对状态，客户端只渲染状态；不得在本地分配、回收或推断 pair capacity。
+  验证阶段的 pair admission 由 D1 固定为 20 个 active pair，15 个 active pair 触发 warning；
+  这不是 provider seat limit，也不由 TestFlight 或客户端计数器决定。
 - desktop Connector 通过 App-owned `channel_access` 标准视图动态贡献设置；目标 Package 未就绪时
   App 必须完全隐藏入口，不能用静态设置项代替。独立配置面只包含结构化 projection 与 action refs，
   不携带任意 Swift/React UI。

@@ -81,8 +81,9 @@ transport 只作回归，不代替 live path。
 完成 exact signed build、clean install、升级、真实 iPhone + desktop pair、Ably Push/APNs、
 移动/联通/电信/Wi-Fi 切换、弱网恢复、崩溃与隐私日志检查，再通过 TestFlight 分发同一 build。
 
-TestFlight 只是 carrier，不是用户准入或容量 owner。邀请和 validation cohort 由 Worker/D1 控制；
-免费额度与 admission limit 在 qualification 前按 Ably、Workers、D1 官方当前文档和实测流量复核。
+TestFlight 只是 carrier，不是用户准入或容量 owner。验证 cohort 由 Worker/D1 固定为 20 个 active
+pair，15 个 active pair 触发 warning；免费额度与真实流量仍须在 qualification 前按 Ably、Workers、
+D1 官方当前文档复核。
 
 ## Gate 4：公开发布
 

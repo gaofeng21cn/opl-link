@@ -28,6 +28,9 @@ OPL Link 面向已经在个人电脑上使用 OPL App 的用户。手机端解�
 当前源码仍使用 `broker_url`、Tencent UserSig 和 Go/SQLite Service，上述 Worker/D1 + Ably 流程
 尚未实现。这是明确的 source migration gap，不得通过 UI demo 或 TestFlight build 推断完成。
 
+验证阶段只开放 20 个 active pair；达到 15 个 active pair 时由 Worker/D1 返回 warning。该 admission
+是控制面验证 cohort 的运营边界，不是 TestFlight 名额、provider seat 或 iOS 本地计数器。
+
 ## 信息架构
 
 ### 连接

@@ -210,10 +210,12 @@
   },
   "admission": {
     "authority": "cloudflare_d1",
-    "active_pair_limit_source": "operator_configuration_below_current_free_quota_headroom",
+    "active_pair_limit": 20,
+    "warning_threshold": 15,
+    "active_pair_limit_source": "fixed_validation_cohort_limit",
+    "limit_scope": "validation_cohort_not_provider_seat_limit",
     "fixed_provider_seat_limit": false,
     "testflight_is_capacity_authority": false,
-    "warning_threshold": "operator_configured_below_active_pair_limit",
     "expired_reservation_reclaim": true,
     "client_allocates_or_reclaims_capacity": false
   },

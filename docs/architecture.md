@@ -7,7 +7,7 @@ State: `target_current_decision_with_legacy_source_gap`
 
 OPL Link 是 desktop-authoritative 的薄客户端。当前目标是 **Ably Free + Cloudflare Workers Free +
 D1 Free**：Ably 负责实时密文和 APNs 通用信号，Worker/D1 负责邀请、配对、短期 JWT、设备授权
-和撤销。没有用户维护的 24 小时服务器，也不依赖公网桌面地址、Tunnel、OPL Cloud 或 TKE。
+和撤销。没有用户维护的 24 小时服务器，也不依赖公网桌面地址、Tunnel、VPN、OPL Cloud 或 TKE。
 
 当前 iOS、Shell 与 `service/*.go` 仍实现 Tencent + Go/SQLite 路线。这些源码不符合目标，是
 successor cutover 前保留的 `active_gap`，不是生产 fallback 或发布前置。
@@ -99,9 +99,9 @@ sender sequence 和方向；随机 96-bit nonce、单调 sequence 和 request ID
 
 ## Pair admission 与 revoke
 
-邀请不直接占用 transport connection。Worker 在 D1 中原子消费 invitation、预留配置的验证 cohort
-capacity 并创建单一 pairing record。这个 pair limit 是运营配置，必须低于 Ably/Workers/D1 当前免费
-配额的安全余量，不在 iOS 或 TestFlight 中写死为 40。
+邀请不直接占用 transport connection。Worker 在 D1 中原子消费 invitation、预留验证 cohort 的
+admission 并创建单一 pairing record。当前验证 cohort 固定为 20 个 active pair，达到 15 个 active
+pair 触发 warning；这不是 provider seat limit，也不由 iOS 或 TestFlight 计数。
 
 revoke 顺序是：D1 标记设备授权撤销、拒绝 JWT 续签、desktop detach 并删除 pair key、移除 push
 registration、退役 channel epoch、释放 pair admission。旧 JWT 可能在密码学上存活到过期，但
@@ -110,8 +110,9 @@ desktop detach 与 key 删除必须立即阻止其执行任何命令。
 ## 免费额度边界
 
 2026-08-19 的 Ably Free 页面显示 600 万 messages/月、200 peak connections、200 peak channels
-和 500 messages/s。Workers/D1 同样受各自 Free plan 配额约束。它们是 dated planning input，不是
-永久承诺；Beta 和公开发布前必须重新核验并按实测流量设置 admission limit 和告警。
+和 500 messages/s。Workers/D1 同样受各自 Free plan 配额约束；当前 20 active / 15 warning 是
+验证 cohort 的固定 admission，而不是对免费额度的永久承诺。Beta 和公开发布前必须重新核验额度、
+实测流量和是否需要调整 admission。
 
 ## 故障边界
 

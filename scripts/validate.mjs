@@ -257,6 +257,10 @@ assert.equal(
 );
 assert.equal(service.pairing.activation, 'only_after_desktop_confirmation');
 assert.equal(service.admission.authority, 'cloudflare_d1');
+assert.equal(service.admission.active_pair_limit, 20);
+assert.equal(service.admission.warning_threshold, 15);
+assert.equal(service.admission.active_pair_limit_source, 'fixed_validation_cohort_limit');
+assert.equal(service.admission.limit_scope, 'validation_cohort_not_provider_seat_limit');
 assert.equal(service.admission.fixed_provider_seat_limit, false);
 assert.equal(service.admission.testflight_is_capacity_authority, false);
 assert.equal(service.admission.client_allocates_or_reclaims_capacity, false);

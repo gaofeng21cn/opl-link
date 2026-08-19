@@ -35,6 +35,10 @@ turn、处理允许的审批、接收通用更新提醒并撤销连接。`task` 
 Cloudflare Tunnel、本机常驻公网 Service 或 OPL Cloud。Workers 按请求运行，D1 提供控制面状态；
 免费额度内没有固定服务器费用，也没有每 6 个月手动续期。
 
+验证阶段的 pair admission 由 Worker/D1 固定控制为 20 个 active pair，达到 15 个 active pair
+触发 warning。这个验证 cohort 上限不属于 TestFlight，也不是 Ably provider seat limit；最终
+公开发布前必须按真实流量和最新免费额度重新核验。
+
 Ably 是目标 provider，不是已验证事实。第一道实施门是移动、联通、电信和代表性 Wi-Fi 下的
 Ably realtime、Worker token endpoint 与 Ably Push/APNs 探针。只有探针证据不达标时，才允许
 通过明确 decision 切换单一腾讯 IM cohort；不双写、不自动 fallback，已有 pair 重新配对。

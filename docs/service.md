@@ -9,12 +9,12 @@ OPL Link Service 是部署在 Cloudflare Workers Free + D1 Free 上的轻量控�
 的应用服务器。它只在请求到达时运行，负责：
 
 - 一次性邀请、短码解析和原子 pairing claim；
-- operator-configured pair admission；
+- 验证 cohort 的 pair admission（20 个 active pair，15 个 active pair warning）；
 - pair/device authorization 与短期 scoped Ably JWT；
 - push registration authorization；
 - revoke、token renewal denial 和 terminal readback。
 
-它不运行 Codex/OPL runtime，不保存 conversation history，不需要本机在线、Cloudflare Tunnel、
+它不运行 Codex/OPL runtime，不保存 conversation history，不需要本机在线、Cloudflare Tunnel、VPN、
 OPL Cloud、TKE、VM、Docker 常驻容器或 SQLite persistent volume。
 
 目标 desktop Connector 是本仓 `packages/opl-link-desktop-connector`，归类为 OPL Connect 的
@@ -36,7 +36,7 @@ LAN 地址、Tunnel 临时地址和带 query 的 URL 都不是发布配置。
 
 目标 wire 继续使用 `/v1/remote-companion` 和 `Idempotency-Key`。主要 route：
 
-- operator 创建邀请并读取 active-pair capacity；
+- operator 创建邀请并读取 20 active / 15 warning 的 pair admission；
 - desktop 创建 pairing；
 - iOS 解析短码并 claim 同一 pairing；
 - desktop 确认两端认证短语；
@@ -44,7 +44,8 @@ LAN 地址、Tunnel 临时地址和带 query 的 URL 都不是发布配置。
 - 任一端撤销，随后读取 terminal revoke receipt。
 
 D1 是 invitation、pairing、device authorization、channel epoch 和 revoke 的唯一控制面 owner。
-单次 invitation 消费、pair admission 与 claim 必须通过一个条件更新或事务语义原子提交。客户端
+验证阶段的 admission 固定为 20 个 active pair，15 个 active pair 触发 warning；这不是 provider
+seat limit。单次 invitation 消费、pair admission 与 claim 必须通过一个条件更新或事务语义原子提交。客户端
 不得维护 seat/capacity counter，也不得因为请求重试创建第二个 pairing。
 
 ## JWT 与 channel
