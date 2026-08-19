@@ -11,6 +11,7 @@ final class RemoteSession {
     var unavailableHandler: ((RemoteTransportError) -> Void)?
     var projectionGapHandler: (() -> Void)?
     var credentialsRefreshedHandler: (() async -> Void)?
+    var pushRegistrationHandler: ((RemotePushRegistrationState) -> Void)?
 
     var connectionState: TransportConnectionState { transport.state }
 
@@ -45,6 +46,18 @@ final class RemoteSession {
         await transport.setPushToken(token)
     }
 
+    func setPushRegistrationFailure(_ message: String) async {
+        await transport.setPushRegistrationFailure(message)
+    }
+
+    func activatePush() async {
+        await transport.activatePush()
+    }
+
+    func deactivatePush() async {
+        await transport.deactivatePush()
+    }
+
     private func receive(_ transportEvent: RemoteTransportEvent) {
         switch transportEvent {
         case .encryptedEvent(let envelope):
@@ -77,6 +90,8 @@ final class RemoteSession {
                 }
                 self.credentialRefreshInFlight = false
             }
+        case .pushRegistrationChanged(let state):
+            pushRegistrationHandler?(state)
         case .terminal(let error):
             unavailableHandler?(error)
         }

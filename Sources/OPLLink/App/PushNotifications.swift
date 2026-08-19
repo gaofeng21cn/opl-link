@@ -9,6 +9,7 @@ final class PushSignalCoordinator {
     private(set) var deviceToken: Data?
     private(set) var authorizationDenied = false
     var tokenHandler: ((Data) -> Void)?
+    var registrationFailureHandler: ((String) -> Void)?
     var signalHandler: (() -> Void)?
 
     init(notificationCenter: UNUserNotificationCenter = .current()) {
@@ -21,8 +22,9 @@ final class PushSignalCoordinator {
         tokenHandler?(token)
     }
 
-    func receiveRegistrationFailure() {
+    func receiveRegistrationFailure(_ error: Error? = nil) {
         registrationInFlight = false
+        registrationFailureHandler?(error?.localizedDescription ?? "APNs 注册失败")
     }
 
     func receiveGenericSignal() {
@@ -77,7 +79,7 @@ final class OPLLinkAppDelegate: NSObject, UIApplicationDelegate, @MainActor UNUs
     }
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
-        pushCoordinator.receiveRegistrationFailure()
+        pushCoordinator.receiveRegistrationFailure(error)
     }
 
     func userNotificationCenter(

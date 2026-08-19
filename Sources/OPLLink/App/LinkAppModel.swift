@@ -25,6 +25,7 @@ final class LinkAppModel {
     private var canonicalRefreshTask: Task<Void, Never>?
     private var pushToken: Data?
     private var activePushRecipientID: String?
+    private var registeredPushRecipientID: String?
 
     var pairingState: PairingState
     var conversations: [ConversationSummary] = []
@@ -544,13 +545,29 @@ final class LinkAppModel {
                 material.pendingRevocationReceipt = receipt
                 try secretStore.save(material)
             }
+
+            // Revocation is the security boundary: once the Worker accepts it,
+            // refresh must be denied even if provider cleanup is slow or stuck.
+            await session?.deactivatePush()
+            let cleanupBroker = broker
+            let cleanupPairingID = currentPairingID
+            let cleanupDeviceID = material.deviceID
+            let cleanupToken = token
+            Task { @MainActor in
+                try? await cleanupBroker.deletePushRecipient(
+                    pairingID: cleanupPairingID,
+                    deviceID: cleanupDeviceID,
+                    authorizationToken: cleanupToken
+                )
+            }
+            registeredPushRecipientID = nil
+
             let status = try await broker.readRevocation(receiptID: receipt.id, receiptToken: receipt.token)
             guard status.state == "revoked", status.pairAdmissionReleased, status.desktopConnectorDetached, status.deviceAuthorizationRevoked, status.tokenRenewalDenied else {
                 lastError = "撤销仍在进行，Link Service 尚未确认 provider 身份已清理。"
                 isBusy = false
                 return
             }
-            try? await broker.deletePushRecipient(pairingID: currentPairingID, deviceID: material.deviceID, authorizationToken: token)
             try await finishRevocation()
             lastError = nil
         } catch {
@@ -572,6 +589,11 @@ final class LinkAppModel {
         pushCoordinator?.tokenHandler = { [weak self] token in
             Task { @MainActor [weak self] in
                 await self?.receivePushToken(token)
+            }
+        }
+        pushCoordinator?.registrationFailureHandler = { [weak self] message in
+            Task { @MainActor [weak self] in
+                await self?.receivePushRegistrationFailure(message)
             }
         }
         pushCoordinator?.signalHandler = { [weak self] in
@@ -655,6 +677,7 @@ final class LinkAppModel {
         authorizationToken = nil
         pendingPairing = nil
         activePushRecipientID = nil
+        registeredPushRecipientID = nil
         try transition(.revokeCompleted)
         try transition(.requireNewInvitation)
     }
@@ -665,7 +688,8 @@ final class LinkAppModel {
               lock.matches(credential.metadata, serviceOrigin: serviceOrigin),
               credential.isUsable
         else { throw BrokerClientError.metadataMismatch }
-        activePushRecipientID = credential.pushRecipientID
+        activePushRecipientID = nil
+        registeredPushRecipientID = nil
         let refreshCredentials: () async throws -> TransportCredential = { [weak self] in
             guard let self else { throw RemoteTransportError.credentialsExpired }
             return try await self.refreshBrokerCredential()
@@ -674,6 +698,11 @@ final class LinkAppModel {
         session.eventHandler = { [weak self] event in self?.handle(event) }
         session.unavailableHandler = { [weak self] error in self?.handleTransportError(error) }
         session.projectionGapHandler = { [weak self] in self?.markStale() }
+        session.pushRegistrationHandler = { [weak self] state in
+            Task { @MainActor [weak self] in
+                await self?.handlePushRegistration(state)
+            }
+        }
         session.credentialsRefreshedHandler = { [weak self] in
             await self?.refreshCanonicalState()
         }
@@ -681,7 +710,7 @@ final class LinkAppModel {
         self.session = session
         if let pushToken {
             await session.setPushToken(pushToken)
-            await registerOpaquePushRecipientIfNeeded()
+            await session.activatePush()
         }
         if environment.mode == .production {
             await pushCoordinator?.requestAuthorizationAndRegister()
@@ -693,7 +722,30 @@ final class LinkAppModel {
         pushToken = token
         if let session {
             await session.setPushToken(token)
+            await session.activatePush()
+        }
+    }
+
+    private func receivePushRegistrationFailure(_ message: String) async {
+        await session?.setPushRegistrationFailure(message)
+    }
+
+    private func handlePushRegistration(_ state: RemotePushRegistrationState) async {
+        switch state {
+        case .activating:
+            break
+        case .active(let recipientID):
+            guard !recipientID.isEmpty else {
+                lastError = "Ably Push 未返回有效设备 ID。"
+                return
+            }
+            activePushRecipientID = recipientID
             await registerOpaquePushRecipientIfNeeded()
+        case .inactive:
+            activePushRecipientID = nil
+            registeredPushRecipientID = nil
+        case .unavailable(let message):
+            lastError = message
         }
     }
 
@@ -703,14 +755,25 @@ final class LinkAppModel {
               let material = try? secretStore.load(),
               let token = material.activeCredentialString,
               let pushRecipientID = activePushRecipientID,
-              !pushRecipientID.isEmpty
+              !pushRecipientID.isEmpty,
+              registeredPushRecipientID != pushRecipientID
         else { return }
-        _ = try? await broker.registerPushRecipient(
-            pairingID: pairingID,
-            deviceID: material.deviceID,
-            pushRecipientID: pushRecipientID,
-            authorizationToken: token
-        )
+        do {
+            let response = try await broker.registerPushRecipient(
+                pairingID: pairingID,
+                deviceID: material.deviceID,
+                pushRecipientID: pushRecipientID,
+                authorizationToken: token
+            )
+            guard response.protocolVersion == EncryptedEnvelope.protocolVersion,
+                  response.pairingID == pairingID,
+                  response.deviceID == material.deviceID,
+                  response.pushRecipientID == pushRecipientID
+            else { throw BrokerClientError.invalidResponse }
+            registeredPushRecipientID = pushRecipientID
+        } catch {
+            lastError = display(error)
+        }
     }
 
     @discardableResult

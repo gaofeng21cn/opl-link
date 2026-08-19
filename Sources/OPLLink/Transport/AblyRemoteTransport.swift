@@ -3,6 +3,29 @@ import Foundation
 #if canImport(Ably)
 import Ably
 
+private final class AblyPushDelegate: NSObject, ARTPushRegistererDelegate {
+    var activated: ((ARTErrorInfo?) -> Void)?
+    var deactivated: ((ARTErrorInfo?) -> Void)?
+    var updated: ((ARTErrorInfo?) -> Void)?
+    var registrationFailed: ((ARTErrorInfo?) -> Void)?
+
+    func didActivateAblyPush(_ error: ARTErrorInfo?) {
+        activated?(error)
+    }
+
+    func didDeactivateAblyPush(_ error: ARTErrorInfo?) {
+        deactivated?(error)
+    }
+
+    func didUpdateAblyPush(_ error: ARTErrorInfo?) {
+        updated?(error)
+    }
+
+    func didAblyPushRegistrationFail(_ error: ARTErrorInfo?) {
+        registrationFailed?(error)
+    }
+}
+
 @MainActor
 final class AblyRemoteTransport: RemoteTransport {
     private let credentialRefresher: () async throws -> TransportCredential
@@ -12,6 +35,7 @@ final class AblyRemoteTransport: RemoteTransport {
     private var connectionListener: ARTEventListener?
     private var inboundListener: ARTEventListener?
     private var credential: TransportCredential?
+    private var pushDelegate: AblyPushDelegate?
     private var connectContinuation: CheckedContinuation<Void, Error>?
     private(set) var state: TransportConnectionState = .disconnected
     var eventHandler: ((RemoteTransportEvent) -> Void)?
@@ -40,6 +64,29 @@ final class AblyRemoteTransport: RemoteTransport {
         options.echoMessages = false
         options.useTokenAuth = true
         options.clientId = credential.clientID
+        let pushDelegate = AblyPushDelegate()
+        pushDelegate.activated = { [weak self] error in
+            Task { @MainActor [weak self] in
+                self?.handlePushActivation(error)
+            }
+        }
+        pushDelegate.deactivated = { [weak self] error in
+            Task { @MainActor [weak self] in
+                self?.handlePushDeactivation(error)
+            }
+        }
+        pushDelegate.updated = { [weak self] error in
+            Task { @MainActor [weak self] in
+                self?.handlePushUpdate(error)
+            }
+        }
+        pushDelegate.registrationFailed = { [weak self] error in
+            Task { @MainActor [weak self] in
+                self?.handlePushRegistrationFailure(error)
+            }
+        }
+        options.pushRegistererDelegate = pushDelegate
+        self.pushDelegate = pushDelegate
         options.authCallback = { [weak self] _, callback in
             Task { @MainActor in
                 guard let self else {
@@ -90,6 +137,7 @@ final class AblyRemoteTransport: RemoteTransport {
         outboundChannel = nil
         inboundChannel = nil
         credential = nil
+        pushDelegate = nil
         state = .disconnected
         eventHandler?(.connectionChanged(.disconnected))
     }
@@ -124,8 +172,70 @@ final class AblyRemoteTransport: RemoteTransport {
     func setPushToken(_ token: Data) async {
         guard !token.isEmpty, let realtime else { return }
         // The APNs token is passed only to the Ably SDK. The Worker receives the
-        // opaque push recipient ID from the credential, never this token.
+        // opaque Ably device ID after activation, never this token.
         ARTPush.didRegisterForRemoteNotifications(withDeviceToken: token, realtime: realtime)
+    }
+
+    func setPushRegistrationFailure(_ message: String) async {
+        guard let realtime else { return }
+        let error = NSError(
+            domain: "OPLLink.Push",
+            code: 1,
+            userInfo: [NSLocalizedDescriptionKey: message]
+        )
+        ARTPush.didFailToRegisterForRemoteNotificationsWithError(error, realtime: realtime)
+    }
+
+    func activatePush() async {
+        guard let realtime else { return }
+        eventHandler?(.pushRegistrationChanged(.activating))
+        // Ably reports the result through ARTPushRegistererDelegate. Returning
+        // here keeps a provider callback or network request from blocking the
+        // app's revoke path indefinitely.
+        realtime.push.activate()
+    }
+
+    func deactivatePush() async {
+        guard let realtime else {
+            eventHandler?(.pushRegistrationChanged(.inactive))
+            return
+        }
+        // Deactivation is best effort. The SDK starts its DELETE request here;
+        // completion is reported asynchronously by the delegate.
+        realtime.push.deactivate()
+    }
+
+    private func handlePushActivation(_ error: ARTErrorInfo?) {
+        guard let error else {
+            guard let realtime, !realtime.device.id.isEmpty else {
+                eventHandler?(.pushRegistrationChanged(.unavailable("Ably Push 未返回设备 ID")))
+                return
+            }
+            eventHandler?(.pushRegistrationChanged(.active(recipientID: realtime.device.id)))
+            return
+        }
+        eventHandler?(.pushRegistrationChanged(.unavailable(pushErrorMessage(error))))
+    }
+
+    private func handlePushUpdate(_ error: ARTErrorInfo?) {
+        handlePushActivation(error)
+    }
+
+    private func handlePushDeactivation(_ error: ARTErrorInfo?) {
+        if let error {
+            eventHandler?(.pushRegistrationChanged(.unavailable(pushErrorMessage(error))))
+        } else {
+            eventHandler?(.pushRegistrationChanged(.inactive))
+        }
+    }
+
+    private func handlePushRegistrationFailure(_ error: ARTErrorInfo?) {
+        eventHandler?(.pushRegistrationChanged(.unavailable(error.map(pushErrorMessage) ?? "Ably Push 注册失败")))
+    }
+
+    private func pushErrorMessage(_ error: ARTErrorInfo) -> String {
+        let message = error.message.trimmingCharacters(in: .whitespacesAndNewlines)
+        return message.isEmpty ? error.localizedDescription : message
     }
 
     private func handleConnectionChange(_ change: ARTConnectionStateChange) {
@@ -202,6 +312,12 @@ final class AblyRemoteTransport: RemoteTransport {
     }
 
     func setPushToken(_ token: Data) async {}
+
+    func setPushRegistrationFailure(_ message: String) async {}
+
+    func activatePush() async {}
+
+    func deactivatePush() async {}
 }
 
 #endif

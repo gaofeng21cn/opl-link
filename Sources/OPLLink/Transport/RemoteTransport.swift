@@ -50,6 +50,13 @@ enum TransportConnectionState: Equatable, Sendable {
     case unavailable
 }
 
+enum RemotePushRegistrationState: Equatable, Sendable {
+    case activating
+    case active(recipientID: String)
+    case inactive
+    case unavailable(String)
+}
+
 enum RemoteTransportError: Error, Equatable, LocalizedError, Sendable {
     case unavailable(String)
     case disconnected
@@ -76,6 +83,7 @@ enum RemoteTransportEvent: Sendable {
     case connectionChanged(TransportConnectionState)
     case encryptedEvent(EncryptedEnvelope)
     case credentialsExpiring
+    case pushRegistrationChanged(RemotePushRegistrationState)
     case terminal(RemoteTransportError)
 }
 
@@ -88,6 +96,9 @@ protocol RemoteTransport: AnyObject {
     func send(_ envelope: EncryptedEnvelope) async throws
     func refreshCredentials() async throws -> TransportCredential
     func setPushToken(_ token: Data) async
+    func setPushRegistrationFailure(_ message: String) async
+    func activatePush() async
+    func deactivatePush() async
 }
 
 @MainActor
@@ -112,4 +123,10 @@ final class UnconfiguredRemoteTransport: RemoteTransport {
     }
 
     func setPushToken(_ token: Data) async {}
+
+    func setPushRegistrationFailure(_ message: String) async {}
+
+    func activatePush() async {}
+
+    func deactivatePush() async {}
 }

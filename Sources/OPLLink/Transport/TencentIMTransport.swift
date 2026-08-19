@@ -296,6 +296,14 @@ final class TencentIMTransport: RemoteTransport {
         await configurePushIfReady()
     }
 
+    func setPushRegistrationFailure(_ message: String) async {}
+
+    func activatePush() async {}
+
+    func deactivatePush() async {
+        configuredPush = nil
+    }
+
     private func configurePushIfReady() async {
         guard let pushToken,
               let credential,

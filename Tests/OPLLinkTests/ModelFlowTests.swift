@@ -73,6 +73,74 @@ final class ModelFlowTests: XCTestCase {
         XCTAssertEqual(model.pairingState, .pairedReady)
     }
 
+    func testAblyPushActiveEventRegistersOpaqueDeviceIDInsteadOfCredentialValue() async throws {
+        let material = DemoPairingMaterial.make(pairID: "pair-ably-push-recipient")
+        let broker = RecordingPairingBroker(pairID: material.ios.pairID)
+        let keychain = InMemoryKeychainStore()
+        let secretStore = PairSecretStore(keychain: keychain)
+        let storage = ProtectedAppStorage(directory: FileManager.default.temporaryDirectory.appendingPathComponent("opl-link-ably-push-\(UUID().uuidString)"))
+        var transport: TestRemoteTransport?
+        let environment = AppEnvironment(
+            mode: .production,
+            startPaired: true,
+            resetLocalState: true,
+            broker: broker,
+            keychain: keychain,
+            secretStore: secretStore,
+            protectedStorage: storage,
+            transportFactory: { _, _ in
+                let value = TestRemoteTransport(desktopMaterial: material.desktop)
+                transport = value
+                return value
+            },
+            demoMaterial: material
+        )
+        let model = environment.makeModel()
+
+        await model.start()
+        transport?.emitPushRegistration(.active(recipientID: "ably-device-opaque-id"))
+        for _ in 0..<4 { await Task.yield() }
+
+        XCTAssertEqual(broker.registerPushRecipientCallCount, 1)
+        XCTAssertEqual(broker.lastPushRecipientID, "ably-device-opaque-id")
+        XCTAssertNotEqual(broker.lastPushRecipientID, "demo-push-recipient")
+    }
+
+    func testRevokeSubmitsBeforeBestEffortPushCleanup() async throws {
+        let material = DemoPairingMaterial.make(pairID: "pair-revoke-push-order")
+        let broker = RecordingPairingBroker(pairID: material.ios.pairID)
+        let keychain = InMemoryKeychainStore()
+        let secretStore = PairSecretStore(keychain: keychain)
+        let storage = ProtectedAppStorage(directory: FileManager.default.temporaryDirectory.appendingPathComponent("opl-link-revoke-push-\(UUID().uuidString)"))
+        var transport: TestRemoteTransport?
+        let environment = AppEnvironment(
+            mode: .production,
+            startPaired: true,
+            resetLocalState: true,
+            broker: broker,
+            keychain: keychain,
+            secretStore: secretStore,
+            protectedStorage: storage,
+            transportFactory: { _, _ in
+                let value = TestRemoteTransport(desktopMaterial: material.desktop)
+                value.revokeCallCountProvider = { broker.revokeCallCount }
+                transport = value
+                return value
+            },
+            demoMaterial: material
+        )
+        let model = environment.makeModel()
+
+        await model.start()
+        await model.revokePairing()
+        for _ in 0..<8 { await Task.yield() }
+
+        XCTAssertEqual(broker.revokeCallCount, 1)
+        XCTAssertEqual(transport?.revokeCallCountAtDeactivation, 1)
+        XCTAssertEqual(broker.deletePushRecipientCallCount, 1)
+        XCTAssertEqual(model.pairingState, .inviteRequired)
+    }
+
     func testBackgroundSnapshotCannotRetargetExplicitConversationCommand() async throws {
         let material = DemoPairingMaterial.make()
         let keychain = InMemoryKeychainStore()
@@ -751,6 +819,10 @@ private final class TestRemoteTransport: RemoteTransport {
     var nextSendError: RemoteTransportError?
     var connectError: RemoteTransportError?
     private(set) var sendCount = 0
+    private(set) var pushActivationCount = 0
+    private(set) var pushDeactivationCount = 0
+    private(set) var revokeCallCountAtDeactivation: Int?
+    var revokeCallCountProvider: (() -> Int)?
 
     init(desktopMaterial: PairKeyMaterial) {
         desktop = FakeDesktop(material: desktopMaterial)
@@ -786,11 +858,26 @@ private final class TestRemoteTransport: RemoteTransport {
         eventHandler?(.encryptedEvent(try desktop.sealEvent(event)))
     }
 
+    func emitPushRegistration(_ state: RemotePushRegistrationState) {
+        eventHandler?(.pushRegistrationChanged(state))
+    }
+
     func refreshCredentials() async throws -> TransportCredential {
         TransportCredential(provider: "ably", clientID: "ios-demo-client", outboundChannel: "demo/ios-to-desktop", inboundChannel: "demo/desktop-to-ios", channelEpoch: 1, capabilityToken: "demo-ably-jwt", expiresAt: Date().addingTimeInterval(300), pushRecipientID: "demo-push-recipient", metadata: modelMetadata)
     }
 
     func setPushToken(_ token: Data) async {}
+
+    func setPushRegistrationFailure(_ message: String) async {}
+
+    func activatePush() async {
+        pushActivationCount += 1
+    }
+
+    func deactivatePush() async {
+        pushDeactivationCount += 1
+        revokeCallCountAtDeactivation = revokeCallCountProvider?()
+    }
 }
 
 @MainActor
@@ -862,6 +949,7 @@ private final class RecordingPairingBroker: PairingBroker {
     var renameCallCount = 0
     var registerPushRecipientCallCount = 0
     var deletePushRecipientCallCount = 0
+    var lastPushRecipientID: String?
     var revocationError: Error?
     var revocationStatus: BrokerRevocationStatus
     var pairingState = "active"
@@ -937,6 +1025,7 @@ private final class RecordingPairingBroker: PairingBroker {
 
     func registerPushRecipient(pairingID: String, deviceID: String, pushRecipientID: String, authorizationToken: String) async throws -> BrokerPushRecipientResponse {
         registerPushRecipientCallCount += 1
+        lastPushRecipientID = pushRecipientID
         return BrokerPushRecipientResponse(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: pairingID, deviceID: deviceID, pushRecipientID: pushRecipientID, state: "active", metadata: modelMetadata)
     }
 

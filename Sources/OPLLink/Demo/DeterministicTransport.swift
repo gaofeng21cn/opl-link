@@ -81,6 +81,12 @@ final class DeterministicRemoteTransport: RemoteTransport {
     }
 
     func setPushToken(_ token: Data) async {}
+
+    func setPushRegistrationFailure(_ message: String) async {}
+
+    func activatePush() async {}
+
+    func deactivatePush() async {}
 }
 
 @MainActor
