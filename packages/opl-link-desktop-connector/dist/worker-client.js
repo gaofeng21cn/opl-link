@@ -39,6 +39,12 @@ function objectValue(value) {
     }
     return value;
 }
+function exactKeys(object, allowed, field) {
+    const expected = new Set(allowed);
+    if (Object.keys(object).some((key) => !expected.has(key))) {
+        throw new WorkerError({ status: 502, errorCode: `invalid_${field}` });
+    }
+}
 function protocolValue(value) {
     if (value !== PROTOCOL_VERSION) {
         throw new WorkerError({ status: 502, errorCode: 'unsupported_protocol' });
@@ -55,6 +61,21 @@ function parseDeviceActivation(value) {
     if (value === null || value === undefined)
         return null;
     const object = objectValue(value);
+    exactKeys(object, [
+        'device_id',
+        'device_label',
+        'peer_device_id',
+        'peer_device_label',
+        'peer_public_key',
+        'transport_provider',
+        'transport_client_id',
+        'publish_channel',
+        'subscribe_channel',
+        'channel_epoch',
+        'capability_token',
+        'capability_expires_at',
+        'push_recipient_id',
+    ], 'device_activation');
     const provider = object.transport_provider;
     if (provider !== undefined && provider !== null && provider !== 'ably') {
         throw new WorkerError({ status: 502, errorCode: 'unsupported_provider' });
@@ -89,6 +110,15 @@ function parseDeviceActivation(value) {
 }
 function parsePairingStart(value) {
     const object = objectValue(value);
+    exactKeys(object, [
+        'protocol_version',
+        'pairing_id',
+        'desktop_pair_token',
+        'claim_secret',
+        'manual_code',
+        'expires_at',
+        'service_url',
+    ], 'pairing_start');
     protocolValue(object.protocol_version);
     const serviceUrl = normalizeServiceOrigin(nonEmptyString(object.service_url, 'service_url'));
     return {
@@ -103,6 +133,14 @@ function parsePairingStart(value) {
 }
 function parsePairingRead(value) {
     const object = objectValue(value);
+    exactKeys(object, [
+        'protocol_version',
+        'pairing_id',
+        'state',
+        'authentication_string',
+        'expires_at',
+        'device_activation',
+    ], 'pairing_read');
     protocolValue(object.protocol_version);
     const state = nonEmptyString(object.state, 'state');
     if (!['reserved', 'claimed', 'awaiting_desktop_confirmation', 'activating', 'active', 'revoking', 'revoked', 'expired'].includes(state)) {
@@ -119,6 +157,7 @@ function parsePairingRead(value) {
 }
 function parseConfirm(value) {
     const object = objectValue(value);
+    exactKeys(object, ['protocol_version', 'pairing_id', 'state'], 'pairing_confirm');
     protocolValue(object.protocol_version);
     const state = nonEmptyString(object.state, 'state');
     return {
@@ -129,6 +168,17 @@ function parseConfirm(value) {
 }
 function parseCredentials(value) {
     const object = objectValue(value);
+    exactKeys(object, [
+        'protocol_version',
+        'transport_provider',
+        'transport_client_id',
+        'publish_channel',
+        'subscribe_channel',
+        'channel_epoch',
+        'capability_token',
+        'capability_expires_at',
+        'push_recipient_id',
+    ], 'credentials');
     protocolValue(object.protocol_version);
     if (object.transport_provider !== 'ably') {
         throw new WorkerError({ status: 502, errorCode: 'unsupported_provider' });
@@ -153,6 +203,13 @@ function parseCredentials(value) {
 }
 function parseRevoke(value) {
     const object = objectValue(value);
+    exactKeys(object, [
+        'protocol_version',
+        'pairing_id',
+        'state',
+        'revocation_receipt_id',
+        'revocation_receipt_token',
+    ], 'revoke');
     protocolValue(object.protocol_version);
     const state = nonEmptyString(object.state, 'state');
     if (state !== 'revoking' && state !== 'revoked') {
@@ -168,6 +225,16 @@ function parseRevoke(value) {
 }
 function parseRevocationRead(value) {
     const object = objectValue(value);
+    exactKeys(object, [
+        'protocol_version',
+        'pairing_id',
+        'state',
+        'device_authorization_revoked',
+        'token_renewal_denied',
+        'desktop_connector_detached',
+        'pair_admission_released',
+        'detachment_basis',
+    ], 'revocation_read');
     protocolValue(object.protocol_version);
     const state = nonEmptyString(object.state, 'state');
     if (state !== 'revoking' && state !== 'revoked') {
@@ -186,6 +253,18 @@ function parseRevocationRead(value) {
         token_renewal_denied: bool('token_renewal_denied'),
         desktop_connector_detached: bool('desktop_connector_detached'),
         pair_admission_released: bool('pair_admission_released'),
+        detachment_basis: optionalString(object.detachment_basis, 'detachment_basis'),
+    };
+}
+function parseRenameDevice(value) {
+    const object = objectValue(value);
+    exactKeys(object, ['protocol_version', 'pairing_id', 'device_id', 'display_name'], 'rename_device');
+    protocolValue(object.protocol_version);
+    return {
+        protocol_version: PROTOCOL_VERSION,
+        pairing_id: nonEmptyString(object.pairing_id, 'pairing_id'),
+        device_id: nonEmptyString(object.device_id, 'device_id'),
+        display_name: nonEmptyString(object.display_name, 'display_name'),
     };
 }
 export class RemoteCompanionWorkerClient {
@@ -242,10 +321,25 @@ export class RemoteCompanionWorkerClient {
         });
         return parseCredentials(response);
     }
+    async renameDevice(pairingId, bearer, deviceId, displayName) {
+        const response = await this.request(`/v1/remote-companion/pairings/${encodeURIComponent(pairingId)}/devices/${encodeURIComponent(deviceId)}`, {
+            method: 'PATCH',
+            bearer,
+            body: {
+                protocol_version: PROTOCOL_VERSION,
+                display_name: displayName,
+            },
+            idempotencyKey: this.requestId(),
+        });
+        return parseRenameDevice(response);
+    }
     async revokePairing(pairingId, bearer) {
         const response = await this.request(`/v1/remote-companion/pairings/${encodeURIComponent(pairingId)}`, {
             method: 'DELETE',
             bearer,
+            body: {
+                protocol_version: PROTOCOL_VERSION,
+            },
             idempotencyKey: this.requestId(),
         });
         return parseRevoke(response);
@@ -254,6 +348,18 @@ export class RemoteCompanionWorkerClient {
         const response = await this.request(`/v1/remote-companion/revocations/${encodeURIComponent(receiptId)}`, {
             method: 'GET',
             bearer: receiptToken,
+        });
+        return parseRevocationRead(response);
+    }
+    async detachDesktopConnector(receiptId, bearer) {
+        const response = await this.request(`/v1/remote-companion/revocations/${encodeURIComponent(receiptId)}/desktop-detach`, {
+            method: 'POST',
+            bearer,
+            body: {
+                protocol_version: PROTOCOL_VERSION,
+                detachment_basis: 'desktop_ack',
+            },
+            idempotencyKey: this.requestId(),
         });
         return parseRevocationRead(response);
     }

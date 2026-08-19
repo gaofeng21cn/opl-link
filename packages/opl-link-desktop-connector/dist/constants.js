@@ -47,21 +47,14 @@ export const WIRE_EVENT_TYPES = [
     'desktop.heartbeat',
     'pair.revoked',
 ];
+export const PAIR_REVOCATION_REQUESTED_MESSAGE = 'pair.revocation_requested';
 export const SAFE_ACCESS_ACTIONS = [
     'pair.start',
-    'pair.poll',
+    'pair.refresh',
     'pair.confirm',
     'pair.cancel',
     'pair.revoke',
-    'pair.refresh',
     'device.rename',
-    'conversation.list',
-    'conversation.open',
-    'conversation.refresh',
-    'conversation.start',
-    'conversation.send_text',
-    'conversation.turn.stop',
-    'conversation.approval.respond',
 ];
 export const SECRET_FIELD_NAMES = new Set([
     'invitation_code',

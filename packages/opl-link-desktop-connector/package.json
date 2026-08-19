@@ -15,12 +15,12 @@
   "files": [
     "dist",
     "opl-package.json",
-    "content-lock.json",
+    "release-cohort.json",
     "package.json",
     "package-lock.json"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node --experimental-strip-types scripts/sync-release-cohort.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "npm run build && node --experimental-strip-types --test tests/*.test.ts",
     "content-lock:check": "node --experimental-strip-types scripts/check-content-lock.ts",

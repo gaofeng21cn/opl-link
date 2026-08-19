@@ -2,6 +2,7 @@ import { Buffer } from 'node:buffer';
 import { SECRET_FIELD_NAMES } from './constants.js';
 import { validateContentLock } from './content-lock.js';
 export const ACTIVE_CREDENTIAL_BLOB_KEY = 'opl-link-desktop-connector.active-credential.v1';
+export const MAX_REQUEST_RECEIPTS = 256;
 const REFRESH_LEAD_MS = 5 * 60 * 1000;
 export class CredentialStoreError extends Error {
     constructor(message) {
@@ -55,19 +56,11 @@ function parseActive(value) {
     if (value === null)
         return null;
     const object = objectValue(value, 'active');
-    const pending = object.pending_revocation;
-    let pendingRevocation = null;
-    if (pending !== null && pending !== undefined) {
-        const pendingObject = objectValue(pending, 'pending_revocation');
-        pendingRevocation = {
-            receipt_id: stringValue(pendingObject.receipt_id, 'receipt_id'),
-            receipt_token: stringValue(pendingObject.receipt_token, 'receipt_token'),
-        };
-    }
     const recent = object.recent_inbound_nonces;
     if (!Array.isArray(recent) || recent.some((item) => typeof item !== 'string')) {
         throw new CredentialStoreError('recent_inbound_nonces is invalid.');
     }
+    const refresh = objectValue(object.jwt_refresh, 'jwt_refresh');
     return {
         schema: 'opl_link_desktop_connector_active_credential.v1',
         pair_id: stringValue(object.pair_id, 'pair_id'),
@@ -83,17 +76,61 @@ function parseActive(value) {
         last_inbound_sequence: integerValue(object.last_inbound_sequence, 'last_inbound_sequence'),
         recent_inbound_nonces: recent,
         transport: parseTransport(object.transport),
-        jwt_refresh: (() => {
-            const refresh = objectValue(object.jwt_refresh, 'jwt_refresh');
-            return {
-                expires_at: dateValue(refresh.expires_at, 'jwt_refresh.expires_at'),
-                refresh_after: dateValue(refresh.refresh_after, 'jwt_refresh.refresh_after'),
-                last_refreshed_at: dateValue(refresh.last_refreshed_at, 'jwt_refresh.last_refreshed_at'),
-                refresh_failures: integerValue(refresh.refresh_failures, 'jwt_refresh.refresh_failures'),
-            };
-        })(),
-        pending_revocation: pendingRevocation,
+        jwt_refresh: {
+            expires_at: dateValue(refresh.expires_at, 'jwt_refresh.expires_at'),
+            refresh_after: dateValue(refresh.refresh_after, 'jwt_refresh.refresh_after'),
+            last_refreshed_at: dateValue(refresh.last_refreshed_at, 'jwt_refresh.last_refreshed_at'),
+            refresh_failures: integerValue(refresh.refresh_failures, 'jwt_refresh.refresh_failures'),
+        },
     };
+}
+function parsePendingRevocation(value) {
+    if (value === null || value === undefined)
+        return null;
+    const object = objectValue(value, 'pending_revocation');
+    return {
+        pair_id: stringValue(object.pair_id, 'pending_revocation.pair_id'),
+        receipt_id: stringValue(object.receipt_id, 'pending_revocation.receipt_id'),
+        receipt_token: stringValue(object.receipt_token, 'pending_revocation.receipt_token'),
+        desktop_device_id: stringValue(object.desktop_device_id, 'pending_revocation.desktop_device_id'),
+        desktop_credential: stringValue(object.desktop_credential, 'pending_revocation.desktop_credential'),
+        display_name: nullableString(object.display_name, 'pending_revocation.display_name'),
+    };
+}
+function parseEvent(value) {
+    const object = objectValue(value, 'request_receipt.response');
+    const payload = objectValue(object.payload, 'request_receipt.response.payload');
+    const eventType = stringValue(object.event_type, 'request_receipt.response.event_type');
+    return {
+        kind: 'event',
+        event_id: stringValue(object.event_id, 'request_receipt.response.event_id'),
+        request_id: nullableString(object.request_id, 'request_receipt.response.request_id'),
+        event_type: eventType,
+        canonical_revision: nullableString(object.canonical_revision, 'request_receipt.response.canonical_revision'),
+        payload,
+    };
+}
+function parseRequestReceipts(value) {
+    if (value === undefined || value === null)
+        return [];
+    if (!Array.isArray(value) || value.length > MAX_REQUEST_RECEIPTS) {
+        throw new CredentialStoreError('request_receipts is invalid.');
+    }
+    const seen = new Set();
+    return value.map((entry, index) => {
+        const object = objectValue(entry, `request_receipts[${index}]`);
+        const record = {
+            pair_id: stringValue(object.pair_id, `request_receipts[${index}].pair_id`),
+            key_epoch: integerValue(object.key_epoch, `request_receipts[${index}].key_epoch`),
+            request_id: stringValue(object.request_id, `request_receipts[${index}].request_id`),
+            response: parseEvent(object.response),
+        };
+        const key = `${record.pair_id}:${record.key_epoch}:${record.request_id}`;
+        if (seen.has(key))
+            throw new CredentialStoreError('request_receipts contains a duplicate scope.');
+        seen.add(key);
+        return record;
+    });
 }
 function parseDocument(value, runtimeLock) {
     const object = objectValue(value, 'credential document');
@@ -105,6 +142,8 @@ function parseDocument(value, runtimeLock) {
         schema: 'opl_link_desktop_connector_credentials.v1',
         lock,
         active: parseActive(object.active),
+        pending_revocation: parsePendingRevocation(object.pending_revocation),
+        request_receipts: parseRequestReceipts(object.request_receipts),
     };
 }
 export class ProtectedCredentialStore {
@@ -117,7 +156,7 @@ export class ProtectedCredentialStore {
     async load() {
         const bytes = await this.blob.read(ACTIVE_CREDENTIAL_BLOB_KEY);
         if (!bytes)
-            return { schema: 'opl_link_desktop_connector_credentials.v1', lock: this.runtimeLock, active: null };
+            return this.empty();
         try {
             return parseDocument(JSON.parse(Buffer.from(bytes).toString('utf8')), this.runtimeLock);
         }
@@ -129,18 +168,36 @@ export class ProtectedCredentialStore {
     }
     async save(document) {
         validateContentLock(document.lock, this.runtimeLock);
+        if (document.request_receipts.length > MAX_REQUEST_RECEIPTS) {
+            throw new CredentialStoreError('request_receipts exceeds the bounded limit.');
+        }
         const encoded = Buffer.from(JSON.stringify(document), 'utf8');
         await this.blob.write(ACTIVE_CREDENTIAL_BLOB_KEY, encoded);
     }
-    async setActive(active) {
+    async saveState(input) {
         await this.save({
             schema: 'opl_link_desktop_connector_credentials.v1',
             lock: this.runtimeLock,
-            active,
+            active: input.active,
+            pending_revocation: input.pendingRevocation,
+            request_receipts: [...input.requestReceipts],
         });
+    }
+    async setActive(active) {
+        const current = await this.load();
+        await this.save({ ...current, active });
     }
     async clear() {
         await this.blob.delete(ACTIVE_CREDENTIAL_BLOB_KEY);
+    }
+    empty() {
+        return {
+            schema: 'opl_link_desktop_connector_credentials.v1',
+            lock: this.runtimeLock,
+            active: null,
+            pending_revocation: null,
+            request_receipts: [],
+        };
     }
 }
 export function createActiveCredential(input) {
@@ -172,7 +229,6 @@ export function createActiveCredential(input) {
             last_refreshed_at: now.toISOString(),
             refresh_failures: 0,
         },
-        pending_revocation: null,
     };
 }
 export function needsCredentialRefresh(active, now = Date.now()) {

@@ -38,6 +38,73 @@ test('sends strict snake_case requests with bearer and idempotency headers', asy
   });
 });
 
+test('versions every desktop mutation, including DELETE revoke and detach ACK', async () => {
+  const calls: any[] = [];
+  const keys = ['confirm-key', 'credentials-key', 'rename-key', 'revoke-key', 'detach-key'];
+  const client = new RemoteCompanionWorkerClient({
+    origin: 'https://worker.example',
+    requestId: () => keys.shift()!,
+    fetchImpl: async (input, init) => {
+      calls.push({ input: String(input), init });
+      const path = new URL(String(input)).pathname;
+      const body = path.endsWith('/confirm')
+        ? { protocol_version: 'opl_remote_transport.v1', pairing_id: 'pair-1', state: 'active' }
+        : path.endsWith('/credentials')
+          ? {
+            protocol_version: 'opl_remote_transport.v1',
+            transport_provider: 'ably',
+            transport_client_id: 'client',
+            publish_channel: 'out',
+            subscribe_channel: 'in',
+            channel_epoch: 1,
+            capability_token: 'capability',
+            capability_expires_at: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+            push_recipient_id: null,
+          }
+          : path.includes('/devices/')
+            ? { protocol_version: 'opl_remote_transport.v1', pairing_id: 'pair-1', device_id: 'desktop-1', display_name: 'Renamed' }
+            : path.endsWith('/desktop-detach')
+              ? {
+                protocol_version: 'opl_remote_transport.v1',
+                pairing_id: 'pair-1',
+                state: 'revoked',
+                device_authorization_revoked: true,
+                token_renewal_denied: true,
+                desktop_connector_detached: true,
+                pair_admission_released: true,
+                detachment_basis: 'desktop_ack',
+              }
+              : {
+                protocol_version: 'opl_remote_transport.v1',
+                pairing_id: 'pair-1',
+                state: 'revoking',
+                revocation_receipt_id: 'receipt-1',
+                revocation_receipt_token: 'receipt-token',
+              };
+      return new Response(JSON.stringify(body), { status: path.endsWith('/pairings/pair-1') && init?.method === 'DELETE' ? 202 : 200 });
+    },
+  });
+
+  await client.confirmPairing('pair-1', 'desktop-token', '123 456');
+  await client.refreshCredentials('pair-1', 'desktop-token', 'desktop-1');
+  await client.renameDevice('pair-1', 'desktop-token', 'desktop-1', 'Renamed');
+  await client.revokePairing('pair-1', 'desktop-token');
+  await client.detachDesktopConnector('receipt-1', 'desktop-token');
+
+  assert.equal(calls.length, 5);
+  for (const call of calls) {
+    assert.ok(call.init.headers['idempotency-key']);
+    assert.equal(JSON.parse(call.init.body).protocol_version, 'opl_remote_transport.v1');
+  }
+  assert.equal(calls[3].init.method, 'DELETE');
+  assert.deepEqual(JSON.parse(calls[3].init.body), { protocol_version: 'opl_remote_transport.v1' });
+  assert.equal(calls[4].init.method, 'POST');
+  assert.deepEqual(JSON.parse(calls[4].init.body), {
+    protocol_version: 'opl_remote_transport.v1',
+    detachment_basis: 'desktop_ack',
+  });
+});
+
 test('redacts worker error bodies and rejects expired provider credentials', async () => {
   const secret = 'capability-secret-that-must-not-escape';
   const errorClient = new RemoteCompanionWorkerClient({

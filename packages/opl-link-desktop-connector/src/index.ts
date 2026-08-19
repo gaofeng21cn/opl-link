@@ -1,8 +1,9 @@
-export { createInstalledRemoteCompanionConnector, RemoteCompanionConnector, redactSecrets } from './controller.js';
+export { createRemoteCompanionConnector, RemoteCompanionConnector, redactSecrets } from './controller.js';
 export { AblyTransport, createAblyTransport } from './ably-adapter.js';
 export { DeltaBatcher } from './batching.js';
 export {
   ACTIVE_CREDENTIAL_BLOB_KEY,
+  MAX_REQUEST_RECEIPTS,
   CredentialStoreError,
   ProtectedCredentialStore,
   createActiveCredential,
@@ -14,6 +15,7 @@ export {
   IMPLEMENTATION_CONTENT_LOCK,
   computeConfigDigest,
   normalizeServiceOrigin,
+  readPackagedContentLock,
   readContentLock,
   validateContentLock,
 } from './content-lock.js';

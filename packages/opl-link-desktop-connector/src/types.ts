@@ -4,17 +4,18 @@ export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonObject | JsonValue[];
 export type JsonObject = { [key: string]: JsonValue };
 
-export type ContentLock = {
-  schema: 'opl_link_desktop_connector_content_lock.v1';
+export type RuntimeContentConfig = {
   environment: string;
-  cohort: string;
-  protocol: 'opl_remote_transport.v1';
+  cohort_id: string;
+  protocol_version: 'opl_remote_transport.v1';
   provider: 'ably';
   service_origin: string;
+  config_summary: JsonObject;
   config_digest: `sha256:${string}`;
 };
 
-export type RuntimeContentConfig = Pick<ContentLock, 'environment' | 'cohort' | 'protocol' | 'provider' | 'service_origin' | 'config_digest'>;
+/** The packaged release cohort is checked against Framework activation context at start. */
+export type ContentLock = RuntimeContentConfig;
 
 export type X25519KeyMaterial = {
   private_key: string;
@@ -53,16 +54,30 @@ export type ActiveCredentialRecord = {
     last_refreshed_at: string;
     refresh_failures: number;
   };
-  pending_revocation: {
-    receipt_id: string;
-    receipt_token: string;
-  } | null;
+};
+
+export type PendingRevocationRecord = {
+  pair_id: string;
+  receipt_id: string;
+  receipt_token: string;
+  desktop_device_id: string;
+  desktop_credential: string;
+  display_name: string | null;
+};
+
+export type RequestReceiptRecord = {
+  pair_id: string;
+  key_epoch: number;
+  request_id: string;
+  response: EncryptedEvent;
 };
 
 export type CredentialDocument = {
   schema: 'opl_link_desktop_connector_credentials.v1';
   lock: RuntimeContentConfig;
   active: ActiveCredentialRecord | null;
+  pending_revocation: PendingRevocationRecord | null;
+  request_receipts: RequestReceiptRecord[];
 };
 
 export type ProtectedOpaqueBlobPort = {
@@ -76,12 +91,6 @@ export type CanonicalConversationEvent = {
   request_id?: string | null;
   canonical_revision?: string | null;
   payload: JsonObject;
-};
-
-export type CanonicalConversationBridge = {
-  execute(action: WireActionId, payload: JsonObject, requestId: string): Promise<JsonObject>;
-  subscribe?(listener: (event: CanonicalConversationEvent) => void | Promise<void>): () => void;
-  refresh?(): Promise<JsonObject>;
 };
 
 export type AccessProjection = {
@@ -99,22 +108,58 @@ export type AccessProjection = {
 };
 
 export type RemoteCompanionAccessController = {
-  publish(projection: AccessProjection): void | Promise<void>;
-  onAction?(handler: (action: AccessActionId, input: JsonObject) => Promise<unknown>): void | (() => void);
-  acknowledgeDetach?(input: { pair_id: string }): void | Promise<void>;
+  data_ref: 'remote_companion_access#state';
+  action_refs: readonly string[];
+  read(input: JsonObject): Promise<AccessProjection>;
+  execute(input: { action_ref: string; input: JsonObject }): Promise<ConnectorActionResult>;
 };
 
-export type FrameworkRemoteCompanionContext = {
-  abi?: string;
+export type RemoteCompanionActivationContext = {
+  surface_kind?: 'opl_remote_companion_activation_context.v1';
   package_id?: string;
-  content_lock: RuntimeContentConfig;
-  canonical_conversation_bridge: CanonicalConversationBridge;
-  protected_opaque_blob: ProtectedOpaqueBlobPort;
-  remote_companion_access: RemoteCompanionAccessController;
+  environment: string;
+  cohort_id: string;
+  protocol_version: 'opl_remote_transport.v1';
+  provider: 'ably';
+  service_origin: string;
+  config_summary: JsonObject;
+  config_digest: string;
+  package_content_digest?: string;
+  package_artifact_digest?: string;
   desktop_device_id?: string;
 };
 
+export type RemoteCompanionBridgeInput = Readonly<Record<string, unknown>>;
+
+export type RemoteCompanionEventObserver = {
+  onEvent(event: unknown): void | Promise<void>;
+};
+
+export type RemoteCompanionDisposable = {
+  dispose(): void | Promise<void>;
+};
+
+export type RemoteCompanionConversationBridge = {
+  listDirectory(input?: RemoteCompanionBridgeInput): Promise<unknown>;
+  readHistory(input: RemoteCompanionBridgeInput): Promise<unknown>;
+  startConversation(input: RemoteCompanionBridgeInput): Promise<unknown>;
+  openConversation(input: RemoteCompanionBridgeInput): Promise<unknown>;
+  sendMessage(input: RemoteCompanionBridgeInput): Promise<unknown>;
+  subscribeEvents(observer: RemoteCompanionEventObserver, input?: RemoteCompanionBridgeInput): RemoteCompanionDisposable;
+  stopTurn(input: RemoteCompanionBridgeInput): Promise<unknown>;
+  respondApproval(input: RemoteCompanionBridgeInput): Promise<unknown>;
+  refresh(input?: RemoteCompanionBridgeInput): Promise<unknown>;
+};
+
+export type RemoteCompanionConnectorStartInput = {
+  callback_api_version: '1.0.0';
+  activation_context: RemoteCompanionActivationContext;
+  callback: RemoteCompanionConversationBridge;
+  protected_blob: ProtectedOpaqueBlobPort;
+};
+
 export type TransportMessage = {
+  name: string;
   body: string;
 };
 
@@ -188,6 +233,13 @@ export type RevokeResponse = {
   revocation_receipt_token: string;
 };
 
+export type RenameDeviceResponse = {
+  protocol_version: 'opl_remote_transport.v1';
+  pairing_id: string;
+  device_id: string;
+  display_name: string;
+};
+
 export type RevocationReadResponse = {
   protocol_version: 'opl_remote_transport.v1';
   pairing_id: string;
@@ -196,6 +248,7 @@ export type RevocationReadResponse = {
   token_renewal_denied: boolean;
   desktop_connector_detached: boolean;
   pair_admission_released: boolean;
+  detachment_basis?: string | null;
 };
 
 export type EncryptedEnvelope = {
@@ -241,13 +294,8 @@ export type ConnectorActionResult = {
 };
 
 export type FrameworkConnector = {
-  readonly package_id: 'opl-link-desktop-connector';
-  readonly framework_abi: string;
-  ready(): Promise<void>;
-  readChannelAccess(): Promise<AccessProjection>;
-  executeChannelAccessAction(action: AccessActionId, input: JsonObject): Promise<ConnectorActionResult>;
-  onProjectionChanged(listener: (projection: AccessProjection) => void): () => void;
-  close(): Promise<void>;
+  readonly remote_companion_access: RemoteCompanionAccessController;
+  start(input: RemoteCompanionConnectorStartInput): RemoteCompanionDisposable | Promise<RemoteCompanionDisposable>;
 };
 
 export type PairingPending = {

@@ -13,19 +13,22 @@ type ProjectionInput = {
 function actionRefs(status: AccessStatus): readonly AccessActionId[] {
   if (status === 'unavailable') return [];
   if (status === 'unpaired') return ['pair.start'];
-  if (status === 'reserving' || status === 'qr_ready' || status === 'awaiting_confirmation') {
-    return ['pair.poll', 'pair.confirm', 'pair.cancel'];
+  if (status === 'reserving') {
+    return ['pair.refresh', 'pair.cancel'];
   }
-  if (status === 'revoking') return ['pair.poll'];
-  if (status === 'active') return SAFE_ACCESS_ACTIONS.filter((action) => action !== 'pair.start' && action !== 'pair.confirm' && action !== 'pair.cancel' && action !== 'pair.poll');
-  return ['pair.start', 'pair.poll'];
+  if (status === 'qr_ready' || status === 'awaiting_confirmation') {
+    return ['pair.refresh', 'pair.confirm', 'pair.cancel'];
+  }
+  if (status === 'revoking') return ['pair.refresh'];
+  if (status === 'active') return SAFE_ACCESS_ACTIONS.filter((action) => action !== 'pair.start' && action !== 'pair.confirm' && action !== 'pair.cancel');
+  return ['pair.refresh', 'pair.revoke'];
 }
 
 export class AccessProjectionStore {
   private projection: AccessProjection = this.build({ status: 'unavailable', reason: 'not_ready' });
   private readonly listeners = new Set<(projection: AccessProjection) => void>();
 
-  constructor(private readonly access: RemoteCompanionAccessController) {}
+  constructor(_access?: RemoteCompanionAccessController) {}
 
   read(): AccessProjection {
     return this.projection;
@@ -38,7 +41,6 @@ export class AccessProjectionStore {
 
   async update(input: ProjectionInput): Promise<AccessProjection> {
     this.projection = this.build(input);
-    await this.access.publish(this.projection);
     for (const listener of this.listeners) listener(this.projection);
     return this.projection;
   }

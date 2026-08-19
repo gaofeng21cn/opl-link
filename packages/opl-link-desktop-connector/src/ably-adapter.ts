@@ -72,7 +72,7 @@ export class AblyTransport implements ProviderNeutralTransport {
     if (!channel) throw new Error('Ably transport is not connected.');
     const messageListener = (message: Ably.InboundMessage) => {
       const data = typeof message.data === 'string' ? message.data : JSON.stringify(message.data);
-      void listener({ body: data });
+      void listener({ name: message.name ?? '', body: data ?? '' });
     };
     const subscription = channel.subscribe(messageListener);
     void subscription.catch(() => this.notifyStatus('attention'));

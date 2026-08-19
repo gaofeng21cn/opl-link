@@ -53,6 +53,8 @@ export const WIRE_EVENT_TYPES = [
   'pair.revoked',
 ] as const;
 
+export const PAIR_REVOCATION_REQUESTED_MESSAGE = 'pair.revocation_requested' as const;
+
 export type WireEventType = (typeof WIRE_EVENT_TYPES)[number];
 
 export type ChannelDirection = 'ios_to_desktop' | 'desktop_to_ios';
@@ -79,19 +81,11 @@ export type AccessStatus =
 
 export const SAFE_ACCESS_ACTIONS = [
   'pair.start',
-  'pair.poll',
+  'pair.refresh',
   'pair.confirm',
   'pair.cancel',
   'pair.revoke',
-  'pair.refresh',
   'device.rename',
-  'conversation.list',
-  'conversation.open',
-  'conversation.refresh',
-  'conversation.start',
-  'conversation.send_text',
-  'conversation.turn.stop',
-  'conversation.approval.respond',
 ] as const;
 
 export type AccessActionId = (typeof SAFE_ACCESS_ACTIONS)[number];

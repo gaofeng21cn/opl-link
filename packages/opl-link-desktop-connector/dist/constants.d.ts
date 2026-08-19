@@ -15,10 +15,11 @@ export declare const WIRE_ACTIONS: readonly ["canonical_task.list", "canonical_t
 export type WireActionId = (typeof WIRE_ACTIONS)[number];
 export declare const PRODUCT_ACTION_TO_WIRE: Readonly<Record<string, WireActionId>>;
 export declare const WIRE_EVENT_TYPES: readonly ["task.snapshot", "task.list_snapshot", "thread.snapshot", "turn.delta", "turn.completed", "turn.stopped", "approval.requested", "approval.resolved", "action.accepted", "action.rejected", "desktop.heartbeat", "pair.revoked"];
+export declare const PAIR_REVOCATION_REQUESTED_MESSAGE: "pair.revocation_requested";
 export type WireEventType = (typeof WIRE_EVENT_TYPES)[number];
 export type ChannelDirection = 'ios_to_desktop' | 'desktop_to_ios';
 export type PairingWireState = 'reserved' | 'claimed' | 'awaiting_desktop_confirmation' | 'activating' | 'active' | 'revoking' | 'revoked' | 'expired';
 export type AccessStatus = 'unavailable' | 'unpaired' | 'reserving' | 'qr_ready' | 'awaiting_confirmation' | 'active' | 'revoking' | 'attention';
-export declare const SAFE_ACCESS_ACTIONS: readonly ["pair.start", "pair.poll", "pair.confirm", "pair.cancel", "pair.revoke", "pair.refresh", "device.rename", "conversation.list", "conversation.open", "conversation.refresh", "conversation.start", "conversation.send_text", "conversation.turn.stop", "conversation.approval.respond"];
+export declare const SAFE_ACCESS_ACTIONS: readonly ["pair.start", "pair.refresh", "pair.confirm", "pair.cancel", "pair.revoke", "device.rename"];
 export type AccessActionId = (typeof SAFE_ACCESS_ACTIONS)[number];
 export declare const SECRET_FIELD_NAMES: Set<string>;

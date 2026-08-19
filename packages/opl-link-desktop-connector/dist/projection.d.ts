@@ -9,10 +9,9 @@ type ProjectionInput = {
     stale?: boolean;
 };
 export declare class AccessProjectionStore {
-    private readonly access;
     private projection;
     private readonly listeners;
-    constructor(access: RemoteCompanionAccessController);
+    constructor(_access?: RemoteCompanionAccessController);
     read(): AccessProjection;
     onChange(listener: (projection: AccessProjection) => void): () => void;
     update(input: ProjectionInput): Promise<AccessProjection>;

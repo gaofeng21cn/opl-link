@@ -1,9 +1,0 @@
-{
-  "schema": "opl_link_desktop_connector_content_lock.v1",
-  "environment": "implementation",
-  "cohort": "ably-free-implementation-20260819",
-  "protocol": "opl_remote_transport.v1",
-  "provider": "ably",
-  "service_origin": "https://opl-link-worker.invalid",
-  "config_digest": "sha256:7f2c5f22313b0530c53255c53e14855d9ee026ea9f4e67b0e7c918cce49ea5f7"
-}

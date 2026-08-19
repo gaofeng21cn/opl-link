@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import fs from 'node:fs';
 import { PROVIDER, PROTOCOL_VERSION } from './constants.js';
 export class ContentLockError extends Error {
     code;
@@ -8,14 +9,38 @@ export class ContentLockError extends Error {
         this.code = code;
     }
 }
-const LOCK_FIELDS = ['environment', 'cohort', 'protocol', 'provider', 'service_origin', 'config_digest'];
+function asRecord(value, field) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        throw new ContentLockError('invalid', `Content lock ${field} must be an object.`);
+    }
+    return value;
+}
+function asNonEmptyString(value, field) {
+    if (typeof value !== 'string' || !value.trim()) {
+        throw new ContentLockError('invalid', `Content lock ${field} is required.`);
+    }
+    return value.trim();
+}
+function asJsonObject(value, field) {
+    const record = asRecord(value, field);
+    return JSON.parse(JSON.stringify(record));
+}
+function canonicalJson(value) {
+    if (value === null || typeof value !== 'object')
+        return JSON.stringify(value);
+    if (Array.isArray(value))
+        return `[${value.map(canonicalJson).join(',')}]`;
+    const record = value;
+    return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`).join(',')}}`;
+}
 export function computeConfigDigest(config) {
-    const canonical = JSON.stringify({
+    const canonical = canonicalJson({
         environment: config.environment,
-        cohort: config.cohort,
-        protocol: config.protocol,
+        cohort_id: config.cohort_id,
+        protocol_version: config.protocol_version,
         provider: config.provider,
         service_origin: config.service_origin,
+        config_summary: config.config_summary,
     });
     return `sha256:${createHash('sha256').update(canonical, 'utf8').digest('hex')}`;
 }
@@ -38,81 +63,87 @@ export function normalizeServiceOrigin(value) {
     }
     return parsed.origin;
 }
-function asNonEmptyString(value, field) {
-    if (typeof value !== 'string' || !value.trim()) {
-        throw new ContentLockError('invalid', `Content lock ${field} is required.`);
-    }
-    return value.trim();
-}
+/** Normalize the Framework-provided release cohort. */
 export function readContentLock(value) {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) {
-        throw new ContentLockError('invalid', 'Content lock must be an object.');
-    }
-    const record = value;
-    const schema = record.schema;
-    if (schema !== 'opl_link_desktop_connector_content_lock.v1') {
-        throw new ContentLockError('invalid', 'Unsupported desktop connector content lock schema.');
-    }
+    const record = asRecord(value, 'root');
     const environment = asNonEmptyString(record.environment, 'environment');
-    const cohort = asNonEmptyString(record.cohort, 'cohort');
-    if (record.protocol !== PROTOCOL_VERSION) {
+    const cohortId = asNonEmptyString(record.cohort_id, 'cohort_id');
+    const protocolVersion = asNonEmptyString(record.protocol_version, 'protocol_version');
+    if (protocolVersion !== PROTOCOL_VERSION) {
         throw new ContentLockError('invalid', 'Content lock protocol is not opl_remote_transport.v1.');
     }
-    if (record.provider !== PROVIDER) {
+    const provider = typeof record.provider === 'string' ? record.provider.trim() : null;
+    if (provider !== PROVIDER) {
         throw new ContentLockError('invalid', 'Content lock provider must be Ably.');
     }
     const service_origin = normalizeServiceOrigin(record.service_origin);
+    const config_summary = asJsonObject(record.config_summary, 'config_summary');
     const config_digest = asNonEmptyString(record.config_digest, 'config_digest');
     if (!/^sha256:[a-f0-9]{64}$/u.test(config_digest)) {
         throw new ContentLockError('invalid', 'Content lock config digest must be sha256 hex.');
     }
-    const expectedDigest = computeConfigDigest({
+    const normalized = {
         environment,
-        cohort,
-        protocol: PROTOCOL_VERSION,
+        cohort_id: cohortId,
+        protocol_version: PROTOCOL_VERSION,
         provider: PROVIDER,
         service_origin,
-    });
-    if (config_digest !== expectedDigest) {
-        throw new ContentLockError('invalid', 'Content lock config digest does not match its fields.');
-    }
-    return {
-        schema: 'opl_link_desktop_connector_content_lock.v1',
-        environment,
-        cohort,
-        protocol: PROTOCOL_VERSION,
-        provider: PROVIDER,
-        service_origin,
+        config_summary,
         config_digest: config_digest,
     };
+    if (normalized.config_digest !== computeConfigDigest(normalized)) {
+        throw new ContentLockError('invalid', 'Content lock config digest does not match its canonical fields.');
+    }
+    return normalized;
 }
 export function validateContentLock(lockValue, runtimeValue) {
     const lock = readContentLock(lockValue);
-    if (!runtimeValue || typeof runtimeValue !== 'object' || Array.isArray(runtimeValue)) {
-        throw new ContentLockError('mismatch', 'Framework runtime content configuration is required.');
-    }
-    const runtime = runtimeValue;
-    const normalizedRuntime = {
-        environment: asNonEmptyString(runtime.environment, 'environment'),
-        cohort: asNonEmptyString(runtime.cohort, 'cohort'),
-        protocol: runtime.protocol === PROTOCOL_VERSION ? PROTOCOL_VERSION : runtime.protocol,
-        provider: runtime.provider === PROVIDER ? PROVIDER : runtime.provider,
-        service_origin: normalizeServiceOrigin(runtime.service_origin),
-        config_digest: asNonEmptyString(runtime.config_digest, 'config_digest'),
-    };
-    for (const field of LOCK_FIELDS) {
-        if (normalizedRuntime[field] !== lock[field]) {
+    const runtime = readContentLock(runtimeValue);
+    for (const field of [
+        'environment',
+        'cohort_id',
+        'protocol_version',
+        'provider',
+        'service_origin',
+        'config_digest',
+    ]) {
+        if (runtime[field] !== lock[field]) {
             throw new ContentLockError('mismatch', `Framework content configuration does not match ${field}.`);
         }
     }
+    if (canonicalJson(runtime.config_summary) !== canonicalJson(lock.config_summary)) {
+        throw new ContentLockError('mismatch', 'Framework content configuration does not match config_summary.');
+    }
     return lock;
 }
+export function readPackagedContentLock() {
+    try {
+        const bytes = fs.readFileSync(new URL('../release-cohort.json', import.meta.url));
+        return readContentLock(JSON.parse(bytes.toString('utf8')));
+    }
+    catch (error) {
+        if (error instanceof ContentLockError)
+            throw error;
+        throw new ContentLockError('invalid', 'Packaged release-cohort.json is unreadable.');
+    }
+}
+// Test fixture only. Runtime code must use the Framework activation context.
 export const IMPLEMENTATION_CONTENT_LOCK = readContentLock({
-    schema: 'opl_link_desktop_connector_content_lock.v1',
-    environment: 'implementation',
-    cohort: 'ably-free-implementation-20260819',
-    protocol: PROTOCOL_VERSION,
+    environment: 'validation',
+    cohort_id: 'ably-validation-20260819',
+    protocol_version: PROTOCOL_VERSION,
     provider: PROVIDER,
-    service_origin: 'https://opl-link-worker.invalid',
-    config_digest: 'sha256:7f2c5f22313b0530c53255c53e14855d9ee026ea9f4e67b0e7c918cce49ea5f7',
+    service_origin: 'https://validation.invalid',
+    config_summary: {
+        active_pair_limit: 20,
+        warning_threshold: 15,
+        pair_ttl_seconds: 300,
+        invitation_default_ttl_seconds: 259200,
+        invitation_max_ttl_seconds: 604800,
+        manual_code_max_attempts: 5,
+        jwt_max_ttl_seconds: 3600,
+        idempotency_response_ttl_seconds: 600,
+        clock_skew_seconds: 30,
+    },
+    config_digest: 'sha256:721fce8b69d45bc311857fe774201427add86e038cf36243d80b3efa673a9718',
 });

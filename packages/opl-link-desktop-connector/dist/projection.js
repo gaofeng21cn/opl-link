@@ -4,22 +4,22 @@ function actionRefs(status) {
         return [];
     if (status === 'unpaired')
         return ['pair.start'];
-    if (status === 'reserving' || status === 'qr_ready' || status === 'awaiting_confirmation') {
-        return ['pair.poll', 'pair.confirm', 'pair.cancel'];
+    if (status === 'reserving') {
+        return ['pair.refresh', 'pair.cancel'];
+    }
+    if (status === 'qr_ready' || status === 'awaiting_confirmation') {
+        return ['pair.refresh', 'pair.confirm', 'pair.cancel'];
     }
     if (status === 'revoking')
-        return ['pair.poll'];
+        return ['pair.refresh'];
     if (status === 'active')
-        return SAFE_ACCESS_ACTIONS.filter((action) => action !== 'pair.start' && action !== 'pair.confirm' && action !== 'pair.cancel' && action !== 'pair.poll');
-    return ['pair.start', 'pair.poll'];
+        return SAFE_ACCESS_ACTIONS.filter((action) => action !== 'pair.start' && action !== 'pair.confirm' && action !== 'pair.cancel');
+    return ['pair.refresh', 'pair.revoke'];
 }
 export class AccessProjectionStore {
-    access;
     projection = this.build({ status: 'unavailable', reason: 'not_ready' });
     listeners = new Set();
-    constructor(access) {
-        this.access = access;
-    }
+    constructor(_access) { }
     read() {
         return this.projection;
     }
@@ -29,7 +29,6 @@ export class AccessProjectionStore {
     }
     async update(input) {
         this.projection = this.build(input);
-        await this.access.publish(this.projection);
         for (const listener of this.listeners)
             listener(this.projection);
         return this.projection;

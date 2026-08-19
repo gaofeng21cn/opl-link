@@ -1,4 +1,4 @@
-import type { CredentialRefreshResponse, PairingConfirmResponse, PairingReadResponse, PairingStartResponse, RevocationReadResponse, RevokeResponse } from './types.js';
+import type { CredentialRefreshResponse, PairingConfirmResponse, PairingReadResponse, PairingStartResponse, RenameDeviceResponse, RevocationReadResponse, RevokeResponse } from './types.js';
 export type WorkerFetch = (input: string | URL, init?: RequestInit) => Promise<Response>;
 export declare class WorkerError extends Error {
     readonly status: number;
@@ -31,8 +31,10 @@ export declare class RemoteCompanionWorkerClient {
     readPairing(pairingId: string, bearer: string): Promise<PairingReadResponse>;
     confirmPairing(pairingId: string, bearer: string, authenticationString: string): Promise<PairingConfirmResponse>;
     refreshCredentials(pairingId: string, bearer: string, deviceId: string): Promise<CredentialRefreshResponse>;
+    renameDevice(pairingId: string, bearer: string, deviceId: string, displayName: string): Promise<RenameDeviceResponse>;
     revokePairing(pairingId: string, bearer: string): Promise<RevokeResponse>;
     readRevocation(receiptId: string, receiptToken: string): Promise<RevocationReadResponse>;
+    detachDesktopConnector(receiptId: string, bearer: string): Promise<RevocationReadResponse>;
     private request;
 }
 export {};

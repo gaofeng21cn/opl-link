@@ -29,7 +29,7 @@
       "entrypoint_id": "remote-companion-connector",
       "kind": "remote_companion_connector",
       "module_ref": "dist/index.js",
-      "export_name": "createInstalledRemoteCompanionConnector"
+      "export_name": "createRemoteCompanionConnector"
     }
   ],
   "app_contributions": {
@@ -38,7 +38,7 @@
     "views": [
       {
         "view_id": "remote-companion-access",
-        "view_type": "channel_access",
+        "view_type": "remote_companion_access",
         "title_i18n": {
           "en": "OPL Link",
           "zh-CN": "OPL Link"
@@ -46,18 +46,11 @@
         "data_ref": "remote_companion_access#state",
         "command_ids": [
           "pair-start",
-          "pair-poll",
+          "pair-refresh",
           "pair-confirm",
           "pair-cancel",
-          "pair-revoke",
           "device-rename",
-          "conversation-list",
-          "conversation-open",
-          "conversation-refresh",
-          "conversation-start",
-          "conversation-send-text",
-          "conversation-turn-stop",
-          "conversation-approval-respond"
+          "pair-revoke"
         ],
         "badge_ids": [],
         "empty_state_i18n": {
@@ -74,9 +67,9 @@
         "confirmation_required": false
       },
       {
-        "command_id": "pair-poll",
-        "label_i18n": { "en": "Check pairing", "zh-CN": "检查配对" },
-        "action_ref": "remote_companion_access#pair.poll",
+        "command_id": "pair-refresh",
+        "label_i18n": { "en": "Refresh pairing", "zh-CN": "刷新配对" },
+        "action_ref": "remote_companion_access#pair.refresh",
         "confirmation_required": false
       },
       {
@@ -102,48 +95,6 @@
         "label_i18n": { "en": "Rename device", "zh-CN": "重命名设备" },
         "action_ref": "remote_companion_access#device.rename",
         "confirmation_required": false
-      },
-      {
-        "command_id": "conversation-list",
-        "label_i18n": { "en": "List conversations", "zh-CN": "查看对话" },
-        "action_ref": "remote_companion_access#conversation.list",
-        "confirmation_required": false
-      },
-      {
-        "command_id": "conversation-open",
-        "label_i18n": { "en": "Open conversation", "zh-CN": "打开对话" },
-        "action_ref": "remote_companion_access#conversation.open",
-        "confirmation_required": false
-      },
-      {
-        "command_id": "conversation-refresh",
-        "label_i18n": { "en": "Refresh conversation", "zh-CN": "刷新对话" },
-        "action_ref": "remote_companion_access#conversation.refresh",
-        "confirmation_required": false
-      },
-      {
-        "command_id": "conversation-start",
-        "label_i18n": { "en": "Start conversation", "zh-CN": "新建对话" },
-        "action_ref": "remote_companion_access#conversation.start",
-        "confirmation_required": false
-      },
-      {
-        "command_id": "conversation-send-text",
-        "label_i18n": { "en": "Send message", "zh-CN": "发送消息" },
-        "action_ref": "remote_companion_access#conversation.send_text",
-        "confirmation_required": false
-      },
-      {
-        "command_id": "conversation-turn-stop",
-        "label_i18n": { "en": "Stop turn", "zh-CN": "停止运行" },
-        "action_ref": "remote_companion_access#conversation.turn.stop",
-        "confirmation_required": true
-      },
-      {
-        "command_id": "conversation-approval-respond",
-        "label_i18n": { "en": "Respond to approval", "zh-CN": "处理审批" },
-        "action_ref": "remote_companion_access#conversation.approval.respond",
-        "confirmation_required": true
       }
     ],
     "badges": [],
@@ -163,7 +114,7 @@
     "algorithm": "sha256",
     "canonicalization": "ordered_path_length_file_length_bytes",
     "paths": [
-      "content-lock.json",
+      "release-cohort.json",
       "dist/ably-adapter.d.ts",
       "dist/ably-adapter.js",
       "dist/batching.d.ts",
@@ -189,7 +140,7 @@
       "package-lock.json",
       "package.json"
     ],
-    "digest": "sha256:bc9cb994188b59071a833ef52ef799b5df924fdb8947c102883c8265c71006f0"
+    "digest": "sha256:6e1a730fe30f8be338d918094cafc9c2c01b0b30ba752016e0f43e596e61a01b"
   },
   "codex_surface": {
     "plugin_id": "opl-link-desktop-connector",

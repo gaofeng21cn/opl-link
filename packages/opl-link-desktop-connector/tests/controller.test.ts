@@ -1,20 +1,27 @@
 import { strict as assert } from 'node:assert';
+import { Buffer } from 'node:buffer';
 import test from 'node:test';
 import {
   IMPLEMENTATION_CONTENT_LOCK,
   ProtectedCredentialStore,
+  RemoteCompanionConnector,
   createActiveCredential,
-  createInstalledRemoteCompanionConnector,
+  createRemoteCompanionConnector,
   deriveDirectionalKey,
   deriveSharedSecret,
   encryptEnvelope,
   generateX25519KeyMaterial,
 } from '../dist/index.js';
 
+const ACTION_REF = 'remote_companion_access#';
+const NOW = new Date('2026-08-19T00:00:00.000Z');
+const EXPIRY = '2026-08-19T00:30:00.000Z';
+const PROTOCOL = 'opl_remote_transport.v1';
+
 class MemoryBlob {
   value: Uint8Array | null = null;
 
-  async read(): Promise<Uint8Array | null> {
+  async read(_key: string): Promise<Uint8Array | null> {
     return this.value ? new Uint8Array(this.value) : null;
   }
 
@@ -22,33 +29,22 @@ class MemoryBlob {
     this.value = new Uint8Array(value);
   }
 
-  async delete(): Promise<void> {
+  async delete(_key: string): Promise<void> {
     this.value = null;
   }
 }
 
-class FakeAccess {
-  projections: any[] = [];
-  handler: ((action: any, input: any) => Promise<unknown>) | null = null;
-
-  async publish(projection: any): Promise<void> {
-    this.projections.push(projection);
-  }
-
-  onAction(handler: (action: any, input: any) => Promise<unknown>): () => void {
-    this.handler = handler;
-    return () => { this.handler = null; };
-  }
-}
-
 class FakeTransport {
+  readonly provider = 'ably' as const;
   connectCalls = 0;
   disconnectCalls = 0;
   published: string[] = [];
-  inbound: ((message: { body: string }) => void | Promise<void>) | null = null;
+  credentials: any[] = [];
+  inbound: ((message: { name: string; body: string }) => void | Promise<void>) | null = null;
 
-  async connect(): Promise<void> {
+  async connect(credential: any): Promise<void> {
     this.connectCalls += 1;
+    this.credentials.push(credential);
   }
 
   async disconnect(): Promise<void> {
@@ -59,84 +55,224 @@ class FakeTransport {
     this.published.push(body);
   }
 
-  subscribe(listener: (message: { body: string }) => void | Promise<void>): () => void {
+  subscribe(listener: (message: { name: string; body: string }) => void | Promise<void>): () => void {
     this.inbound = listener;
     return () => { this.inbound = null; };
   }
 
-  send(body: string): void {
-    void this.inbound?.({ body });
+  send(body: string, name = 'opl-remote-transport.v1'): void {
+    void this.inbound?.({ name, body });
   }
 }
 
 class FakeBridge {
-  executions: Array<{ action: string; payload: any; requestId: string }> = [];
+  executions: Array<{ action: string; input: any }> = [];
   refreshCalls = 0;
+  sendCalls = 0;
+  sendError: unknown = null;
+  observer: any = null;
 
-  async execute(action: string, payload: any, requestId: string): Promise<any> {
-    this.executions.push({ action, payload, requestId });
-    return { accepted: true };
+  private record(action: string, input: any): void {
+    this.executions.push({ action, input });
   }
 
-  async refresh(): Promise<any> {
+  async listDirectory(input: any): Promise<any> {
+    this.record('canonical_task.list', input);
+    return { listed: true };
+  }
+
+  async readHistory(input: any): Promise<any> {
+    this.record('canonical_task.read', input);
+    return { read: true };
+  }
+
+  async startConversation(input: any): Promise<any> {
+    this.record('canonical_task.start', input);
+    return { started: true };
+  }
+
+  async openConversation(input: any): Promise<any> {
+    this.record('canonical_task.open', input);
+    return { opened: true };
+  }
+
+  async sendMessage(input: any): Promise<any> {
+    this.sendCalls += 1;
+    this.record('canonical_task.send_text', input);
+    if (this.sendError) throw this.sendError;
+    return { sent: true };
+  }
+
+  subscribeEvents(observer: any): { dispose(): void } {
+    this.observer = observer;
+    return { dispose: () => { this.observer = null; } };
+  }
+
+  async stopTurn(input: any): Promise<any> {
+    this.record('canonical_turn.stop', input);
+    return { stopped: true };
+  }
+
+  async respondApproval(input: any): Promise<any> {
+    this.record('canonical_approval.respond', input);
+    return { responded: true };
+  }
+
+  async refresh(_input: any = {}): Promise<any> {
     this.refreshCalls += 1;
     return { refreshed: true };
-  }
-
-  subscribe(): () => void {
-    return () => undefined;
   }
 }
 
 class FakeWorker {
+  createCalls: any[] = [];
+  confirmCalls: any[] = [];
+  readCalls: any[] = [];
   refreshCalls = 0;
+  renameCalls: any[] = [];
   revokeCalls = 0;
+  detachCalls = 0;
+  readRevocationCalls = 0;
+  detachError: unknown = null;
+  pairingReadResponse: any = {
+    protocol_version: PROTOCOL,
+    pairing_id: 'pair-1',
+    state: 'awaiting_desktop_confirmation',
+    authentication_string: '123 456',
+    expires_at: '2099-01-01T00:00:00.000Z',
+    device_activation: null,
+  };
+  confirmResponse: any = {
+    protocol_version: PROTOCOL,
+    pairing_id: 'pair-1',
+    state: 'active',
+  };
+  revocationReadResponse: any = {
+    protocol_version: PROTOCOL,
+    pairing_id: 'pair-1',
+    state: 'revoked',
+    device_authorization_revoked: true,
+    token_renewal_denied: true,
+    desktop_connector_detached: true,
+    pair_admission_released: true,
+    detachment_basis: 'desktop_ack',
+  };
+
+  async createPairing(input: any): Promise<any> {
+    this.createCalls.push(input);
+    return {
+      protocol_version: PROTOCOL,
+      pairing_id: 'pair-1',
+      desktop_pair_token: 'desktop-token',
+      claim_secret: 'claim-secret',
+      manual_code: 'ABCD2345EFGH',
+      expires_at: '2099-01-01T00:00:00.000Z',
+      service_url: IMPLEMENTATION_CONTENT_LOCK.service_origin,
+    };
+  }
+
+  async readPairing(pairingId: string, bearer: string): Promise<any> {
+    this.readCalls.push({ pairingId, bearer });
+    return this.pairingReadResponse;
+  }
+
+  async confirmPairing(pairingId: string, bearer: string, authenticationString: string): Promise<any> {
+    this.confirmCalls.push({ pairingId, bearer, authenticationString });
+    return this.confirmResponse;
+  }
 
   async refreshCredentials(): Promise<any> {
     this.refreshCalls += 1;
     return {
-      protocol_version: 'opl_remote_transport.v1',
+      protocol_version: PROTOCOL,
       transport_provider: 'ably',
       transport_client_id: 'ably-client',
       publish_channel: 'desktop-channel',
       subscribe_channel: 'ios-channel',
       channel_epoch: 1,
       capability_token: 'capability-token',
-      capability_expires_at: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+      capability_expires_at: EXPIRY,
       push_recipient_id: null,
+    };
+  }
+
+  async renameDevice(pairingId: string, bearer: string, deviceId: string, displayName: string): Promise<any> {
+    this.renameCalls.push({ pairingId, bearer, deviceId, displayName });
+    return {
+      protocol_version: PROTOCOL,
+      pairing_id: pairingId,
+      device_id: deviceId,
+      display_name: displayName,
     };
   }
 
   async revokePairing(): Promise<any> {
     this.revokeCalls += 1;
     return {
-      protocol_version: 'opl_remote_transport.v1',
+      protocol_version: PROTOCOL,
       pairing_id: 'pair-1',
-      state: 'revoked',
+      state: 'revoking',
       revocation_receipt_id: 'receipt-1',
       revocation_receipt_token: 'receipt-token',
     };
   }
+
+  async readRevocation(): Promise<any> {
+    this.readRevocationCalls += 1;
+    return this.revocationReadResponse;
+  }
+
+  async detachDesktopConnector(): Promise<any> {
+    this.detachCalls += 1;
+    if (this.detachError) throw this.detachError;
+    return this.revocationReadResponse;
+  }
 }
 
-function context(blob: MemoryBlob, access: FakeAccess, bridge: FakeBridge) {
+function activationContext(desktopDeviceId = 'desktop-1'): any {
+  return { ...IMPLEMENTATION_CONTENT_LOCK, desktop_device_id: desktopDeviceId };
+}
+
+function startInput(blob: MemoryBlob, bridge: FakeBridge, desktopDeviceId = 'desktop-1'): any {
   return {
-    abi: 'opl.link.remote-companion.framework.v1',
-    package_id: 'opl-link-desktop-connector',
-    content_lock: IMPLEMENTATION_CONTENT_LOCK,
-    canonical_conversation_bridge: bridge,
-    protected_opaque_blob: blob,
-    remote_companion_access: access,
-    desktop_device_id: 'desktop-1',
-  } as any;
+    callback_api_version: '1.0.0',
+    activation_context: activationContext(desktopDeviceId),
+    callback: bridge,
+    protected_blob: blob,
+  };
 }
 
-async function activeConnector() {
-  const blob = new MemoryBlob();
-  const access = new FakeAccess();
-  const bridge = new FakeBridge();
-  const transport = new FakeTransport();
-  const worker = new FakeWorker();
+async function startConnector(input: {
+  blob?: MemoryBlob;
+  worker?: FakeWorker;
+  transport?: FakeTransport;
+  bridge?: FakeBridge;
+  desktopDeviceId?: string;
+} = {}): Promise<any> {
+  const blob = input.blob ?? new MemoryBlob();
+  const worker = input.worker ?? new FakeWorker();
+  const transport = input.transport ?? new FakeTransport();
+  const bridge = input.bridge ?? new FakeBridge();
+  const connector = new RemoteCompanionConnector({
+    workerClient: worker as any,
+    transport: transport as any,
+    now: () => NOW,
+    randomId: () => 'client-request-id',
+  });
+  const disposable = await connector.start(startInput(blob, bridge, input.desktopDeviceId));
+  return { connector, disposable, blob, worker, transport, bridge };
+}
+
+async function activeConnector(input: {
+  blob?: MemoryBlob;
+  worker?: FakeWorker;
+  transport?: FakeTransport;
+  bridge?: FakeBridge;
+} = {}): Promise<any> {
+  const blob = input.blob ?? new MemoryBlob();
+  const worker = input.worker ?? new FakeWorker();
+  const transport = input.transport ?? new FakeTransport();
+  const bridge = input.bridge ?? new FakeBridge();
   const desktopKeys = generateX25519KeyMaterial();
   const iosKeys = generateX25519KeyMaterial();
   const active = createActiveCredential({
@@ -156,17 +292,14 @@ async function activeConnector() {
       subscribe_channel: 'ios-channel',
       channel_epoch: 1,
       capability_token: 'capability-token',
-      capability_expires_at: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+      capability_expires_at: EXPIRY,
       push_recipient_id: null,
     },
+    now: NOW,
   });
   await new ProtectedCredentialStore(blob, IMPLEMENTATION_CONTENT_LOCK).setActive(active);
-  const connector = createInstalledRemoteCompanionConnector(context(blob, access, bridge), {
-    transport: transport as any,
-    workerClient: worker as any,
-  });
-  await connector.ready();
-  return { connector, blob, access, bridge, transport, worker, desktopKeys, iosKeys };
+  const started = await startConnector({ blob, worker, transport, bridge });
+  return { ...started, desktopKeys, iosKeys };
 }
 
 function inboundCommand(iosKeys: any, desktopKeys: any, sequence: number, requestId: string, actionId: string, payload: any = {}, threadId: string | null = null): string {
@@ -184,74 +317,209 @@ function inboundCommand(iosKeys: any, desktopKeys: any, sequence: number, reques
       kind: 'command',
       request_id: requestId,
       action_id: actionId,
-      canonical_thread_id: threadId,
+      ...(threadId === null ? {} : { canonical_thread_id: threadId }),
       payload,
     } as any,
   }));
 }
 
-const tick = () => new Promise((resolve) => setImmediate(resolve));
+async function flush(): Promise<void> {
+  for (let index = 0; index < 6; index += 1) await new Promise((resolve) => setImmediate(resolve));
+}
 
-test('does not connect a provider before pairing and projects unpaired state', async () => {
+test('exposes only the zero-argument Framework factory shape', async () => {
+  const factory = createRemoteCompanionConnector();
+  assert.deepEqual(Object.keys(factory).sort(), ['remote_companion_access', 'start']);
+  assert.equal('channel_access' in factory, false);
+  assert.equal(factory.remote_companion_access.data_ref, 'remote_companion_access#state');
+  const initial = await factory.remote_companion_access.read({});
+  assert.equal(initial.status, 'unavailable');
+  assert.deepEqual(initial.action_refs, []);
   const blob = new MemoryBlob();
-  const access = new FakeAccess();
   const bridge = new FakeBridge();
-  const transport = new FakeTransport();
+  const disposable = await factory.start(startInput(blob, bridge));
+  assert.equal((await factory.remote_companion_access.read({})).status, 'unpaired');
+  await disposable.dispose();
+});
+
+test('rejects a mismatched activation lock before any Worker or transport use', async () => {
+  const blob = new MemoryBlob();
+  const bridge = new FakeBridge();
   const worker = new FakeWorker();
-  const connector = createInstalledRemoteCompanionConnector(context(blob, access, bridge), { transport: transport as any, workerClient: worker as any });
-  await connector.ready();
+  const transport = new FakeTransport();
+  const connector = new RemoteCompanionConnector({ workerClient: worker as any, transport: transport as any });
+  await assert.rejects(
+    () => connector.start({
+      ...startInput(blob, bridge),
+      activation_context: {
+        ...activationContext(),
+        config_summary: { ...IMPLEMENTATION_CONTENT_LOCK.config_summary, warning_threshold: 14 },
+      },
+    }),
+    /config digest does not match/,
+  );
+  assert.equal(worker.createCalls.length, 0);
   assert.equal(transport.connectCalls, 0);
-  assert.equal(access.projections.at(-1).status, 'unpaired');
-  await connector.close();
 });
 
-test('maps local actions, deduplicates requests, refreshes a sequence gap, and rejects tampering', async () => {
-  const state = await activeConnector();
-  const { connector, bridge, transport, desktopKeys, iosKeys } = state;
-  assert.equal(transport.connectCalls, 1);
-  await connector.executeChannelAccessAction('conversation.send_text', { canonical_thread_id: 'thread-1', text: 'hello' });
-  assert.deepEqual(bridge.executions[0], {
-    action: 'canonical_task.send_text',
-    payload: { canonical_thread_id: 'thread-1', text: 'hello' },
-    requestId: bridge.executions[0].requestId,
+test('uses the Framework desktop identity and rejects extra pair.start fields', async () => {
+  const state = await startConnector();
+  const { connector, worker } = state;
+  const access = connector.remote_companion_access;
+  await assert.rejects(
+    () => access.execute({
+      action_ref: `${ACTION_REF}pair.start`,
+      input: { invitation_code: 'invite', display_name: 'Desktop', unexpected: true },
+    }),
+    /extra: unexpected/,
+  );
+  assert.equal(worker.createCalls.length, 0);
+  const result = await access.execute({
+    action_ref: `${ACTION_REF}pair.start`,
+    input: { invitation_code: 'invite', display_name: 'Desktop' },
   });
-  transport.send(inboundCommand(iosKeys, desktopKeys, 1, 'remote-1', 'canonical_task.list'));
-  await tick();
-  assert.equal(bridge.executions.length, 2);
-  transport.send(inboundCommand(iosKeys, desktopKeys, 1, 'remote-1', 'canonical_task.list'));
-  await tick();
-  assert.equal(bridge.executions.length, 2);
-  transport.send(inboundCommand(iosKeys, desktopKeys, 3, 'remote-3', 'canonical_task.read', {}, 'thread-1'));
-  await tick();
-  assert.equal(bridge.refreshCalls, 1);
-  assert.equal(bridge.executions.length, 3);
-  const beforeTamper = bridge.executions.length;
-  const tampered = inboundCommand(iosKeys, desktopKeys, 4, 'remote-4', 'canonical_task.list').replace(/.$/u, 'A');
-  transport.send(tampered);
-  await tick();
-  assert.equal(bridge.executions.length, beforeTamper);
+  assert.equal(result.projection.status, 'qr_ready');
+  assert.equal(worker.createCalls[0].desktopDeviceId, 'desktop-1');
   await connector.close();
 });
 
-test('terminal revoke clears the active credential and old envelopes perform no action', async () => {
+test('persists the Worker-confirmed rename after a PATCH response', async () => {
   const state = await activeConnector();
-  const { connector, bridge, transport, worker, desktopKeys, iosKeys } = state;
-  await connector.executeChannelAccessAction('pair.revoke', {});
+  const { connector, worker, blob } = state;
+  const result = await connector.remote_companion_access.execute({
+    action_ref: `${ACTION_REF}device.rename`,
+    input: { device_id: 'desktop-1', display_name: 'Renamed desktop' },
+  });
+  assert.equal(result.projection.display_name, 'Renamed desktop');
+  assert.deepEqual(worker.renameCalls[0], {
+    pairingId: 'pair-1',
+    bearer: 'desktop-token',
+    deviceId: 'desktop-1',
+    displayName: 'Renamed desktop',
+  });
+  const saved = JSON.parse(Buffer.from(blob.value!).toString('utf8'));
+  assert.equal(saved.active.display_name, 'Renamed desktop');
+  await connector.close();
+});
+
+test('terminal revoke uses detach ACK and clears the old credential', async () => {
+  const state = await activeConnector();
+  const { connector, worker, transport, blob, bridge } = state;
+  const result = await connector.remote_companion_access.execute({
+    action_ref: `${ACTION_REF}pair.revoke`,
+    input: { pairing_id: 'pair-1' },
+  });
+  assert.equal(result.projection.status, 'unpaired');
   assert.equal(worker.revokeCalls, 1);
-  assert.equal((await connector.readChannelAccess()).status, 'unpaired');
+  assert.equal(worker.detachCalls, 1);
+  assert.equal(worker.readRevocationCalls, 1);
+  assert.equal(blob.value, null);
   const count = bridge.executions.length;
-  transport.send(inboundCommand(iosKeys, desktopKeys, 1, 'old-token-request', 'canonical_task.list'));
-  await tick();
+  transport.send(inboundCommand(state.iosKeys, state.desktopKeys, 1, 'old-request', 'canonical_task.list'));
+  await flush();
   assert.equal(bridge.executions.length, count);
   await connector.close();
 });
 
-test('refreshes the pair-scoped provider credential through the Worker without changing the provider boundary', async () => {
+test('restart resumes a pending revocation with the persisted revoked credential', async () => {
+  const firstWorker = new FakeWorker();
+  firstWorker.detachError = new Error('network_error');
+  firstWorker.revocationReadResponse = {
+    ...firstWorker.revocationReadResponse,
+    state: 'revoking',
+    desktop_connector_detached: false,
+    pair_admission_released: false,
+    detachment_basis: null,
+  };
+  const first = await activeConnector({ worker: firstWorker });
+  const firstResult = await first.connector.remote_companion_access.execute({
+    action_ref: `${ACTION_REF}pair.revoke`,
+    input: { pairing_id: 'pair-1' },
+  });
+  assert.equal(firstResult.projection.status, 'revoking');
+  assert.ok(first.blob.value);
+  const pending = JSON.parse(Buffer.from(first.blob.value!).toString('utf8')).pending_revocation;
+  assert.equal(pending.receipt_id, 'receipt-1');
+  assert.equal(pending.desktop_credential, 'desktop-token');
+  await first.connector.close();
+
+  const secondWorker = new FakeWorker();
+  const second = await startConnector({ blob: first.blob, worker: secondWorker });
+  assert.equal((await second.connector.remote_companion_access.read({})).status, 'unpaired');
+  assert.equal(secondWorker.detachCalls, 1);
+  assert.equal(secondWorker.readRevocationCalls, 1);
+  assert.equal(first.blob.value, null);
+  await second.connector.close();
+});
+
+test('handles a provider revocation control message without a body', async () => {
   const state = await activeConnector();
-  const { connector, worker, transport } = state;
-  await connector.executeChannelAccessAction('pair.refresh', {});
-  assert.equal(worker.refreshCalls, 1);
-  assert.equal((await connector.readChannelAccess()).status, 'active');
-  assert.equal(transport.connectCalls, 1);
-  await connector.close();
+  state.transport.send('', 'pair.revocation_requested');
+  await flush();
+  assert.equal(state.worker.revokeCalls, 1);
+  assert.equal(state.worker.detachCalls, 1);
+  assert.equal((await state.connector.remote_companion_access.read({})).status, 'unpaired');
+  await state.connector.close();
+});
+
+test('deduplicates a colon-containing request id across restart', async () => {
+  const first = await activeConnector();
+  const requestId = 'request:with:colon';
+  first.transport.send(inboundCommand(first.iosKeys, first.desktopKeys, 1, requestId, 'canonical_task.list'));
+  await flush();
+  assert.equal(first.bridge.executions.length, 1);
+  const saved = JSON.parse(Buffer.from(first.blob.value!).toString('utf8'));
+  assert.equal(saved.request_receipts[0].request_id, requestId);
+  await first.connector.close();
+
+  const secondBridge = new FakeBridge();
+  const secondTransport = new FakeTransport();
+  const second = await activeConnector({ blob: first.blob, bridge: secondBridge, transport: secondTransport });
+  second.transport.send(inboundCommand(second.iosKeys, second.desktopKeys, 2, requestId, 'canonical_task.list'));
+  await flush();
+  assert.equal(secondBridge.executions.length, 0);
+  assert.equal(secondTransport.published.length, 1);
+  await second.connector.close();
+});
+
+test('does not resend a command after an unknown send result', async () => {
+  const bridge = new FakeBridge();
+  bridge.sendError = Object.assign(new Error('unknown send result'), { errorCode: 'unknown_send_result' });
+  const state = await activeConnector({ bridge });
+  try {
+    const requestId = 'send:once';
+    state.transport.send(inboundCommand(state.iosKeys, state.desktopKeys, 1, requestId, 'canonical_task.send_text', { text: 'hello' }, 'thread-1'));
+    await flush();
+    assert.equal(bridge.sendCalls, 1);
+    assert.equal(bridge.refreshCalls, 1);
+    bridge.sendError = null;
+    state.transport.send(inboundCommand(state.iosKeys, state.desktopKeys, 2, requestId, 'canonical_task.send_text', { text: 'hello' }, 'thread-1'));
+    await flush();
+    assert.equal(bridge.sendCalls, 1);
+    assert.equal(bridge.refreshCalls, 1);
+  } finally {
+    await state.connector.close();
+  }
+});
+
+test('refreshes the pair-scoped provider credential through the Worker', async () => {
+  const state = await activeConnector();
+  await state.connector.remote_companion_access.execute({
+    action_ref: `${ACTION_REF}pair.refresh`,
+    input: { pairing_id: 'pair-1' },
+  });
+  assert.equal(state.worker.refreshCalls, 1);
+  assert.equal((await state.connector.remote_companion_access.read({})).status, 'active');
+  assert.equal(state.transport.connectCalls, 1);
+  await state.connector.close();
+});
+
+test('rejects tampered inbound envelopes before canonical dispatch', async () => {
+  const state = await activeConnector();
+  const before = state.bridge.executions.length;
+  const tampered = inboundCommand(state.iosKeys, state.desktopKeys, 1, 'tampered', 'canonical_task.list').replace(/.$/u, 'A');
+  state.transport.send(tampered);
+  await flush();
+  assert.equal(state.bridge.executions.length, before);
+  await state.connector.close();
 });
