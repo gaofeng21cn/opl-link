@@ -1,19 +1,40 @@
 import UIKit
 import UserNotifications
 
+enum PushSignalResult: Equatable, Sendable {
+    case newData
+    case noData
+    case failed
+}
+
+private final class PushSignalCompletionGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var completed = false
+
+    func claim() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !completed else { return false }
+        completed = true
+        return true
+    }
+}
+
 @MainActor
 final class PushSignalCoordinator {
     private let notificationCenter: UNUserNotificationCenter
+    private let backgroundSignalTimeoutNanoseconds: UInt64
     private var registrationInFlight = false
 
     private(set) var deviceToken: Data?
     private(set) var authorizationDenied = false
     var tokenHandler: ((Data) -> Void)?
     var registrationFailureHandler: ((String) -> Void)?
-    var signalHandler: (() -> Void)?
+    var signalHandler: (() async -> PushSignalResult)?
 
-    init(notificationCenter: UNUserNotificationCenter = .current()) {
+    init(notificationCenter: UNUserNotificationCenter = .current(), backgroundSignalTimeout: TimeInterval = 25) {
         self.notificationCenter = notificationCenter
+        backgroundSignalTimeoutNanoseconds = UInt64(max(0, backgroundSignalTimeout) * 1_000_000_000)
     }
 
     func receiveDeviceToken(_ token: Data) {
@@ -28,7 +49,25 @@ final class PushSignalCoordinator {
     }
 
     func receiveGenericSignal() {
-        signalHandler?()
+        Task { _ = await processGenericSignal() }
+    }
+
+    func processGenericSignal() async -> PushSignalResult {
+        guard let signalHandler else { return .noData }
+        return await withCheckedContinuation { continuation in
+            let gate = PushSignalCompletionGate()
+            let work = Task { @MainActor in
+                let result = await signalHandler()
+                guard gate.claim() else { return }
+                continuation.resume(returning: result)
+            }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: backgroundSignalTimeoutNanoseconds)
+                guard gate.claim() else { return }
+                work.cancel()
+                continuation.resume(returning: .failed)
+            }
+        }
     }
 
     func requestAuthorizationAndRegister() async {
@@ -80,6 +119,22 @@ final class OPLLinkAppDelegate: NSObject, UIApplicationDelegate, @MainActor UNUs
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
         pushCoordinator.receiveRegistrationFailure(error)
+    }
+
+    func application(
+        _ application: UIApplication,
+        didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+        fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
+    ) {
+        // Ably Push carries only the generic refresh signal. The app must wake
+        // in the background and refresh canonical state over its own session.
+        Task { @MainActor in
+            switch await pushCoordinator.processGenericSignal() {
+            case .newData: completionHandler(.newData)
+            case .noData: completionHandler(.noData)
+            case .failed: completionHandler(.failed)
+            }
+        }
     }
 
     func userNotificationCenter(

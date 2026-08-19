@@ -273,22 +273,23 @@ final class DemoPairingBroker: PairingBroker {
     }
 
     func credentials(pairingID: String, deviceID: String, activeCredential: String) async throws -> BrokerCredentialResponse {
-        BrokerCredentialResponse(protocolVersion: EncryptedEnvelope.protocolVersion, transportProvider: "ably", transportClientID: "ios-demo-client", publishChannel: "demo/ios-to-desktop", subscribeChannel: "demo/desktop-to-ios", channelEpoch: 1, capabilityToken: "demo-ably-jwt", capabilityExpiresAt: Date().addingTimeInterval(3600), pushRecipientID: "demo-push-recipient", metadata: CohortMetadata(lock: .demo))
+        BrokerCredentialResponse(protocolVersion: EncryptedEnvelope.protocolVersion, transportProvider: "ably", transportCredential: "demo-opaque-credential", keyEpoch: 1, credentialExpiresAt: Date().addingTimeInterval(3600), pushRecipientID: "demo-push-recipient", metadata: CohortMetadata(lock: .demo))
     }
 
-    func renameDevice(pairingID: String, deviceID: String, deviceLabel: String, authorizationToken: String) async throws -> BrokerDeviceRenameResponse {
+    func renameDevice(pairingID: String, deviceID: String, deviceLabel: String, authorizationToken: String, idempotencyKey: String) async throws -> BrokerDeviceRenameResponse {
         BrokerDeviceRenameResponse(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: pairingID, deviceID: deviceID, deviceLabel: deviceLabel, metadata: CohortMetadata(lock: .demo)
         )
     }
 
-    func registerPushRecipient(pairingID: String, deviceID: String, pushRecipientID: String, authorizationToken: String) async throws -> BrokerPushRecipientResponse {
+    func registerPushRecipient(pairingID: String, deviceID: String, pushRecipientID: String, authorizationToken: String, idempotencyKey: String) async throws -> BrokerPushRecipientResponse {
         BrokerPushRecipientResponse(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: pairingID, deviceID: deviceID, pushRecipientID: pushRecipientID, state: "active", metadata: CohortMetadata(lock: .demo))
     }
 
-    func deletePushRecipient(pairingID: String, deviceID: String, authorizationToken: String) async throws {}
+    func deletePushRecipient(pairingID: String, deviceID: String, authorizationToken: String, idempotencyKey: String) async throws {}
 
-    func revoke(pairingID: String, authorizationToken: String) async throws -> BrokerRevokeResponse {
+    func revoke(pairingID: String, authorizationToken: String, idempotencyKey: String) async throws -> BrokerRevokeResponse {
         revoked = true
+        _ = idempotencyKey
         return BrokerRevokeResponse(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: material.ios.pairID, state: "revoking", revocationReceiptID: "demo-receipt", revocationReceiptToken: "demo-receipt-token")
     }
 

@@ -138,7 +138,7 @@ final class ModelFlowTests: XCTestCase {
         XCTAssertEqual(broker.revokeCallCount, 1)
         XCTAssertEqual(transport?.revokeCallCountAtDeactivation, 1)
         XCTAssertEqual(broker.deletePushRecipientCallCount, 1)
-        XCTAssertEqual(model.pairingState, .inviteRequired)
+        XCTAssertEqual(model.pairingState, PairingState.inviteRequired)
     }
 
     func testBackgroundSnapshotCannotRetargetExplicitConversationCommand() async throws {
@@ -455,6 +455,40 @@ final class ModelFlowTests: XCTestCase {
 
         XCTAssertEqual(restartedModel.pairingState, .inviteRequired)
         XCTAssertEqual(broker.readRevocationCallCount, 2)
+        XCTAssertTrue(keychain.isEmpty)
+    }
+
+    func testPeerRevocationSignalClearsLocalCredentialsWithoutCallingRevokeAgain() async throws {
+        let material = DemoPairingMaterial.make(pairID: "pair-peer-revoked")
+        let keychain = InMemoryKeychainStore()
+        let secretStore = PairSecretStore(keychain: keychain)
+        let storage = ProtectedAppStorage(directory: FileManager.default.temporaryDirectory.appendingPathComponent("opl-link-peer-revoke-\(UUID().uuidString)"))
+        var transport: TestRemoteTransport?
+        let broker = RecordingPairingBroker(pairID: material.ios.pairID)
+        let environment = AppEnvironment(
+            mode: .demo,
+            startPaired: true,
+            resetLocalState: true,
+            broker: broker,
+            keychain: keychain,
+            secretStore: secretStore,
+            protectedStorage: storage,
+            transportFactory: { _, _ in
+                let value = TestRemoteTransport(desktopMaterial: material.desktop)
+                transport = value
+                return value
+            },
+            demoMaterial: material
+        )
+        let model = environment.makeModel()
+        await model.start()
+
+        transport?.emitRevocationRequested(receiptID: "receipt-peer-revoked")
+        for _ in 0..<8 { await Task.yield() }
+
+        XCTAssertEqual(model.pairingState, PairingState.inviteRequired)
+        XCTAssertEqual(broker.revokeCallCount, 0)
+        XCTAssertEqual(transport?.pushDeactivationCount, 1)
         XCTAssertTrue(keychain.isEmpty)
     }
 
@@ -862,8 +896,19 @@ private final class TestRemoteTransport: RemoteTransport {
         eventHandler?(.pushRegistrationChanged(state))
     }
 
+    func emitRevocationRequested(receiptID: String) {
+        eventHandler?(.revocationRequested(receiptID: receiptID))
+    }
+
     func refreshCredentials() async throws -> TransportCredential {
-        TransportCredential(provider: "ably", clientID: "ios-demo-client", outboundChannel: "demo/ios-to-desktop", inboundChannel: "demo/desktop-to-ios", channelEpoch: 1, capabilityToken: "demo-ably-jwt", expiresAt: Date().addingTimeInterval(300), pushRecipientID: "demo-push-recipient", metadata: modelMetadata)
+        TransportCredential(
+            provider: "ably",
+            opaquePayload: #"{"transport_client_id":"ios-demo-client","publish_channel":"demo/ios-to-desktop","subscribe_channel":"demo/desktop-to-ios","capability_token":"demo-ably-jwt"}"#,
+            keyEpoch: 1,
+            expiresAt: Date().addingTimeInterval(300),
+            pushRecipientID: "demo-push-recipient",
+            metadata: modelMetadata
+        )
     }
 
     func setPushToken(_ token: Data) async {}
@@ -1015,27 +1060,39 @@ private final class RecordingPairingBroker: PairingBroker {
     func credentials(pairingID: String, deviceID: String, activeCredential: String) async throws -> BrokerCredentialResponse {
         credentialsCallCount += 1
         XCTAssertEqual(activeCredential, "claim-token")
-        return BrokerCredentialResponse(protocolVersion: EncryptedEnvelope.protocolVersion, transportProvider: "ably", transportClientID: "ios-test-client", publishChannel: "pair/ios-to-desktop", subscribeChannel: "pair/desktop-to-ios", channelEpoch: 1, capabilityToken: "short-lived-capability", capabilityExpiresAt: Date().addingTimeInterval(300), pushRecipientID: "push-recipient", metadata: modelMetadata)
+        return BrokerCredentialResponse(
+            protocolVersion: EncryptedEnvelope.protocolVersion,
+            transportProvider: "ably",
+            transportCredential: #"{"transport_client_id":"ios-test-client","publish_channel":"pair/ios-to-desktop","subscribe_channel":"pair/desktop-to-ios","capability_token":"short-lived-capability"}"#,
+            keyEpoch: 1,
+            credentialExpiresAt: Date().addingTimeInterval(300),
+            pushRecipientID: "push-recipient",
+            metadata: modelMetadata
+        )
     }
 
-    func renameDevice(pairingID: String, deviceID: String, deviceLabel: String, authorizationToken: String) async throws -> BrokerDeviceRenameResponse {
+    func renameDevice(pairingID: String, deviceID: String, deviceLabel: String, authorizationToken: String, idempotencyKey: String) async throws -> BrokerDeviceRenameResponse {
         renameCallCount += 1
+        _ = idempotencyKey
         return BrokerDeviceRenameResponse(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: pairingID, deviceID: deviceID, deviceLabel: deviceLabel, metadata: modelMetadata)
     }
 
-    func registerPushRecipient(pairingID: String, deviceID: String, pushRecipientID: String, authorizationToken: String) async throws -> BrokerPushRecipientResponse {
+    func registerPushRecipient(pairingID: String, deviceID: String, pushRecipientID: String, authorizationToken: String, idempotencyKey: String) async throws -> BrokerPushRecipientResponse {
         registerPushRecipientCallCount += 1
         lastPushRecipientID = pushRecipientID
+        _ = idempotencyKey
         return BrokerPushRecipientResponse(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: pairingID, deviceID: deviceID, pushRecipientID: pushRecipientID, state: "active", metadata: modelMetadata)
     }
 
-    func deletePushRecipient(pairingID: String, deviceID: String, authorizationToken: String) async throws {
+    func deletePushRecipient(pairingID: String, deviceID: String, authorizationToken: String, idempotencyKey: String) async throws {
         deletePushRecipientCallCount += 1
+        _ = idempotencyKey
     }
 
-    func revoke(pairingID: String, authorizationToken: String) async throws -> BrokerRevokeResponse {
+    func revoke(pairingID: String, authorizationToken: String, idempotencyKey: String) async throws -> BrokerRevokeResponse {
         revokeAuthorizationToken = authorizationToken
         revokeCallCount += 1
+        _ = idempotencyKey
         return BrokerRevokeResponse(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: pairID, state: "revoking", revocationReceiptID: "receipt-1", revocationReceiptToken: "receipt-token")
     }
 

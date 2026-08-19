@@ -98,7 +98,7 @@ final class BrokerWireTests: XCTestCase {
         let status = try WireJSON.decoder().decode(BrokerPairingStatus.self, from: Data(#"{"protocol_version":"opl_remote_transport.v1","pairing_id":"pair-1","state":"active","authentication_string":"AUTH","expires_at":"2099-01-01T00:00:00Z","device_activation":null}"#.utf8))
         XCTAssertNil(status.metadata)
 
-        let credential = try WireJSON.decoder().decode(BrokerCredentialResponse.self, from: Data(#"{"protocol_version":"opl_remote_transport.v1","transport_provider":"ably","transport_client_id":"ios-1","publish_channel":"outbound","subscribe_channel":"inbound","channel_epoch":1,"capability_token":"jwt","capability_expires_at":"2099-01-01T00:00:00Z","push_recipient_id":null}"#.utf8))
+        let credential = try WireJSON.decoder().decode(BrokerCredentialResponse.self, from: Data(#"{"protocol_version":"opl_remote_transport.v1","transport_provider":"ably","transport_credential":"opaque","key_epoch":1,"credential_expires_at":"2099-01-01T00:00:00Z","push_recipient_id":null}"#.utf8))
         XCTAssertNil(credential.metadata)
 
         let rename = try WireJSON.decoder().decode(BrokerDeviceRenameResponse.self, from: Data(#"{"protocol_version":"opl_remote_transport.v1","pairing_id":"pair-1","device_id":"ios-1","display_name":"New name"}"#.utf8))
@@ -113,9 +113,10 @@ final class BrokerWireTests: XCTestCase {
         http.response = BrokerDeviceRenameResponse(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: "pair-1", deviceID: "ios-1", deviceLabel: "New name", metadata: nil)
         let client = BrokerClient(baseURL: testServiceURL, http: http)
 
-        _ = try await client.renameDevice(pairingID: "pair-1", deviceID: "ios-1", deviceLabel: "New name", authorizationToken: "claim-token")
+        _ = try await client.renameDevice(pairingID: "pair-1", deviceID: "ios-1", deviceLabel: "New name", authorizationToken: "claim-token", idempotencyKey: "rename-operation-1")
 
         XCTAssertEqual(http.lastRequest?.url?.path, "/v1/remote-companion/pairings/pair-1/devices/ios-1")
+        XCTAssertEqual(http.lastRequest?.value(forHTTPHeaderField: "Idempotency-Key"), "rename-operation-1")
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(http.lastRequest?.httpBody)) as? [String: Any])
         XCTAssertEqual(Set(object.keys), ["protocol_version", "display_name"])
         XCTAssertEqual(object["display_name"] as? String, "New name")
@@ -127,19 +128,20 @@ final class BrokerWireTests: XCTestCase {
         http.response = BrokerPushRecipientResponse(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: "pair-1", deviceID: "ios-1", pushRecipientID: "recipient", state: "active", metadata: nil)
         let client = BrokerClient(baseURL: testServiceURL, http: http)
 
-        _ = try await client.registerPushRecipient(pairingID: "pair-1", deviceID: "ios-1", pushRecipientID: "recipient", authorizationToken: "claim-token")
+        _ = try await client.registerPushRecipient(pairingID: "pair-1", deviceID: "ios-1", pushRecipientID: "recipient", authorizationToken: "claim-token", idempotencyKey: "push-put-operation-1")
 
         XCTAssertEqual(http.lastRequest?.url?.path, "/v1/remote-companion/pairings/pair-1/devices/ios-1/push-registration")
+        XCTAssertEqual(http.lastRequest?.value(forHTTPHeaderField: "Idempotency-Key"), "push-put-operation-1")
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(http.lastRequest?.httpBody)) as? [String: Any])
         XCTAssertEqual(Set(object.keys), ["protocol_version", "push_recipient_id"])
         XCTAssertNil(object["device_id"])
 
         http.rawResponseData = Data("{}".utf8)
-        try await client.deletePushRecipient(pairingID: "pair-1", deviceID: "ios-1", authorizationToken: "claim-token")
+        try await client.deletePushRecipient(pairingID: "pair-1", deviceID: "ios-1", authorizationToken: "claim-token", idempotencyKey: "push-delete-operation-1")
         let deleteRequest = try XCTUnwrap(http.lastRequest)
         XCTAssertEqual(deleteRequest.httpMethod, "DELETE")
         XCTAssertEqual(deleteRequest.url?.path, "/v1/remote-companion/pairings/pair-1/devices/ios-1/push-registration")
-        XCTAssertFalse(try XCTUnwrap(deleteRequest.value(forHTTPHeaderField: "Idempotency-Key")).isEmpty)
+        XCTAssertEqual(deleteRequest.value(forHTTPHeaderField: "Idempotency-Key"), "push-delete-operation-1")
         let deleteObject = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(deleteRequest.httpBody)) as? [String: Any])
         XCTAssertEqual(Set(deleteObject.keys), ["protocol_version"])
         XCTAssertEqual(deleteObject["protocol_version"] as? String, EncryptedEnvelope.protocolVersion)
@@ -150,12 +152,13 @@ final class BrokerWireTests: XCTestCase {
         http.rawResponseData = Data(#"{"protocol_version":"opl_remote_transport.v1","pairing_id":"pair-1","state":"revoking","revocation_receipt_id":"receipt-1","revocation_receipt_token":"receipt-token"}"#.utf8)
         let client = BrokerClient(baseURL: testServiceURL, http: http)
 
-        let response = try await client.revoke(pairingID: "pair-1", authorizationToken: "claim-token")
+        let response = try await client.revoke(pairingID: "pair-1", authorizationToken: "claim-token", idempotencyKey: "revoke-operation-1")
 
         XCTAssertEqual(response.state, "revoking")
         let request = try XCTUnwrap(http.lastRequest)
         XCTAssertEqual(request.httpMethod, "DELETE")
         XCTAssertEqual(request.url?.path, "/v1/remote-companion/pairings/pair-1")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Idempotency-Key"), "revoke-operation-1")
         XCTAssertFalse(try XCTUnwrap(request.value(forHTTPHeaderField: "Idempotency-Key")).isEmpty)
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
         XCTAssertEqual(Set(object.keys), ["protocol_version"])
@@ -199,17 +202,15 @@ final class BrokerWireTests: XCTestCase {
         XCTAssertNil(ReleaseContentLock.fromCanonicalData(tampered))
     }
 
-    func testCredentialResponsesCarryAblyChannelsAndOpaqueCapability() async throws {
+    func testCredentialResponsesCarryOpaqueTransportPayload() async throws {
         let http = RecordingBrokerHTTPClient()
+        let opaquePayload = #"{"transport_client_id":"ios-client","publish_channel":"pair/ios-to-desktop","subscribe_channel":"pair/desktop-to-ios","capability_token":"short-lived-capability"}"#
         http.response = BrokerCredentialResponse(
             protocolVersion: EncryptedEnvelope.protocolVersion,
             transportProvider: "ably",
-            transportClientID: "ios-client",
-            publishChannel: "pair/ios-to-desktop",
-            subscribeChannel: "pair/desktop-to-ios",
-            channelEpoch: 4,
-            capabilityToken: "short-lived-capability",
-            capabilityExpiresAt: Date().addingTimeInterval(300),
+            transportCredential: opaquePayload,
+            keyEpoch: 4,
+            credentialExpiresAt: Date().addingTimeInterval(300),
             pushRecipientID: "push-recipient",
             metadata: testMetadata()
         )
@@ -217,54 +218,59 @@ final class BrokerWireTests: XCTestCase {
         let response = try await client.credentials(pairingID: "pair-1", deviceID: "ios-1", activeCredential: "claim-token")
 
         XCTAssertEqual(response.transportProvider, "ably")
-        XCTAssertEqual(response.transportClientID, "ios-client")
-        XCTAssertEqual(response.publishChannel, "pair/ios-to-desktop")
-        XCTAssertEqual(response.subscribeChannel, "pair/desktop-to-ios")
-        XCTAssertEqual(response.channelEpoch, 4)
-        XCTAssertEqual(response.capabilityToken, "short-lived-capability")
+        XCTAssertEqual(response.transportCredential, opaquePayload)
+        XCTAssertEqual(response.keyEpoch, 4)
         XCTAssertEqual(response.pushRecipientID, "push-recipient")
         XCTAssertEqual(http.lastRequest?.value(forHTTPHeaderField: "Authorization"), "Bearer claim-token")
         let body = try XCTUnwrap(http.response.flatMap { try? WireJSON.encoder().encode(AnyEncodable($0)) })
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
         XCTAssertEqual(object["transport_provider"] as? String, "ably")
+        XCTAssertEqual(object["transport_credential"] as? String, opaquePayload)
+        XCTAssertEqual(object["key_epoch"] as? Int, 4)
+        XCTAssertNotNil(object["credential_expires_at"] as? String)
+        XCTAssertNil(object["transport_client_id"])
+        XCTAssertNil(object["publish_channel"])
+        XCTAssertNil(object["subscribe_channel"])
+        XCTAssertNil(object["capability_token"])
         XCTAssertNil(object["usersig"])
         XCTAssertNil(object["sdk_app_id"])
     }
 
-    func testAblyCredentialUsesWireKeysAndDoesNotExposeLegacyProviderSecrets() throws {
+    func testOpaqueCredentialUsesProviderWireKeysWithoutParallelFields() throws {
+        let opaquePayload = #"{"transport_client_id":"ios-client","publish_channel":"pair/ios-to-desktop","subscribe_channel":"pair/desktop-to-ios","capability_token":"short-lived-capability"}"#
         let response = BrokerCredentialResponse(
             protocolVersion: EncryptedEnvelope.protocolVersion,
             transportProvider: "ably",
-            transportClientID: "ios-client",
-            publishChannel: "pair/ios-to-desktop",
-            subscribeChannel: "pair/desktop-to-ios",
-            channelEpoch: 4,
-            capabilityToken: "short-lived-capability",
-            capabilityExpiresAt: Date().addingTimeInterval(300),
+            transportCredential: opaquePayload,
+            keyEpoch: 4,
+            credentialExpiresAt: Date().addingTimeInterval(300),
             pushRecipientID: "push-recipient",
             metadata: testMetadata()
         )
         let encoded = try WireJSON.encoder().encode(response)
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
-        XCTAssertEqual(object["transport_client_id"] as? String, "ios-client")
-        XCTAssertEqual(object["publish_channel"] as? String, "pair/ios-to-desktop")
-        XCTAssertEqual(object["subscribe_channel"] as? String, "pair/desktop-to-ios")
-        XCTAssertEqual(object["channel_epoch"] as? Int, 4)
+        XCTAssertEqual(object["transport_credential"] as? String, opaquePayload)
+        XCTAssertEqual(object["key_epoch"] as? Int, 4)
         XCTAssertEqual(object["push_recipient_id"] as? String, "push-recipient")
+        XCTAssertNil(object["transport_client_id"])
+        XCTAssertNil(object["publish_channel"])
+        XCTAssertNil(object["subscribe_channel"])
+        XCTAssertNil(object["channel_epoch"])
+        XCTAssertNil(object["capability_token"])
         XCTAssertNil(object["usersig"])
         XCTAssertNil(object["push_business_id"])
+
+        let opaqueObject = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(opaquePayload.utf8)) as? [String: Any])
+        XCTAssertEqual(Set(opaqueObject.keys), ["transport_client_id", "publish_channel", "subscribe_channel", "capability_token"])
 
         let decoded = try WireJSON.decoder().decode(BrokerCredentialResponse.self, from: encoded)
         XCTAssertEqual(decoded.protocolVersion, response.protocolVersion)
         XCTAssertEqual(decoded.transportProvider, response.transportProvider)
-        XCTAssertEqual(decoded.transportClientID, response.transportClientID)
-        XCTAssertEqual(decoded.publishChannel, response.publishChannel)
-        XCTAssertEqual(decoded.subscribeChannel, response.subscribeChannel)
-        XCTAssertEqual(decoded.channelEpoch, response.channelEpoch)
-        XCTAssertEqual(decoded.capabilityToken, response.capabilityToken)
+        XCTAssertEqual(decoded.transportCredential, response.transportCredential)
+        XCTAssertEqual(decoded.keyEpoch, response.keyEpoch)
         XCTAssertEqual(decoded.pushRecipientID, response.pushRecipientID)
         XCTAssertEqual(decoded.metadata, response.metadata)
-        XCTAssertEqual(decoded.capabilityExpiresAt.timeIntervalSince(response.capabilityExpiresAt), 0, accuracy: 1.0)
+        XCTAssertEqual(decoded.credentialExpiresAt.timeIntervalSince(response.credentialExpiresAt), 0, accuracy: 1.0)
     }
 
     func testRemoteProjectionAndCommandFieldsUseCanonicalWireNames() throws {

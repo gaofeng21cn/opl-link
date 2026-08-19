@@ -7,10 +7,14 @@ final class RemoteSession {
     private let transport: RemoteTransport
     private var credentialRefreshInFlight = false
     private var eventDeduplicator = RequestDeduplicator()
+    private var responseWaiters: [String: AsyncStream<RemoteEvent>.Continuation] = [:]
+    private var hasConnectedOnce = false
     var eventHandler: ((RemoteEvent) -> Void)?
     var unavailableHandler: ((RemoteTransportError) -> Void)?
     var projectionGapHandler: (() -> Void)?
+    var revocationRequestedHandler: ((String) -> Void)?
     var credentialsRefreshedHandler: (() async -> Void)?
+    var reconnectedHandler: (() async -> Void)?
     var pushRegistrationHandler: ((RemotePushRegistrationState) -> Void)?
 
     var connectionState: TransportConnectionState { transport.state }
@@ -36,6 +40,32 @@ final class RemoteSession {
         let envelope = try codec.sealCommand(command, direction: .iosToDesktop)
         try secretStore.save(codec.persistableMaterial())
         try await transport.send(envelope)
+    }
+
+    /// Sends a refresh command and waits for the matching canonical event. The
+    /// caller owns any timeout; cancellation removes the waiter without
+    /// resending the command.
+    func sendAndWait(_ command: RemoteCommand) async throws -> RemoteEvent {
+        let envelope = try codec.sealCommand(command, direction: .iosToDesktop)
+        try secretStore.save(codec.persistableMaterial())
+        let stream = AsyncStream<RemoteEvent> { continuation in
+            responseWaiters[command.requestID] = continuation
+        }
+        do {
+            return try await withTaskCancellationHandler {
+                try await transport.send(envelope)
+                var iterator = stream.makeAsyncIterator()
+                guard let event = await iterator.next() else { throw CancellationError() }
+                return event
+            } onCancel: {
+                Task { @MainActor [weak self] in
+                    self?.finishResponseWaiter(requestID: command.requestID)
+                }
+            }
+        } catch {
+            finishResponseWaiter(requestID: command.requestID)
+            throw error
+        }
     }
 
     func refreshCredential() async throws -> TransportCredential {
@@ -68,11 +98,31 @@ final class RemoteSession {
                 let eventKey = event.eventID.isEmpty ? (event.requestID ?? envelope.nonce) : event.eventID
                 guard eventDeduplicator.accept(eventKey) else { return }
                 eventHandler?(event)
+                if let requestID = event.requestID,
+                   let continuation = responseWaiters.removeValue(forKey: requestID) {
+                    continuation.yield(event)
+                    continuation.finish()
+                }
+            } catch let error as EnvelopeCryptoError {
+                // Ably may redeliver an already authenticated message after a
+                // reconnect. It is a harmless duplicate, not a broken session.
+                guard error != .replayedSequence, error != .replayedNonce else { return }
+                unavailableHandler?(.invalidMessage)
             } catch {
                 unavailableHandler?(.invalidMessage)
             }
+        case .revocationRequested(let receiptID):
+            revocationRequestedHandler?(receiptID)
         case .connectionChanged(.unavailable), .connectionChanged(.disconnected):
             unavailableHandler?(.disconnected)
+        case .connectionChanged(.connected):
+            let isReconnect = hasConnectedOnce
+            hasConnectedOnce = true
+            if isReconnect {
+                Task { @MainActor [weak self] in
+                    await self?.reconnectedHandler?()
+                }
+            }
         case .connectionChanged:
             break
         case .credentialsExpiring:
@@ -95,5 +145,9 @@ final class RemoteSession {
         case .terminal(let error):
             unavailableHandler?(error)
         }
+    }
+
+    private func finishResponseWaiter(requestID: String) {
+        responseWaiters.removeValue(forKey: requestID)?.finish()
     }
 }

@@ -2,6 +2,12 @@ import Foundation
 import Observation
 import CryptoKit
 
+enum CanonicalRefreshResult: Equatable, Sendable {
+    case newData
+    case noData
+    case failed
+}
+
 @MainActor
 @Observable
 final class LinkAppModel {
@@ -22,10 +28,12 @@ final class LinkAppModel {
     private var streamingTurns: [String: StreamingTurn] = [:]
     private var started = false
     private var lifecycleTask: Task<Void, Never>?
-    private var canonicalRefreshTask: Task<Void, Never>?
+    private var canonicalRefreshTask: Task<CanonicalRefreshResult, Never>?
     private var pushToken: Data?
     private var activePushRecipientID: String?
     private var registeredPushRecipientID: String?
+    private var localRevocationInFlight = false
+    private var peerRevocationPending = false
 
     var pairingState: PairingState
     var conversations: [ConversationSummary] = []
@@ -67,7 +75,10 @@ final class LinkAppModel {
             if let route = material.brokerURL, let routeBroker = broker as? BrokerClientFromQR {
                 try? routeBroker.restore(route: route)
             }
-            let state: PairingState = material.pendingRevocationReceipt == nil ? .pairedDesktopUnavailable : .revoking
+            let hasPendingRevocation = material.pendingRevocationReceipt != nil
+                || material.pendingRevocationIdempotencyKey != nil
+                || material.pendingPushDeletionOperation != nil
+            let state: PairingState = hasPendingRevocation ? .revoking : .pairedDesktopUnavailable
             stateMachine = PairingStateMachine(state: state)
             pairingState = state
         } else if !environment.resetLocalState,
@@ -418,27 +429,41 @@ final class LinkAppModel {
         await execute(RemoteCommand(actionID: .conversationApprovalRespond, canonicalThreadID: conversationID, payload: .object(["approval_id": .string(approval.id), "decision": .string(approved ? "approve" : "reject")])))
     }
 
-    func refreshCanonicalState() async {
-        if let canonicalRefreshTask {
-            await canonicalRefreshTask.value
-            return
-        }
-        let task = Task { @MainActor [weak self] in
-            guard let self else { return }
-            await self.performCanonicalRefresh()
-        }
-        canonicalRefreshTask = task
-        await task.value
-        canonicalRefreshTask = nil
+    @discardableResult
+    func refreshCanonicalState() async -> Bool {
+        await refreshCanonicalStateResult() == .newData
     }
 
-    private func performCanonicalRefresh() async {
-        guard let session, isPaired else { return }
+    @discardableResult
+    func refreshCanonicalStateResult() async -> CanonicalRefreshResult {
+        if let canonicalRefreshTask {
+            return await canonicalRefreshTask.value
+        }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return CanonicalRefreshResult.failed }
+            return await self.performCanonicalRefresh()
+        }
+        canonicalRefreshTask = task
+        let refreshed = await task.value
+        canonicalRefreshTask = nil
+        return refreshed
+    }
+
+    private func performCanonicalRefresh() async -> CanonicalRefreshResult {
+        guard let session, isPaired else { return .noData }
         if pairingState == .pairedReady || pairingState == .staleProjection || pairingState == .pairedDesktopUnavailable {
             try? transition(.refreshStarted)
         }
+        let command = RemoteCommand(actionID: .conversationRefresh)
         do {
-            try await session.send(RemoteCommand(actionID: .conversationRefresh))
+            let event = try await session.sendAndWait(command)
+            guard event.eventType == .conversationDirectorySnapshot,
+                  event.completeConversationDirectory != nil
+            else {
+                try? transition(.canonicalRefreshFailed)
+                return .failed
+            }
+            return .newData
         } catch {
             if case RemoteTransportError.unknownResult = error {
                 try? transition(.projectionBecameStale)
@@ -446,6 +471,7 @@ final class LinkAppModel {
                 try? transition(.canonicalRefreshFailed)
                 lastError = display(error)
             }
+            return .failed
         }
     }
 
@@ -497,17 +523,27 @@ final class LinkAppModel {
         let normalized = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalized.isEmpty, normalized.count <= 64,
               let pairingID,
-              let material = try? secretStore.load(),
+              var material = try? secretStore.load(),
               let activeCredential = material.activeCredentialString
         else { return }
         isBusy = true
         defer { isBusy = false }
         do {
+            let operation: PendingIdempotencyOperation
+            if let saved = material.pendingRenameOperation,
+               saved.requestFingerprint == normalized {
+                operation = saved
+            } else {
+                operation = PendingIdempotencyOperation(requestFingerprint: normalized)
+                material.pendingRenameOperation = operation
+                try secretStore.save(material)
+            }
             let response = try await broker.renameDevice(
                 pairingID: pairingID,
                 deviceID: material.deviceID,
                 deviceLabel: normalized,
-                authorizationToken: activeCredential
+                authorizationToken: activeCredential,
+                idempotencyKey: operation.idempotencyKey
             )
             let materialMetadata = material.contentMetadata
             let responseMetadata = response.metadata ?? materialMetadata
@@ -517,6 +553,8 @@ final class LinkAppModel {
                   lock.matches(responseMetadata, serviceOrigin: serviceOrigin)
             else { throw BrokerClientError.metadataMismatch }
             deviceLabel = response.deviceLabel
+            material.pendingRenameOperation = nil
+            try secretStore.save(material)
             lastError = nil
         } catch {
             lastError = display(error)
@@ -524,7 +562,7 @@ final class LinkAppModel {
     }
 
     func revokePairing() async {
-        guard isPaired, let currentPairingID = pairingID else { return }
+        guard isPaired, !isBusy, let currentPairingID = pairingID else { return }
         guard var material = try? secretStore.load() else {
             lastError = "本地配对凭据不可用，请重新配对。"
             return
@@ -533,39 +571,67 @@ final class LinkAppModel {
             lastError = "本地配对凭据不可用，请重新配对。"
             return
         }
+        localRevocationInFlight = true
+        peerRevocationPending = false
+        isBusy = true
+        defer {
+            isBusy = false
+            localRevocationInFlight = false
+        }
         do {
             if pairingState != .revoking { try transition(.revokeStarted) }
-            isBusy = true
+            if material.pendingRevocationIdempotencyKey == nil {
+                material.pendingRevocationIdempotencyKey = UUID().uuidString
+                try secretStore.save(material)
+            }
+            if peerRevocationPending {
+                try await finishRevocation()
+                lastError = nil
+                return
+            }
+
             let receipt: PendingRevocationReceipt
             if let savedReceipt = material.pendingRevocationReceipt {
                 receipt = savedReceipt
             } else {
-                let response = try await broker.revoke(pairingID: currentPairingID, authorizationToken: token)
+                let response = try await broker.revoke(
+                    pairingID: currentPairingID,
+                    authorizationToken: token,
+                    idempotencyKey: material.pendingRevocationIdempotencyKey!
+                )
                 receipt = PendingRevocationReceipt(id: response.revocationReceiptID, token: response.revocationReceiptToken)
                 material.pendingRevocationReceipt = receipt
+                material.pendingRevocationIdempotencyKey = nil
+                material.pendingRevocationPushDeletionCompleted = false
                 try secretStore.save(material)
             }
 
             // Revocation is the security boundary: once the Worker accepts it,
             // refresh must be denied even if provider cleanup is slow or stuck.
             await session?.deactivatePush()
-            let cleanupBroker = broker
-            let cleanupPairingID = currentPairingID
-            let cleanupDeviceID = material.deviceID
-            let cleanupToken = token
-            Task { @MainActor in
-                try? await cleanupBroker.deletePushRecipient(
-                    pairingID: cleanupPairingID,
-                    deviceID: cleanupDeviceID,
-                    authorizationToken: cleanupToken
-                )
+            if peerRevocationPending {
+                try await finishRevocation()
+                lastError = nil
+                return
             }
+
+            try await deletePushRecipientForRevocation(
+                pairingID: currentPairingID,
+                deviceID: material.deviceID,
+                authorizationToken: token,
+                material: &material
+            )
             registeredPushRecipientID = nil
+
+            if peerRevocationPending {
+                try await finishRevocation()
+                lastError = nil
+                return
+            }
 
             let status = try await broker.readRevocation(receiptID: receipt.id, receiptToken: receipt.token)
             guard status.state == "revoked", status.pairAdmissionReleased, status.desktopConnectorDetached, status.deviceAuthorizationRevoked, status.tokenRenewalDenied else {
                 lastError = "撤销仍在进行，Link Service 尚未确认 provider 身份已清理。"
-                isBusy = false
                 return
             }
             try await finishRevocation()
@@ -573,7 +639,33 @@ final class LinkAppModel {
         } catch {
             lastError = display(error)
         }
-        isBusy = false
+    }
+
+    private func deletePushRecipientForRevocation(
+        pairingID: String,
+        deviceID: String,
+        authorizationToken: String,
+        material: inout PairKeyMaterial
+    ) async throws {
+        guard !material.pendingRevocationPushDeletionCompleted else { return }
+        let operation: PendingIdempotencyOperation
+        if let saved = material.pendingPushDeletionOperation,
+           saved.requestFingerprint == deviceID {
+            operation = saved
+        } else {
+            operation = PendingIdempotencyOperation(requestFingerprint: deviceID)
+            material.pendingPushDeletionOperation = operation
+            try secretStore.save(material)
+        }
+        try await broker.deletePushRecipient(
+            pairingID: pairingID,
+            deviceID: deviceID,
+            authorizationToken: authorizationToken,
+            idempotencyKey: operation.idempotencyKey
+        )
+        material.pendingPushDeletionOperation = nil
+        material.pendingRevocationPushDeletionCompleted = true
+        try secretStore.save(material)
     }
 
     func clearError() { lastError = nil }
@@ -597,14 +689,13 @@ final class LinkAppModel {
             }
         }
         pushCoordinator?.signalHandler = { [weak self] in
-            Task { @MainActor [weak self] in
-                await self?.refreshCanonicalState()
-            }
+            guard let self else { return .noData }
+            return await self.handleGenericPushSignal()
         }
     }
 
     private func establishDemoSession(material: PairKeyMaterial) async throws {
-        let credential = TransportCredential(provider: "ably", clientID: "ios-demo-client", outboundChannel: "demo/ios-to-desktop", inboundChannel: "demo/desktop-to-ios", channelEpoch: 1, capabilityToken: "demo-ably-jwt", expiresAt: Date().addingTimeInterval(3600), pushRecipientID: "demo-push-recipient", metadata: CohortMetadata(lock: .demo))
+        let credential = TransportCredential(provider: "ably", opaquePayload: "demo-opaque-credential", keyEpoch: 1, expiresAt: Date().addingTimeInterval(3600), pushRecipientID: "demo-push-recipient", metadata: CohortMetadata(lock: .demo))
         stateMachine = PairingStateMachine(state: .pairedSyncing)
         pairingState = .pairedSyncing
         pairingID = material.pairID
@@ -644,22 +735,13 @@ final class LinkAppModel {
     }
 
     private func resumePendingRevocationIfNeeded() async -> Bool {
-        guard let material = try? secretStore.load(), let receipt = material.pendingRevocationReceipt else { return false }
-        isBusy = true
-        do {
-            let status = try await broker.readRevocation(receiptID: receipt.id, receiptToken: receipt.token)
-            guard status.state == "revoked", status.pairAdmissionReleased, status.desktopConnectorDetached, status.deviceAuthorizationRevoked, status.tokenRenewalDenied else {
-                lastError = "撤销仍在进行，Link Service 尚未确认 provider 身份已清理。"
-                isBusy = false
-                return true
-            }
-            try await finishRevocation()
-            lastError = nil
-        } catch {
-            lastError = display(error)
-        }
-        isBusy = false
-        return (try? secretStore.load())?.pendingRevocationReceipt != nil
+        guard let material = try? secretStore.load(),
+              material.pendingRevocationReceipt != nil
+                || material.pendingRevocationIdempotencyKey != nil
+                || material.pendingPushDeletionOperation != nil
+        else { return false }
+        await revokePairing()
+        return isPaired
     }
 
     private func finishRevocation() async throws {
@@ -678,6 +760,7 @@ final class LinkAppModel {
         pendingPairing = nil
         activePushRecipientID = nil
         registeredPushRecipientID = nil
+        peerRevocationPending = false
         try transition(.revokeCompleted)
         try transition(.requireNewInvitation)
     }
@@ -698,6 +781,14 @@ final class LinkAppModel {
         session.eventHandler = { [weak self] event in self?.handle(event) }
         session.unavailableHandler = { [weak self] error in self?.handleTransportError(error) }
         session.projectionGapHandler = { [weak self] in self?.markStale() }
+        session.revocationRequestedHandler = { [weak self] _ in
+            Task { @MainActor [weak self] in
+                await self?.handlePeerRevocationRequest()
+            }
+        }
+        session.reconnectedHandler = { [weak self] in
+            await self?.refreshCanonicalState()
+        }
         session.pushRegistrationHandler = { [weak self] state in
             Task { @MainActor [weak self] in
                 await self?.handlePushRegistration(state)
@@ -752,24 +843,36 @@ final class LinkAppModel {
     private func registerOpaquePushRecipientIfNeeded() async {
         guard environment.mode == .production,
               let pairingID,
-              let material = try? secretStore.load(),
+              var material = try? secretStore.load(),
               let token = material.activeCredentialString,
               let pushRecipientID = activePushRecipientID,
               !pushRecipientID.isEmpty,
               registeredPushRecipientID != pushRecipientID
         else { return }
         do {
+            let operation: PendingIdempotencyOperation
+            if let saved = material.pendingPushRegistrationOperation,
+               saved.requestFingerprint == pushRecipientID {
+                operation = saved
+            } else {
+                operation = PendingIdempotencyOperation(requestFingerprint: pushRecipientID)
+                material.pendingPushRegistrationOperation = operation
+                try secretStore.save(material)
+            }
             let response = try await broker.registerPushRecipient(
                 pairingID: pairingID,
                 deviceID: material.deviceID,
                 pushRecipientID: pushRecipientID,
-                authorizationToken: token
+                authorizationToken: token,
+                idempotencyKey: operation.idempotencyKey
             )
             guard response.protocolVersion == EncryptedEnvelope.protocolVersion,
                   response.pairingID == pairingID,
                   response.deviceID == material.deviceID,
                   response.pushRecipientID == pushRecipientID
             else { throw BrokerClientError.invalidResponse }
+            material.pendingPushRegistrationOperation = nil
+            try secretStore.save(material)
             registeredPushRecipientID = pushRecipientID
         } catch {
             lastError = display(error)
@@ -915,7 +1018,47 @@ final class LinkAppModel {
             }
             persistProjection()
         case .actionAccepted, .actionRejected, .desktopHeartbeat, .pairRevoked:
-            if event.eventType == .pairRevoked { Task { await revokePairing() } }
+            if event.eventType == .pairRevoked { Task { await handlePeerRevocationRequest() } }
+        }
+    }
+
+    private func handlePeerRevocationRequest() async {
+        guard isPaired else { return }
+        guard !localRevocationInFlight else {
+            peerRevocationPending = true
+            return
+        }
+        await finishPeerRevocation()
+    }
+
+    private func finishPeerRevocation() async {
+        guard isPaired else { return }
+        isBusy = true
+        await session?.deactivatePush()
+        if pairingState != .revoking { try? transition(.revokeStarted) }
+        do {
+            try await finishRevocation()
+            lastError = nil
+        } catch {
+            lastError = display(error)
+        }
+        isBusy = false
+    }
+
+    private func handleGenericPushSignal() async -> PushSignalResult {
+        guard isPaired, pairingState != .revoking else { return .noData }
+        do {
+            if session == nil || session?.connectionState != .connected {
+                try await restoreActiveSession()
+            }
+            switch await refreshCanonicalStateResult() {
+            case .newData: return .newData
+            case .noData: return .noData
+            case .failed: return .failed
+            }
+        } catch {
+            markUnavailableAfterRestoreFailure(error)
+            return .failed
         }
     }
 
@@ -1013,12 +1156,10 @@ final class LinkAppModel {
     private func validatedTransportCredential(_ response: BrokerCredentialResponse, fallbackMetadata: CohortMetadata? = nil, serviceOrigin: URL? = nil) throws -> TransportCredential {
         let metadata = response.metadata ?? fallbackMetadata
         guard response.protocolVersion == EncryptedEnvelope.protocolVersion,
-              response.transportProvider == "ably",
-              !response.transportClientID.isEmpty,
-              !response.publishChannel.isEmpty,
-              !response.subscribeChannel.isEmpty,
-              !response.capabilityToken.isEmpty,
-              response.capabilityExpiresAt > Date(),
+              !response.transportProvider.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !response.transportCredential.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              response.keyEpoch > 0,
+              response.credentialExpiresAt > Date(),
               let lock = contentLock,
               let metadata,
               let serviceOrigin = serviceOrigin ?? URL(string: metadata.serviceOrigin),
@@ -1026,12 +1167,9 @@ final class LinkAppModel {
         else { throw BrokerClientError.invalidResponse }
         return TransportCredential(
             provider: response.transportProvider,
-            clientID: response.transportClientID,
-            outboundChannel: response.publishChannel,
-            inboundChannel: response.subscribeChannel,
-            channelEpoch: response.channelEpoch,
-            capabilityToken: response.capabilityToken,
-            expiresAt: response.capabilityExpiresAt,
+            opaquePayload: response.transportCredential,
+            keyEpoch: response.keyEpoch,
+            expiresAt: response.credentialExpiresAt,
             pushRecipientID: response.pushRecipientID,
             metadata: metadata
         )

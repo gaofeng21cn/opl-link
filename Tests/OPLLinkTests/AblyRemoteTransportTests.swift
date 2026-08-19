@@ -63,21 +63,18 @@ final class AblyRemoteTransportTests: XCTestCase {
         XCTAssertEqual(successCount, 0)
     }
 
-    func testCredentialCarriesOnlyProviderNeutralAblySessionContext() {
+    func testCredentialCarriesOpaqueProviderSessionContext() {
         let credential = TransportCredential(
             provider: "ably",
-            clientID: "ios-client",
-            outboundChannel: "pair/ios-to-desktop",
-            inboundChannel: "pair/desktop-to-ios",
-            channelEpoch: 7,
-            capabilityToken: "short-lived-capability",
+            opaquePayload: #"{"transport_client_id":"ios-client","publish_channel":"pair/ios-to-desktop","subscribe_channel":"pair/desktop-to-ios","capability_token":"short-lived-capability"}"#,
+            keyEpoch: 7,
             expiresAt: Date().addingTimeInterval(300),
             pushRecipientID: "opaque-recipient",
             metadata: CohortMetadata(lock: .demo)
         )
 
         XCTAssertTrue(credential.isUsable)
-        XCTAssertEqual(credential.channelEpoch, 7)
+        XCTAssertEqual(credential.keyEpoch, 7)
         XCTAssertEqual(credential.pushRecipientID, "opaque-recipient")
         XCTAssertEqual(credential.metadata.provider, "ably")
     }
@@ -90,11 +87,8 @@ final class AblyRemoteTransportTests: XCTestCase {
         }
         let credential = TransportCredential(
             provider: "legacy",
-            clientID: "ios-client",
-            outboundChannel: "pair/ios-to-desktop",
-            inboundChannel: "pair/desktop-to-ios",
-            channelEpoch: 1,
-            capabilityToken: "capability",
+            opaquePayload: #"{"transport_client_id":"ios-client","publish_channel":"pair/ios-to-desktop","subscribe_channel":"pair/desktop-to-ios","capability_token":"capability"}"#,
+            keyEpoch: 1,
             expiresAt: Date().addingTimeInterval(300),
             pushRecipientID: nil,
             metadata: CohortMetadata(lock: .demo)
@@ -113,22 +107,16 @@ final class AblyRemoteTransportTests: XCTestCase {
     func testExpiredOrIncompleteCredentialIsNotUsable() {
         let expired = TransportCredential(
             provider: "ably",
-            clientID: "ios-client",
-            outboundChannel: "pair/ios-to-desktop",
-            inboundChannel: "pair/desktop-to-ios",
-            channelEpoch: 1,
-            capabilityToken: "capability",
+            opaquePayload: #"{"transport_client_id":"ios-client","publish_channel":"pair/ios-to-desktop","subscribe_channel":"pair/desktop-to-ios","capability_token":"capability"}"#,
+            keyEpoch: 1,
             expiresAt: Date(timeIntervalSince1970: 1),
             pushRecipientID: nil,
             metadata: CohortMetadata(lock: .demo)
         )
         let incomplete = TransportCredential(
             provider: "ably",
-            clientID: "",
-            outboundChannel: "pair/ios-to-desktop",
-            inboundChannel: "pair/desktop-to-ios",
-            channelEpoch: 1,
-            capabilityToken: "capability",
+            opaquePayload: "",
+            keyEpoch: 1,
             expiresAt: Date().addingTimeInterval(300),
             pushRecipientID: nil,
             metadata: CohortMetadata(lock: .demo)
@@ -136,6 +124,19 @@ final class AblyRemoteTransportTests: XCTestCase {
 
         XCTAssertFalse(expired.isUsable)
         XCTAssertFalse(incomplete.isUsable)
+    }
+
+    func testRevocationSignalRequiresEmptyDataAndExactReceiptExtras() throws {
+        let receiptID = try AblyRevocationSignal.receiptID(
+            data: nil,
+            extras: NSDictionary(dictionary: ["revocation_receipt_id": "receipt-1"])
+        )
+        XCTAssertEqual(receiptID, "receipt-1")
+
+        XCTAssertThrowsError(try AblyRevocationSignal.receiptID(data: "unexpected", extras: NSDictionary(dictionary: ["revocation_receipt_id": "receipt-1"])))
+        XCTAssertThrowsError(try AblyRevocationSignal.receiptID(data: nil, extras: NSDictionary()))
+        XCTAssertThrowsError(try AblyRevocationSignal.receiptID(data: nil, extras: NSDictionary(dictionary: ["revocation_receipt_id": "receipt-1", "extra": "value"])))
+        XCTAssertThrowsError(try AblyRevocationSignal.receiptID(data: nil, extras: NSDictionary(dictionary: ["revocation_receipt_id": " "])))
     }
 }
 

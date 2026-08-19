@@ -1,5 +1,19 @@
 import Foundation
 
+enum AblyRevocationSignal {
+    static func receiptID(data: Any?, extras: Any?) throws -> String {
+        guard data == nil || data is NSNull,
+              let dictionary = extras as? NSDictionary,
+              dictionary.count == 1,
+              let value = dictionary["revocation_receipt_id"],
+              let receiptID = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !receiptID.isEmpty,
+              receiptID.count <= 256
+        else { throw RemoteTransportError.invalidMessage }
+        return receiptID
+    }
+}
+
 #if canImport(Ably)
 import Ably
 
@@ -92,6 +106,20 @@ final class AblyPushSubscriptionCoordinator {
     }
 }
 
+private struct AblyCredentialPayload: Decodable {
+    let clientID: String
+    let outboundChannel: String
+    let inboundChannel: String
+    let capabilityToken: String
+
+    enum CodingKeys: String, CodingKey {
+        case clientID = "transport_client_id"
+        case outboundChannel = "publish_channel"
+        case inboundChannel = "subscribe_channel"
+        case capabilityToken = "capability_token"
+    }
+}
+
 @MainActor
 final class AblyRemoteTransport: RemoteTransport {
     private let credentialRefresher: () async throws -> TransportCredential
@@ -113,7 +141,9 @@ final class AblyRemoteTransport: RemoteTransport {
     }
 
     func connect(using credential: TransportCredential) async throws {
-        guard credential.provider == "ably", credential.isUsable else {
+        guard credential.provider == "ably", credential.isUsable,
+              let payload = decodeCredential(credential)
+        else {
             throw RemoteTransportError.unavailable("Ably transport 凭据无效")
         }
         guard realtime == nil else {
@@ -131,7 +161,7 @@ final class AblyRemoteTransport: RemoteTransport {
         options.queueMessages = false
         options.echoMessages = false
         options.useTokenAuth = true
-        options.clientId = credential.clientID
+        options.clientId = payload.clientID
         let pushDelegate = AblyPushDelegate()
         pushDelegate.activated = { [weak self] error in
             Task { @MainActor [weak self] in
@@ -163,11 +193,13 @@ final class AblyRemoteTransport: RemoteTransport {
                 }
                 do {
                     let refreshed = try await self.credentialRefresher()
-                    guard refreshed.provider == "ably", refreshed.isUsable else {
+                    guard refreshed.provider == "ably", refreshed.isUsable,
+                          let payload = self.decodeCredential(refreshed)
+                    else {
                         throw RemoteTransportError.credentialsExpired
                     }
                     self.credential = refreshed
-                    callback(refreshed.capabilityToken as NSString, nil)
+                    callback(payload.capabilityToken as NSString, nil)
                 } catch {
                     callback(nil, error as NSError)
                 }
@@ -180,8 +212,8 @@ final class AblyRemoteTransport: RemoteTransport {
             Task { @MainActor in self?.handleConnectionChange(change) }
         }
 
-        let outbound = realtime.channels.get(credential.outboundChannel)
-        let inbound = realtime.channels.get(credential.inboundChannel)
+        let outbound = realtime.channels.get(payload.outboundChannel)
+        let inbound = realtime.channels.get(payload.inboundChannel)
         self.outboundChannel = outbound
         self.inboundChannel = inbound
         pushSubscriptionCoordinator = AblyPushSubscriptionCoordinator(
@@ -229,10 +261,15 @@ final class AblyRemoteTransport: RemoteTransport {
             throw RemoteTransportError.disconnected
         }
         let payload = try WireJSON.encoder().encode(envelope)
+        guard let text = String(data: payload, encoding: .utf8) else {
+            throw RemoteTransportError.invalidMessage
+        }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             // A failed publish does not establish whether the desktop observed it. The
             // caller must refresh the canonical projection and must never resend here.
-            outboundChannel.publish(nil, data: payload) { error in
+            // Keep the wire body as UTF-8 JSON text. Ably's JS and Cocoa SDKs
+            // otherwise negotiate different runtime types for the same envelope.
+            outboundChannel.publish(nil, data: text) { error in
                 if error != nil {
                     continuation.resume(throwing: RemoteTransportError.unknownResult)
                 } else {
@@ -244,7 +281,7 @@ final class AblyRemoteTransport: RemoteTransport {
 
     func refreshCredentials() async throws -> TransportCredential {
         let refreshed = try await credentialRefresher()
-        guard refreshed.provider == "ably", refreshed.isUsable else {
+        guard refreshed.provider == "ably", refreshed.isUsable, decodeCredential(refreshed) != nil else {
             throw RemoteTransportError.credentialsExpired
         }
         credential = refreshed
@@ -371,13 +408,40 @@ final class AblyRemoteTransport: RemoteTransport {
     }
 
     private func receive(_ message: ARTMessage) {
-        guard let payload = message.data as? Data,
+        if message.name == "pair.revocation_requested" {
+            do {
+                let receiptID = try AblyRevocationSignal.receiptID(data: message.data, extras: message.extras)
+                eventHandler?(.revocationRequested(receiptID: receiptID))
+            } catch {
+                eventHandler?(.terminal(.invalidMessage))
+            }
+            return
+        }
+        guard let payload = messagePayload(message.data),
               let envelope = try? WireJSON.decoder().decode(EncryptedEnvelope.self, from: payload)
         else {
             eventHandler?(.terminal(.invalidMessage))
             return
         }
         eventHandler?(.encryptedEvent(envelope))
+    }
+
+    private func messagePayload(_ value: Any?) -> Data? {
+        if let text = value as? String { return Data(text.utf8) }
+        if let text = value as? NSString { return Data((text as String).utf8) }
+        if let data = value as? Data { return data }
+        if let bytes = value as? [UInt8] { return Data(bytes) }
+        return nil
+    }
+
+    private func decodeCredential(_ credential: TransportCredential) -> AblyCredentialPayload? {
+        guard credential.provider == "ably",
+              let data = credential.opaquePayload.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              Set(object.keys) == ["transport_client_id", "publish_channel", "subscribe_channel", "capability_token"],
+              object.values.allSatisfy({ ($0 as? String)?.isEmpty == false })
+        else { return nil }
+        return try? WireJSON.decoder().decode(AblyCredentialPayload.self, from: data)
     }
 }
 

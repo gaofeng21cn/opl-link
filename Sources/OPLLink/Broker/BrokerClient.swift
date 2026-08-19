@@ -343,24 +343,18 @@ struct BrokerPairingStatus: Codable, Equatable, Sendable {
 struct BrokerCredentialResponse: Codable, Equatable, Sendable {
     let protocolVersion: String
     let transportProvider: String
-    let transportClientID: String
-    let publishChannel: String
-    let subscribeChannel: String
-    let channelEpoch: UInt64
-    let capabilityToken: String
-    let capabilityExpiresAt: Date
+    let transportCredential: String
+    let keyEpoch: UInt64
+    let credentialExpiresAt: Date
     let pushRecipientID: String?
     let metadata: CohortMetadata?
 
     enum CodingKeys: String, CodingKey {
         case protocolVersion = "protocol_version"
         case transportProvider = "transport_provider"
-        case transportClientID = "transport_client_id"
-        case publishChannel = "publish_channel"
-        case subscribeChannel = "subscribe_channel"
-        case channelEpoch = "channel_epoch"
-        case capabilityToken = "capability_token"
-        case capabilityExpiresAt = "capability_expires_at"
+        case transportCredential = "transport_credential"
+        case keyEpoch = "key_epoch"
+        case credentialExpiresAt = "credential_expires_at"
         case pushRecipientID = "push_recipient_id"
         case metadata
     }
@@ -498,10 +492,10 @@ protocol WorkerServiceClient: AnyObject {
     func readPairing(pairingID: String, authorizationToken: String) async throws -> BrokerPairingStatus
     func confirmDesktop(pairingID: String, desktopPairToken: String, authenticationString: String) async throws -> BrokerPairingStatus
     func credentials(pairingID: String, deviceID: String, activeCredential: String) async throws -> BrokerCredentialResponse
-    func renameDevice(pairingID: String, deviceID: String, deviceLabel: String, authorizationToken: String) async throws -> BrokerDeviceRenameResponse
-    func registerPushRecipient(pairingID: String, deviceID: String, pushRecipientID: String, authorizationToken: String) async throws -> BrokerPushRecipientResponse
-    func deletePushRecipient(pairingID: String, deviceID: String, authorizationToken: String) async throws
-    func revoke(pairingID: String, authorizationToken: String) async throws -> BrokerRevokeResponse
+    func renameDevice(pairingID: String, deviceID: String, deviceLabel: String, authorizationToken: String, idempotencyKey: String) async throws -> BrokerDeviceRenameResponse
+    func registerPushRecipient(pairingID: String, deviceID: String, pushRecipientID: String, authorizationToken: String, idempotencyKey: String) async throws -> BrokerPushRecipientResponse
+    func deletePushRecipient(pairingID: String, deviceID: String, authorizationToken: String, idempotencyKey: String) async throws
+    func revoke(pairingID: String, authorizationToken: String, idempotencyKey: String) async throws -> BrokerRevokeResponse
     func readRevocation(receiptID: String, receiptToken: String) async throws -> BrokerRevocationStatus
 }
 
@@ -517,10 +511,10 @@ final class UnavailablePairingBroker: WorkerServiceClient {
     func readPairing(pairingID: String, authorizationToken: String) async throws -> BrokerPairingStatus { try unavailable() }
     func confirmDesktop(pairingID: String, desktopPairToken: String, authenticationString: String) async throws -> BrokerPairingStatus { try unavailable() }
     func credentials(pairingID: String, deviceID: String, activeCredential: String) async throws -> BrokerCredentialResponse { try unavailable() }
-    func renameDevice(pairingID: String, deviceID: String, deviceLabel: String, authorizationToken: String) async throws -> BrokerDeviceRenameResponse { try unavailable() }
-    func registerPushRecipient(pairingID: String, deviceID: String, pushRecipientID: String, authorizationToken: String) async throws -> BrokerPushRecipientResponse { try unavailable() }
-    func deletePushRecipient(pairingID: String, deviceID: String, authorizationToken: String) async throws { throw BrokerClientError.unavailable }
-    func revoke(pairingID: String, authorizationToken: String) async throws -> BrokerRevokeResponse { try unavailable() }
+    func renameDevice(pairingID: String, deviceID: String, deviceLabel: String, authorizationToken: String, idempotencyKey: String) async throws -> BrokerDeviceRenameResponse { try unavailable() }
+    func registerPushRecipient(pairingID: String, deviceID: String, pushRecipientID: String, authorizationToken: String, idempotencyKey: String) async throws -> BrokerPushRecipientResponse { try unavailable() }
+    func deletePushRecipient(pairingID: String, deviceID: String, authorizationToken: String, idempotencyKey: String) async throws { throw BrokerClientError.unavailable }
+    func revoke(pairingID: String, authorizationToken: String, idempotencyKey: String) async throws -> BrokerRevokeResponse { try unavailable() }
     func readRevocation(receiptID: String, receiptToken: String) async throws -> BrokerRevocationStatus { try unavailable() }
 }
 
@@ -590,20 +584,20 @@ final class BrokerClient: WorkerServiceClient {
         try await request(method: "POST", path: "/pairings/\(pairingID)/credentials", body: CredentialsBody(protocolVersion: EncryptedEnvelope.protocolVersion, deviceID: deviceID), authorizationToken: activeCredential, response: BrokerCredentialResponse.self)
     }
 
-    func renameDevice(pairingID: String, deviceID: String, deviceLabel: String, authorizationToken: String) async throws -> BrokerDeviceRenameResponse {
-        try await request(method: "PATCH", path: "/pairings/\(pairingID)/devices/\(deviceID)", body: RenameDeviceBody(protocolVersion: EncryptedEnvelope.protocolVersion, deviceLabel: deviceLabel), authorizationToken: authorizationToken, response: BrokerDeviceRenameResponse.self)
+    func renameDevice(pairingID: String, deviceID: String, deviceLabel: String, authorizationToken: String, idempotencyKey: String) async throws -> BrokerDeviceRenameResponse {
+        try await request(method: "PATCH", path: "/pairings/\(pairingID)/devices/\(deviceID)", body: RenameDeviceBody(protocolVersion: EncryptedEnvelope.protocolVersion, deviceLabel: deviceLabel), idempotencyKey: idempotencyKey, authorizationToken: authorizationToken, response: BrokerDeviceRenameResponse.self)
     }
 
-    func registerPushRecipient(pairingID: String, deviceID: String, pushRecipientID: String, authorizationToken: String) async throws -> BrokerPushRecipientResponse {
-        try await request(method: "PUT", path: "/pairings/\(pairingID)/devices/\(deviceID)/push-registration", body: PushRecipientBody(protocolVersion: EncryptedEnvelope.protocolVersion, pushRecipientID: pushRecipientID), authorizationToken: authorizationToken, response: BrokerPushRecipientResponse.self)
+    func registerPushRecipient(pairingID: String, deviceID: String, pushRecipientID: String, authorizationToken: String, idempotencyKey: String) async throws -> BrokerPushRecipientResponse {
+        try await request(method: "PUT", path: "/pairings/\(pairingID)/devices/\(deviceID)/push-registration", body: PushRecipientBody(protocolVersion: EncryptedEnvelope.protocolVersion, pushRecipientID: pushRecipientID), idempotencyKey: idempotencyKey, authorizationToken: authorizationToken, response: BrokerPushRecipientResponse.self)
     }
 
-    func deletePushRecipient(pairingID: String, deviceID: String, authorizationToken: String) async throws {
-        _ = try await request(method: "DELETE", path: "/pairings/\(pairingID)/devices/\(deviceID)/push-registration", body: ProtocolOnlyBody(protocolVersion: EncryptedEnvelope.protocolVersion), authorizationToken: authorizationToken, response: EmptyResponse.self)
+    func deletePushRecipient(pairingID: String, deviceID: String, authorizationToken: String, idempotencyKey: String) async throws {
+        _ = try await request(method: "DELETE", path: "/pairings/\(pairingID)/devices/\(deviceID)/push-registration", body: ProtocolOnlyBody(protocolVersion: EncryptedEnvelope.protocolVersion), idempotencyKey: idempotencyKey, authorizationToken: authorizationToken, response: EmptyResponse.self)
     }
 
-    func revoke(pairingID: String, authorizationToken: String) async throws -> BrokerRevokeResponse {
-        try await request(method: "DELETE", path: "/pairings/\(pairingID)", body: ProtocolOnlyBody(protocolVersion: EncryptedEnvelope.protocolVersion), authorizationToken: authorizationToken, response: BrokerRevokeResponse.self)
+    func revoke(pairingID: String, authorizationToken: String, idempotencyKey: String) async throws -> BrokerRevokeResponse {
+        try await request(method: "DELETE", path: "/pairings/\(pairingID)", body: ProtocolOnlyBody(protocolVersion: EncryptedEnvelope.protocolVersion), idempotencyKey: idempotencyKey, authorizationToken: authorizationToken, response: BrokerRevokeResponse.self)
     }
 
     func readRevocation(receiptID: String, receiptToken: String) async throws -> BrokerRevocationStatus {
@@ -673,10 +667,10 @@ final class BrokerClientFromQR: WorkerServiceClient {
     func readPairing(pairingID: String, authorizationToken: String) async throws -> BrokerPairingStatus { try await active().readPairing(pairingID: pairingID, authorizationToken: authorizationToken) }
     func confirmDesktop(pairingID: String, desktopPairToken: String, authenticationString: String) async throws -> BrokerPairingStatus { try await active().confirmDesktop(pairingID: pairingID, desktopPairToken: desktopPairToken, authenticationString: authenticationString) }
     func credentials(pairingID: String, deviceID: String, activeCredential: String) async throws -> BrokerCredentialResponse { try await active().credentials(pairingID: pairingID, deviceID: deviceID, activeCredential: activeCredential) }
-    func renameDevice(pairingID: String, deviceID: String, deviceLabel: String, authorizationToken: String) async throws -> BrokerDeviceRenameResponse { try await active().renameDevice(pairingID: pairingID, deviceID: deviceID, deviceLabel: deviceLabel, authorizationToken: authorizationToken) }
-    func registerPushRecipient(pairingID: String, deviceID: String, pushRecipientID: String, authorizationToken: String) async throws -> BrokerPushRecipientResponse { try await active().registerPushRecipient(pairingID: pairingID, deviceID: deviceID, pushRecipientID: pushRecipientID, authorizationToken: authorizationToken) }
-    func deletePushRecipient(pairingID: String, deviceID: String, authorizationToken: String) async throws { try await active().deletePushRecipient(pairingID: pairingID, deviceID: deviceID, authorizationToken: authorizationToken) }
-    func revoke(pairingID: String, authorizationToken: String) async throws -> BrokerRevokeResponse { try await active().revoke(pairingID: pairingID, authorizationToken: authorizationToken) }
+    func renameDevice(pairingID: String, deviceID: String, deviceLabel: String, authorizationToken: String, idempotencyKey: String) async throws -> BrokerDeviceRenameResponse { try await active().renameDevice(pairingID: pairingID, deviceID: deviceID, deviceLabel: deviceLabel, authorizationToken: authorizationToken, idempotencyKey: idempotencyKey) }
+    func registerPushRecipient(pairingID: String, deviceID: String, pushRecipientID: String, authorizationToken: String, idempotencyKey: String) async throws -> BrokerPushRecipientResponse { try await active().registerPushRecipient(pairingID: pairingID, deviceID: deviceID, pushRecipientID: pushRecipientID, authorizationToken: authorizationToken, idempotencyKey: idempotencyKey) }
+    func deletePushRecipient(pairingID: String, deviceID: String, authorizationToken: String, idempotencyKey: String) async throws { try await active().deletePushRecipient(pairingID: pairingID, deviceID: deviceID, authorizationToken: authorizationToken, idempotencyKey: idempotencyKey) }
+    func revoke(pairingID: String, authorizationToken: String, idempotencyKey: String) async throws -> BrokerRevokeResponse { try await active().revoke(pairingID: pairingID, authorizationToken: authorizationToken, idempotencyKey: idempotencyKey) }
     func readRevocation(receiptID: String, receiptToken: String) async throws -> BrokerRevocationStatus { try await active().readRevocation(receiptID: receiptID, receiptToken: receiptToken) }
 
     private func active() throws -> BrokerClient { guard let client else { throw BrokerClientError.unavailable }; return client }

@@ -2,43 +2,34 @@ import Foundation
 
 struct TransportCredential: Sendable, Equatable {
     let provider: String
-    let clientID: String
-    let outboundChannel: String
-    let inboundChannel: String
-    let channelEpoch: UInt64
-    let capabilityToken: String
+    /// Provider-specific bytes remain opaque to the core and are decoded only by
+    /// the selected transport adapter.
+    let opaquePayload: String
+    let keyEpoch: UInt64
     let expiresAt: Date
     let pushRecipientID: String?
     let metadata: CohortMetadata
 
     init(
         provider: String,
-        clientID: String,
-        outboundChannel: String,
-        inboundChannel: String,
-        channelEpoch: UInt64,
-        capabilityToken: String,
+        opaquePayload: String,
+        keyEpoch: UInt64,
         expiresAt: Date,
         pushRecipientID: String?,
         metadata: CohortMetadata
     ) {
         self.provider = provider
-        self.clientID = clientID
-        self.outboundChannel = outboundChannel
-        self.inboundChannel = inboundChannel
-        self.channelEpoch = channelEpoch
-        self.capabilityToken = capabilityToken
+        self.opaquePayload = opaquePayload
+        self.keyEpoch = keyEpoch
         self.expiresAt = expiresAt
         self.pushRecipientID = pushRecipientID
         self.metadata = metadata
     }
 
     var isUsable: Bool {
-        provider == "ably"
-            && !clientID.isEmpty
-            && !outboundChannel.isEmpty
-            && !inboundChannel.isEmpty
-            && !capabilityToken.isEmpty
+        !provider.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !opaquePayload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && keyEpoch > 0
             && expiresAt > Date()
     }
 }
@@ -82,6 +73,7 @@ enum RemoteTransportError: Error, Equatable, LocalizedError, Sendable {
 enum RemoteTransportEvent: Sendable {
     case connectionChanged(TransportConnectionState)
     case encryptedEvent(EncryptedEnvelope)
+    case revocationRequested(receiptID: String)
     case credentialsExpiring
     case pushRegistrationChanged(RemotePushRegistrationState)
     case terminal(RemoteTransportError)

@@ -24,6 +24,16 @@ struct PendingRevocationReceipt: Codable, Equatable, Sendable {
     let token: String
 }
 
+struct PendingIdempotencyOperation: Codable, Equatable, Sendable {
+    let idempotencyKey: String
+    let requestFingerprint: String
+
+    init(idempotencyKey: String = UUID().uuidString, requestFingerprint: String) {
+        self.idempotencyKey = idempotencyKey
+        self.requestFingerprint = requestFingerprint
+    }
+}
+
 struct PairKeyMaterial: Codable, Equatable, Sendable {
     let schemaVersion: Int
     let provider: String
@@ -39,6 +49,11 @@ struct PairKeyMaterial: Codable, Equatable, Sendable {
     let serviceOrigin: URL?
     let contentMetadata: CohortMetadata?
     var pendingRevocationReceipt: PendingRevocationReceipt?
+    var pendingRevocationIdempotencyKey: String?
+    var pendingRenameOperation: PendingIdempotencyOperation?
+    var pendingPushRegistrationOperation: PendingIdempotencyOperation?
+    var pendingPushDeletionOperation: PendingIdempotencyOperation?
+    var pendingRevocationPushDeletionCompleted: Bool
 
     init(
         pairID: String,
@@ -54,6 +69,11 @@ struct PairKeyMaterial: Codable, Equatable, Sendable {
         serviceOrigin: URL? = nil,
         contentMetadata: CohortMetadata? = nil,
         pendingRevocationReceipt: PendingRevocationReceipt? = nil,
+        pendingRevocationIdempotencyKey: String? = nil,
+        pendingRenameOperation: PendingIdempotencyOperation? = nil,
+        pendingPushRegistrationOperation: PendingIdempotencyOperation? = nil,
+        pendingPushDeletionOperation: PendingIdempotencyOperation? = nil,
+        pendingRevocationPushDeletionCompleted: Bool = false,
         provider: String = "ably",
         schemaVersion: Int = 2
     ) {
@@ -71,6 +91,11 @@ struct PairKeyMaterial: Codable, Equatable, Sendable {
         self.serviceOrigin = serviceOrigin ?? brokerURL
         self.contentMetadata = contentMetadata
         self.pendingRevocationReceipt = pendingRevocationReceipt
+        self.pendingRevocationIdempotencyKey = pendingRevocationIdempotencyKey
+        self.pendingRenameOperation = pendingRenameOperation
+        self.pendingPushRegistrationOperation = pendingPushRegistrationOperation
+        self.pendingPushDeletionOperation = pendingPushDeletionOperation
+        self.pendingRevocationPushDeletionCompleted = pendingRevocationPushDeletionCompleted
     }
 
     enum CodingKeys: String, CodingKey {
@@ -88,6 +113,11 @@ struct PairKeyMaterial: Codable, Equatable, Sendable {
         case serviceOrigin = "service_origin"
         case contentMetadata = "content_metadata"
         case pendingRevocationReceipt = "pending_revocation_receipt"
+        case pendingRevocationIdempotencyKey = "pending_revocation_idempotency_key"
+        case pendingRenameOperation = "pending_rename_operation"
+        case pendingPushRegistrationOperation = "pending_push_registration_operation"
+        case pendingPushDeletionOperation = "pending_push_deletion_operation"
+        case pendingRevocationPushDeletionCompleted = "pending_revocation_push_deletion_completed"
     }
 
     init(from decoder: Decoder) throws {
@@ -106,7 +136,12 @@ struct PairKeyMaterial: Codable, Equatable, Sendable {
         serviceOrigin = try container.decodeIfPresent(URL.self, forKey: .serviceOrigin)
         contentMetadata = try container.decodeIfPresent(CohortMetadata.self, forKey: .contentMetadata)
         pendingRevocationReceipt = try container.decodeIfPresent(PendingRevocationReceipt.self, forKey: .pendingRevocationReceipt)
-        guard schemaVersion == 2, provider == "ably" else {
+        pendingRevocationIdempotencyKey = try container.decodeIfPresent(String.self, forKey: .pendingRevocationIdempotencyKey)
+        pendingRenameOperation = try container.decodeIfPresent(PendingIdempotencyOperation.self, forKey: .pendingRenameOperation)
+        pendingPushRegistrationOperation = try container.decodeIfPresent(PendingIdempotencyOperation.self, forKey: .pendingPushRegistrationOperation)
+        pendingPushDeletionOperation = try container.decodeIfPresent(PendingIdempotencyOperation.self, forKey: .pendingPushDeletionOperation)
+        pendingRevocationPushDeletionCompleted = try container.decodeIfPresent(Bool.self, forKey: .pendingRevocationPushDeletionCompleted) ?? false
+        guard schemaVersion == 2, !provider.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw EnvelopeCryptoError.invalidKeyEpoch
         }
     }
