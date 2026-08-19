@@ -1,4 +1,5 @@
 import releaseCohort from '../../release-cohort.json';
+import { parseAblyApiKey } from './ably';
 import { sha256Hex, canonicalJson } from './crypto';
 import {
   COHORT_LIMIT,
@@ -14,7 +15,14 @@ import {
   type ServiceConfig,
 } from './types';
 
+export class SecretConfigurationError extends Error {
+  constructor() {
+    super('invalid_secret_configuration');
+  }
+}
+
 export function serviceConfig(env: Env): ServiceConfig {
+  validateSecretConfiguration(env);
   requireLockedValue(env.OPL_LINK_ENVIRONMENT, releaseCohort.environment, 'environment');
   requireLockedValue(env.OPL_LINK_COHORT_ID, releaseCohort.cohort_id, 'cohort_id');
   requireLockedValue(env.OPL_LINK_SERVICE_ORIGIN, releaseCohort.service_origin, 'service_origin');
@@ -52,6 +60,23 @@ export function serviceConfig(env: Env): ServiceConfig {
   };
 }
 
+/**
+ * Validate deployment secrets before any request path can touch D1. These are
+ * intentionally format-only checks: the values never appear in a response or
+ * log, while the provider-specific API key shape is still rejected early.
+ */
+export function validateSecretConfiguration(env: Env): void {
+  requireSecret(env.OPL_LINK_TOKEN_HASH_KEY, 32);
+  requireSecret(env.OPL_LINK_IDEMPOTENCY_ENCRYPTION_KEY, 32);
+  requireSecret(env.OPL_LINK_OPERATOR_TOKEN, 16);
+
+  try {
+    parseAblyApiKey(env.ABLY_API_KEY);
+  } catch {
+    throw new SecretConfigurationError();
+  }
+}
+
 export async function configDigest(config: ServiceConfig): Promise<string> {
   const digest = `sha256:${await sha256Hex(canonicalJson({
     environment: config.environment,
@@ -81,6 +106,18 @@ export function configSummary(config: ServiceConfig): Record<string, unknown> {
 
 function requireLockedValue(value: string | undefined, expected: string, name: string): void {
   if (value !== undefined && value.trim() !== expected) throw new Error(`release_cohort_${name}_mismatch`);
+}
+
+function requireSecret(value: unknown, minimumLength: number): void {
+  if (
+    typeof value !== 'string' ||
+    value !== value.trim() ||
+    value.length < minimumLength ||
+    value.length > 1024 ||
+    !/^[\x21-\x7E]+$/.test(value)
+  ) {
+    throw new SecretConfigurationError();
+  }
 }
 
 function isHttpsOrigin(value: string): boolean {

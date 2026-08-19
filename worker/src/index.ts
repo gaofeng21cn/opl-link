@@ -1,6 +1,6 @@
 import { authenticationString, crockfordCode, randomId, randomToken, tokenHash, validOpaqueId, validPublicKey } from './crypto';
-import { channels, issueScopedJwt, publishRevocation } from './ably';
-import { configDigest, configSummary, serviceConfig } from './config';
+import { channels, issueScopedJwt, probeAbly, publishRevocation } from './ably';
+import { configDigest, configSummary, SecretConfigurationError, serviceConfig } from './config';
 import { errors, errorResult, HttpError, logError } from './errors';
 import { idempotencyKey, runIdempotent } from './idempotency';
 import {
@@ -35,12 +35,21 @@ export async function handleRequest(request: Request, env: Env, executionContext
       return response(jsonResult(200, { status: 'ok' }), requestId);
     }
     const config = serviceConfig(env);
-    if (executionContext && env.OPL_LINK_DB) executionContext.waitUntil(cleanupRetention(env.OPL_LINK_DB, context.now).catch(() => undefined));
+    if (isProbePath(pathname) && config.environment !== 'validation') throw errors.invalidRequest();
+    // Missing Idempotency-Key must be a zero-side-effect rejection for every
+    // mutation. Do not let background retention cleanup turn that rejection
+    // into a D1 write before the route validates its request.
+    if (executionContext && env.OPL_LINK_DB && shouldScheduleRetention(request)) {
+      executionContext.waitUntil(cleanupRetention(env.OPL_LINK_DB, context.now).catch(() => undefined));
+    }
     if (request.method === 'GET' && (pathname === '/metadata' || pathname === `${BASE_PATH}/metadata`)) {
       return response(await metadataResult(env, config), requestId);
     }
     if (pathname === '/readyz' || pathname === `${BASE_PATH}/readyz`) {
       return await ready(request, env, config, context);
+    }
+    if (request.method === 'GET' && isProbePath(pathname)) {
+      return await probe(request, env, config, context);
     }
     if (request.method === 'GET' && pathname === `${BASE_PATH}/capacity`) {
       requireOperator(request, env);
@@ -57,7 +66,7 @@ export async function handleRequest(request: Request, env: Env, executionContext
     return response(result, requestId);
   } catch (error) {
     logError(requestId, pathname, error);
-    return response(errorResult(error, requestId), requestId);
+    return response(errorResult(error instanceof SecretConfigurationError ? errors.serviceUnavailable() : error, requestId), requestId);
   }
 }
 
@@ -104,8 +113,37 @@ async function ready(request: Request, env: Env, config: ServiceConfig, context:
       database_read: true,
       database_write: true,
       scoped_jwt_issuance: true,
+      secrets_validated: true,
       provider: config.provider,
       active_pair_count: after.active_pair_count,
+    }), context.requestId);
+  } catch (error) {
+    const result = errorResult(error instanceof HttpError ? error : errors.serviceUnavailable(), context.requestId);
+    return response(result, context.requestId);
+  }
+}
+
+async function probe(request: Request, env: Env, config: ServiceConfig, context: RequestContext): Promise<Response> {
+  if (request.method !== 'GET' || config.environment !== 'validation') throw errors.invalidRequest();
+  requireOperator(request, env);
+  try {
+    await readLockedCapacity(env.OPL_LINK_DB, config);
+    const marker = `probe-${randomToken(12)}`;
+    const now = context.now.toISOString();
+    const write = await env.OPL_LINK_DB.batch([
+      env.OPL_LINK_DB.prepare('INSERT INTO idempotency_responses(route, actor, idempotency_key, request_digest, response_status, response_headers, response_ciphertext, response_iv, created_at, expires_at) VALUES (?, ?, ?, ?, 204, \'{}\', \'\', \'\', ?, ?)').bind('/probe', 'operator', marker, marker, now, now),
+      env.OPL_LINK_DB.prepare('DELETE FROM idempotency_responses WHERE route = ? AND actor = ? AND idempotency_key = ?').bind('/probe', 'operator', marker),
+    ]);
+    if ((write[0]?.meta?.changes ?? 0) !== 1) throw errors.serviceUnavailable();
+    const jwt = await issueScopedJwt(env, fakeReadinessPair(), 'desktop', 'probe', context.now, 60);
+    if (!jwt.token || !(await probeAbly(env, marker))) throw errors.providerUnavailable();
+    return response(jsonResult(200, {
+      status: 'ok',
+      protocol_version: config.protocolVersion,
+      database_read: true,
+      database_write: true,
+      scoped_jwt_issuance: true,
+      ably_reachability: true,
     }), context.requestId);
   } catch (error) {
     const result = errorResult(error instanceof HttpError ? error : errors.serviceUnavailable(), context.requestId);
@@ -485,6 +523,16 @@ function requireBearer(request: Request): string {
   const token = value.replace(/^Bearer\s+/i, '').trim();
   if (!token || token.length > 512) throw errors.credentialInvalid();
   return token;
+}
+
+function shouldScheduleRetention(request: Request): boolean {
+  if (request.method === 'GET') return true;
+  const key = request.headers.get('Idempotency-Key')?.trim() ?? '';
+  return key.length > 0 && key.length <= 256;
+}
+
+function isProbePath(pathname: string): boolean {
+  return pathname === '/probe' || pathname === `${BASE_PATH}/probe`;
 }
 
 function constantTime(left: string, right: string): boolean {

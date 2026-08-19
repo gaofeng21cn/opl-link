@@ -39,6 +39,21 @@
     "provider_secret_in_client": false,
     "operator_invitation_authentication": "Authorization_Bearer_worker_secret",
     "push_admin_capability_in_client": false,
+    "secret_validation": {
+      "fail_closed_before_d1": true,
+      "required_bindings": [
+        "OPL_LINK_TOKEN_HASH_KEY",
+        "OPL_LINK_IDEMPOTENCY_ENCRYPTION_KEY",
+        "OPL_LINK_OPERATOR_TOKEN",
+        "ABLY_API_KEY"
+      ],
+      "formats": {
+        "OPL_LINK_TOKEN_HASH_KEY": "printable_ascii_min_32",
+        "OPL_LINK_IDEMPOTENCY_ENCRYPTION_KEY": "printable_ascii_min_32",
+        "OPL_LINK_OPERATOR_TOKEN": "printable_ascii_min_16",
+        "ABLY_API_KEY": "ably_key_name_colon_secret"
+      }
+    },
     "service_origin_generation": "repository_root_release_cohort_generated_from_OPL_LINK_SERVICE_ORIGIN_or_explicit_validation_placeholder",
     "idempotency_response_encryption": {
       "algorithm": "AES-256-GCM",
@@ -100,6 +115,20 @@
           "config_digest",
           "deployment_state"
         ]
+      },
+      {
+        "method": "GET",
+        "path": "/v1/remote-companion/probe",
+        "auth": "operator_bearer",
+        "environment": "validation_only",
+        "response": [
+          "protocol_version",
+          "database_read",
+          "database_write",
+          "scoped_jwt_issuance",
+          "ably_reachability"
+        ],
+        "response_contains_secrets": false
       },
       {
         "method": "POST",
@@ -392,7 +421,15 @@
   },
   "operations": {
     "health": "worker_https_health_route",
-    "readiness": "worker_can_read_write_d1_and_issue_a_scoped_test_jwt_without_exposing_secrets",
+    "readiness": "worker_can_read_write_d1_validate_all_secrets_and_issue_a_scoped_test_jwt_without_exposing_secrets",
+    "validation_probe": {
+      "path": "/v1/remote-companion/probe",
+      "auth": "operator_bearer",
+      "environment": "validation_only",
+      "checks": ["d1_read", "d1_write", "scoped_jwt_issuance", "ably_reachability"],
+      "response_contains_secrets": false,
+      "production_behavior": "route_fails_closed"
+    },
     "deploy": "cloudflare_workers_deployment_with_d1_binding",
     "persistent_volume_required": false,
     "always_on_process_monitoring_required": false

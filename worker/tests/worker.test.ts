@@ -97,8 +97,83 @@ describe('worker metadata and health', () => {
     expect(value.database_read).toBe(true);
     expect(value.database_write).toBe(true);
     expect(value.scoped_jwt_issuance).toBe(true);
+    expect(value.secrets_validated).toBe(true);
     expect(JSON.stringify(value)).not.toContain('test-secret');
     expect(JSON.stringify(value)).not.toContain('capability_token');
+  });
+
+  it('exposes an operator-only validation probe without returning token material', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 201 }));
+    try {
+      const response = await request('GET', '/v1/remote-companion/probe', undefined, { Authorization: `Bearer ${operator}` });
+      const value = await json(response);
+      expect(response.status).toBe(200);
+      expect(value.database_read).toBe(true);
+      expect(value.database_write).toBe(true);
+      expect(value.scoped_jwt_issuance).toBe(true);
+      expect(value.ably_reachability).toBe(true);
+      expect(JSON.stringify(value)).not.toContain('test-secret');
+      expect(JSON.stringify(value)).not.toContain('capability_token');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock.mock.calls[0]?.[0]).toMatch(/^https:\/\/rest\.ably\.io\/channels\/opl-link%3Avalidation%3Aprobe%3A/);
+      expect(fetchMock.mock.calls[0]?.[1]).toEqual(expect.objectContaining({ body: JSON.stringify([{ name: 'opl.link.probe' }]) }));
+    } finally {
+      fetchMock.mockRestore();
+    }
+  });
+
+  it('fails closed on each malformed secret before touching D1', async () => {
+    const secretCases = [
+      ['OPL_LINK_TOKEN_HASH_KEY', ''],
+      ['OPL_LINK_IDEMPOTENCY_ENCRYPTION_KEY', 'too-short'],
+      ['OPL_LINK_OPERATOR_TOKEN', 'invalid'],
+      ['ABLY_API_KEY', 'not-an-ably-api-key'],
+    ] as const;
+
+    for (const [name, value] of secretCases) {
+      const before = await env.OPL_LINK_DB.prepare('SELECT active_pair_count, active_pair_limit, warning_threshold FROM service_capacity WHERE id = ?').bind('remote-companion').first();
+      const response = await handleRequest(
+        new Request('https://worker.test/v1/remote-companion/invitations', {
+          method: 'POST',
+          headers: { ...headers({ Authorization: `Bearer ${operator}`, 'Idempotency-Key': `invalid-secret-${name}` }) },
+          body: JSON.stringify(body()),
+        }),
+        { ...env, [name]: value } as any,
+      );
+      expect(response.status).toBe(503);
+      expect((await json(response)).error_code).toBe('service_unavailable');
+      const after = await env.OPL_LINK_DB.prepare('SELECT active_pair_count, active_pair_limit, warning_threshold FROM service_capacity WHERE id = ?').bind('remote-companion').first();
+      expect(after).toEqual(before);
+      const invitations = await env.OPL_LINK_DB.prepare('SELECT COUNT(*) AS count FROM invitations WHERE status = \'active\'').first<{ count: number }>();
+      expect(invitations?.count).toBe(0);
+    }
+  });
+
+  it('does not schedule retention or write D1 when invitation or pairing lacks an idempotency key', async () => {
+    const invitation = await createInvitation('missing-key-seed');
+    await env.OPL_LINK_DB.prepare('INSERT INTO idempotency_responses(route, actor, idempotency_key, request_digest, response_status, response_headers, response_ciphertext, response_iv, created_at, expires_at) VALUES (?, ?, ?, ?, 200, ?, ?, ?, ?, ?)')
+      .bind('/expired', 'test', 'expired-marker', 'digest', '{}', 'ciphertext', 'iv', '1970-01-01T00:00:00.000Z', '1970-01-01T00:00:00.000Z')
+      .run();
+    const waitUntil = vi.fn();
+
+    const invitationResponse = await handleRequest(
+      new Request('https://worker.test/v1/remote-companion/invitations', { method: 'POST', headers: headers({ Authorization: `Bearer ${operator}` }), body: JSON.stringify(body()) }),
+      env,
+      { waitUntil } as any,
+    );
+    const pairingResponse = await handleRequest(
+      new Request('https://worker.test/v1/remote-companion/pairings', { method: 'POST', headers: headers(), body: JSON.stringify(body({ invitation_code: invitation, desktop_device_id: 'missing-key-desktop', desktop_public_key: publicKey })) }),
+      env,
+      { waitUntil } as any,
+    );
+
+    expect(invitationResponse.status).toBe(400);
+    expect(pairingResponse.status).toBe(400);
+    expect(waitUntil).not.toHaveBeenCalled();
+    const expired = await env.OPL_LINK_DB.prepare('SELECT id FROM idempotency_responses WHERE idempotency_key = ?').bind('expired-marker').first<{ id: number }>();
+    expect(expired).toBeTruthy();
+    const pairings = await env.OPL_LINK_DB.prepare('SELECT COUNT(*) AS count FROM pairings').first<{ count: number }>();
+    expect(pairings?.count).toBe(0);
   });
 });
 
