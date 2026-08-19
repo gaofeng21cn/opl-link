@@ -9,10 +9,10 @@ OPL Link 是 desktop-authoritative 的薄客户端。当前目标是 **Ably Free
 D1 Free**：Ably 负责实时密文和 APNs 通用信号，Worker/D1 负责邀请、配对、短期 JWT、设备授权
 和撤销。没有用户维护的 24 小时服务器，也不依赖公网桌面地址、Tunnel、VPN、OPL Cloud 或 TKE。
 
-当前 iOS、Shell 与 `service/*.go` 仍保留 Tencent + Go/SQLite 迁移路线；Worker successor source
-已在 `worker/` 提供 validation cohort 实现。这些旧源码不符合目标，是 successor 纵向链路闭合前
-保留的 `active_gap`，不是生产 fallback 或发布前置。Worker 的 placeholder origin 与
-`deployment_state=not_live_qualified` 不代表已部署。
+当前 iOS Ably adapter、Worker successor 和 desktop Connector Package source 已实现；Shell legacy
+caller、`service/*.go`、SQLite 与 Tencent source 仍作为 successor 纵向链路闭合前的迁移缺口保留，
+不是生产 fallback 或发布前置。Worker 的 placeholder origin 与
+`deployment_state=not_live_qualified` 不代表已部署，源码和模拟器测试也不证明真实跨端可用。
 
 ## Authority
 
@@ -36,8 +36,8 @@ OPL Connect 管理 Connector Package，不接管被连接的完整产品。OPL L
 
 该 Package 必须复用 OPL Framework 唯一 Cordis Host。Shell 只消费
 `app_state.ui_contributions` 并通过 canonical App action bridge 执行动作，不做独立 Package
-discovery、provider lifecycle 或配对状态持久化。当前 Connector 业务源码仍在 Shell，目标 Package
-尚未实现，因此这是明确的迁移缺口而非完成态。
+discovery、provider lifecycle 或配对状态持久化。目标 Package source 已在本仓实现；Framework
+projection/payload、Shell caller 切换、安装态和真实纵向链路仍分别以 owner 仓和运行时回读为准。
 
 Connector 使用 `remote_companion_access` 标准声明式视图贡献到 `设置 > 资源 > 消息与连接`。Package
 descriptor 当前、已安装、已启用且可调用，Framework Host 已接入，贡献与 data/action refs 均有效
@@ -64,7 +64,7 @@ Worker/D1 只看到不透明 pair/device 标识、公钥、token hash、授权�
 
 ## Provider 选择门
 
-Ably 是当前目标，不是已验证的 active provider。开始 adapter 实施前，先在移动、联通、电信和
+Ably 是当前目标，不是已验证的 active provider。将 adapter 纳入真实 release path 前，先在移动、联通、电信和
 代表性 Wi-Fi 上验证：
 
 - Ably DNS/TLS/WSS 建连、双向 publish/subscribe、断网恢复和 foreground resume；

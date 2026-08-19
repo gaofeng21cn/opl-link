@@ -11,7 +11,7 @@
     "desktop_connector_module": "opl_connect.remote_companion_connector",
     "desktop_connector_runtime_host": "one-person-lab-framework_single_cordis_host",
     "shell_role": "framework_projection_renderer_and_canonical_app_state_action_bridge_only",
-    "desktop_connector_target_package_implemented": false,
+    "desktop_connector_target_package_implemented": true,
     "legacy_shell_connector_migration_required": true,
     "mobile_client_owner": "opl-link",
     "always_on_server_required": false,
@@ -486,8 +486,8 @@
     "always_on_process_monitoring_required": false
   },
   "implementation_gap": {
-    "current_source": "single_go_net_http_process_sqlite_volume_and_tencent_provider",
-    "current_source_is_target_runtime": false,
+    "legacy_source": "single_go_net_http_process_sqlite_volume_and_tencent_provider",
+    "legacy_source_is_target_runtime": false,
     "worker_source_implemented": true,
     "d1_schema_implemented": true,
     "ably_jwt_issuer_implemented": true,

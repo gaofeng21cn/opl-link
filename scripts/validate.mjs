@@ -34,7 +34,7 @@ assert.equal(profile.schema, 'opl_link_ios_client_profile.v2');
 assert.equal(profile.owner, 'opl-link');
 assert.equal(
   profile.state,
-  'conversation_client_source_present_serverless_target_not_implemented_or_live_qualified',
+  'conversation_client_and_serverless_target_source_present_not_live_qualified',
 );
 assert.deepEqual(profile.product_identity, {
   app_store_name: 'OPL Link',
@@ -66,7 +66,7 @@ assert.deepEqual(profile.target_architecture, {
 });
 assert.deepEqual(profile.wire_compatibility, {
   protocol: 'opl_remote_transport.v1',
-  target_status: 'provider_neutral_control_plane_and_credential_wire_requires_source_migration',
+  target_status: 'provider_neutral_control_plane_and_credential_wire_source_implemented_not_live_verified',
   legacy_action_aliases_remain_adapter_only: true,
   action_ids: [
     'canonical_task.list',
@@ -92,9 +92,9 @@ assert.equal(profile.implementation_status.conversation_first_ios_source_impleme
 assert.equal(profile.implementation_status.legacy_tencent_adapter_implemented, true);
 assert.equal(profile.implementation_status.legacy_tencent_sdk_source_integrated, true);
 assert.equal(profile.implementation_status.legacy_broker_wire_present, true);
-assert.equal(profile.implementation_status.ably_adapter_implemented, false);
-assert.equal(profile.implementation_status.worker_d1_pairing_wire_implemented, false);
-assert.equal(profile.implementation_status.target_credential_wire_implemented, false);
+assert.equal(profile.implementation_status.ably_adapter_implemented, true);
+assert.equal(profile.implementation_status.worker_d1_pairing_wire_implemented, true);
+assert.equal(profile.implementation_status.target_credential_wire_implemented, true);
 assert.equal(profile.implementation_status.mainland_china_probe_completed, false);
 assert.equal(profile.implementation_status.real_cross_device_pair_verified, false);
 assert.equal(profile.implementation_status.real_message_round_trip_verified, false);
@@ -104,7 +104,7 @@ assert.equal(profile.implementation_status.release_ready, false);
 
 assert.equal(transport.schema, 'opl_link_transport_adapter.v2');
 assert.equal(transport.protocol, 'opl_remote_transport.v1');
-assert.equal(transport.state, 'ably_target_selected_pending_probe_and_source_migration');
+assert.equal(transport.state, 'ably_target_source_implemented_pending_probe_and_live_cutover');
 assert.equal(transport.decision.selected_provider, 'ably');
 assert.equal(transport.decision.selected_plan, 'free');
 assert.equal(transport.decision.selection_status, 'pending_mainland_china_probe');
@@ -144,25 +144,38 @@ assert.deepEqual(transport.payload_semantics, {
   legacy_alias_policy:
     'v1_wire_compatibility_only_at_adapter_boundary_not_product_or_task_control_plane_authority',
 });
-assert.equal(transport.target_credential.provider, 'ably');
-assert.equal(transport.target_credential.format, 'ably_jwt');
+assert.equal(transport.target_credential.provider, 'release_cohort_selected_provider');
+assert.equal(transport.target_credential.selected_provider, 'ably');
+assert.equal(transport.target_credential.format, 'provider_neutral_opaque_transport_credential');
 assert.equal(transport.target_credential.issuer, 'opl-link_service_cloudflare_worker');
+assert.deepEqual(transport.target_credential.fields, [
+  'transport_provider',
+  'transport_credential',
+  'key_epoch',
+  'credential_expires_at',
+  'push_recipient_id',
+]);
+assert.deepEqual(transport.target_credential.provider_adapter_payloads.ably, {
+  format: 'strict_json_string',
+  fields: ['transport_client_id', 'publish_channel', 'subscribe_channel', 'capability_token'],
+});
 assert.equal(transport.target_credential.maximum_ttl_minutes, 60);
 assert.equal(transport.target_credential.provider_api_key_in_client, false);
 assert.equal(transport.envelope.provider_plaintext_conversation_content, false);
 assert.equal(transport.envelope.provider_history_is_conversation_truth, false);
 assert.equal(transport.envelope.offline_command_queue, false);
 assert.equal(transport.adapters.ably.role, 'selected_target');
-assert.equal(transport.adapters.ably.status, 'not_implemented_or_live_verified');
+assert.equal(transport.adapters.ably.status, 'source_implemented_not_live_verified');
 assert.equal(transport.adapters.ably.production_enabled, false);
 assert.equal(transport.adapters.tencent_cloud_im.role, 'legacy_source_and_conditional_alternative');
 assert.equal(transport.adapters.tencent_cloud_im.production_enabled, false);
 assert.equal(transport.adapters.tencent_cloud_im.must_not_run_in_parallel_with_ably, true);
+assert.equal(transport.implementation_gap.target_source_implemented, true);
 assert.equal(transport.implementation_gap.caller_cutover_complete, false);
 assert.equal(transport.implementation_gap.legacy_removal_allowed, false);
 
 assert.equal(pairing.schema, 'opl_link_pairing_client.v2');
-assert.equal(pairing.state, 'legacy_pairing_source_present_worker_d1_target_not_implemented');
+assert.equal(pairing.state, 'worker_d1_target_source_implemented_not_live_verified');
 assert.equal(
   pairing.authority.invite_and_pair_admission_owner,
   'opl-link/service_on_cloudflare_workers_and_d1',
@@ -189,9 +202,10 @@ assert(pairing.states.includes('revoking'));
 assert(pairing.local_persistence.encrypted_app_storage.includes('read_only_conversation_projection'));
 assert(pairing.local_persistence.forbidden.includes('offline_command_queue'));
 assert(pairing.local_persistence.forbidden.includes('task_control_plane_or_task_lifecycle_state'));
-assert.equal(pairing.implementation_gap.current_source_uses_broker_url_and_tencent_credentials, true);
-assert.equal(pairing.implementation_gap.target_worker_wire_implemented, false);
-assert.equal(pairing.implementation_gap.target_ably_transport_activation_implemented, false);
+assert.equal(pairing.implementation_gap.legacy_source_uses_broker_url_and_tencent_credentials, true);
+assert.equal(pairing.implementation_gap.target_worker_wire_implemented, true);
+assert.equal(pairing.implementation_gap.target_ably_transport_activation_implemented, true);
+assert.equal(pairing.implementation_gap.caller_cutover_complete, false);
 
 assert.equal(service.schema, 'opl_link_service.v2');
 assert.equal(service.owner, 'opl-link/service');
@@ -205,7 +219,7 @@ assert.deepEqual(service.target_runtime, {
   desktop_connector_module: 'opl_connect.remote_companion_connector',
   desktop_connector_runtime_host: 'one-person-lab-framework_single_cordis_host',
   shell_role: 'framework_projection_renderer_and_canonical_app_state_action_bridge_only',
-  desktop_connector_target_package_implemented: false,
+  desktop_connector_target_package_implemented: true,
   legacy_shell_connector_migration_required: true,
   mobile_client_owner: 'opl-link',
   always_on_server_required: false,
@@ -271,12 +285,9 @@ assert.deepEqual(
   [
     'protocol_version',
     'transport_provider',
-    'transport_client_id',
-    'publish_channel',
-    'subscribe_channel',
-    'channel_epoch',
-    'capability_token',
-    'capability_expires_at',
+    'transport_credential',
+    'key_epoch',
+    'credential_expires_at',
     'push_recipient_id',
   ],
 );
@@ -347,7 +358,7 @@ assert.deepEqual(service.free_quota_snapshot.official_refs, [
 assert.equal(service.free_quota_snapshot.recheck_before_beta_and_public_release, true);
 assert.equal(service.operations.persistent_volume_required, false);
 assert.equal(service.operations.always_on_process_monitoring_required, false);
-assert.equal(service.implementation_gap.current_source_is_target_runtime, false);
+assert.equal(service.implementation_gap.legacy_source_is_target_runtime, false);
 assert.equal(service.implementation_gap.worker_source_implemented, true);
 assert.equal(service.implementation_gap.d1_schema_implemented, true);
 assert.equal(service.implementation_gap.ably_jwt_issuer_implemented, true);

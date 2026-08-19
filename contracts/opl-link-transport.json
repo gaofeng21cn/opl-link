@@ -2,7 +2,7 @@
   "schema": "opl_link_transport_adapter.v2",
   "owner": "opl-link",
   "protocol": "opl_remote_transport.v1",
-  "state": "ably_target_selected_pending_probe_and_source_migration",
+  "state": "ably_target_source_implemented_pending_probe_and_live_cutover",
   "decision": {
     "selected_provider": "ably",
     "selected_plan": "free",
@@ -87,18 +87,28 @@
     ]
   },
   "target_credential": {
-    "provider": "ably",
-    "format": "ably_jwt",
+    "provider": "release_cohort_selected_provider",
+    "selected_provider": "ably",
+    "format": "provider_neutral_opaque_transport_credential",
     "issuer": "opl-link_service_cloudflare_worker",
     "fields": [
-      "transport_client_id",
-      "publish_channel",
-      "subscribe_channel",
-      "channel_epoch",
-      "capability_token",
-      "capability_expires_at",
+      "transport_provider",
+      "transport_credential",
+      "key_epoch",
+      "credential_expires_at",
       "push_recipient_id"
     ],
+    "provider_adapter_payloads": {
+      "ably": {
+        "format": "strict_json_string",
+        "fields": [
+          "transport_client_id",
+          "publish_channel",
+          "subscribe_channel",
+          "capability_token"
+        ]
+      }
+    },
     "maximum_ttl_minutes": 60,
     "capability": "publish_outbound_subscribe_inbound_and_manage_only_own_push_registration",
     "provider_api_key_in_client": false
@@ -114,7 +124,7 @@
   "adapters": {
     "ably": {
       "role": "selected_target",
-      "status": "not_implemented_or_live_verified",
+      "status": "source_implemented_not_live_verified",
       "production_enabled": false,
       "message_route": "two_pair_specific_directional_channels",
       "channels_per_active_pair": 2,
@@ -131,8 +141,9 @@
     }
   },
   "implementation_gap": {
-    "current_source": "tencent_im_adapter_and_tencent_specific_credential_model",
+    "legacy_source": "tencent_im_adapter_and_tencent_specific_credential_model",
     "target_source": "ably_adapter_and_provider_neutral_worker_credential_model",
+    "target_source_implemented": true,
     "caller_cutover_complete": false,
     "legacy_removal_allowed": false
   }

@@ -33,7 +33,7 @@
 
 ## Implementation Rules
 
-- 当前目标 transport 是 Ably Free，控制面是 Cloudflare Workers Free + D1 Free；实施前先完成
+- 当前目标 transport 是 Ably Free，控制面是 Cloudflare Workers Free + D1 Free；进入真实 release path 前先完成
   Ably、Worker endpoint 与 APNs 的大陆三网选择探针。只有探针证据不达标时，才经明确 decision
   将一个 release cohort 切换为腾讯云 IM。
 - 同一 release cohort 只允许一个 provider adapter；不得双写、镜像或运行时自动 fallback。

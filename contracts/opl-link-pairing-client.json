@@ -1,7 +1,7 @@
 {
   "schema": "opl_link_pairing_client.v2",
   "owner": "opl-link",
-  "state": "legacy_pairing_source_present_worker_d1_target_not_implemented",
+  "state": "worker_d1_target_source_implemented_not_live_verified",
   "authority": {
     "invite_and_pair_admission_owner": "opl-link/service_on_cloudflare_workers_and_d1",
     "service_contract_ref": "contracts/opl-link-service-contract.json",
@@ -83,8 +83,9 @@
     ]
   },
   "implementation_gap": {
-    "current_source_uses_broker_url_and_tencent_credentials": true,
-    "target_worker_wire_implemented": false,
-    "target_ably_transport_activation_implemented": false
+    "legacy_source_uses_broker_url_and_tencent_credentials": true,
+    "target_worker_wire_implemented": true,
+    "target_ably_transport_activation_implemented": true,
+    "caller_cutover_complete": false
   }
 }

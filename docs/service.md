@@ -24,8 +24,8 @@ OPL Cloud、TKE、VM、Docker 常驻容器或 SQLite persistent volume。
 
 目标 desktop Connector 是本仓 `packages/opl-link-desktop-connector`，归类为 OPL Connect 的
 `remote_companion_connector`，由 OPL Framework 唯一 Cordis Host 托管。Shell 只渲染 Framework
-projection 并提供 canonical App bridge。该目标 Package 尚未实现，当前 Shell Connector 源码仍是
-待迁移缺口。
+projection 并提供 canonical App bridge。目标 Package source 已在本仓实现；Framework/Shell caller
+绑定、安装态和真实链路仍是跨仓迁移缺口，不能由本仓源码状态代替。
 
 ## 部署与配置边界
 

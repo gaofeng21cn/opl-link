@@ -10,7 +10,7 @@
 <!--
 Owner: opl-link
 Purpose: public_ios_product_entry
-State: target_architecture_selected_implementation_and_live_qualification_pending
+State: target_source_implemented_deployment_and_live_qualification_pending
 -->
 
 ## 产品边界
@@ -48,15 +48,16 @@ Ably realtime、Worker token endpoint 与 Ably Push/APNs 探针。只有探针�
 已存在：
 
 - iOS 17+ SwiftUI conversation client、E2EE envelope、Keychain/projection 和 deterministic tests；
-- provider-neutral transport 外层；
+- provider-neutral transport/credential 外层和 Ably iOS adapter；
+- `opl-link-desktop-connector` Package、Ably JS adapter、可靠性与幂等恢复；
+- Worker/D1 routes、migration、scoped JWT、push registration、revoke 与本地测试；
 - 旧 Tencent iOS/desktop adapters；
 - 旧 Go + SQLite Link Service；
 - 一份 TestFlight carrier build 证据。
 
-旧 Tencent adapters、Go/SQLite Service 和 Tencent credential wire 不符合当前目标，均为
-`active_gap`。真实 Worker/D1 endpoint、真实跨端 pair/message/revoke、APNs 与大陆三网仍未完成。
-`worker/` 已提供 validation cohort source、D1 migration、scoped JWT、幂等密文回放和本地测试，
-但 `release-cohort.json` 使用 validation placeholder，不能当作已部署或 live qualification。现有
+旧 Tencent adapters、Go/SQLite Service 和 Tencent credential wire 不符合当前目标，均为待 Gate 1
+后退役的迁移缺口，不是 runtime fallback。真实 Worker/D1 endpoint、真实跨端 pair/message/revoke、
+APNs 与大陆三网仍未完成。`release-cohort.json` 使用 validation placeholder，不能当作已部署或 live qualification。现有
 TestFlight build 只证明编译、签名和上传，对判断 OPL Link 能否工作没有产品验收意义。
 
 后续顺序固定为：

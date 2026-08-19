@@ -1,7 +1,7 @@
 {
   "schema": "opl_link_ios_client_profile.v2",
   "owner": "opl-link",
-  "state": "conversation_client_source_present_serverless_target_not_implemented_or_live_qualified",
+  "state": "conversation_client_and_serverless_target_source_present_not_live_qualified",
   "product_identity": {
     "app_store_name": "OPL Link",
     "home_screen_name": "OPL Link",
@@ -31,7 +31,7 @@
   },
   "wire_compatibility": {
     "protocol": "opl_remote_transport.v1",
-    "target_status": "provider_neutral_control_plane_and_credential_wire_requires_source_migration",
+    "target_status": "provider_neutral_control_plane_and_credential_wire_source_implemented_not_live_verified",
     "legacy_action_aliases_remain_adapter_only": true,
     "action_ids": [
       "canonical_task.list",
@@ -96,9 +96,9 @@
     "legacy_tencent_adapter_implemented": true,
     "legacy_tencent_sdk_source_integrated": true,
     "legacy_broker_wire_present": true,
-    "ably_adapter_implemented": false,
-    "worker_d1_pairing_wire_implemented": false,
-    "target_credential_wire_implemented": false,
+    "ably_adapter_implemented": true,
+    "worker_d1_pairing_wire_implemented": true,
+    "target_credential_wire_implemented": true,
     "mainland_china_probe_completed": false,
     "real_cross_device_pair_verified": false,
     "real_message_round_trip_verified": false,
