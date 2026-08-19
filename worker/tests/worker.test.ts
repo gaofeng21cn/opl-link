@@ -7,6 +7,26 @@ import { handleRequest } from '../src/index';
 const protocol = 'opl_remote_transport.v1';
 const operator = 'test-operator-token';
 const publicKey = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+const connectorAblyCredentialFields = ['transport_client_id', 'publish_channel', 'subscribe_channel', 'capability_token'] as const;
+
+function parseConnectorAblyCredential(value: unknown): Record<(typeof connectorAblyCredentialFields)[number], string> {
+  if (typeof value !== 'string') throw new Error('transport_credential must be an opaque string');
+  let decoded: unknown;
+  try {
+    decoded = JSON.parse(value);
+  } catch {
+    throw new Error('transport_credential must contain JSON');
+  }
+  if (!decoded || typeof decoded !== 'object' || Array.isArray(decoded)) throw new Error('transport_credential must contain an object');
+  const object = decoded as Record<string, unknown>;
+  const expectedKeys = [...connectorAblyCredentialFields].sort();
+  const actualKeys = Object.keys(object).sort();
+  if (JSON.stringify(actualKeys) !== JSON.stringify(expectedKeys)) throw new Error('transport_credential fields are not adapter-owned');
+  if (connectorAblyCredentialFields.some((field) => typeof object[field] !== 'string' || object[field] === '')) {
+    throw new Error('transport_credential fields must be non-empty strings');
+  }
+  return object as Record<(typeof connectorAblyCredentialFields)[number], string>;
+}
 
 async function json(response: Response): Promise<Record<string, any>> {
   return (await response.json()) as Record<string, any>;
@@ -264,7 +284,7 @@ describe('claim, scoped JWT and device self-service', () => {
     expect((await json(capacity)).active_pair_count).toBe(0);
   });
 
-  it('issues Ably JWT capabilities only for the device channels', async () => {
+  it('issues provider-neutral credentials with a strict opaque Ably payload', async () => {
     const created = await createPair('jwt');
     const claimResponse = await request('POST', '/v1/remote-companion/pairings/claim', body({ pairing_id: created.pairingId, claim_secret_or_manual_code: created.claimSecret, ios_device_id: 'jwt-ios', ios_public_key: publicKey }), { 'Idempotency-Key': 'jwt-claim' });
     const claim = await json(claimResponse);
@@ -277,12 +297,47 @@ describe('claim, scoped JWT and device self-service', () => {
     const credentials = await request('POST', `/v1/remote-companion/pairings/${created.pairingId}/credentials`, body({ device_id: 'jwt-ios' }), { Authorization: `Bearer ${claim.ios_claim_token}`, 'Idempotency-Key': 'jwt-credentials' });
     const value = await json(credentials);
     expect(credentials.status).toBe(200);
-    const payload = JSON.parse(new TextDecoder().decode(base64UrlDecode(value.capability_token.split('.')[1])));
+    expect(Object.keys(value).sort()).toEqual([
+      'credential_expires_at',
+      'key_epoch',
+      'protocol_version',
+      'push_recipient_id',
+      'transport_credential',
+      'transport_provider',
+    ]);
+    expect(value.transport_provider).toBe('ably');
+    for (const legacyField of ['transport_client_id', 'publish_channel', 'subscribe_channel', 'channel_epoch', 'capability_token', 'capability_expires_at']) {
+      expect(value).not.toHaveProperty(legacyField);
+    }
+    const opaque = parseConnectorAblyCredential(value.transport_credential);
+    expect(opaque).toMatchObject({
+      transport_client_id: `opl-link:${created.pairingId}:jwt-ios`,
+      publish_channel: `opl-link:${created.pairingId}:ios_to_desktop:1`,
+      subscribe_channel: `opl-link:${created.pairingId}:desktop_to_ios:1`,
+    });
+    expect(value.key_epoch).toBe(1);
+    expect(value.credential_expires_at).toBeTruthy();
+    const payload = JSON.parse(new TextDecoder().decode(base64UrlDecode(opaque.capability_token.split('.')[1])));
     const capability = JSON.parse(payload['x-ably-capability']);
     expect(payload['x-ably-clientId']).toBe(`opl-link:${created.pairingId}:jwt-ios`);
     expect(Object.keys(capability)).toHaveLength(2);
     expect(Object.keys(capability).every((key) => key.includes(created.pairingId))).toBe(true);
+    expect(Object.keys(capability).sort()).toEqual([opaque.publish_channel, opaque.subscribe_channel].sort());
     expect(Object.values(capability).flat()).not.toContain('publish-all');
+
+    const pairing = await request('GET', `/v1/remote-companion/pairings/${created.pairingId}`, undefined, { Authorization: `Bearer ${created.desktopToken}` });
+    const activation = (await json(pairing)).device_activation;
+    expect(activation).toMatchObject({ key_epoch: 1 });
+    expect(activation).not.toHaveProperty('channel_epoch');
+    expect(activation).not.toHaveProperty('transport_credential');
+
+    expect(() => parseConnectorAblyCredential('not-json')).toThrow();
+    expect(() => parseConnectorAblyCredential(JSON.stringify({ ...opaque, extra: 'rejected' }))).toThrow();
+    expect(() => parseConnectorAblyCredential(JSON.stringify({ ...opaque, capability_token: '' }))).toThrow();
+
+    const stored = await env.OPL_LINK_DB.prepare('SELECT response_ciphertext FROM idempotency_responses WHERE idempotency_key = ?').bind('jwt-credentials').first<{ response_ciphertext: string }>();
+    expect(stored?.response_ciphertext).toBeTruthy();
+    expect(stored?.response_ciphertext).not.toContain(value.transport_credential);
   });
 
   it('permits self rename and opaque Ably push recipient only', async () => {

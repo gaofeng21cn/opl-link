@@ -201,13 +201,18 @@
         "response": [
           "protocol_version",
           "transport_provider",
+          "transport_credential",
+          "key_epoch",
+          "credential_expires_at",
+          "push_recipient_id"
+        ],
+        "forbidden_response_fields": [
           "transport_client_id",
           "publish_channel",
           "subscribe_channel",
           "channel_epoch",
           "capability_token",
-          "capability_expires_at",
-          "push_recipient_id"
+          "capability_expires_at"
         ]
       },
       {
@@ -350,12 +355,42 @@
   "credentials": {
     "provider": "ably",
     "format": "ably_jwt",
+    "wire_format": "provider_neutral_opaque_json",
     "maximum_ttl_minutes": 60,
     "raw_capability_token_persisted": false,
     "client_id": "opaque_pair_and_device_scoped",
     "capability": "publish_only_to_outbound_channel_subscribe_only_to_inbound_channel_and_manage_only_the_calling_devices_push_registration",
     "api_key_in_client": false,
-    "refresh": "active_non_revoked_device_bearer_only"
+    "refresh": "active_non_revoked_device_bearer_only",
+    "wire": {
+      "top_level_fields": [
+        "protocol_version",
+        "transport_provider",
+        "transport_credential",
+        "key_epoch",
+        "credential_expires_at",
+        "push_recipient_id"
+      ],
+      "forbidden_top_level_fields": [
+        "transport_client_id",
+        "publish_channel",
+        "subscribe_channel",
+        "channel_epoch",
+        "capability_token",
+        "capability_expires_at"
+      ],
+      "transport_credential": {
+        "type": "strict_json_string",
+        "adapter_owned_fields": [
+          "transport_client_id",
+          "publish_channel",
+          "subscribe_channel",
+          "capability_token"
+        ],
+        "unknown_fields_rejected": true,
+        "empty_or_non_string_values_rejected": true
+      }
+    }
   },
   "revocation": {
     "states": [

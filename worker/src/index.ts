@@ -327,7 +327,7 @@ async function readPairing(request: Request, env: Env, pairingId: string, contex
     peer_device_id: auth.device.role === 'desktop' ? pair.ios_device_id : pair.desktop_device_id,
     peer_device_label: auth.device.role === 'desktop' ? pair.ios_device_label : pair.desktop_device_label,
     peer_public_key: auth.device.role === 'desktop' ? pair.ios_public_key : pair.desktop_public_key,
-    channel_epoch: pair.channel_epoch,
+    key_epoch: pair.channel_epoch,
   } : null;
   return jsonResult(200, { protocol_version: PROTOCOL_VERSION, pairing_id: pair.id, state: pair.state, authentication_string: pair.authentication_string, expires_at: pair.expires_at, device_activation: activation });
 }
@@ -390,12 +390,14 @@ async function credentials(request: Request, env: Env, config: ServiceConfig, pa
     return jsonResult(200, {
       protocol_version: PROTOCOL_VERSION,
       transport_provider: 'ably',
-      transport_client_id: issued.clientId,
-      publish_channel: issued.publishChannel,
-      subscribe_channel: issued.subscribeChannel,
-      channel_epoch: issued.channelEpoch,
-      capability_token: issued.token,
-      capability_expires_at: issued.expiresAt,
+      transport_credential: JSON.stringify({
+        transport_client_id: issued.clientId,
+        publish_channel: issued.publishChannel,
+        subscribe_channel: issued.subscribeChannel,
+        capability_token: issued.token,
+      }),
+      key_epoch: issued.channelEpoch,
+      credential_expires_at: issued.expiresAt,
       push_recipient_id: push?.push_recipient_id ?? null,
     });
   });
