@@ -1,0 +1,304 @@
+import { randomBytes } from 'node:crypto';
+import { PROTOCOL_VERSION } from './constants.js';
+import { normalizeServiceOrigin } from './content-lock.js';
+export class WorkerError extends Error {
+    status;
+    errorCode;
+    retryable;
+    requestId;
+    constructor(input) {
+        const code = input.errorCode ?? 'worker_request_failed';
+        super(`OPL Link Worker request failed (${input.status}, ${code}).`);
+        this.name = 'WorkerError';
+        this.status = input.status;
+        this.errorCode = input.errorCode ?? null;
+        this.retryable = input.retryable ?? input.status >= 500;
+        this.requestId = input.requestId ?? null;
+    }
+}
+function nonEmptyString(value, field) {
+    if (typeof value !== 'string' || !value.trim()) {
+        throw new WorkerError({ status: 502, errorCode: `invalid_${field}` });
+    }
+    return value.trim();
+}
+function optionalString(value, field) {
+    if (value === undefined || value === null)
+        return null;
+    return nonEmptyString(value, field);
+}
+function safeInteger(value, field) {
+    if (!Number.isSafeInteger(value) || value < 0) {
+        throw new WorkerError({ status: 502, errorCode: `invalid_${field}` });
+    }
+    return value;
+}
+function objectValue(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        throw new WorkerError({ status: 502, errorCode: 'invalid_worker_response' });
+    }
+    return value;
+}
+function protocolValue(value) {
+    if (value !== PROTOCOL_VERSION) {
+        throw new WorkerError({ status: 502, errorCode: 'unsupported_protocol' });
+    }
+}
+function expiresAt(value) {
+    const text = nonEmptyString(value, 'expires_at');
+    if (!Number.isFinite(Date.parse(text))) {
+        throw new WorkerError({ status: 502, errorCode: 'invalid_expires_at' });
+    }
+    return text;
+}
+function parseDeviceActivation(value) {
+    if (value === null || value === undefined)
+        return null;
+    const object = objectValue(value);
+    const provider = object.transport_provider;
+    if (provider !== undefined && provider !== null && provider !== 'ably') {
+        throw new WorkerError({ status: 502, errorCode: 'unsupported_provider' });
+    }
+    const activation = {
+        device_id: nonEmptyString(object.device_id, 'device_id'),
+    };
+    for (const [key, value] of [
+        ['device_label', object.device_label],
+        ['peer_device_id', object.peer_device_id],
+        ['peer_device_label', object.peer_device_label],
+        ['peer_public_key', object.peer_public_key],
+        ['transport_client_id', object.transport_client_id],
+        ['publish_channel', object.publish_channel],
+        ['subscribe_channel', object.subscribe_channel],
+        ['capability_token', object.capability_token],
+        ['capability_expires_at', object.capability_expires_at],
+    ]) {
+        if (value !== undefined && value !== null) {
+            activation[key] = nonEmptyString(value, key);
+        }
+    }
+    if (provider !== undefined && provider !== null)
+        activation.transport_provider = 'ably';
+    if (object.channel_epoch !== undefined && object.channel_epoch !== null) {
+        activation.channel_epoch = safeInteger(object.channel_epoch, 'channel_epoch');
+    }
+    if (object.push_recipient_id !== undefined) {
+        activation.push_recipient_id = optionalString(object.push_recipient_id, 'push_recipient_id');
+    }
+    return activation;
+}
+function parsePairingStart(value) {
+    const object = objectValue(value);
+    protocolValue(object.protocol_version);
+    const serviceUrl = normalizeServiceOrigin(nonEmptyString(object.service_url, 'service_url'));
+    return {
+        protocol_version: PROTOCOL_VERSION,
+        pairing_id: nonEmptyString(object.pairing_id, 'pairing_id'),
+        desktop_pair_token: nonEmptyString(object.desktop_pair_token, 'desktop_pair_token'),
+        claim_secret: nonEmptyString(object.claim_secret, 'claim_secret'),
+        manual_code: nonEmptyString(object.manual_code, 'manual_code'),
+        expires_at: expiresAt(object.expires_at),
+        service_url: serviceUrl,
+    };
+}
+function parsePairingRead(value) {
+    const object = objectValue(value);
+    protocolValue(object.protocol_version);
+    const state = nonEmptyString(object.state, 'state');
+    if (!['reserved', 'claimed', 'awaiting_desktop_confirmation', 'activating', 'active', 'revoking', 'revoked', 'expired'].includes(state)) {
+        throw new WorkerError({ status: 502, errorCode: 'invalid_pairing_state' });
+    }
+    return {
+        protocol_version: PROTOCOL_VERSION,
+        pairing_id: nonEmptyString(object.pairing_id, 'pairing_id'),
+        state,
+        authentication_string: optionalString(object.authentication_string, 'authentication_string'),
+        expires_at: expiresAt(object.expires_at),
+        device_activation: parseDeviceActivation(object.device_activation),
+    };
+}
+function parseConfirm(value) {
+    const object = objectValue(value);
+    protocolValue(object.protocol_version);
+    const state = nonEmptyString(object.state, 'state');
+    return {
+        protocol_version: PROTOCOL_VERSION,
+        pairing_id: nonEmptyString(object.pairing_id, 'pairing_id'),
+        state,
+    };
+}
+function parseCredentials(value) {
+    const object = objectValue(value);
+    protocolValue(object.protocol_version);
+    if (object.transport_provider !== 'ably') {
+        throw new WorkerError({ status: 502, errorCode: 'unsupported_provider' });
+    }
+    const expires = expiresAt(object.capability_expires_at);
+    const now = Date.now();
+    const ttl = Date.parse(expires) - now;
+    if (ttl <= 0 || ttl > 60 * 60 * 1000) {
+        throw new WorkerError({ status: 502, errorCode: 'invalid_credential_ttl' });
+    }
+    return {
+        protocol_version: PROTOCOL_VERSION,
+        transport_provider: 'ably',
+        transport_client_id: nonEmptyString(object.transport_client_id, 'transport_client_id'),
+        publish_channel: nonEmptyString(object.publish_channel, 'publish_channel'),
+        subscribe_channel: nonEmptyString(object.subscribe_channel, 'subscribe_channel'),
+        channel_epoch: safeInteger(object.channel_epoch, 'channel_epoch'),
+        capability_token: nonEmptyString(object.capability_token, 'capability_token'),
+        capability_expires_at: expires,
+        push_recipient_id: optionalString(object.push_recipient_id, 'push_recipient_id'),
+    };
+}
+function parseRevoke(value) {
+    const object = objectValue(value);
+    protocolValue(object.protocol_version);
+    const state = nonEmptyString(object.state, 'state');
+    if (state !== 'revoking' && state !== 'revoked') {
+        throw new WorkerError({ status: 502, errorCode: 'invalid_revocation_state' });
+    }
+    return {
+        protocol_version: PROTOCOL_VERSION,
+        pairing_id: nonEmptyString(object.pairing_id, 'pairing_id'),
+        state,
+        revocation_receipt_id: nonEmptyString(object.revocation_receipt_id, 'revocation_receipt_id'),
+        revocation_receipt_token: nonEmptyString(object.revocation_receipt_token, 'revocation_receipt_token'),
+    };
+}
+function parseRevocationRead(value) {
+    const object = objectValue(value);
+    protocolValue(object.protocol_version);
+    const state = nonEmptyString(object.state, 'state');
+    if (state !== 'revoking' && state !== 'revoked') {
+        throw new WorkerError({ status: 502, errorCode: 'invalid_revocation_state' });
+    }
+    const bool = (field) => {
+        if (typeof object[field] !== 'boolean')
+            throw new WorkerError({ status: 502, errorCode: `invalid_${field}` });
+        return object[field];
+    };
+    return {
+        protocol_version: PROTOCOL_VERSION,
+        pairing_id: nonEmptyString(object.pairing_id, 'pairing_id'),
+        state,
+        device_authorization_revoked: bool('device_authorization_revoked'),
+        token_renewal_denied: bool('token_renewal_denied'),
+        desktop_connector_detached: bool('desktop_connector_detached'),
+        pair_admission_released: bool('pair_admission_released'),
+    };
+}
+export class RemoteCompanionWorkerClient {
+    origin;
+    fetchImpl;
+    requestId;
+    constructor(options) {
+        this.origin = normalizeServiceOrigin(options.origin);
+        this.fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init));
+        this.requestId = options.requestId ?? (() => cryptoRandomId());
+    }
+    async createPairing(input) {
+        const response = await this.request('/v1/remote-companion/pairings', {
+            method: 'POST',
+            body: {
+                protocol_version: PROTOCOL_VERSION,
+                invitation_code: input.invitationCode,
+                desktop_device_id: input.desktopDeviceId,
+                desktop_device_label: input.desktopDeviceLabel,
+                desktop_public_key: input.desktopPublicKey,
+            },
+            idempotencyKey: this.requestId(),
+        });
+        return parsePairingStart(response);
+    }
+    async readPairing(pairingId, bearer) {
+        const response = await this.request(`/v1/remote-companion/pairings/${encodeURIComponent(pairingId)}`, {
+            method: 'GET',
+            bearer,
+        });
+        return parsePairingRead(response);
+    }
+    async confirmPairing(pairingId, bearer, authenticationString) {
+        const response = await this.request(`/v1/remote-companion/pairings/${encodeURIComponent(pairingId)}/confirm`, {
+            method: 'POST',
+            bearer,
+            body: {
+                protocol_version: PROTOCOL_VERSION,
+                authentication_string: authenticationString,
+            },
+            idempotencyKey: this.requestId(),
+        });
+        return parseConfirm(response);
+    }
+    async refreshCredentials(pairingId, bearer, deviceId) {
+        const response = await this.request(`/v1/remote-companion/pairings/${encodeURIComponent(pairingId)}/credentials`, {
+            method: 'POST',
+            bearer,
+            body: {
+                protocol_version: PROTOCOL_VERSION,
+                device_id: deviceId,
+            },
+            idempotencyKey: this.requestId(),
+        });
+        return parseCredentials(response);
+    }
+    async revokePairing(pairingId, bearer) {
+        const response = await this.request(`/v1/remote-companion/pairings/${encodeURIComponent(pairingId)}`, {
+            method: 'DELETE',
+            bearer,
+            idempotencyKey: this.requestId(),
+        });
+        return parseRevoke(response);
+    }
+    async readRevocation(receiptId, receiptToken) {
+        const response = await this.request(`/v1/remote-companion/revocations/${encodeURIComponent(receiptId)}`, {
+            method: 'GET',
+            bearer: receiptToken,
+        });
+        return parseRevocationRead(response);
+    }
+    async request(path, input) {
+        const headers = { accept: 'application/json' };
+        if (input.body)
+            headers['content-type'] = 'application/json';
+        if (input.bearer)
+            headers.authorization = `Bearer ${input.bearer}`;
+        if (input.idempotencyKey)
+            headers['idempotency-key'] = input.idempotencyKey;
+        let response;
+        try {
+            response = await this.fetchImpl(new URL(path, this.origin).toString(), {
+                method: input.method,
+                headers,
+                body: input.body ? JSON.stringify(input.body) : undefined,
+            });
+        }
+        catch {
+            throw new WorkerError({ status: 0, errorCode: 'network_error', retryable: true });
+        }
+        let parsed = null;
+        try {
+            const text = await response.text();
+            if (text)
+                parsed = JSON.parse(text);
+        }
+        catch {
+            throw new WorkerError({ status: response.status, errorCode: 'invalid_json_response' });
+        }
+        if (!response.ok) {
+            const error = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+                ? parsed
+                : {};
+            throw new WorkerError({
+                status: response.status,
+                errorCode: typeof error.error_code === 'string' ? error.error_code : null,
+                retryable: typeof error.retryable === 'boolean' ? error.retryable : undefined,
+                requestId: typeof error.request_id === 'string' ? error.request_id : null,
+            });
+        }
+        return parsed;
+    }
+}
+function cryptoRandomId() {
+    return randomBytes(16).toString('hex');
+}

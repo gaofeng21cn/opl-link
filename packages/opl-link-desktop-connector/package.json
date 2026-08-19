@@ -1,0 +1,39 @@
+{
+  "name": "opl-link-desktop-connector",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Framework-hosted OPL Link remote companion connector for the Ably cohort.",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "opl-package.json",
+    "content-lock.json",
+    "package.json",
+    "package-lock.json"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "npm run build && node --experimental-strip-types --test tests/*.test.ts",
+    "content-lock:check": "node --experimental-strip-types scripts/check-content-lock.ts",
+    "test:aggregate": "npm run build && npm run typecheck && npm test && npm run content-lock:check"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "ably": "2.27.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.5.2",
+    "typescript": "5.8.3"
+  }
+}

@@ -1,0 +1,218 @@
+{
+  "surface_kind": "opl_capability_package_manifest.v2",
+  "package_id": "opl-link-desktop-connector",
+  "display_name": "OPL Link Desktop Connector",
+  "publisher": "one-person-lab",
+  "version": "0.1.0",
+  "source": "first_party_owner_projection",
+  "source_repo": "https://github.com/gaofeng21cn/opl-link.git",
+  "package_role": "capability_package",
+  "owner_package_manifest_ref": "packages/opl-link-desktop-connector/opl-package.json",
+  "owner_package_descriptor_ref": "opl-package.json",
+  "schema_ref": "one-person-lab/contracts/opl-framework/capability-package-manifest.schema.json",
+  "capability_abi": {
+    "id": "opl-link-desktop-connector.remote-companion",
+    "version": "1.0.0",
+    "compatibility_policy": "same_major"
+  },
+  "exports": {
+    "core_skill_ids": [],
+    "core_module_ids": [
+      "opl.link.remote-companion.connector.v1"
+    ],
+    "optional_skill_policy_ref": "opl-package.json#/exports",
+    "optional_skills_installed_by_default": true,
+    "default_materialization_policy": "all_exported_skills"
+  },
+  "entrypoints": [
+    {
+      "entrypoint_id": "remote-companion-connector",
+      "kind": "remote_companion_connector",
+      "module_ref": "dist/index.js",
+      "export_name": "createInstalledRemoteCompanionConnector"
+    }
+  ],
+  "app_contributions": {
+    "schema_version": "opl-app-contributions.v1",
+    "navigation": [],
+    "views": [
+      {
+        "view_id": "remote-companion-access",
+        "view_type": "channel_access",
+        "title_i18n": {
+          "en": "OPL Link",
+          "zh-CN": "OPL Link"
+        },
+        "data_ref": "remote_companion_access#state",
+        "command_ids": [
+          "pair-start",
+          "pair-poll",
+          "pair-confirm",
+          "pair-cancel",
+          "pair-revoke",
+          "device-rename",
+          "conversation-list",
+          "conversation-open",
+          "conversation-refresh",
+          "conversation-start",
+          "conversation-send-text",
+          "conversation-turn-stop",
+          "conversation-approval-respond"
+        ],
+        "badge_ids": [],
+        "empty_state_i18n": {
+          "en": "OPL Link is unavailable",
+          "zh-CN": "OPL Link 当前不可用"
+        }
+      }
+    ],
+    "commands": [
+      {
+        "command_id": "pair-start",
+        "label_i18n": { "en": "Pair device", "zh-CN": "配对设备" },
+        "action_ref": "remote_companion_access#pair.start",
+        "confirmation_required": false
+      },
+      {
+        "command_id": "pair-poll",
+        "label_i18n": { "en": "Check pairing", "zh-CN": "检查配对" },
+        "action_ref": "remote_companion_access#pair.poll",
+        "confirmation_required": false
+      },
+      {
+        "command_id": "pair-confirm",
+        "label_i18n": { "en": "Confirm pairing", "zh-CN": "确认配对" },
+        "action_ref": "remote_companion_access#pair.confirm",
+        "confirmation_required": true
+      },
+      {
+        "command_id": "pair-cancel",
+        "label_i18n": { "en": "Cancel pairing", "zh-CN": "取消配对" },
+        "action_ref": "remote_companion_access#pair.cancel",
+        "confirmation_required": false
+      },
+      {
+        "command_id": "pair-revoke",
+        "label_i18n": { "en": "Revoke device", "zh-CN": "撤销设备" },
+        "action_ref": "remote_companion_access#pair.revoke",
+        "confirmation_required": true
+      },
+      {
+        "command_id": "device-rename",
+        "label_i18n": { "en": "Rename device", "zh-CN": "重命名设备" },
+        "action_ref": "remote_companion_access#device.rename",
+        "confirmation_required": false
+      },
+      {
+        "command_id": "conversation-list",
+        "label_i18n": { "en": "List conversations", "zh-CN": "查看对话" },
+        "action_ref": "remote_companion_access#conversation.list",
+        "confirmation_required": false
+      },
+      {
+        "command_id": "conversation-open",
+        "label_i18n": { "en": "Open conversation", "zh-CN": "打开对话" },
+        "action_ref": "remote_companion_access#conversation.open",
+        "confirmation_required": false
+      },
+      {
+        "command_id": "conversation-refresh",
+        "label_i18n": { "en": "Refresh conversation", "zh-CN": "刷新对话" },
+        "action_ref": "remote_companion_access#conversation.refresh",
+        "confirmation_required": false
+      },
+      {
+        "command_id": "conversation-start",
+        "label_i18n": { "en": "Start conversation", "zh-CN": "新建对话" },
+        "action_ref": "remote_companion_access#conversation.start",
+        "confirmation_required": false
+      },
+      {
+        "command_id": "conversation-send-text",
+        "label_i18n": { "en": "Send message", "zh-CN": "发送消息" },
+        "action_ref": "remote_companion_access#conversation.send_text",
+        "confirmation_required": false
+      },
+      {
+        "command_id": "conversation-turn-stop",
+        "label_i18n": { "en": "Stop turn", "zh-CN": "停止运行" },
+        "action_ref": "remote_companion_access#conversation.turn.stop",
+        "confirmation_required": true
+      },
+      {
+        "command_id": "conversation-approval-respond",
+        "label_i18n": { "en": "Respond to approval", "zh-CN": "处理审批" },
+        "action_ref": "remote_companion_access#conversation.approval.respond",
+        "confirmation_required": true
+      }
+    ],
+    "badges": [],
+    "ui": [
+      {
+        "contribution_id": "remote-companion-access",
+        "slot": "settings.section",
+        "contribution_kind": "view",
+        "trust_tier": "declarative",
+        "scope": "root",
+        "sort_order": 40,
+        "view_id": "remote-companion-access"
+      }
+    ]
+  },
+  "content_lock": {
+    "algorithm": "sha256",
+    "canonicalization": "ordered_path_length_file_length_bytes",
+    "paths": [
+      "content-lock.json",
+      "dist/ably-adapter.d.ts",
+      "dist/ably-adapter.js",
+      "dist/batching.d.ts",
+      "dist/batching.js",
+      "dist/constants.d.ts",
+      "dist/constants.js",
+      "dist/content-lock.d.ts",
+      "dist/content-lock.js",
+      "dist/controller.d.ts",
+      "dist/controller.js",
+      "dist/credentials.d.ts",
+      "dist/credentials.js",
+      "dist/index.d.ts",
+      "dist/index.js",
+      "dist/projection.d.ts",
+      "dist/projection.js",
+      "dist/protocol.d.ts",
+      "dist/protocol.js",
+      "dist/types.d.ts",
+      "dist/types.js",
+      "dist/worker-client.d.ts",
+      "dist/worker-client.js",
+      "package-lock.json",
+      "package.json"
+    ],
+    "digest": "sha256:bc9cb994188b59071a833ef52ef799b5df924fdb8947c102883c8265c71006f0"
+  },
+  "codex_surface": {
+    "plugin_id": "opl-link-desktop-connector",
+    "plugin_source_path": "packages/opl-link-desktop-connector",
+    "codex_default_exposure": false,
+    "optional_install_policy": "all_exported_skills",
+    "required_skill_ids": []
+  },
+  "implementation_state": "implementation_lane",
+  "authority_boundary": {
+    "transport_owner": "opl-link-desktop-connector",
+    "credential_injection": "framework_protected_opaque_blob_only",
+    "canonical_conversation_owner": "codex_app_server_and_desktop_opl_runtime",
+    "canonical_conversation_bridge": "framework_provided_canonical_conversation_bridge",
+    "composition_host_owner": "one-person-lab-framework",
+    "access_projection_owner": "framework_provided_remote_companion_access_controller",
+    "persistent_secret_store": "framework_protected_opaque_blob",
+    "persistent_conversation_store_allowed": false,
+    "persistent_task_control_plane_allowed": false,
+    "offline_command_queue_allowed": false,
+    "shell_remote_companion_ipc_allowed": false,
+    "second_host_allowed": false,
+    "provider_history_as_truth_allowed": false,
+    "provider_api_key_in_client_allowed": false
+  }
+}
