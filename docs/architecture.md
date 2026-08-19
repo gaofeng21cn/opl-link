@@ -1,115 +1,112 @@
 # 系统架构
 
-Owner: `opl-link`（iOS implementation architecture）
-State: canonical conversation client boundary and deterministic path are verified; live Link Service/Tencent/Shell path remains open
+Owner: `opl-link`（iOS 与 Service 实施架构）
+State: `target_current_decision_with_legacy_source_gap`
 
 ## 结论
 
-OPL Link 是 desktop-authoritative 的薄客户端，核心对象是 Codex canonical conversation/thread。
-当前仓库已有 canonical conversation 产品模型、双页签 SwiftUI client、provider-neutral transport、
-E2EE envelope、配对状态和 deterministic fake vertical path；官方 Tencent SDK source 已集成，Link Service
-与 desktop connector 也已有 canonical source，但 Tencent app credentials 和真实跨仓 pair 仍未
-配置或证明。
-iPhone 和桌面都只向云服务发起出站连接，因此用户电脑不需要公网 IP、端口转发、VPN、Tailscale 或
-局域网配置。腾讯云 IM 首发只承担加密 envelope 的可达性；Link Service 只承担邀请、席位、pair
-provisioning、短时 UserSig 和撤销。两者都不成为 conversation history、action execution 或明文
-业务内容 authority。
+OPL Link 是 desktop-authoritative 的薄客户端。当前目标是 **Ably Free + Cloudflare Workers Free +
+D1 Free**：Ably 负责实时密文和 APNs 通用信号，Worker/D1 负责邀请、配对、短期 JWT、设备授权
+和撤销。没有用户维护的 24 小时服务器，也不依赖公网桌面地址、Tunnel、OPL Cloud 或 TKE。
 
-`task` 在 iOS 侧只能是桌面对话元数据、虚拟分组或可选 OPL Flow/Ledger/Linear 外部引用。owner、
-deadline、dependency、stage、lifecycle 仍归对应桌面/外部 owner，OPL Link 不复制或管理这些字段。
+当前 iOS、Shell 与 `service/*.go` 仍实现 Tencent + Go/SQLite 路线。这些源码不符合目标，是
+successor cutover 前保留的 `active_gap`，不是生产 fallback 或发布前置。
 
-## Conversation 模型与 v1 兼容边界
+## Authority
 
-目标模型只有一个 canonical identity：`canonical_thread_id`，由桌面 Codex App Server/OPL App
-readback 提供。列表行可以带标题、状态、更新时间、needs-user-action 等投影元数据，但这些字段
-不能产生第二个 history 或控制面。`task` 仅是兼容显示/分组标签或外部引用容器。
+| 主题 | 唯一 owner |
+| --- | --- |
+| 产品、安全与发布门禁 | `one-person-lab-app` |
+| iOS UI、状态、E2EE、transport adapter | `opl-link` |
+| 邀请、pair admission、JWT、授权与 revoke | `opl-link/service` on Workers/D1 |
+| desktop connector、canonical read/action bridge | `opl-aion-shell` 或已准入 successor |
+| realtime 与 push transport | Ably |
+| conversation history、turn、模型与权限 | Codex App Server + desktop OPL runtime |
 
-Swift 产品层使用 `ConversationListView`、`ConversationSummary`、`ConversationView` 和
-`selectedConversationID`。产品 action/event 在 `RemoteWire` adapter 中映射到
-`canonical_task.*`、`task.snapshot`、`task.list_snapshot` 以及 payload `task`/`tasks`，只为保持
-`opl_remote_transport.v1` 与当前桌面 connector 兼容；这些值不得越过 adapter 成为 UI 或状态模型。
-本地 projection 可以读取旧根键 `tasks`，新写入只使用 `conversations`，该读取路径只承担升级兼容。
-
-这条边界保持 canonical thread identity、E2EE、request dedupe、unknown-result refresh 和桌面 action
-bridge，不增加 task owner、deadline、dependency、stage、lifecycle 状态，也不建立第二份 history。
-
-## Authority 图
-
-| 主题 | 唯一 owner | OPL Link 的角色 |
-| --- | --- | --- |
-| 跨端产品身份、动作与安全边界 | `one-person-lab-app` | 消费并实现 |
-| iOS UI、状态、加密存储、adapter API、Apple carrier | `opl-link` | 持有 |
-| desktop connector、canonical read/action bridge | `opl-aion-shell` 或已准入 successor | 消费 projection |
-| 邀请、pair seat、UserSig、腾讯账号、revoke/reclaim | `opl-link/service` | 渲染 service 状态 |
-| conversation/thread history、turn 执行、模型、权限、Package | Codex App Server + desktop OPL runtime | 只读 projection/有限 action |
-| 实时消息投递 | 当前 provider adapter | 不成为业务 truth |
-
-## 数据路径
+## 目标数据路径
 
 ```mermaid
 flowchart LR
-  I["OPL Link on iPhone"] -->|"outbound TLS/WSS; E2EE envelope"| T["Tencent Cloud IM"]
-  D["Desktop OPL connector"] -->|"outbound TLS/WSS; E2EE envelope"| T
-  I -->|"invite, pair, UserSig, revoke"| C["OPL Link Service"]
-  D -->|"pair confirmation and revoke"| C
+  I["OPL Link on iPhone"] -->|"HTTPS: pair and short JWT"| W["Cloudflare Worker"]
+  D["Desktop OPL Connector"] -->|"HTTPS: pair and short JWT"| W
+  W -->|"atomic pair state"| DB["Cloudflare D1"]
+  W -->|"server-side JWT signing"| A["Ably Free"]
+  I <-->|"WSS: E2EE directional channels"| A
+  D <-->|"WSS: E2EE directional channels"| A
+  A -->|"generic signal"| P["APNs"]
   D -->|"canonical read/action"| R["Desktop OPL runtime + Codex App Server"]
 ```
 
-腾讯 IM 和 Link Service 只能看到路由所需的不透明 pair/device 标识、密文、时间和有限生命周期
-状态。conversation 文本、workspace 路径、审批正文和 pair master key 不得以明文进入服务或 provider。
+Worker/D1 只看到不透明 pair/device 标识、公钥、token hash、授权状态和必要的 push reference。Ably
+只看到不透明 channel/client ID、密文、时间与通用 signal。conversation 文本、workspace path、
+审批正文和 pair master key 不以明文进入任一服务。
 
-## Provider-neutral transport
+## Provider 选择门
 
-业务层只依赖 `RemoteTransport`，其稳定协议为 `opl_remote_transport.v1`：连接/断开、发送加密
-command、接收加密 event、heartbeat、credential refresh 和 terminal error。Provider SDK 类型、
-channel/topic 命名、presence、history 与 push API 不得越过 adapter。
+Ably 是当前目标，不是已验证的 active provider。开始 adapter 实施前，先在移动、联通、电信和
+代表性 Wi-Fi 上验证：
 
-首发 Tencent adapter source 使用 pair-specific desktop/iOS `UserID`、C2C custom message 和 Link Service
-签发的短时 `UserSig`；真实 Tencent application 与凭据尚未配置。command 按在线投递处理；断线或未知终态依赖 canonical refresh，不使用
-腾讯漫游消息或离线队列作为业务 history。在线状态由加密 heartbeat + timeout 投影，不依赖可能受
-版本限制的 provider presence。APNs/腾讯推送放在单独的可选 generic-signal adapter 中。
+- Ably DNS/TLS/WSS 建连、双向 publish/subscribe、断网恢复和 foreground resume；
+- Worker HTTPS、D1-backed claim、JWT issue/refresh；
+- Ably Push -> APNs 的真实设备通用信号；
+- 长连接与流式 batching 在真实移动网络下的消息量和延迟。
 
-Ably adapter 当前不实现。真正切换时先在独立 cohort 证明 `RemoteTransport` 全部 contract tests，
-再把单一 production provider 切到 Ably，并要求既有 pair 明确重新配对。不得长期双写、后台镜像
-或在一次请求中自动跨 provider fallback。
+若目标路径不达标，必须记录新的明确 decision，选择一个 Tencent cohort 并要求重新配对。代码不得
+双写、mirror 或在一次请求中自动跨 provider fallback。
 
-## 加密与重放保护
+## Transport 与凭据
 
-源码中配对时 desktop 和 iPhone 为每个 pair 生成 X25519 key pair，使用 HKDF-SHA256 派生两个方向的
-AES-256-GCM key。AEAD associated data 绑定 protocol version、pair ID、sender device ID、recipient device ID、key epoch、
-sender sequence 和方向；每个方向使用随机 96-bit nonce，并以 key epoch、单调 sender sequence
-和 request ID 拒绝重放。重新配对或显式 rekey 生成新 key material。桌面 connector 必须与该字段
-保持相同的规范化顺序，否则密文认证会失败。
+业务层只依赖 `RemoteTransport` 和 `opl_remote_transport.v1`。目标 Ably adapter 使用每个 pair
+两条不透明 directional channels：
 
-私钥、active bearer、broker route、pending revocation receipt 和 key epoch 进入 iOS Keychain；只读 projection 与草稿使用系统数据
-保护下的加密存储。UserSig 只保存在内存或短时受保护凭据中。腾讯 SDKApp SecretKey、Ably API
-key、pair master key 和邀请明文都不得持久化在客户端或日志中。
+- iOS 只能 publish `ios_to_desktop`、subscribe `desktop_to_ios`；
+- desktop 权限相反；
+- Worker 使用服务端 Ably API key 签发最多 60 分钟的 scoped JWT；
+- 客户端不持有 Ably API key、push admin capability 或其他 pair 的 channel 权限。
 
-## Pair seat 与账号生命周期
+provider SDK 类型、channel API、history、presence 和 push admin API 不越过 adapter。在线状态仍由
+加密 heartbeat + timeout 投影；provider history 不作 conversation truth；断线或未知发送终态依赖
+desktop canonical refresh。
 
-腾讯云 IM 体验版的规划快照以 100 个注册 UserID、峰值 DAU 100 为上限；该数字属于 provider
-官方文档的 dated planning input，不是本仓 runtime truth，接近 Beta 和公开发布前必须重新核验。
-Link Service 将一个 active pair seat 映射为一对 pair-specific desktop/iOS UserID：40 席最多占用 80 个
-UserID，余量用于审核、内测、换机和回收；35 席预警，40 席停止新配对。
+## E2EE 与重放保护
 
-邀请发放不占席位。Link Service 在 pairing create 时原子预留一个 seat，短 TTL 过期自动释放；只有确认流程进入
-provisioning 才创建 provider identities。撤销时先禁止新 UserSig、踢下线并 detach desktop；只有
-两个 Tencent UserID 的删除和 owner readback 都成功后才释放 seat。iOS 只消费
-`capacity_unavailable`、`revoking` 等 broker 状态，不维护本地计数器。
+每个 pair 在 desktop 和 iPhone 上生成 X25519 key pair，使用 HKDF-SHA256 派生两个方向的
+AES-256-GCM key。AEAD associated data 绑定 protocol version、pair ID、两端 device ID、key epoch、
+sender sequence 和方向；随机 96-bit nonce、单调 sequence 和 request ID 共同拒绝重放。
+
+私钥、active device bearer、service URL、pending revoke receipt 和 key epoch 进入 iOS Keychain。
+只读 projection 与草稿使用系统数据保护。Ably API key、Cloudflare secrets、pair master key 和邀请
+明文不得持久化在客户端或日志中。
+
+## Pair admission 与 revoke
+
+邀请不直接占用 transport connection。Worker 在 D1 中原子消费 invitation、预留配置的验证 cohort
+capacity 并创建单一 pairing record。这个 pair limit 是运营配置，必须低于 Ably/Workers/D1 当前免费
+配额的安全余量，不在 iOS 或 TestFlight 中写死为 40。
+
+revoke 顺序是：D1 标记设备授权撤销、拒绝 JWT 续签、desktop detach 并删除 pair key、移除 push
+registration、退役 channel epoch、释放 pair admission。旧 JWT 可能在密码学上存活到过期，但
+desktop detach 与 key 删除必须立即阻止其执行任何命令。
+
+## 免费额度边界
+
+2026-08-19 的 Ably Free 页面显示 600 万 messages/月、200 peak connections、200 peak channels
+和 500 messages/s。Workers/D1 同样受各自 Free plan 配额约束。它们是 dated planning input，不是
+永久承诺；Beta 和公开发布前必须重新核验并按实测流量设置 admission limit 和告警。
 
 ## 故障边界
 
-- Link Service 不可达：不新建/撤销 pair，不猜测席位，但现有桌面工作台不受影响。
-- Tencent 不可达：显示 transport unavailable；保留只读 projection/草稿，不重路由到 Ably。
-- Desktop 不可达：状态标记 stale；不接受新 command，直到 canonical refresh 成功。
-- UserSig 过期：向 Link Service 刷新；失败时停止发送，不嵌入或降级使用长期密钥。
-- Revoke 部分完成：保持 `provider_reclaim_pending` 且 seat 不释放，由 Link Service owner reconcile。
-- Push 失败/未授权：前台功能继续可用，打开 App 后主动 resync。
+- Worker/D1 不可达：不新建 pair、不刷新 JWT、不猜测 capacity；桌面本地工作台继续可用。
+- Ably 不可达：Companion 显示 transport unavailable，不自动切腾讯或 WebUI。
+- desktop 不可达：projection 标记 stale，不接受新 command。
+- JWT 过期且 refresh 失败：停止发送，不降级使用长期 key。
+- APNs 未授权或失败：foreground 功能继续可用，打开 App 后主动 resync。
+- revoke 部分完成：保持 revoking，禁止命令并继续 owner reconcile，不提前释放 admission。
 
-## Provider 参考
+## 参考
 
-- [腾讯云 IM 套餐说明](https://cloud.tencent.com/document/product/269/11673)
-- [腾讯云 IM UserSig](https://cloud.tencent.com/document/product/269/32688)
 - [Ably pricing](https://ably.com/pricing)
-
-这些外部页面决定服务当前能力与配额；仓内文档只记录本次规划采用的 dated snapshot。
+- [Ably token auth](https://ably.com/docs/auth/token)
+- [Ably push](https://ably.com/docs/push)
+- [Cloudflare Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/)
+- [Cloudflare D1 pricing](https://developers.cloudflare.com/d1/platform/pricing/)

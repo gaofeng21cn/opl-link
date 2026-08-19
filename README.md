@@ -5,74 +5,72 @@
 <h1 align="center">OPL Link</h1>
 
 <p align="center"><strong>把 iPhone 安全连接到电脑上正在运行的 OPL App</strong></p>
-<p align="center">随时查看和继续桌面 Codex 对话，而不在手机上复制一套 OPL runtime、历史记录或任务控制面。</p>
+<p align="center">随时查看和继续桌面 Codex 对话，不在手机上复制 runtime、历史记录或任务控制面。</p>
 
 <!--
-Owner: `opl-link`
-Purpose: `public_ios_product_entry`
-State: `source_implemented_live_release_qualification_in_progress`
-Machine boundary: Human-readable product entry. Current behavior and readiness come from contracts, source, tests, signed artifacts, provider readback, TestFlight/App Store Connect, and real-device network qualification.
+Owner: opl-link
+Purpose: public_ios_product_entry
+State: target_architecture_selected_implementation_and_live_qualification_pending
 -->
 
-## 为什么需要 OPL Link
+## 产品边界
 
-OPL App 和 Codex App 一样以对话驱动。用户离开电脑后，真正需要的不是在手机上再建一套工作台，
-而是快速回到电脑上的 canonical conversation/thread：看进展、继续输入、停止当前 turn、处理允许的
-审批，并在必要时撤销连接。
+OPL Link 是原生 iOS 对话连接器。电脑继续拥有 Codex runtime、模型、权限、文件、Package 和
+canonical conversation history；iPhone 只显示桌面投影并提交有限的对话动作。
 
-OPL Link 因此是一款原生 iOS 对话连接器，也可以理解为面向 OPL App 的定制化远程 WebUI：
-手机提供适合小屏和移动网络的原生交互，电脑继续拥有 runtime、模型、权限、文件、Package 和完整
-conversation history。`task` 只可能是桌面对话的元数据、虚拟分组或外部引用，不是由 OPL Link
-管理的独立工作对象。
+用户可以安全配对、查看和过滤当前对话目录、打开或新建对话、发送文字、阅读流式输出、停止
+turn、处理允许的审批、接收通用更新提醒并撤销连接。`task` 只可能是桌面对话元数据、虚拟分组
+或外部 OPL Flow/Ledger/Linear 引用，不是 OPL Link 管理的工作对象。
 
-## 用户可以完成什么
+## 当前目标架构
 
-- 使用桌面 OPL App 生成的一次性邀请完成扫码、12 位短码或完整配对内容粘贴，并核对两端认证短语。
-- 查看、搜索、新建和打开电脑上的 Codex 对话。
-- 继续发送文字、查看流式结果、停止当前 turn，并处理桌面明确投影的低/中影响审批。
-- 在网络恢复或 App 回到前台后重新连接并刷新 canonical conversation；离线时只显示带时间戳的
-  加密只读投影和本地草稿，不排队执行命令。
-- 接收不包含对话文本、路径或审批内容的通用更新信号，并在打开 App 后拉取真实内容。
-- 从任一端撤销配对，清除 iPhone 上的 pair material；再次使用必须重新邀请和配对。
-
-OPL Link 不提供模型、权限、终端、文件系统、Package 生命周期或任务 owner/deadline/dependency/
-stage 管理。这些能力继续留在桌面 OPL App、OPL Flow、OPL Ledger 或 Linear 等各自的 owner 中。
-
-## 系统边界
-
-| 组成 | 负责什么 | 不负责什么 |
+| 组成 | 责任 | 不负责 |
 | --- | --- | --- |
-| **OPL Link on iPhone** | 原生对话 UI、加密只读投影、草稿、允许的远程动作、配对与撤销 | Codex runtime、第二份 history、离线命令队列 |
-| **Tencent Cloud IM** | 传递端到端加密的 C2C envelope 和通用推送信号 | 明文对话、canonical history、产品动作执行 |
-| **OPL Link Service** | 邀请、pair seat、短时 UserSig、provider identity 生命周期、revoke/reclaim | 对话内容、桌面状态、iPhone 本地密钥 |
-| **Desktop OPL App** | canonical conversation readback、turn 执行、模型与权限、文件和 Package truth | 把业务 authority 交给云端 transport |
+| **OPL Link on iPhone** | 原生 UI、E2EE、只读 projection、草稿和允许动作 | Codex runtime、第二份 history、离线命令队列 |
+| **Desktop OPL Connector** | canonical read/action bridge、加密事件和 pair detach | provider 策略、云端 history |
+| **Ably Free** | 实时密文、连接恢复、Ably Push -> APNs | 明文对话、业务状态、action execution |
+| **Cloudflare Workers Free + D1 Free** | 邀请、配对、短期 scoped JWT、设备授权、撤销 | 对话正文、pair master key、桌面 runtime |
 
-iPhone 和电脑都只向远端服务发起出站连接，因此用户电脑不需要公网 IP、端口转发、VPN、Tailscale
-或局域网配置。业务内容在离开两端前加密；Tencent Cloud IM 和 OPL Link Service 不成为
-conversation authority。
+两端只发起出站 TLS/WSS/HTTPS 连接，因此用户电脑不需要公网 IP、端口转发、VPN、Tailscale、
+Cloudflare Tunnel、本机常驻公网 Service 或 OPL Cloud。Workers 按请求运行，D1 提供控制面状态；
+免费额度内没有固定服务器费用，也没有每 6 个月手动续期。
+
+Ably 是目标 provider，不是已验证事实。第一道实施门是移动、联通、电信和代表性 Wi-Fi 下的
+Ably realtime、Worker token endpoint 与 Ably Push/APNs 探针。只有探针证据不达标时，才允许
+通过明确 decision 切换单一腾讯 IM cohort；不双写、不自动 fallback，已有 pair 重新配对。
 
 ## 当前状态
 
-仓库已包含 iOS 17+ SwiftUI 工程、独立 Go Link Service、对话列表与详情、扫码/短码/完整内容配对、撤销、E2EE envelope、Keychain 与受保护
-projection、provider-neutral `RemoteTransport`、Tencent IM adapter、APNs 通用信号注册入口、
-deterministic demo，以及 unit/UI tests。`canonical_task.*`、`task.snapshot`、`task.list_snapshot` 和
-payload `task`/`tasks` 仅作为 `opl_remote_transport.v1` 的兼容值保留在 adapter 边界。
+已存在：
 
-这些是源码与本地测试能力，不是发布完成证明。以下资格仍必须由真实外部 readback 闭合：
+- iOS 17+ SwiftUI conversation client、E2EE envelope、Keychain/projection 和 deterministic tests；
+- provider-neutral transport 外层；
+- 旧 Tencent iOS/desktop adapters；
+- 旧 Go + SQLite Link Service；
+- 一份 TestFlight carrier build 证据。
 
-- 腾讯云 IM 应用、Secret、账号创建/删除、UserSig 刷新与真实消息投递；
-- OPL Link Service 的运行实例，以及 iPhone 与桌面 OPL App 的实机配对和完整对话操作；
-- production APNs 的前台、后台和终止态通用通知；
-- exact signed build 的 TestFlight 上传、安装与版本/build 回读；
-- 中国移动、中国联通、中国电信及 Wi-Fi 切换验证。
+旧 Tencent adapters、Go/SQLite Service 和 Tencent credential wire 不符合当前目标，均为
+`active_gap`。Ably adapter、Worker routes、D1 schema、scoped JWT、真实跨端 pair/message/revoke、
+APNs 与大陆三网均未完成。现有 TestFlight build 只证明编译、签名和上传，对判断 OPL Link 能否
+工作没有产品验收意义。
 
-在这些证据完成前，本仓不得被描述为 Tencent live-ready、TestFlight-ready、App Store-ready 或
-三网已通过。TestFlight 只承担 Beta 分发；用户准入和 40 个 active pair seats 由 Link Service
-的 invitation 与 service-owned seat 状态管理。
+后续顺序固定为：
 
-## 开发与验证
+1. provider + control-plane 大陆网络探针；
+2. 真实 Worker/D1 + Ably pair-token-message-revoke 纵向链路；
+3. 在已证明 transport 上完成全部对话能力；
+4. 实机、APNs、三网、clean install 与 TestFlight qualification；
+5. 最后才允许 release-ready 或 App Store 完成声明。
 
-生成 Xcode 工程并安装 Tencent IM SDK 依赖：
+## 开发验证
+
+当前仓库的本地门禁：
+
+```bash
+npm test
+```
+
+旧 iOS/Tencent source 仍可用于迁移回归：
 
 ```bash
 xcodegen generate
@@ -80,21 +78,15 @@ pod install
 open OPLLink.xcworkspace
 ```
 
-检查合同、仓内链接和 secret 边界：
-
-```bash
-npm test
-```
-
-本地合同或 Simulator 测试通过只证明对应 source 路径。签名、APNs、TestFlight、provider、service
-运行状态和真实网络必须分别从 Apple、Tencent、Link Service、已安装构建和实机读取。
+这些命令只证明对应源码与合同，不证明 Ably、Workers/D1、APNs、实机网络或发布状态。
 
 ## 文档
 
 - [产品体验](docs/product.md)
 - [系统架构](docs/architecture.md)
-- [交付与发布资格](docs/delivery-plan.md)
-- [Link Service 运行与 wire](docs/service.md)
+- [Service 与控制面](docs/service.md)
+- [交付门禁](docs/delivery-plan.md)
 - [iOS client profile](contracts/opl-link-client-profile.json)
 - [transport contract](contracts/opl-link-transport.json)
 - [pairing client contract](contracts/opl-link-pairing-client.json)
+- [service contract](contracts/opl-link-service-contract.json)

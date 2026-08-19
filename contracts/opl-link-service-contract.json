@@ -1,34 +1,38 @@
 {
-  "schema": "opl_link_service.v1",
+  "schema": "opl_link_service.v2",
   "owner": "opl-link/service",
-  "state": "source_implemented_local_http_sqlite_tests_external_tencent_readback_pending",
-  "runtime": {
-    "process": "single_go_net_http_process",
-    "persistence": "single_sqlite_database_on_one_persistent_volume",
-    "cloud_runtime_dependency": false,
-    "cloud_session_dependency": false,
-    "desktop_connector_owner": "opl-aion-shell",
-    "mobile_client_owner": "opl-link"
+  "state": "workers_d1_target_contract_legacy_go_sqlite_source_not_conformant",
+  "target_runtime": {
+    "compute": "cloudflare_workers_free",
+    "persistence": "cloudflare_d1_free",
+    "request_model": "serverless_request_driven",
+    "public_endpoint": "https_custom_domain_or_workers_route",
+    "desktop_connector_owner": "opl-aion-shell_or_admitted_successor",
+    "mobile_client_owner": "opl-link",
+    "always_on_server_required": false,
+    "user_managed_server_required": false,
+    "local_resident_service_required": false,
+    "cloudflare_tunnel_required": false,
+    "opl_cloud_dependency": false,
+    "tke_dependency": false,
+    "periodic_manual_renewal_required": false
   },
   "configuration": {
-    "secrets_from_environment_only": [
+    "cloudflare_secret_bindings": [
       "OPL_LINK_TOKEN_HASH_KEY",
       "OPL_LINK_OPERATOR_TOKEN",
-      "OPL_TENCENT_IM_SECRET"
+      "ABLY_API_KEY"
     ],
-    "public_base_url": {
-      "env": "OPL_LINK_PUBLIC_BASE_URL",
+    "d1_binding": "OPL_LINK_DB",
+    "public_service_url": {
+      "source": "deployment_configuration",
       "type": "https_origin",
       "required": true,
       "purpose": "base_url_embedded_in_one_time_pairing_payload"
     },
-    "stable_token_hash_key_min_bytes": 32,
-    "operator_invitation_authentication": "Authorization_Bearer_OPL_LINK_OPERATOR_TOKEN",
-    "optional_push_business_id": {
-      "env": "OPL_TENCENT_IM_APNS_BUSINESS_ID",
-      "type": "positive_int32",
-      "omitted_when_unset_or_invalid": true
-    }
+    "provider_secret_in_client": false,
+    "operator_invitation_authentication": "Authorization_Bearer_worker_secret",
+    "push_admin_capability_in_client": false
   },
   "http": {
     "base_path": "/v1/remote-companion",
@@ -39,78 +43,236 @@
       "unknown_fields_rejected": true,
       "trailing_values_rejected": true,
       "request_body_limit_bytes": 1048576,
-      "error_envelope": ["protocol_version", "error_code", "retryable", "request_id"]
+      "error_envelope": [
+        "protocol_version",
+        "error_code",
+        "retryable",
+        "request_id"
+      ]
     },
     "routes": [
-      {"method": "POST", "path": "/v1/remote-companion/invitations", "auth": "operator_bearer", "response": ["invitation_code", "expires_at"]},
-      {"method": "GET", "path": "/v1/remote-companion/capacity", "auth": "operator_bearer", "response": ["protocol_version", "seat_count", "seat_limit", "warning_threshold", "warning"]},
-      {"method": "POST", "path": "/v1/remote-companion/pairings", "auth": "none", "response": ["protocol_version", "pairing_id", "desktop_pair_token", "claim_secret", "manual_code", "expires_at", "broker_url"]},
-      {"method": "POST", "path": "/v1/remote-companion/pairings/resolve", "auth": "manual_code_in_body", "allowed_pairing_state": "reserved", "response": ["protocol_version", "pairing_id", "broker_url", "desktop_public_key", "expires_at"]},
-      {"method": "POST", "path": "/v1/remote-companion/pairings/claim", "auth": "claim_secret_or_manual_code", "response": ["protocol_version", "pairing_id", "ios_claim_token", "state", "authentication_string", "expires_at"]},
-      {"method": "GET", "path": "/v1/remote-companion/pairings/{pairing_id}", "auth": "device_bearer", "response": ["protocol_version", "pairing_id", "state", "authentication_string", "expires_at", "device_activation"], "pre_active_device_activation": null},
-      {"method": "POST", "path": "/v1/remote-companion/pairings/{pairing_id}/confirm", "auth": "desktop_bearer", "response": ["protocol_version", "pairing_id", "state"]},
-      {"method": "POST", "path": "/v1/remote-companion/pairings/{pairing_id}/credentials", "auth": "device_bearer", "response": ["protocol_version", "provider", "sdk_app_id", "push_business_id", "provider_user_id", "peer_provider_user_id", "usersig", "usersig_expires_at"]},
-      {"method": "DELETE", "path": "/v1/remote-companion/pairings/{pairing_id}", "auth": "device_bearer", "response": ["protocol_version", "pairing_id", "state", "revocation_receipt_id", "revocation_receipt_token"]},
-      {"method": "GET", "path": "/v1/remote-companion/revocations/{revocation_receipt_id}", "auth": "revocation_receipt_bearer", "response": ["protocol_version", "pairing_id", "state", "desktop_provider_identity_absent", "ios_provider_identity_absent", "seat_released"]}
+      {
+        "method": "POST",
+        "path": "/v1/remote-companion/invitations",
+        "auth": "operator_bearer",
+        "response": [
+          "invitation_code",
+          "expires_at"
+        ]
+      },
+      {
+        "method": "GET",
+        "path": "/v1/remote-companion/capacity",
+        "auth": "operator_bearer",
+        "response": [
+          "protocol_version",
+          "active_pair_count",
+          "active_pair_limit",
+          "warning_threshold",
+          "warning"
+        ]
+      },
+      {
+        "method": "POST",
+        "path": "/v1/remote-companion/pairings",
+        "auth": "one_time_invitation",
+        "response": [
+          "protocol_version",
+          "pairing_id",
+          "desktop_pair_token",
+          "claim_secret",
+          "manual_code",
+          "expires_at",
+          "service_url"
+        ]
+      },
+      {
+        "method": "POST",
+        "path": "/v1/remote-companion/pairings/resolve",
+        "auth": "manual_code_in_body",
+        "allowed_pairing_state": "reserved",
+        "response": [
+          "protocol_version",
+          "pairing_id",
+          "service_url",
+          "desktop_public_key",
+          "expires_at"
+        ]
+      },
+      {
+        "method": "POST",
+        "path": "/v1/remote-companion/pairings/claim",
+        "auth": "claim_secret_or_manual_code",
+        "response": [
+          "protocol_version",
+          "pairing_id",
+          "ios_claim_token",
+          "state",
+          "authentication_string",
+          "expires_at"
+        ]
+      },
+      {
+        "method": "GET",
+        "path": "/v1/remote-companion/pairings/{pairing_id}",
+        "auth": "device_bearer",
+        "response": [
+          "protocol_version",
+          "pairing_id",
+          "state",
+          "authentication_string",
+          "expires_at",
+          "device_activation"
+        ],
+        "pre_active_device_activation": null
+      },
+      {
+        "method": "POST",
+        "path": "/v1/remote-companion/pairings/{pairing_id}/confirm",
+        "auth": "desktop_bearer",
+        "response": [
+          "protocol_version",
+          "pairing_id",
+          "state"
+        ]
+      },
+      {
+        "method": "POST",
+        "path": "/v1/remote-companion/pairings/{pairing_id}/credentials",
+        "auth": "device_bearer",
+        "response": [
+          "protocol_version",
+          "transport_provider",
+          "transport_client_id",
+          "publish_channel",
+          "subscribe_channel",
+          "channel_epoch",
+          "capability_token",
+          "capability_expires_at",
+          "push_recipient_id"
+        ]
+      },
+      {
+        "method": "DELETE",
+        "path": "/v1/remote-companion/pairings/{pairing_id}",
+        "auth": "device_bearer",
+        "response": [
+          "protocol_version",
+          "pairing_id",
+          "state",
+          "revocation_receipt_id",
+          "revocation_receipt_token"
+        ]
+      },
+      {
+        "method": "GET",
+        "path": "/v1/remote-companion/revocations/{revocation_receipt_id}",
+        "auth": "revocation_receipt_bearer",
+        "response": [
+          "protocol_version",
+          "pairing_id",
+          "state",
+          "device_authorization_revoked",
+          "token_renewal_denied",
+          "desktop_connector_detached",
+          "pair_admission_released"
+        ]
+      }
     ]
   },
   "pairing": {
     "invitation_single_use": true,
-    "token_storage": "salted_server_keyed_hmac_sha256_for_invitation_claim_manual_and_receipt_tokens; sha256_for_256_bit_active_device_bearers",
+    "token_storage": "server_keyed_hash_for_invitation_claim_manual_and_receipt_tokens; sha256_for_256_bit_active_device_bearers",
     "manual_code": {
       "length": 12,
       "alphabet": "crockford_base32_without_lookalikes",
       "max_attempts": 5,
-      "attempt_limit_effect": "revoke_pairing_and_release_reserved_seat_atomically",
-      "short_code_resolution": "configured_ios_client_origin_resolves_only_pairing_id_broker_url_desktop_public_key_and_expiry_then_reuses_the_same_code_in_the_normal_claim_request",
-      "short_code_resolution_eligibility": "reserved_pairing_before_first_claim_only",
-      "resolution_must_not_return": ["claim_secret", "desktop_pair_token", "ios_claim_token", "provider_credential"]
+      "attempt_limit_effect": "revoke_pairing_and_release_reserved_pair_admission_atomically",
+      "resolution_eligibility": "reserved_pairing_before_first_claim_only",
+      "resolution_must_not_return": [
+        "claim_secret",
+        "desktop_pair_token",
+        "ios_claim_token",
+        "provider_credential"
+      ]
     },
     "reservation_ttl_minutes": 5,
     "authentication_string": "sha256_length_prefixed_pairing_id_and_both_public_keys_modulo_1000000_zero_padded_3_space_3",
-    "provider_provisioning": "only_after_desktop_confirmation",
-    "provider_identity_recovery": "deterministic_pair_ids_are_persisted_before_external_provisioning_and_reused_for_restart_reclaim",
+    "activation": "only_after_desktop_confirmation",
     "public_keys": "X25519_raw_32_bytes_unpadded_base64url",
     "bearer_scope": "pairing_and_device_credential",
-    "seat": {
-      "active_limit": 40,
-      "warning_threshold": 35,
-      "reservation_and_invitation_consumption_transaction": true,
-      "expired_reservation_reclaim": true,
-      "expired_reservation_state": "expired",
-      "expired_reservation_device_credentials": "revoked"
-    }
+    "d1_atomicity": "single_use_invitation_pair_admission_and_claim_are_committed_by_one_conditional_or_transactional_d1_operation"
+  },
+  "admission": {
+    "authority": "cloudflare_d1",
+    "active_pair_limit_source": "operator_configuration_below_current_free_quota_headroom",
+    "fixed_provider_seat_limit": false,
+    "testflight_is_capacity_authority": false,
+    "warning_threshold": "operator_configured_below_active_pair_limit",
+    "expired_reservation_reclaim": true,
+    "client_allocates_or_reclaims_capacity": false
   },
   "credentials": {
-    "provider": "tencent_cloud_im",
-    "usersig_ttl_minutes": 60,
-    "raw_usersig_persisted": false,
-    "idempotency": {
-      "operation_id": "stable_sha256_pairing_id_device_id_idempotency_key",
-      "persisted_facts": ["request_hash", "idempotency_key_hash", "issued_at", "usersig_expires_at", "provider_user_id", "peer_provider_user_id", "sdk_app_id"],
-      "restart_replays_exact_provider_signature": true,
-      "identity_or_request_drift_rejected": true
-    }
+    "provider": "ably",
+    "format": "ably_jwt",
+    "maximum_ttl_minutes": 60,
+    "raw_capability_token_persisted": false,
+    "client_id": "opaque_pair_and_device_scoped",
+    "capability": "publish_only_to_outbound_channel_subscribe_only_to_inbound_channel_and_manage_only_the_calling_devices_push_registration",
+    "api_key_in_client": false,
+    "refresh": "active_non_revoked_device_bearer_only"
   },
   "revocation": {
-    "states": ["revoking", "provider_reclaim_pending", "revoked"],
-    "reclaim_order": ["kick_provider_sessions", "delete_provider_user", "read_provider_absence"],
-    "seat_release_requires_both_provider_identities_absent": true,
-    "partial_receipt_retry": true,
-    "terminal_effect": "revoke_device_credentials_and_deny_future_broker_authentication"
+    "states": [
+      "revoking",
+      "revoked"
+    ],
+    "order": [
+      "mark_d1_device_authorization_revoked",
+      "deny_future_jwt_issuance",
+      "detach_desktop_connector_and_delete_pair_keys",
+      "remove_push_registration",
+      "retire_channel_epoch",
+      "release_pair_admission"
+    ],
+    "unexpired_token_policy": "may_reach_ably_until_expiry_but_cannot_execute_after_desktop_detach_and_key_deletion",
+    "terminal_effect": "deny_future_control_plane_authentication_and_require_new_invited_pairing"
   },
   "provider": {
-    "adapter": "TencentProvider",
+    "selected": "ably",
+    "plan": "free",
     "automatic_fallback": false,
     "dual_write": false,
-    "account_readback_states": ["Imported", "NotImported"],
-    "usersig_format": "Tencent_TLS_v2_JSON_zlib_then_provider_url_safe_base64_substitutions",
-    "unconfigured_behavior": "provider_unavailable_without_synthetic_usersig"
+    "conditional_alternative": "tencent_cloud_im",
+    "conditional_alternative_status": "not_selected",
+    "switch_requires_explicit_probe_failure_decision_and_pair_repair": true
+  },
+  "free_quota_snapshot": {
+    "checked_on": "2026-08-19",
+    "ably_monthly_messages": 6000000,
+    "ably_peak_connections": 200,
+    "ably_peak_channels": 200,
+    "ably_messages_per_second": 500,
+    "workers_and_d1_limits_ref": [
+      "https://developers.cloudflare.com/workers/platform/pricing/",
+      "https://developers.cloudflare.com/d1/platform/pricing/"
+    ],
+    "recheck_before_beta_and_public_release": true
   },
   "operations": {
-    "health": "GET /healthz",
-    "readiness": "GET /readyz requires sqlite and configured Tencent adapter",
-    "container": "service/compose.yaml",
-    "persistent_volume": "/data"
+    "health": "worker_https_health_route",
+    "readiness": "worker_can_read_write_d1_and_issue_a_scoped_test_jwt_without_exposing_secrets",
+    "deploy": "cloudflare_workers_deployment_with_d1_binding",
+    "persistent_volume_required": false,
+    "always_on_process_monitoring_required": false
+  },
+  "implementation_gap": {
+    "current_source": "single_go_net_http_process_sqlite_volume_and_tencent_provider",
+    "current_source_is_target_runtime": false,
+    "worker_source_implemented": false,
+    "d1_schema_implemented": false,
+    "ably_jwt_issuer_implemented": false,
+    "real_endpoint_deployed": false,
+    "legacy_source_release_prerequisite": false
   }
 }

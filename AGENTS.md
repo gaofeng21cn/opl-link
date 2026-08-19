@@ -20,25 +20,33 @@
   Apple carrier。
 - `opl-aion-shell` 或其已准入 successor 拥有 desktop connector 与 canonical App
   state/action bridge。
-- `opl-link/service` 拥有邀请资格、pair seat 原子预留、UserSig、腾讯 IM 身份创建/删除/回读和
-  revoke/reclaim；服务独立运行，不依赖桌面或云端 session。
+- `opl-link/service` 的目标 owner surface 是 Cloudflare Workers + D1，拥有邀请资格、pair
+  admission、短期 pair-scoped Ably JWT、设备授权、push registration 和 revoke；它不依赖桌面
+  session、OPL Cloud、TKE、Tunnel、本机常驻服务或用户维护的 24 小时服务器。
 - Codex App Server 与桌面 OPL runtime 始终拥有 conversation history、turn 执行、模型、权限和 Package truth。
 
 若本仓合同与 App 产品合同冲突，先按最新用户指令修订 App 产品合同，再更新本仓实现；不得
-让 iOS source、腾讯 SDK 默认值、Ably 方案或 Git 历史反向成为产品 authority。
+让现有 Tencent/Go/SQLite source、provider SDK 默认值或 Git 历史反向成为产品 authority。
 
 ## Implementation Rules
 
-- 生产 transport 同一时刻只允许一个 provider adapter。首发为腾讯云 IM；Ably 在真实切换
-  决定前只保留接口兼容和规划，不实现双写或运行时自动 fallback。
+- 当前目标 transport 是 Ably Free，控制面是 Cloudflare Workers Free + D1 Free；实施前先完成
+  Ably、Worker endpoint 与 APNs 的大陆三网选择探针。只有探针证据不达标时，才经明确 decision
+  将一个 release cohort 切换为腾讯云 IM。
+- 同一 release cohort 只允许一个 provider adapter；不得双写、镜像或运行时自动 fallback。
+  provider 切换要求显式 cohort 和重新配对。
 - provider SDK 只能存在于 adapter 边界。页面、状态 reducer、加密 envelope、request
   dedupe、pair/revoke 语义不得依赖腾讯或 Ably 类型。
 - iPhone 只缓存加密的只读 conversation projection 和用户草稿；不得离线排队发送命令，不得把
-  provider history 当 conversation/thread truth，不得嵌入腾讯 SecretKey 或任何长期服务凭据。
+  provider history 当 conversation/thread truth，不得嵌入 Ably API key、腾讯 SecretKey 或任何
+  长期服务凭据。
 - 所有 conversation content 在离开 desktop/iPhone 前端到端加密。推送只携带通用更新信号，不含
   conversation 文本、workspace 路径、审批内容或密钥。
-- Link Service 返回准入/配对状态，客户端只渲染状态；不得在本地分配、回收或推断 pair seat。
+- Link Service 返回准入/配对状态，客户端只渲染状态；不得在本地分配、回收或推断 pair capacity。
 - 未存在真实 caller 前不增加 provider registry、迁移框架、后台常驻连接或第二套协议。
+- 当前 Tencent adapters、Go/SQLite Service 和 v1 Tencent credential wire 是 `active_gap`。
+  它们可在 successor 纵向链路闭合前保留用于迁移回归，但不得被写成首发方案、fallback 运行路径、
+  发布前置或 release-ready evidence。
 
 ## Documentation And Verification
 
@@ -47,7 +55,8 @@ support detail 与 history。脚本只能检查 JSON、链接、资源、secret�
 不得用关键词、固定措辞、标题、字数或 Markdown 状态断言裁决文档语义。
 
 合同或文档修改至少运行 `npm test`。有 Swift source 后再增加真实 build/test/UI/accessibility
-门禁；本地合同通过不得表述为 iOS 已实现、腾讯云已配置、TestFlight 可用或 App Store 已发布。
+门禁；本地合同通过不得表述为 Ably/Workers/D1 已实现、真实跨端 pair 已完成、TestFlight 已
+qualification 或 App Store 已发布。现有 TestFlight build 只证明 carrier/build，不证明产品可用。
 
 Git 写入保持小而可回读。默认分支为 `main`；完成以远端 canonical `main` 的 commit/tree/blob
 回读为准，不以本地分支、测试或 PR 代替。

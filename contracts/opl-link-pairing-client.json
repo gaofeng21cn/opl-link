@@ -1,13 +1,13 @@
 {
-  "schema": "opl_link_pairing_client.v1",
+  "schema": "opl_link_pairing_client.v2",
   "owner": "opl-link",
-  "state": "source_implemented_conversation_model_demo_verified_live_service_integration_pending",
+  "state": "legacy_pairing_source_present_worker_d1_target_not_implemented",
   "authority": {
-    "invite_and_capacity_owner": "opl-link/service",
+    "invite_and_pair_admission_owner": "opl-link/service_on_cloudflare_workers_and_d1",
     "service_contract_ref": "contracts/opl-link-service-contract.json",
     "cross_surface_pairing_policy_owner": "one-person-lab-app",
-    "client_role": "render_service_state_and_protect_pair_credentials",
-    "client_allocates_or_reclaims_seats": false
+    "client_role": "render_control_plane_state_and_protect_pair_credentials",
+    "client_allocates_or_reclaims_capacity": false
   },
   "conversation_binding": {
     "product_model_ref": "https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json#surface_boundary.conversation_model",
@@ -21,14 +21,22 @@
     "invitation_required": true,
     "primary_method": "scan_desktop_one_time_qr",
     "fallback_method": "enter_short_manual_code_or_paste_full_pairing_payload",
-    "short_manual_code": "implemented_via_configured_link_service_origin_then_normal_claim",
-    "provider_identity_created_on_install": false
+    "target_short_manual_code": "resolve_through_configured_worker_origin_then_use_the_same_claim",
+    "install_creates_transport_authorization": false
+  },
+  "target_wire": {
+    "service_url_field": "service_url",
+    "pairing_state_owner": "cloudflare_d1",
+    "activation": "desktop_confirmation_then_d1_device_authorization_then_short_lived_ably_jwt",
+    "transport_ready": "ably_connected_and_desktop_canonical_refresh_succeeded",
+    "revoke": "d1_denies_future_jwt_desktop_detaches_and_clients_clear_pair_material"
   },
   "verification": {
-    "deterministic_fake_pairing_and_revoke_verified": true,
-    "short_manual_code_source_verified": true,
-    "service_pairing_verified": false,
-    "provider_identity_readback_verified": false
+    "deterministic_fake_pairing_and_revoke_verified_for_legacy_wire": true,
+    "legacy_short_manual_code_source_verified": true,
+    "worker_d1_pairing_verified": false,
+    "ably_jwt_readback_verified": false,
+    "real_cross_device_pair_verified": false
   },
   "states": [
     "invite_required",
@@ -37,7 +45,7 @@
     "ready_to_scan",
     "claiming",
     "awaiting_desktop_confirmation",
-    "provisioning_transport",
+    "activating_transport",
     "paired_desktop_unavailable",
     "paired_syncing",
     "paired_ready",
@@ -46,11 +54,11 @@
     "revoked"
   ],
   "rules": {
-    "capacity_unavailable": "do_not_retry_reservation_automatically_and_do_not_create_provider_identity",
+    "capacity_unavailable": "do_not_retry_reservation_automatically_and_do_not_issue_transport_authorization",
     "awaiting_desktop_confirmation": "show_pair_authentication_string_without_conversation_or_secret_material",
     "paired_syncing": "complete_canonical_refresh_before_enabling_send",
     "stale_projection": "show_read_only_stale_state_and_require_refresh_before_command",
-    "revoking": "remove_local_access_only_after_service_terminal_revoke_then_clear_keychain_material",
+    "revoking": "deny_new_commands_and_wait_for_terminal_d1_and_desktop_detach_readback_before_clearing_local_material",
     "revoked": "require_a_new_invited_pairing_flow"
   },
   "local_persistence": {
@@ -59,7 +67,7 @@
       "pair_private_key",
       "pending_pair_confirmation_material",
       "key_epoch",
-      "broker_route",
+      "service_url",
       "pending_revocation_receipt"
     ],
     "encrypted_app_storage": [
@@ -67,11 +75,16 @@
       "unsent_user_draft"
     ],
     "forbidden": [
-      "provider_secret_key",
+      "provider_api_or_secret_key",
       "canonical_conversation_history_authority",
       "task_control_plane_or_task_lifecycle_state",
-      "seat_counter_or_invite_registry",
+      "pair_capacity_counter_or_invite_registry",
       "offline_command_queue"
     ]
+  },
+  "implementation_gap": {
+    "current_source_uses_broker_url_and_tencent_credentials": true,
+    "target_worker_wire_implemented": false,
+    "target_ably_transport_activation_implemented": false
   }
 }

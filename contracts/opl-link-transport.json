@@ -1,15 +1,41 @@
 {
-  "schema": "opl_link_transport_adapter.v1",
+  "schema": "opl_link_transport_adapter.v2",
   "owner": "opl-link",
   "protocol": "opl_remote_transport.v1",
-  "state": "source_implemented_tencent_sdk_integrated_unconfigured",
-  "strategy": {
-    "production_provider": "tencent_cloud_im",
+  "state": "ably_target_selected_pending_probe_and_source_migration",
+  "decision": {
+    "selected_provider": "ably",
+    "selected_plan": "free",
+    "selection_status": "pending_mainland_china_probe",
+    "conditional_alternative": "tencent_cloud_im",
+    "conditional_alternative_status": "not_selected",
+    "alternative_trigger": "ably_or_worker_path_fails_required_mainland_network_probe",
     "single_provider_per_release_cohort": true,
     "runtime_dual_write": false,
     "automatic_provider_fallback": false,
+    "switch_requires_explicit_decision_and_pair_repair": true
+  },
+  "selection_probe": {
+    "scope": [
+      "ably_dns_tls_websocket_publish_subscribe_and_resume",
+      "cloudflare_worker_dns_tls_token_issue_and_refresh",
+      "ably_push_to_apns_generic_signal"
+    ],
+    "networks": [
+      "china_mobile",
+      "china_unicom",
+      "china_telecom",
+      "representative_wifi"
+    ],
+    "status": "not_run"
+  },
+  "strategy": {
     "provider_types_outside_adapter": false,
-    "switch_policy": "ship_one_replacement_adapter_then_require_explicit_pair_repair_after_cohort_cutover"
+    "provider_history_is_business_truth": false,
+    "desktop_public_address_required": false,
+    "lan_or_vpn_setup_required": false,
+    "user_managed_always_on_server_required": false,
+    "switch_policy": "prove_one_adapter_in_an_explicit_cohort_then_require_pair_repair"
   },
   "payload_semantics": {
     "product_model_ref": "https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json#surface_boundary.conversation_model",
@@ -60,6 +86,23 @@
       "encrypted_payload"
     ]
   },
+  "target_credential": {
+    "provider": "ably",
+    "format": "ably_jwt",
+    "issuer": "opl-link_service_cloudflare_worker",
+    "fields": [
+      "transport_client_id",
+      "publish_channel",
+      "subscribe_channel",
+      "channel_epoch",
+      "capability_token",
+      "capability_expires_at",
+      "push_recipient_id"
+    ],
+    "maximum_ttl_minutes": 60,
+    "capability": "publish_outbound_subscribe_inbound_and_manage_only_own_push_registration",
+    "provider_api_key_in_client": false
+  },
   "envelope": {
     "content_encryption": "x25519_hkdf_sha256_directional_aes_256_gcm",
     "associated_data": "protocol_version_pair_id_sender_device_id_recipient_device_id_key_epoch_sender_sequence_channel_direction",
@@ -69,33 +112,28 @@
     "offline_command_queue": false
   },
   "adapters": {
-    "tencent_cloud_im": {
-      "status": "source_integrated_sdk_unconfigured",
-      "official_sdk_source_integrated": true,
-      "app_credentials_configured": false,
-      "link_service_configured": false,
-      "live_provider_readback_verified": false,
-      "edition": "trial",
-      "message_route": "pair_specific_c2c_custom_messages",
-      "command_delivery": "online_only_then_refresh_canonical_thread_after_unknown_result",
-      "credentials": "pair_specific_user_id_and_short_lived_usersig_from_opl_link_service",
-      "secret_key_in_client": false,
-      "presence": "encrypted_heartbeat_and_timeout_not_provider_presence",
-      "background_push": "separate_optional_generic_signal_adapter",
-      "desktop_public_address_required": false,
-      "lan_or_vpn_setup_required": false
-    },
     "ably": {
-      "status": "replacement_candidate_not_implemented",
+      "role": "selected_target",
+      "status": "not_implemented_or_live_verified",
       "production_enabled": false,
-      "implementation_trigger": "measured_tencent_limit_cost_reliability_or_product_fit_requires_switch",
-      "must_preserve": [
-        "opl_remote_transport_v1",
-        "encrypted_envelope",
-        "pair_lifecycle",
-        "request_dedupe",
-        "reconnect_refresh_and_revoke_semantics"
-      ]
+      "message_route": "two_pair_specific_directional_channels",
+      "channels_per_active_pair": 2,
+      "connection_recovery_required": true,
+      "background_push": "ably_push_to_apns_generic_signal",
+      "api_key_in_client": false
+    },
+    "tencent_cloud_im": {
+      "role": "legacy_source_and_conditional_alternative",
+      "status": "source_integrated_sdk_unconfigured_not_selected",
+      "production_enabled": false,
+      "may_activate_only_after_explicit_probe_failure_decision": true,
+      "must_not_run_in_parallel_with_ably": true
     }
+  },
+  "implementation_gap": {
+    "current_source": "tencent_im_adapter_and_tencent_specific_credential_model",
+    "target_source": "ably_adapter_and_provider_neutral_worker_credential_model",
+    "caller_cutover_complete": false,
+    "legacy_removal_allowed": false
   }
 }
