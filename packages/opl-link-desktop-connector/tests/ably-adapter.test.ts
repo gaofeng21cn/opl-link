@@ -17,16 +17,22 @@ const CREDENTIAL = {
 
 class FakeChannel {
   readonly published: unknown[] = [];
+  private messageListener: ((message: { name: string; data: unknown; extras?: unknown }) => void) | null = null;
 
   async publish(message: unknown): Promise<void> {
     this.published.push(message);
   }
 
-  subscribe(): Promise<void> {
+  subscribe(listener: (message: { name: string; data: unknown; extras?: unknown }) => void): Promise<void> {
+    this.messageListener = listener;
     return Promise.resolve();
   }
 
   unsubscribe(): void {}
+
+  emit(data: unknown, extras?: unknown): void {
+    this.messageListener?.({ name: 'opl-remote-transport.v1', data, extras });
+  }
 }
 
 class FakeRealtime {
@@ -47,6 +53,14 @@ class FakeRealtime {
 }
 
 const channel = new FakeChannel();
+
+async function connectTransport(): Promise<AblyTransport> {
+  const transport = new AblyTransport({
+    realtimeFactory: (_options) => new FakeRealtime() as never,
+  });
+  await transport.connect(CREDENTIAL, { refreshCredential: async () => CREDENTIAL });
+  return transport;
+}
 
 test('rejects static-token-only Ably connections', async () => {
   const transport = new AblyTransport({
@@ -151,5 +165,71 @@ test('does not attach push extras to heartbeat publishes', async () => {
     name: 'opl-remote-transport.v1',
     data: JSON.stringify({ heartbeat: true }),
   });
+  await transport.disconnect();
+});
+
+test('decodes inbound JSON from string, Uint8Array, and ArrayBuffer data', async () => {
+  const body = JSON.stringify({ ciphertext: '加密内容' });
+  const encoded = new TextEncoder().encode(body);
+  const supportedData: unknown[] = [
+    body,
+    encoded,
+    encoded.slice().buffer,
+  ];
+
+  for (const data of supportedData) {
+    const transport = await connectTransport();
+    let received: unknown;
+    transport.subscribe((message) => {
+      received = message;
+    });
+
+    channel.emit(data);
+
+    assert.deepEqual(received, {
+      name: 'opl-remote-transport.v1',
+      body,
+      extras: undefined,
+    });
+    await transport.disconnect();
+  }
+});
+
+test('decodes Node Buffer through Uint8Array inbound support', async () => {
+  const body = JSON.stringify({ ciphertext: 'buffer内容' });
+  const transport = await connectTransport();
+  let received: unknown;
+  transport.subscribe((message) => {
+    received = message;
+  });
+
+  channel.emit(Buffer.from(body, 'utf8'));
+
+  assert.deepEqual(received, {
+    name: 'opl-remote-transport.v1',
+    body,
+    extras: undefined,
+  });
+  await transport.disconnect();
+});
+
+test('rejects invalid UTF-8 and invalid JSON inbound data', async () => {
+  const transport = await connectTransport();
+  transport.subscribe(() => {});
+
+  assert.throws(() => channel.emit(Uint8Array.from([0xc3, 0x28])), /not valid UTF-8/);
+  assert.throws(() => channel.emit(new TextEncoder().encode('{"ciphertext":')), /not valid JSON/);
+
+  await transport.disconnect();
+});
+
+test('rejects unsupported inbound data types', async () => {
+  const transport = await connectTransport();
+  transport.subscribe(() => {});
+
+  assert.throws(() => channel.emit(null), /data type is unsupported/);
+  assert.throws(() => channel.emit({ ciphertext: 'object payload' }), /data type is unsupported/);
+  assert.throws(() => channel.emit(42), /data type is unsupported/);
+
   await transport.disconnect();
 });

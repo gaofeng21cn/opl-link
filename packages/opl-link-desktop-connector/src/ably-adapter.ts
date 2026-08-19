@@ -38,6 +38,36 @@ type AblyCredentialPayload = {
   capability_token: string;
 };
 
+const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+
+function decodeAblyInboundData(data: unknown): string {
+  let decoded: string;
+  if (typeof data === 'string') {
+    decoded = data;
+  } else if (data instanceof Uint8Array) {
+    try {
+      decoded = UTF8_DECODER.decode(data);
+    } catch {
+      throw new Error('Ably inbound message data is not valid UTF-8.');
+    }
+  } else if (data instanceof ArrayBuffer) {
+    try {
+      decoded = UTF8_DECODER.decode(new Uint8Array(data));
+    } catch {
+      throw new Error('Ably inbound message data is not valid UTF-8.');
+    }
+  } else {
+    throw new Error('Ably inbound message data type is unsupported.');
+  }
+
+  try {
+    JSON.parse(decoded);
+  } catch {
+    throw new Error('Ably inbound message data is not valid JSON.');
+  }
+  return decoded;
+}
+
 function parseAblyCredentialPayload(credential: TransportCredential): AblyCredentialPayload {
   if (credential.provider !== 'ably') throw new Error(`Unsupported transport provider: ${credential.provider}.`);
   let value: unknown;
@@ -139,11 +169,11 @@ export class AblyTransport implements ProviderNeutralTransport {
     const channel = this.inboundChannel;
     if (!channel) throw new Error('Ably transport is not connected.');
     const messageListener = (message: Ably.InboundMessage) => {
-      const data = typeof message.data === 'string' ? message.data : JSON.stringify(message.data);
+      const data = decodeAblyInboundData(message.data);
       const extras = message.extras && typeof message.extras === 'object' && !Array.isArray(message.extras)
         ? message.extras as Record<string, unknown>
         : undefined;
-      void listener({ name: message.name ?? '', body: data ?? '', extras: extras as TransportMessage['extras'] });
+      void listener({ name: message.name ?? '', body: data, extras: extras as TransportMessage['extras'] });
     };
     const subscription = channel.subscribe(messageListener);
     void subscription.catch(() => this.notifyStatus('attention'));
