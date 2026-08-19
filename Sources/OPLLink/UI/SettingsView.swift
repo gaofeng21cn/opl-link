@@ -3,6 +3,7 @@ import SwiftUI
 struct SettingsView: View {
     let model: LinkAppModel
     @State private var showingRevokeConfirmation = false
+    @State private var editingDeviceLabel = ""
 
     var body: some View {
         List {
@@ -18,6 +19,23 @@ struct SettingsView: View {
                     value: model.deviceLabel,
                     systemImage: "iphone"
                 )
+                HStack(spacing: 10) {
+                    TextField("设备名称", text: $editingDeviceLabel)
+                        .textInputAutocapitalization(.words)
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("deviceLabelField")
+                        .linkInputSurface()
+                    Button {
+                        Task { await model.renameDevice(editingDeviceLabel) }
+                    } label: {
+                        Image(systemName: "checkmark")
+                            .frame(width: 30, height: 30)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityLabel("保存设备名称")
+                    .accessibilityIdentifier("saveDeviceLabelButton")
+                    .disabled(editingDeviceLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.isBusy)
+                }
                 if let lastSyncAt = model.lastSyncAt {
                     HStack(spacing: 12) {
                         LinkIconTile(systemImage: "clock.arrow.circlepath", tone: .neutral, size: 32)
@@ -42,6 +60,14 @@ struct SettingsView: View {
                     systemImage: "bell.badge",
                     tone: .accent
                 )
+                if model.notificationsDenied {
+                    SettingsDetailRow(
+                        title: "通知未开启",
+                        detail: "你仍可在打开 OPL Link 后刷新对话。若要接收更新提醒，请在系统设置中允许通知。",
+                        systemImage: "bell.slash",
+                        tone: .attention
+                    )
+                }
             }
 
             Section {
@@ -67,6 +93,7 @@ struct SettingsView: View {
         .linkPageBackground()
         .navigationTitle("设置")
         .navigationBarTitleDisplayMode(.large)
+        .onAppear { editingDeviceLabel = model.deviceLabel }
         .confirmationDialog("撤销 OPL Link 配对？", isPresented: $showingRevokeConfirmation, titleVisibility: .visible) {
             Button("撤销配对", role: .destructive) {
                 Task { await model.revokePairing() }

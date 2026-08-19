@@ -6,6 +6,7 @@ final class RemoteSession {
     private let secretStore: PairSecretStore
     private let transport: RemoteTransport
     private var credentialRefreshInFlight = false
+    private var eventDeduplicator = RequestDeduplicator()
     var eventHandler: ((RemoteEvent) -> Void)?
     var unavailableHandler: ((RemoteTransportError) -> Void)?
     var projectionGapHandler: (() -> Void)?
@@ -51,6 +52,8 @@ final class RemoteSession {
                 let event = try codec.openEvent(envelope, direction: .desktopToIOS)
                 try secretStore.save(codec.persistableMaterial())
                 if codec.observedSequenceGap { projectionGapHandler?() }
+                let eventKey = event.eventID.isEmpty ? (event.requestID ?? envelope.nonce) : event.eventID
+                guard eventDeduplicator.accept(eventKey) else { return }
                 eventHandler?(event)
             } catch {
                 unavailableHandler?(.invalidMessage)

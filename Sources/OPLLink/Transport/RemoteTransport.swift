@@ -2,29 +2,44 @@ import Foundation
 
 struct TransportCredential: Sendable, Equatable {
     let provider: String
-    let sdkAppID: UInt64
-    let providerUserID: String
-    let peerProviderUserID: String
-    let usersig: String
+    let clientID: String
+    let outboundChannel: String
+    let inboundChannel: String
+    let channelEpoch: UInt64
+    let capabilityToken: String
     let expiresAt: Date
-    let pushBusinessID: Int32?
+    let pushRecipientID: String?
+    let metadata: CohortMetadata
 
     init(
         provider: String,
-        sdkAppID: UInt64,
-        providerUserID: String,
-        peerProviderUserID: String,
-        usersig: String,
+        clientID: String,
+        outboundChannel: String,
+        inboundChannel: String,
+        channelEpoch: UInt64,
+        capabilityToken: String,
         expiresAt: Date,
-        pushBusinessID: Int32? = nil
+        pushRecipientID: String?,
+        metadata: CohortMetadata
     ) {
         self.provider = provider
-        self.sdkAppID = sdkAppID
-        self.providerUserID = providerUserID
-        self.peerProviderUserID = peerProviderUserID
-        self.usersig = usersig
+        self.clientID = clientID
+        self.outboundChannel = outboundChannel
+        self.inboundChannel = inboundChannel
+        self.channelEpoch = channelEpoch
+        self.capabilityToken = capabilityToken
         self.expiresAt = expiresAt
-        self.pushBusinessID = pushBusinessID
+        self.pushRecipientID = pushRecipientID
+        self.metadata = metadata
+    }
+
+    var isUsable: Bool {
+        provider == "ably"
+            && !clientID.isEmpty
+            && !outboundChannel.isEmpty
+            && !inboundChannel.isEmpty
+            && !capabilityToken.isEmpty
+            && expiresAt > Date()
     }
 }
 
@@ -50,7 +65,7 @@ enum RemoteTransportError: Error, Equatable, LocalizedError, Sendable {
         case .disconnected: return "桌面连接已断开"
         case .unknownResult: return "发送结果未知，请先刷新桌面状态"
         case .credentialsExpired: return "连接凭据已过期"
-        case .kickedOffline: return "Tencent IM 会话已被另一台设备踢下线"
+        case .kickedOffline: return "实时连接已被服务端关闭"
         case .invalidMessage: return "收到无法识别的 transport 消息"
         case .revoked: return "配对已撤销"
         }

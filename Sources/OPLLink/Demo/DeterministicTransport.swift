@@ -19,7 +19,8 @@ struct DemoPairingMaterial {
                     privateKeyData: iosPrivate,
                     peerPublicKeyData: desktopPublic,
                     deviceCredential: Data("demo-claim-token".utf8),
-                    brokerURL: URL(string: "https://demo.invalid")
+                    serviceOrigin: URL(string: "https://demo.invalid"),
+                    contentMetadata: CohortMetadata(lock: .demo)
                 ),
                 desktop: PairKeyMaterial(
                     pairID: pairID,
@@ -28,7 +29,8 @@ struct DemoPairingMaterial {
                     privateKeyData: desktopPrivate,
                     peerPublicKeyData: iosPublic,
                     deviceCredential: Data("demo-desktop-token".utf8),
-                    brokerURL: URL(string: "https://demo.invalid")
+                    serviceOrigin: URL(string: "https://demo.invalid"),
+                    contentMetadata: CohortMetadata(lock: .demo)
                 )
             )
         } catch {
@@ -211,13 +213,35 @@ final class DemoPairingBroker: PairingBroker {
         self.material = material
     }
 
+    func readMetadata(serviceURL: URL) async throws -> CohortMetadata {
+        guard ReleaseContentLock.canonicalOrigin(serviceURL) == "https://demo.invalid" else {
+            throw BrokerClientError.metadataMismatch
+        }
+        return CohortMetadata(lock: .demo)
+    }
+
     func createDesktopPairing(invitationCode: String, desktopDeviceID: String, desktopDeviceLabel: String, desktopPublicKey: String) async throws -> BrokerPairingResponse {
-        BrokerPairingResponse(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: material.ios.pairID, desktopPairToken: "demo-desktop-token", claimSecret: "DEMO-PAIR", manualCode: "DEMO-PAIR", expiresAt: Date().addingTimeInterval(300), brokerURL: URL(string: "https://demo.invalid")!)
+        BrokerPairingResponse(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: material.ios.pairID, desktopPairToken: "demo-desktop-token", claimSecret: "DEMO-PAIR", manualCode: "DEMO-PAIR", expiresAt: Date().addingTimeInterval(300), serviceURL: URL(string: "https://demo.invalid")!, metadata: CohortMetadata(lock: .demo))
+    }
+
+    func resolveManualCode(_ manualCode: String) async throws -> PairingQRCode {
+        let compact = manualCode.uppercased().filter { !$0.isWhitespace && $0 != "-" }
+        guard compact == "DEMOPAIR" else {
+            throw BrokerClientError.invalidQRPayload
+        }
+        return PairingQRCode(
+            serviceURL: URL(string: "https://demo.invalid")!,
+            pairingID: material.ios.pairID,
+            claimSecret: "DEMO-PAIR",
+            desktopPublicKey: Base64URL.encode(material.ios.peerPublicKeyData),
+            expiresAt: Date().addingTimeInterval(300),
+            metadata: CohortMetadata(lock: .demo)
+        )
     }
 
     func claim(qr: PairingQRCode, iosDeviceID: String, iosDeviceLabel: String, iosPublicKey: String, idempotencyKey: String) async throws -> BrokerClaimResponse {
         claimed = true
-        return BrokerClaimResponse(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: material.ios.pairID, iosClaimToken: "demo-claim-token", state: "awaiting_desktop_confirmation", authenticationString: "MANGO-ORBIT-EMBER-NOVA", expiresAt: Date().addingTimeInterval(300))
+        return BrokerClaimResponse(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: material.ios.pairID, iosClaimToken: "demo-claim-token", state: "awaiting_desktop_confirmation", authenticationString: "MANGO-ORBIT-EMBER-NOVA", expiresAt: Date().addingTimeInterval(300), metadata: CohortMetadata(lock: .demo))
     }
 
     func readPairing(pairingID: String, authorizationToken: String) async throws -> BrokerPairingStatus {
@@ -232,13 +256,9 @@ final class DemoPairingBroker: PairingBroker {
                 deviceLabel: "我的 iPhone",
                 peerDeviceID: material.ios.peerDeviceID,
                 peerDeviceLabel: "我的桌面",
-                providerUserID: "ios-demo-user",
-                peerProviderUserID: "desktop-demo-user",
-                peerPublicKey: Base64URL.encode(material.ios.peerPublicKeyData),
-                sdkAppID: 0,
-                usersig: "demo-usersig",
-                usersigExpiresAt: Date().addingTimeInterval(3600)
-            )
+                peerPublicKey: Base64URL.encode(material.ios.peerPublicKeyData)
+            ),
+            metadata: CohortMetadata(lock: .demo)
         )
     }
 
@@ -247,8 +267,19 @@ final class DemoPairingBroker: PairingBroker {
     }
 
     func credentials(pairingID: String, deviceID: String, activeCredential: String) async throws -> BrokerCredentialResponse {
-        BrokerCredentialResponse(protocolVersion: EncryptedEnvelope.protocolVersion, provider: "tencent_cloud_im", sdkAppID: 0, providerUserID: "ios-demo-user", peerProviderUserID: "desktop-demo-user", usersig: "demo-usersig", usersigExpiresAt: Date().addingTimeInterval(3600))
+        BrokerCredentialResponse(protocolVersion: EncryptedEnvelope.protocolVersion, transportProvider: "ably", transportClientID: "ios-demo-client", publishChannel: "demo/ios-to-desktop", subscribeChannel: "demo/desktop-to-ios", channelEpoch: 1, capabilityToken: "demo-ably-jwt", capabilityExpiresAt: Date().addingTimeInterval(3600), pushRecipientID: "demo-push-recipient", metadata: CohortMetadata(lock: .demo))
     }
+
+    func renameDevice(pairingID: String, deviceID: String, deviceLabel: String, authorizationToken: String) async throws -> BrokerDeviceRenameResponse {
+        BrokerDeviceRenameResponse(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: pairingID, deviceID: deviceID, deviceLabel: deviceLabel, metadata: CohortMetadata(lock: .demo)
+        )
+    }
+
+    func registerPushRecipient(pairingID: String, deviceID: String, pushRecipientID: String, authorizationToken: String) async throws -> BrokerPushRecipientResponse {
+        BrokerPushRecipientResponse(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: pairingID, deviceID: deviceID, pushRecipientID: pushRecipientID, state: "active", metadata: CohortMetadata(lock: .demo))
+    }
+
+    func deletePushRecipient(pairingID: String, deviceID: String, authorizationToken: String) async throws {}
 
     func revoke(pairingID: String, authorizationToken: String) async throws -> BrokerRevokeResponse {
         revoked = true
@@ -256,6 +287,6 @@ final class DemoPairingBroker: PairingBroker {
     }
 
     func readRevocation(receiptID: String, receiptToken: String) async throws -> BrokerRevocationStatus {
-        BrokerRevocationStatus(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: material.ios.pairID, state: "revoked", desktopProviderIdentityAbsent: true, iosProviderIdentityAbsent: true, seatReleased: true)
+        BrokerRevocationStatus(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: material.ios.pairID, state: "revoked", deviceAuthorizationRevoked: true, tokenRenewalDenied: true, desktopConnectorDetached: true, pairAdmissionReleased: true)
     }
 }

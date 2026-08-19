@@ -18,8 +18,14 @@ struct OPLLinkApp: App {
                     await model.start()
                 }
                 .onChange(of: scenePhase) { _, phase in
-                    guard phase == .active else { return }
-                    Task { await model.foregrounded() }
+                    switch phase {
+                    case .active:
+                        Task { await model.foregrounded() }
+                    case .background:
+                        Task { await model.backgrounded() }
+                    default:
+                        break
+                    }
                 }
         }
     }

@@ -91,6 +91,7 @@ struct PendingPairingRecord: Codable, Equatable, Sendable {
     let authorizationToken: String?
     let authenticationString: String?
     let expiresAt: Date
+    let metadata: CohortMetadata
 
     private enum CodingKeys: String, CodingKey {
         case operationID
@@ -104,6 +105,7 @@ struct PendingPairingRecord: Codable, Equatable, Sendable {
         case authorizationToken
         case authenticationString
         case expiresAt
+        case metadata
     }
 
     init(
@@ -117,7 +119,8 @@ struct PendingPairingRecord: Codable, Equatable, Sendable {
         desktopPublicKeyData: Data,
         authorizationToken: String?,
         authenticationString: String?,
-        expiresAt: Date
+        expiresAt: Date,
+        metadata: CohortMetadata = CohortMetadata(lock: .demo)
     ) {
         self.operationID = operationID
         self.idempotencyKey = idempotencyKey
@@ -130,6 +133,7 @@ struct PendingPairingRecord: Codable, Equatable, Sendable {
         self.authorizationToken = authorizationToken
         self.authenticationString = authenticationString
         self.expiresAt = expiresAt
+        self.metadata = metadata
     }
 
     init(from decoder: Decoder) throws {
@@ -145,6 +149,7 @@ struct PendingPairingRecord: Codable, Equatable, Sendable {
         claimSecret = try container.decodeIfPresent(String.self, forKey: .claimSecret) ?? ""
         authorizationToken = try container.decodeIfPresent(String.self, forKey: .authorizationToken)
         authenticationString = try container.decodeIfPresent(String.self, forKey: .authenticationString)
+        metadata = try container.decodeIfPresent(CohortMetadata.self, forKey: .metadata) ?? CohortMetadata(lock: .demo)
     }
 }
 
@@ -152,6 +157,16 @@ final class PairSecretStore {
     private let keychain: KeychainStore
     private let materialAccount = "pair.key_material"
     private let pendingAccount = "pair.pending_confirmation"
+    private let migrationAccount = "migration.tencent_material.v1"
+
+    private let legacyAccounts = [
+        "tencent.usersig",
+        "tencent.user_sig",
+        "tencent.device_credential",
+        "tencent.push_token",
+        "pair.tencent_credential",
+        "pair.legacy_material",
+    ]
 
     init(keychain: KeychainStore) {
         self.keychain = keychain
@@ -182,5 +197,30 @@ final class PairSecretStore {
     func clear() throws {
         try keychain.delete(materialAccount)
         try keychain.delete(pendingAccount)
+    }
+
+    /// Tencent credentials are not mapped into the Ably schema. On the first
+    /// successor launch, delete the old allow-listed accounts and force pairing.
+    @discardableResult
+    func migrateLegacyTencentMaterialIfNeeded() throws -> Bool {
+        if try keychain.read(migrationAccount) != nil { return false }
+
+        var foundLegacyMaterial = false
+        if let materialData = try keychain.read(materialAccount),
+           (try? WireJSON.decoder().decode(PairKeyMaterial.self, from: materialData)) == nil {
+            foundLegacyMaterial = true
+        }
+        for account in legacyAccounts {
+            if try keychain.read(account) != nil {
+                foundLegacyMaterial = true
+                try keychain.delete(account)
+            }
+        }
+        if foundLegacyMaterial {
+            try keychain.delete(materialAccount)
+            try keychain.delete(pendingAccount)
+        }
+        try keychain.write(Data("completed".utf8), for: migrationAccount)
+        return foundLegacyMaterial
     }
 }

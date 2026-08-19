@@ -251,7 +251,8 @@ final class ModelFlowTests: XCTestCase {
             privateKeyData: demo.ios.privateKeyData,
             peerPublicKeyData: demo.ios.peerPublicKeyData,
             deviceCredential: Data("claim-token".utf8),
-            brokerURL: URL(string: "https://broker.example")
+            serviceOrigin: modelServiceURL,
+            contentMetadata: modelMetadata
         )
         let broker = RecordingPairingBroker(pairID: material.pairID)
         let keychain = InMemoryKeychainStore()
@@ -298,7 +299,8 @@ final class ModelFlowTests: XCTestCase {
             privateKeyData: demo.ios.privateKeyData,
             peerPublicKeyData: demo.ios.peerPublicKeyData,
             deviceCredential: Data("claim-token".utf8),
-            brokerURL: URL(string: "https://broker.example")
+            serviceOrigin: modelServiceURL,
+            contentMetadata: modelMetadata
         )
         let broker = RecordingPairingBroker(pairID: material.pairID)
         let keychain = InMemoryKeychainStore()
@@ -350,7 +352,8 @@ final class ModelFlowTests: XCTestCase {
             privateKeyData: demo.ios.privateKeyData,
             peerPublicKeyData: demo.ios.peerPublicKeyData,
             deviceCredential: Data("claim-token".utf8),
-            brokerURL: URL(string: "https://broker.example")
+            serviceOrigin: modelServiceURL,
+            contentMetadata: modelMetadata
         )
         let broker = RecordingPairingBroker(pairID: material.pairID)
         broker.revocationError = BrokerClientError.unavailable
@@ -378,7 +381,7 @@ final class ModelFlowTests: XCTestCase {
         XCTAssertEqual(try secretStore.load()?.pendingRevocationReceipt?.id, "receipt-1")
 
         broker.revocationError = nil
-        broker.revocationStatus = BrokerRevocationStatus(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: material.pairID, state: "revoked", desktopProviderIdentityAbsent: true, iosProviderIdentityAbsent: true, seatReleased: true)
+        broker.revocationStatus = BrokerRevocationStatus(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: material.pairID, state: "revoked", deviceAuthorizationRevoked: true, tokenRenewalDenied: true, desktopConnectorDetached: true, pairAdmissionReleased: true)
         let restartedModel = environment.makeModel()
         await restartedModel.start()
 
@@ -440,11 +443,12 @@ final class ModelFlowTests: XCTestCase {
         )
         let firstModel = firstEnvironment.makeModel()
         let qr = PairingQRCode(
-            brokerURL: URL(string: "https://broker.example")!,
+            serviceURL: modelServiceURL,
             pairingID: broker.pairID,
             claimSecret: "one-time-claim",
             desktopPublicKey: Base64URL.encode(desktopPublicKey),
-            expiresAt: Date().addingTimeInterval(300)
+            expiresAt: Date().addingTimeInterval(300),
+            metadata: modelMetadata
         )
         firstModel.invitationAccepted()
         await firstModel.claim(rawCode: Base64URL.encode(try WireJSON.encoder().encode(qr)))
@@ -495,8 +499,10 @@ final class ModelFlowTests: XCTestCase {
                 iosClaimToken: "claim-token",
                 state: "awaiting_desktop_confirmation",
                 authenticationString: "MANGO-ORBIT-EMBER-NOVA",
-                expiresAt: Date().addingTimeInterval(300)
-            )
+                expiresAt: Date().addingTimeInterval(300),
+                metadata: modelMetadata
+            ),
+            metadata: modelMetadata
         )
         let broker = BrokerClient(baseURL: URL(string: "https://broker.example")!, http: http)
         let keychain = InMemoryKeychainStore()
@@ -517,11 +523,12 @@ final class ModelFlowTests: XCTestCase {
         )
         let model = environment.makeModel()
         let qr = PairingQRCode(
-            brokerURL: URL(string: "https://broker.example")!,
+            serviceURL: modelServiceURL,
             pairingID: "pair-response-lost",
             claimSecret: "one-time-claim",
             desktopPublicKey: Base64URL.encode(desktopPublicKey),
-            expiresAt: Date().addingTimeInterval(300)
+            expiresAt: Date().addingTimeInterval(300),
+            metadata: modelMetadata
         )
         let rawCode = Base64URL.encode(try WireJSON.encoder().encode(qr))
 
@@ -559,9 +566,13 @@ final class ModelFlowTests: XCTestCase {
         XCTAssertEqual(confirmedPending.idempotencyKey, firstPending.idempotencyKey)
         XCTAssertEqual(confirmedPending.privateKeyData, firstPending.privateKeyData)
         XCTAssertEqual(confirmedPending.authorizationToken, "claim-token")
-        XCTAssertEqual(http.requests.count, 2)
-        XCTAssertEqual(http.requests[0].value(forHTTPHeaderField: "Idempotency-Key"), firstPending.idempotencyKey)
+        XCTAssertEqual(http.requests.count, 4)
+        XCTAssertEqual(http.requests[0].url?.path, "/metadata")
+        XCTAssertEqual(http.requests[1].url?.path, "/v1/remote-companion/pairings/claim")
+        XCTAssertEqual(http.requests[2].url?.path, "/metadata")
+        XCTAssertEqual(http.requests[3].url?.path, "/v1/remote-companion/pairings/claim")
         XCTAssertEqual(http.requests[1].value(forHTTPHeaderField: "Idempotency-Key"), firstPending.idempotencyKey)
+        XCTAssertEqual(http.requests[3].value(forHTTPHeaderField: "Idempotency-Key"), firstPending.idempotencyKey)
     }
 
     func testPendingPairingClearsWhenBrokerReportsExpiry() async throws {
@@ -586,11 +597,12 @@ final class ModelFlowTests: XCTestCase {
         )
         let model = environment.makeModel()
         let qr = PairingQRCode(
-            brokerURL: URL(string: "https://broker.example")!,
+            serviceURL: modelServiceURL,
             pairingID: broker.pairID,
             claimSecret: "one-time-claim",
             desktopPublicKey: Base64URL.encode(desktopPublicKey),
-            expiresAt: Date().addingTimeInterval(300)
+            expiresAt: Date().addingTimeInterval(300),
+            metadata: modelMetadata
         )
 
         model.invitationAccepted()
@@ -633,11 +645,12 @@ final class ModelFlowTests: XCTestCase {
         )
         let firstModel = firstEnvironment.makeModel()
         let qr = PairingQRCode(
-            brokerURL: URL(string: "https://broker.example")!,
+            serviceURL: modelServiceURL,
             pairingID: broker.pairID,
             claimSecret: "one-time-claim",
             desktopPublicKey: Base64URL.encode(desktopPublicKey),
-            expiresAt: Date().addingTimeInterval(300)
+            expiresAt: Date().addingTimeInterval(300),
+            metadata: modelMetadata
         )
         firstModel.invitationAccepted()
         await firstModel.claim(rawCode: Base64URL.encode(try WireJSON.encoder().encode(qr)))
@@ -700,11 +713,12 @@ final class ModelFlowTests: XCTestCase {
         )
         let model = environment.makeModel()
         let qr = PairingQRCode(
-            brokerURL: URL(string: "https://broker.example")!,
+            serviceURL: modelServiceURL,
             pairingID: "pair-live-shaped",
             claimSecret: "one-time-claim",
             desktopPublicKey: Base64URL.encode(desktopPublicKey),
-            expiresAt: Date().addingTimeInterval(300)
+            expiresAt: Date().addingTimeInterval(300),
+            metadata: modelMetadata
         )
         model.invitationAccepted()
         await model.claim(rawCode: Base64URL.encode(try WireJSON.encoder().encode(qr)))
@@ -716,7 +730,7 @@ final class ModelFlowTests: XCTestCase {
         XCTAssertEqual(materialFromActivation?.deviceID, broker.claimedDeviceID)
         XCTAssertEqual(materialFromActivation?.peerDeviceID, "desktop-test-device")
         XCTAssertEqual(materialFromActivation?.peerPublicKeyData, desktopPublicKey)
-        XCTAssertEqual(materialFromActivation?.brokerURL, qr.brokerURL)
+        XCTAssertEqual(materialFromActivation?.serviceOrigin, qr.serviceURL)
         XCTAssertEqual(try secretStore.load()?.activeCredentialString, "claim-token")
 
         await model.revokePairing()
@@ -725,6 +739,9 @@ final class ModelFlowTests: XCTestCase {
         XCTAssertTrue(keychain.isEmpty)
     }
 }
+
+private let modelServiceURL = URL(string: "https://demo.invalid")!
+private let modelMetadata = CohortMetadata(lock: .demo)
 
 @MainActor
 private final class TestRemoteTransport: RemoteTransport {
@@ -770,7 +787,7 @@ private final class TestRemoteTransport: RemoteTransport {
     }
 
     func refreshCredentials() async throws -> TransportCredential {
-        TransportCredential(provider: "tencent_cloud_im", sdkAppID: 0, providerUserID: "ios-demo-user", peerProviderUserID: "desktop-demo-user", usersig: "demo-usersig", expiresAt: Date().addingTimeInterval(300))
+        TransportCredential(provider: "ably", clientID: "ios-demo-client", outboundChannel: "demo/ios-to-desktop", inboundChannel: "demo/desktop-to-ios", channelEpoch: 1, capabilityToken: "demo-ably-jwt", expiresAt: Date().addingTimeInterval(300), pushRecipientID: "demo-push-recipient", metadata: modelMetadata)
     }
 
     func setPushToken(_ token: Data) async {}
@@ -798,17 +815,32 @@ private func makeRecordingTransport(
 
 private final class RetryingClaimHTTPClient: BrokerHTTPClient {
     let response: BrokerClaimResponse
+    let metadata: CohortMetadata
     private(set) var requests: [URLRequest] = []
+    private var claimRequestCount = 0
 
-    init(response: BrokerClaimResponse) {
+    init(response: BrokerClaimResponse, metadata: CohortMetadata) {
         self.response = response
+        self.metadata = metadata
     }
 
     func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         requests.append(request)
-        if requests.count == 1 {
-            throw URLError(.networkConnectionLost)
+        guard let path = request.url?.path else { throw URLError(.badURL) }
+        if path == "/metadata" {
+            let data = try JSONSerialization.data(withJSONObject: [
+                "protocol_version": metadata.protocolVersion,
+                "provider": metadata.provider,
+                "environment": metadata.environment,
+                "cohort_id": metadata.cohort,
+                "service_origin": metadata.serviceOrigin,
+                "config_digest": metadata.configDigest,
+            ])
+            return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
+        guard path == "/v1/remote-companion/pairings/claim" else { throw URLError(.badServerResponse) }
+        claimRequestCount += 1
+        if claimRequestCount == 1 { throw URLError(.networkConnectionLost) }
         let data = try WireJSON.encoder().encode(response)
         return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
     }
@@ -827,28 +859,37 @@ private final class RecordingPairingBroker: PairingBroker {
     var credentialsCallCount = 0
     var revokeCallCount = 0
     var readRevocationCallCount = 0
+    var renameCallCount = 0
+    var registerPushRecipientCallCount = 0
+    var deletePushRecipientCallCount = 0
     var revocationError: Error?
     var revocationStatus: BrokerRevocationStatus
     var pairingState = "active"
 
     init(pairID: String) {
         self.pairID = pairID
-        self.revocationStatus = BrokerRevocationStatus(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: pairID, state: "revoked", desktopProviderIdentityAbsent: true, iosProviderIdentityAbsent: true, seatReleased: true)
+        self.revocationStatus = BrokerRevocationStatus(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: pairID, state: "revoked", deviceAuthorizationRevoked: true, tokenRenewalDenied: true, desktopConnectorDetached: true, pairAdmissionReleased: true)
+    }
+
+    func readMetadata(serviceURL: URL) async throws -> CohortMetadata {
+        XCTAssertEqual(serviceURL, modelServiceURL)
+        return modelMetadata
     }
 
     func createDesktopPairing(invitationCode: String, desktopDeviceID: String, desktopDeviceLabel: String, desktopPublicKey: String) async throws -> BrokerPairingResponse {
-        BrokerPairingResponse(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: pairID, desktopPairToken: "desktop-token", claimSecret: "claim", manualCode: "claim", expiresAt: Date().addingTimeInterval(300), brokerURL: URL(string: "https://broker.example")!)
+        BrokerPairingResponse(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: pairID, desktopPairToken: "desktop-token", claimSecret: "claim", manualCode: "claim", expiresAt: Date().addingTimeInterval(300), serviceURL: modelServiceURL, metadata: modelMetadata)
     }
 
     func resolveManualCode(_ manualCode: String) async throws -> PairingQRCode {
         resolvedManualCode = manualCode
         let desktopPublicKey = try! Curve25519.KeyAgreement.PrivateKey(rawRepresentation: Data(repeating: 0x31, count: 32)).publicKey.rawRepresentation
         return PairingQRCode(
-            brokerURL: URL(string: "https://broker.example")!,
+            serviceURL: modelServiceURL,
             pairingID: pairID,
             claimSecret: manualCode,
             desktopPublicKey: Base64URL.encode(desktopPublicKey),
-            expiresAt: Date().addingTimeInterval(300)
+            expiresAt: Date().addingTimeInterval(300),
+            metadata: modelMetadata
         )
     }
 
@@ -857,7 +898,7 @@ private final class RecordingPairingBroker: PairingBroker {
         claimedQR = qr
         claimedIOSPublicKey = iosPublicKey
         claimedDeviceID = iosDeviceID
-        return BrokerClaimResponse(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: pairID, iosClaimToken: "claim-token", state: "awaiting_desktop_confirmation", authenticationString: "MANGO-ORBIT-EMBER-NOVA", expiresAt: Date().addingTimeInterval(300))
+        return BrokerClaimResponse(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: pairID, iosClaimToken: "claim-token", state: "awaiting_desktop_confirmation", authenticationString: "MANGO-ORBIT-EMBER-NOVA", expiresAt: Date().addingTimeInterval(300), metadata: modelMetadata)
     }
 
     func readPairing(pairingID: String, authorizationToken: String) async throws -> BrokerPairingStatus {
@@ -873,13 +914,9 @@ private final class RecordingPairingBroker: PairingBroker {
                 deviceLabel: "测试 iPhone",
                 peerDeviceID: "desktop-test-device",
                 peerDeviceLabel: "测试桌面",
-                providerUserID: "ios-user",
-                peerProviderUserID: "desktop-user",
-                peerPublicKey: Base64URL.encode(try! Curve25519.KeyAgreement.PrivateKey(rawRepresentation: Data(repeating: 0x31, count: 32)).publicKey.rawRepresentation),
-                sdkAppID: 1,
-                usersig: "short-lived-usersig",
-                usersigExpiresAt: Date().addingTimeInterval(300)
-            ) : nil
+                peerPublicKey: Base64URL.encode(try! Curve25519.KeyAgreement.PrivateKey(rawRepresentation: Data(repeating: 0x31, count: 32)).publicKey.rawRepresentation)
+            ) : nil,
+            metadata: modelMetadata
         )
     }
 
@@ -890,7 +927,21 @@ private final class RecordingPairingBroker: PairingBroker {
     func credentials(pairingID: String, deviceID: String, activeCredential: String) async throws -> BrokerCredentialResponse {
         credentialsCallCount += 1
         XCTAssertEqual(activeCredential, "claim-token")
-        return BrokerCredentialResponse(protocolVersion: EncryptedEnvelope.protocolVersion, provider: "tencent_cloud_im", sdkAppID: 1, providerUserID: "ios-user", peerProviderUserID: "desktop-user", usersig: "short-lived-usersig", usersigExpiresAt: Date().addingTimeInterval(300))
+        return BrokerCredentialResponse(protocolVersion: EncryptedEnvelope.protocolVersion, transportProvider: "ably", transportClientID: "ios-test-client", publishChannel: "pair/ios-to-desktop", subscribeChannel: "pair/desktop-to-ios", channelEpoch: 1, capabilityToken: "short-lived-capability", capabilityExpiresAt: Date().addingTimeInterval(300), pushRecipientID: "push-recipient", metadata: modelMetadata)
+    }
+
+    func renameDevice(pairingID: String, deviceID: String, deviceLabel: String, authorizationToken: String) async throws -> BrokerDeviceRenameResponse {
+        renameCallCount += 1
+        return BrokerDeviceRenameResponse(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: pairingID, deviceID: deviceID, deviceLabel: deviceLabel, metadata: modelMetadata)
+    }
+
+    func registerPushRecipient(pairingID: String, deviceID: String, pushRecipientID: String, authorizationToken: String) async throws -> BrokerPushRecipientResponse {
+        registerPushRecipientCallCount += 1
+        return BrokerPushRecipientResponse(protocolVersion: EncryptedEnvelope.protocolVersion, pairingID: pairingID, deviceID: deviceID, pushRecipientID: pushRecipientID, state: "active", metadata: modelMetadata)
+    }
+
+    func deletePushRecipient(pairingID: String, deviceID: String, authorizationToken: String) async throws {
+        deletePushRecipientCallCount += 1
     }
 
     func revoke(pairingID: String, authorizationToken: String) async throws -> BrokerRevokeResponse {

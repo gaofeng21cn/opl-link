@@ -28,6 +28,7 @@ struct AppEnvironment {
     let transportFactory: (PairKeyMaterial, @escaping () async throws -> TransportCredential) -> RemoteTransport
     let demoMaterial: DemoPairingMaterial?
     let pushCoordinator: PushSignalCoordinator?
+    let contentLock: ReleaseContentLock?
 
     init(
         mode: AppLaunchMode,
@@ -39,7 +40,8 @@ struct AppEnvironment {
         protectedStorage: ProtectedAppStorage,
         transportFactory: @escaping (PairKeyMaterial, @escaping () async throws -> TransportCredential) -> RemoteTransport,
         demoMaterial: DemoPairingMaterial?,
-        pushCoordinator: PushSignalCoordinator? = nil
+        pushCoordinator: PushSignalCoordinator? = nil,
+        contentLock: ReleaseContentLock? = .demo
     ) {
         self.mode = mode
         self.startPaired = startPaired
@@ -51,6 +53,7 @@ struct AppEnvironment {
         self.transportFactory = transportFactory
         self.demoMaterial = demoMaterial
         self.pushCoordinator = pushCoordinator
+        self.contentLock = contentLock
     }
 
     static func live(
@@ -60,7 +63,7 @@ struct AppEnvironment {
         let mode = AppLaunchMode(arguments: arguments)
         let keychain: KeychainStore = mode == .production ? SystemKeychainStore() : InMemoryKeychainStore()
         let secretStore = PairSecretStore(keychain: keychain)
-        let storage = ProtectedAppStorage()
+        let storage = ProtectedAppStorage(keychain: keychain)
         let startPaired = arguments.contains("-opl-link-start-paired")
         let resetLocalState = arguments.contains("-opl-link-reset")
 
@@ -79,10 +82,15 @@ struct AppEnvironment {
                     DeterministicRemoteTransport(desktop: FakeDesktop(material: material.desktop))
                 },
                 demoMaterial: material,
-                pushCoordinator: pushCoordinator
+                pushCoordinator: pushCoordinator,
+                contentLock: .demo
             )
         case .production:
-            let linkServiceURL = configuredLinkServiceURL()
+            let contentLock = ReleaseContentLock.fromBundle()
+            let linkServiceURL = contentLock.flatMap { URL(string: $0.serviceOrigin) }
+            if (try? secretStore.migrateLegacyTencentMaterialIfNeeded()) == true {
+                try? storage.clear()
+            }
             return AppEnvironment(
                 mode: mode,
                 startPaired: false,
@@ -93,31 +101,17 @@ struct AppEnvironment {
                 protectedStorage: storage,
                 transportFactory: Self.productionTransport,
                 demoMaterial: nil,
-                pushCoordinator: pushCoordinator
+                pushCoordinator: pushCoordinator,
+                contentLock: contentLock
             )
         }
-    }
-
-    static func configuredLinkServiceURL(infoDictionary: [String: Any] = Bundle.main.infoDictionary ?? [:]) -> URL? {
-        guard let rawValue = infoDictionary["OPLLinkServiceURL"] as? String else { return nil }
-        let value = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !value.isEmpty,
-              !value.contains("$("),
-              let url = URL(string: value),
-              url.scheme?.lowercased() == "https",
-              url.host != nil,
-              url.path.isEmpty || url.path == "/",
-              url.query == nil,
-              url.fragment == nil
-        else { return nil }
-        return url
     }
 
     private static func productionTransport(
         _: PairKeyMaterial,
         _ credentialRefresher: @escaping () async throws -> TransportCredential
     ) -> RemoteTransport {
-        TencentIMTransport(client: TencentIMSDKClient(), credentialRefresher: credentialRefresher)
+        AblyRemoteTransport(credentialRefresher: credentialRefresher)
     }
 
     func makeModel() -> LinkAppModel {

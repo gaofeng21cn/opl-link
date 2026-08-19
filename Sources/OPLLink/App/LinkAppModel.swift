@@ -10,6 +10,7 @@ final class LinkAppModel {
     private let secretStore: PairSecretStore
     private let storage: ProtectedAppStorage
     private let transportFactory: (PairKeyMaterial, @escaping () async throws -> TransportCredential) -> RemoteTransport
+    private let contentLock: ReleaseContentLock?
     private var pushCoordinator: PushSignalCoordinator?
     private let deviceID: String
 
@@ -23,6 +24,7 @@ final class LinkAppModel {
     private var lifecycleTask: Task<Void, Never>?
     private var canonicalRefreshTask: Task<Void, Never>?
     private var pushToken: Data?
+    private var activePushRecipientID: String?
 
     var pairingState: PairingState
     var conversations: [ConversationSummary] = []
@@ -35,6 +37,7 @@ final class LinkAppModel {
     var lastError: String?
     var isBusy = false
     var lastSyncAt: Date?
+    var notificationsDenied = false
 
     init(environment: AppEnvironment) {
         self.environment = environment
@@ -42,6 +45,7 @@ final class LinkAppModel {
         self.secretStore = environment.secretStore
         self.storage = environment.protectedStorage
         self.transportFactory = environment.transportFactory
+        self.contentLock = environment.contentLock
         self.pushCoordinator = environment.pushCoordinator
         self.deviceID = "ios-\(UUID().uuidString.lowercased())"
         self.pushToken = environment.pushCoordinator?.deviceToken
@@ -53,6 +57,8 @@ final class LinkAppModel {
             try? storage.clear()
         } else if let snapshot = try? storage.load() {
             conversations = snapshot.conversations
+            messages = snapshot.messages
+            approvals = snapshot.approvals
             draft = snapshot.draft
         }
         if !environment.resetLocalState, let material = try? secretStore.load() {
@@ -190,13 +196,18 @@ final class LinkAppModel {
 
     func claim(rawCode: String) async {
         guard pairingState == .readyToScan, !isBusy else { return }
+        guard let lock = contentLock else {
+            lastError = "此版本缺少有效的发布配置，无法建立配对。"
+            return
+        }
         isBusy = true
         defer { isBusy = false }
         do {
-            let qr: PairingQRCode
+            var qr: PairingQRCode
             let pendingKeys: PendingPairingKeys
             let claimedDeviceID: String
             let pending: PendingPairingRecord
+            let canonicalMetadata: CohortMetadata
 
             if let existing = pendingPairing,
                (existing.authorizationToken == nil || existing.authenticationString == nil),
@@ -205,7 +216,15 @@ final class LinkAppModel {
                     clearPendingPairing(lastError: "配对已过期，请重新获取邀请并扫码。")
                     return
                 }
+                guard lock.matches(existing.metadata, serviceOrigin: existing.brokerURL) else {
+                    throw BrokerClientError.metadataMismatch
+                }
+                let currentMetadata = try await broker.readMetadata(serviceURL: existing.brokerURL)
+                guard currentMetadata == existing.metadata else {
+                    throw BrokerClientError.metadataMismatch
+                }
                 qr = try pendingQRCode(from: existing)
+                canonicalMetadata = existing.metadata
                 pendingKeys = PendingPairingKeys(
                     brokerURL: existing.brokerURL,
                     privateKeyData: existing.privateKeyData,
@@ -222,6 +241,16 @@ final class LinkAppModel {
                     qr = try PairingQRCode(rawPayload: rawCode)
                 }
                 try qr.validate()
+                let currentMetadata = try await broker.readMetadata(serviceURL: qr.serviceURL)
+                if let advertisedMetadata = qr.metadata, advertisedMetadata != currentMetadata {
+                    throw BrokerClientError.metadataMismatch
+                }
+                canonicalMetadata = currentMetadata
+                qr = qr.withMetadata(currentMetadata)
+                try qr.validate()
+                guard lock.matches(currentMetadata, serviceOrigin: qr.serviceURL) else {
+                    throw BrokerClientError.metadataMismatch
+                }
                 pendingKeys = try makePendingPairingKeys(qr: qr)
                 claimedDeviceID = environment.demoMaterial?.ios.deviceID ?? deviceID
                 pending = PendingPairingRecord(
@@ -235,7 +264,8 @@ final class LinkAppModel {
                     desktopPublicKeyData: pendingKeys.desktopPublicKeyData,
                     authorizationToken: nil,
                     authenticationString: nil,
-                    expiresAt: qr.expiresAt
+                    expiresAt: qr.expiresAt,
+                    metadata: canonicalMetadata
                 )
             }
 
@@ -252,12 +282,16 @@ final class LinkAppModel {
                 iosPublicKey: iosPublicKey,
                 idempotencyKey: pending.idempotencyKey
             )
+            let responseMetadata = response.metadata ?? canonicalMetadata
             guard response.protocolVersion == EncryptedEnvelope.protocolVersion,
                   response.pairingID == qr.pairingID,
                   response.state == "awaiting_desktop_confirmation",
                   !response.iosClaimToken.isEmpty,
                   !response.authenticationString.isEmpty,
-                  response.expiresAt > Date()
+                  response.expiresAt > Date(),
+                  let lock = contentLock,
+                  lock.matches(responseMetadata, serviceOrigin: pendingKeys.brokerURL),
+                  responseMetadata == canonicalMetadata
             else { throw BrokerClientError.invalidResponse }
             pairingID = response.pairingID
             authorizationToken = response.iosClaimToken
@@ -273,7 +307,8 @@ final class LinkAppModel {
                 desktopPublicKeyData: pendingKeys.desktopPublicKeyData,
                 authorizationToken: response.iosClaimToken,
                 authenticationString: response.authenticationString,
-                expiresAt: response.expiresAt
+                expiresAt: response.expiresAt,
+                metadata: responseMetadata
             )
             try secretStore.savePending(confirmedPending)
             pendingPairing = confirmedPending
@@ -306,9 +341,12 @@ final class LinkAppModel {
                 return
             }
             let status = try await broker.readPairing(pairingID: pairingID, authorizationToken: token)
+            let statusMetadata = status.metadata ?? pending.metadata
             guard status.protocolVersion == EncryptedEnvelope.protocolVersion,
                   status.pairingID == pairingID,
-                  status.authenticationString == authenticationString
+                  status.authenticationString == authenticationString,
+                  let lock = contentLock,
+                  lock.matches(statusMetadata, serviceOrigin: pending.brokerURL)
             else { throw BrokerClientError.invalidResponse }
             if let expiresAt = status.expiresAt, expiresAt <= Date() {
                 clearPendingPairing(lastError: "配对已过期，请重新获取邀请并扫码。")
@@ -324,15 +362,11 @@ final class LinkAppModel {
             }
             guard let activation = status.deviceActivation else { throw BrokerClientError.invalidResponse }
             guard activation.deviceID == pending.deviceID,
-                  !activation.providerUserID.isEmpty,
-                  !activation.peerProviderUserID.isEmpty
+                  !activation.peerDeviceID.isEmpty
             else { throw BrokerClientError.invalidResponse }
             guard let activeCredential = authorizationToken, !activeCredential.isEmpty else { throw BrokerClientError.invalidResponse }
             let credential = try await broker.credentials(pairingID: pairingID, deviceID: activation.deviceID, activeCredential: activeCredential)
-            guard credential.providerUserID == activation.providerUserID,
-                  credential.peerProviderUserID == activation.peerProviderUserID
-            else { throw BrokerClientError.invalidResponse }
-            let transportCredential = try validatedTransportCredential(credential, fallbackPushBusinessID: activation.pushBusinessID)
+            let transportCredential = try validatedTransportCredential(credential, fallbackMetadata: pending.metadata, serviceOrigin: pending.brokerURL)
             let material = try makeMaterial(pairingID: pairingID, activation: activation, activeCredential: activeCredential)
             try secretStore.save(material)
             try secretStore.clearPending()
@@ -429,6 +463,14 @@ final class LinkAppModel {
         lifecycleTask = nil
     }
 
+    func backgrounded() async {
+        guard isPaired else { return }
+        await session?.disconnect()
+        if pairingState == .pairedReady || pairingState == .pairedSyncing {
+            try? transition(.transportUnavailable)
+        }
+    }
+
     private func foregroundImpl() async {
         if await resumePendingRevocationIfNeeded() || !isPaired { return }
         do {
@@ -437,6 +479,7 @@ final class LinkAppModel {
             }
             if environment.mode == .production {
                 await pushCoordinator?.requestAuthorizationAndRegister()
+                notificationsDenied = pushCoordinator?.authorizationDenied ?? false
             }
             await refreshCanonicalState()
         } catch {
@@ -447,6 +490,36 @@ final class LinkAppModel {
     func saveDraft(_ value: String) {
         draft = value
         persistProjection()
+    }
+
+    func renameDevice(_ value: String) async {
+        let normalized = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalized.isEmpty, normalized.count <= 64,
+              let pairingID,
+              let material = try? secretStore.load(),
+              let activeCredential = material.activeCredentialString
+        else { return }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let response = try await broker.renameDevice(
+                pairingID: pairingID,
+                deviceID: material.deviceID,
+                deviceLabel: normalized,
+                authorizationToken: activeCredential
+            )
+            let materialMetadata = material.contentMetadata
+            let responseMetadata = response.metadata ?? materialMetadata
+            guard let lock = contentLock,
+                  let serviceOrigin = material.serviceOrigin,
+                  let responseMetadata,
+                  lock.matches(responseMetadata, serviceOrigin: serviceOrigin)
+            else { throw BrokerClientError.metadataMismatch }
+            deviceLabel = response.deviceLabel
+            lastError = nil
+        } catch {
+            lastError = display(error)
+        }
     }
 
     func revokePairing() async {
@@ -472,11 +545,12 @@ final class LinkAppModel {
                 try secretStore.save(material)
             }
             let status = try await broker.readRevocation(receiptID: receipt.id, receiptToken: receipt.token)
-            guard status.state == "revoked", status.seatReleased, status.desktopProviderIdentityAbsent, status.iosProviderIdentityAbsent else {
+            guard status.state == "revoked", status.pairAdmissionReleased, status.desktopConnectorDetached, status.deviceAuthorizationRevoked, status.tokenRenewalDenied else {
                 lastError = "撤销仍在进行，Link Service 尚未确认 provider 身份已清理。"
                 isBusy = false
                 return
             }
+            try? await broker.deletePushRecipient(pairingID: currentPairingID, deviceID: material.deviceID, authorizationToken: token)
             try await finishRevocation()
             lastError = nil
         } catch {
@@ -508,7 +582,7 @@ final class LinkAppModel {
     }
 
     private func establishDemoSession(material: PairKeyMaterial) async throws {
-        let credential = TransportCredential(provider: "tencent_cloud_im", sdkAppID: 0, providerUserID: "ios-demo-user", peerProviderUserID: "desktop-demo-user", usersig: "demo-usersig", expiresAt: Date().addingTimeInterval(3600))
+        let credential = TransportCredential(provider: "ably", clientID: "ios-demo-client", outboundChannel: "demo/ios-to-desktop", inboundChannel: "demo/desktop-to-ios", channelEpoch: 1, capabilityToken: "demo-ably-jwt", expiresAt: Date().addingTimeInterval(3600), pushRecipientID: "demo-push-recipient", metadata: CohortMetadata(lock: .demo))
         stateMachine = PairingStateMachine(state: .pairedSyncing)
         pairingState = .pairedSyncing
         pairingID = material.pairID
@@ -521,13 +595,17 @@ final class LinkAppModel {
         guard let material = try secretStore.load(), let activeCredential = material.activeCredentialString else {
             throw BrokerClientError.invalidResponse
         }
-        guard let brokerURL = material.brokerURL else { throw BrokerClientError.unavailable }
+        guard let serviceOrigin = material.serviceOrigin,
+              let lock = contentLock,
+              let materialMetadata = material.contentMetadata,
+              lock.matches(materialMetadata, serviceOrigin: serviceOrigin)
+        else { throw BrokerClientError.metadataMismatch }
         pairingID = material.pairID
         if let routeBroker = broker as? BrokerClientFromQR {
-            try routeBroker.restore(route: brokerURL)
+            try routeBroker.restore(route: serviceOrigin)
         }
         let response = try await broker.credentials(pairingID: material.pairID, deviceID: material.deviceID, activeCredential: activeCredential)
-        let credential = try validatedTransportCredential(response)
+        let credential = try validatedTransportCredential(response, fallbackMetadata: material.contentMetadata, serviceOrigin: material.serviceOrigin)
         await session?.disconnect()
         session = nil
         try await attachSession(material: material, credential: credential)
@@ -548,7 +626,7 @@ final class LinkAppModel {
         isBusy = true
         do {
             let status = try await broker.readRevocation(receiptID: receipt.id, receiptToken: receipt.token)
-            guard status.state == "revoked", status.seatReleased, status.desktopProviderIdentityAbsent, status.iosProviderIdentityAbsent else {
+            guard status.state == "revoked", status.pairAdmissionReleased, status.desktopConnectorDetached, status.deviceAuthorizationRevoked, status.tokenRenewalDenied else {
                 lastError = "撤销仍在进行，Link Service 尚未确认 provider 身份已清理。"
                 isBusy = false
                 return true
@@ -576,11 +654,18 @@ final class LinkAppModel {
         pairingID = nil
         authorizationToken = nil
         pendingPairing = nil
+        activePushRecipientID = nil
         try transition(.revokeCompleted)
         try transition(.requireNewInvitation)
     }
 
     private func attachSession(material: PairKeyMaterial, credential: TransportCredential) async throws {
+        guard let lock = contentLock,
+              let serviceOrigin = material.serviceOrigin,
+              lock.matches(credential.metadata, serviceOrigin: serviceOrigin),
+              credential.isUsable
+        else { throw BrokerClientError.metadataMismatch }
+        activePushRecipientID = credential.pushRecipientID
         let refreshCredentials: () async throws -> TransportCredential = { [weak self] in
             guard let self else { throw RemoteTransportError.credentialsExpired }
             return try await self.refreshBrokerCredential()
@@ -596,9 +681,11 @@ final class LinkAppModel {
         self.session = session
         if let pushToken {
             await session.setPushToken(pushToken)
+            await registerOpaquePushRecipientIfNeeded()
         }
         if environment.mode == .production {
             await pushCoordinator?.requestAuthorizationAndRegister()
+            notificationsDenied = pushCoordinator?.authorizationDenied ?? false
         }
     }
 
@@ -606,7 +693,24 @@ final class LinkAppModel {
         pushToken = token
         if let session {
             await session.setPushToken(token)
+            await registerOpaquePushRecipientIfNeeded()
         }
+    }
+
+    private func registerOpaquePushRecipientIfNeeded() async {
+        guard environment.mode == .production,
+              let pairingID,
+              let material = try? secretStore.load(),
+              let token = material.activeCredentialString,
+              let pushRecipientID = activePushRecipientID,
+              !pushRecipientID.isEmpty
+        else { return }
+        _ = try? await broker.registerPushRecipient(
+            pairingID: pairingID,
+            deviceID: material.deviceID,
+            pushRecipientID: pushRecipientID,
+            authorizationToken: token
+        )
     }
 
     @discardableResult
@@ -766,7 +870,7 @@ final class LinkAppModel {
     }
 
     private func persistProjection() {
-        try? storage.save(LocalSnapshot(conversations: conversations, draft: draft))
+        try? storage.save(LocalSnapshot(conversations: conversations, messages: messages, approvals: approvals, draft: draft))
     }
 
     private func upsertConversation(_ conversation: ConversationSummary) {
@@ -792,11 +896,12 @@ final class LinkAppModel {
 
     private func pendingQRCode(from pending: PendingPairingRecord) throws -> PairingQRCode {
         let qr = PairingQRCode(
-            brokerURL: pending.brokerURL,
+            serviceURL: pending.brokerURL,
             pairingID: pending.pairingID,
             claimSecret: pending.claimSecret,
             desktopPublicKey: Base64URL.encode(pending.desktopPublicKeyData),
-            expiresAt: pending.expiresAt
+            expiresAt: pending.expiresAt,
+            metadata: pending.metadata
         )
         try qr.validate()
         return qr
@@ -810,6 +915,8 @@ final class LinkAppModel {
             !activation.deviceID.isEmpty,
             !activation.peerDeviceID.isEmpty,
             !activeCredential.isEmpty,
+            let lock = contentLock,
+            lock.matches(pending.metadata, serviceOrigin: pending.brokerURL),
             let peerPublicKey = Base64URL.decode(activation.peerPublicKey),
             peerPublicKey.count == 32,
             peerPublicKey == pending.desktopPublicKeyData
@@ -823,7 +930,8 @@ final class LinkAppModel {
             privateKeyData: pending.privateKeyData,
             peerPublicKeyData: peerPublicKey,
             deviceCredential: Data(activeCredential.utf8),
-            brokerURL: pending.brokerURL
+            serviceOrigin: pending.brokerURL,
+            contentMetadata: pending.metadata
         )
     }
 
@@ -836,31 +944,33 @@ final class LinkAppModel {
             deviceID: material.deviceID,
             activeCredential: activeCredential
         )
-        return try validatedTransportCredential(response)
+        return try validatedTransportCredential(response, fallbackMetadata: material.contentMetadata, serviceOrigin: material.serviceOrigin)
     }
 
-    private func validatedTransportCredential(
-        _ response: BrokerCredentialResponse,
-        fallbackPushBusinessID: Int32? = nil
-    ) throws -> TransportCredential {
+    private func validatedTransportCredential(_ response: BrokerCredentialResponse, fallbackMetadata: CohortMetadata? = nil, serviceOrigin: URL? = nil) throws -> TransportCredential {
+        let metadata = response.metadata ?? fallbackMetadata
         guard response.protocolVersion == EncryptedEnvelope.protocolVersion,
-              response.provider == "tencent_cloud_im",
-              response.sdkAppID > 0 || environment.mode != .production,
-              !response.providerUserID.isEmpty,
-              !response.peerProviderUserID.isEmpty,
-              !response.usersig.isEmpty,
-              response.usersigExpiresAt > Date()
-        else {
-            throw BrokerClientError.invalidResponse
-        }
+              response.transportProvider == "ably",
+              !response.transportClientID.isEmpty,
+              !response.publishChannel.isEmpty,
+              !response.subscribeChannel.isEmpty,
+              !response.capabilityToken.isEmpty,
+              response.capabilityExpiresAt > Date(),
+              let lock = contentLock,
+              let metadata,
+              let serviceOrigin = serviceOrigin ?? URL(string: metadata.serviceOrigin),
+              lock.matches(metadata, serviceOrigin: serviceOrigin)
+        else { throw BrokerClientError.invalidResponse }
         return TransportCredential(
-            provider: response.provider,
-            sdkAppID: response.sdkAppID,
-            providerUserID: response.providerUserID,
-            peerProviderUserID: response.peerProviderUserID,
-            usersig: response.usersig,
-            expiresAt: response.usersigExpiresAt,
-            pushBusinessID: response.pushBusinessID ?? fallbackPushBusinessID
+            provider: response.transportProvider,
+            clientID: response.transportClientID,
+            outboundChannel: response.publishChannel,
+            inboundChannel: response.subscribeChannel,
+            channelEpoch: response.channelEpoch,
+            capabilityToken: response.capabilityToken,
+            expiresAt: response.capabilityExpiresAt,
+            pushRecipientID: response.pushRecipientID,
+            metadata: metadata
         )
     }
 
@@ -907,7 +1017,7 @@ final class LinkAppModel {
 
     private func demoQRCode() -> PairingQRCode {
         let material = environment.demoMaterial!
-        return PairingQRCode(brokerURL: URL(string: "https://demo.invalid")!, pairingID: material.ios.pairID, claimSecret: "DEMO-PAIR", desktopPublicKey: Base64URL.encode(material.ios.peerPublicKeyData), expiresAt: Date().addingTimeInterval(300))
+        return PairingQRCode(serviceURL: URL(string: "https://demo.invalid")!, pairingID: material.ios.pairID, claimSecret: "DEMO-PAIR", desktopPublicKey: Base64URL.encode(material.ios.peerPublicKeyData), expiresAt: Date().addingTimeInterval(300), metadata: CohortMetadata(lock: .demo))
     }
 
     private func display(_ error: Error) -> String {

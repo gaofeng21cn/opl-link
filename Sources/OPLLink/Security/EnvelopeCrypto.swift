@@ -25,6 +25,8 @@ struct PendingRevocationReceipt: Codable, Equatable, Sendable {
 }
 
 struct PairKeyMaterial: Codable, Equatable, Sendable {
+    let schemaVersion: Int
+    let provider: String
     let pairID: String
     let deviceID: String
     let peerDeviceID: String
@@ -34,7 +36,8 @@ struct PairKeyMaterial: Codable, Equatable, Sendable {
     let keyEpoch: UInt64
     var nextOutboundSequence: UInt64
     var lastInboundSequence: UInt64
-    let brokerURL: URL?
+    let serviceOrigin: URL?
+    let contentMetadata: CohortMetadata?
     var pendingRevocationReceipt: PendingRevocationReceipt?
 
     init(
@@ -48,8 +51,14 @@ struct PairKeyMaterial: Codable, Equatable, Sendable {
         nextOutboundSequence: UInt64 = 1,
         lastInboundSequence: UInt64 = 0,
         brokerURL: URL? = nil,
-        pendingRevocationReceipt: PendingRevocationReceipt? = nil
+        serviceOrigin: URL? = nil,
+        contentMetadata: CohortMetadata? = nil,
+        pendingRevocationReceipt: PendingRevocationReceipt? = nil,
+        provider: String = "ably",
+        schemaVersion: Int = 2
     ) {
+        self.schemaVersion = schemaVersion
+        self.provider = provider
         self.pairID = pairID
         self.deviceID = deviceID
         self.peerDeviceID = peerDeviceID
@@ -59,9 +68,50 @@ struct PairKeyMaterial: Codable, Equatable, Sendable {
         self.keyEpoch = keyEpoch
         self.nextOutboundSequence = nextOutboundSequence
         self.lastInboundSequence = lastInboundSequence
-        self.brokerURL = brokerURL
+        self.serviceOrigin = serviceOrigin ?? brokerURL
+        self.contentMetadata = contentMetadata
         self.pendingRevocationReceipt = pendingRevocationReceipt
     }
+
+    enum CodingKeys: String, CodingKey {
+        case schemaVersion = "schema_version"
+        case provider
+        case pairID = "pair_id"
+        case deviceID = "device_id"
+        case peerDeviceID = "peer_device_id"
+        case privateKeyData = "private_key_data"
+        case peerPublicKeyData = "peer_public_key_data"
+        case deviceCredential = "device_credential"
+        case keyEpoch = "key_epoch"
+        case nextOutboundSequence = "next_outbound_sequence"
+        case lastInboundSequence = "last_inbound_sequence"
+        case serviceOrigin = "service_origin"
+        case contentMetadata = "content_metadata"
+        case pendingRevocationReceipt = "pending_revocation_receipt"
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try container.decode(Int.self, forKey: .schemaVersion)
+        provider = try container.decode(String.self, forKey: .provider)
+        pairID = try container.decode(String.self, forKey: .pairID)
+        deviceID = try container.decode(String.self, forKey: .deviceID)
+        peerDeviceID = try container.decode(String.self, forKey: .peerDeviceID)
+        privateKeyData = try container.decode(Data.self, forKey: .privateKeyData)
+        peerPublicKeyData = try container.decode(Data.self, forKey: .peerPublicKeyData)
+        deviceCredential = try container.decode(Data.self, forKey: .deviceCredential)
+        keyEpoch = try container.decode(UInt64.self, forKey: .keyEpoch)
+        nextOutboundSequence = try container.decode(UInt64.self, forKey: .nextOutboundSequence)
+        lastInboundSequence = try container.decode(UInt64.self, forKey: .lastInboundSequence)
+        serviceOrigin = try container.decodeIfPresent(URL.self, forKey: .serviceOrigin)
+        contentMetadata = try container.decodeIfPresent(CohortMetadata.self, forKey: .contentMetadata)
+        pendingRevocationReceipt = try container.decodeIfPresent(PendingRevocationReceipt.self, forKey: .pendingRevocationReceipt)
+        guard schemaVersion == 2, provider == "ably" else {
+            throw EnvelopeCryptoError.invalidKeyEpoch
+        }
+    }
+
+    var brokerURL: URL? { serviceOrigin }
 
     /// The broker's active bearer is kept in the existing Keychain credential slot.
     /// It is opaque text, so callers must restore the original string rather than re-encode it.
@@ -85,7 +135,9 @@ struct PairKeyMaterial: Codable, Equatable, Sendable {
             peerDeviceID: "desktop-demo-device",
             privateKeyData: iosPrivate,
             peerPublicKeyData: desktopPublic,
-            deviceCredential: Data("demo-claim-token".utf8)
+            deviceCredential: Data("demo-claim-token".utf8),
+            serviceOrigin: URL(string: "https://demo.invalid"),
+            contentMetadata: CohortMetadata(lock: .demo)
         )
     }
 }
@@ -337,7 +389,7 @@ enum SensitiveLogPolicy {
     static let forbiddenFields: Set<String> = [
         "conversation_content", "conversation_text", "task_content", "task_text", "workspace_path", "invitation_code", "claim_secret", "manual_code",
         "desktop_pair_token", "ios_claim_token", "device_credential", "private_key", "pair_master_key",
-        "usersig", "tencent_sdkapp_secret"
+        "usersig", "tencent_sdkapp_secret", "capability_token", "ably_api_key", "jwt", "refresh_token"
     ]
 
     static func safeFields(_ fields: [String: String]) -> [String: String] {

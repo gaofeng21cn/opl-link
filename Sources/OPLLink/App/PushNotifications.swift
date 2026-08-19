@@ -7,6 +7,7 @@ final class PushSignalCoordinator {
     private var registrationInFlight = false
 
     private(set) var deviceToken: Data?
+    private(set) var authorizationDenied = false
     var tokenHandler: ((Data) -> Void)?
     var signalHandler: (() -> Void)?
 
@@ -38,6 +39,7 @@ final class PushSignalCoordinator {
             do {
                 let granted = try await notificationCenter.requestAuthorization(options: [.alert, .badge, .sound])
                 guard granted else {
+                    authorizationDenied = true
                     registrationInFlight = false
                     return
                 }
@@ -46,9 +48,11 @@ final class PushSignalCoordinator {
                 return
             }
         case .denied:
+            authorizationDenied = true
             registrationInFlight = false
             return
         default:
+            authorizationDenied = false
             break
         }
 
