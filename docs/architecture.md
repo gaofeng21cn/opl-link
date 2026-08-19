@@ -1,7 +1,7 @@
 # 系统架构
 
 Owner: `opl-link`（iOS 与 Service 实施架构）
-State: `target_current_decision_with_legacy_source_gap`
+State: `validation_worker_source_present_not_live_qualified`
 
 ## 结论
 
@@ -9,8 +9,10 @@ OPL Link 是 desktop-authoritative 的薄客户端。当前目标是 **Ably Free
 D1 Free**：Ably 负责实时密文和 APNs 通用信号，Worker/D1 负责邀请、配对、短期 JWT、设备授权
 和撤销。没有用户维护的 24 小时服务器，也不依赖公网桌面地址、Tunnel、VPN、OPL Cloud 或 TKE。
 
-当前 iOS、Shell 与 `service/*.go` 仍实现 Tencent + Go/SQLite 路线。这些源码不符合目标，是
-successor cutover 前保留的 `active_gap`，不是生产 fallback 或发布前置。
+当前 iOS、Shell 与 `service/*.go` 仍保留 Tencent + Go/SQLite 迁移路线；Worker successor source
+已在 `worker/` 提供 validation cohort 实现。这些旧源码不符合目标，是 successor 纵向链路闭合前
+保留的 `active_gap`，不是生产 fallback 或发布前置。Worker 的 placeholder origin 与
+`deployment_state=not_live_qualified` 不代表已部署。
 
 ## Authority
 
@@ -18,7 +20,7 @@ successor cutover 前保留的 `active_gap`，不是生产 fallback 或发布前
 | --- | --- |
 | 产品、安全与发布门禁 | `one-person-lab-app` |
 | iOS UI、状态、E2EE、transport adapter | `opl-link` |
-| 邀请、pair admission、JWT、授权与 revoke | `opl-link/service` on Workers/D1 |
+| 邀请、pair admission、JWT、授权、push registration 与 revoke | `opl-link/worker` on Workers/D1 |
 | desktop Connector Package 与 provider/pairing adapter | `opl-link/packages/opl-link-desktop-connector` |
 | Connector lifecycle/composition | OPL Framework 唯一 Cordis Host |
 | Shell renderer 与 canonical App bridge | `opl-aion-shell` 或已准入 successor |
@@ -37,7 +39,7 @@ OPL Connect 管理 Connector Package，不接管被连接的完整产品。OPL L
 discovery、provider lifecycle 或配对状态持久化。当前 Connector 业务源码仍在 Shell，目标 Package
 尚未实现，因此这是明确的迁移缺口而非完成态。
 
-Connector 使用 `channel_access` 标准声明式视图贡献到 `设置 > 资源 > 消息与连接`。Package
+Connector 使用 `remote_companion_access` 标准声明式视图贡献到 `设置 > 资源 > 消息与连接`。Package
 descriptor 当前、已安装、已启用且可调用，Framework Host 已接入，贡献与 data/action refs 均有效
 时才显示。Connector 已就绪但未连接时仍显示配对动作；Package 或 Host 未就绪时完全隐藏。App
 renderer 持有页面结构，Package 只提供结构化数据与 action refs，不下发任意 UI 代码。
@@ -56,7 +58,7 @@ flowchart LR
   D -->|"canonical read/action"| R["Desktop OPL runtime + Codex App Server"]
 ```
 
-Worker/D1 只看到不透明 pair/device 标识、公钥、token hash、授权状态和必要的 push reference。Ably
+Worker/D1 只看到不透明 pair/device 标识、公钥、token hash、授权状态和必要的 opaque push reference。Ably
 只看到不透明 channel/client ID、密文、时间与通用 signal。conversation 文本、workspace path、
 审批正文和 pair master key 不以明文进入任一服务。
 
@@ -99,13 +101,20 @@ sender sequence 和方向；随机 96-bit nonce、单调 sequence 和 request ID
 
 ## Pair admission 与 revoke
 
-邀请不直接占用 transport connection。Worker 在 D1 中原子消费 invitation、预留验证 cohort 的
-admission 并创建单一 pairing record。当前验证 cohort 固定为 20 个 active pair，达到 15 个 active
-pair 触发 warning；这不是 provider seat limit，也不由 iOS 或 TestFlight 计数。
+邀请不直接占用 transport connection。Worker 在 D1 中原子消费 invitation、预留 validation cohort
+capacity 并创建单一 pairing record。当前 validation hard limit 为 20、warning threshold 为 15；
+这些值来自无 secret release content lock，不是 provider seat limit，也不在 iOS 或 TestFlight 中
+分配或回收 capacity。
 
-revoke 顺序是：D1 标记设备授权撤销、拒绝 JWT 续签、desktop detach 并删除 pair key、移除 push
+revoke 顺序是：D1 标记设备授权撤销、拒绝 JWT 续签、publish 空正文
+`pair.revocation_requested`、desktop detach ACK 或 latest JWT expiry + clock skew 收敛、移除 push
 registration、退役 channel epoch、释放 pair admission。旧 JWT 可能在密码学上存活到过期，但
-desktop detach 与 key 删除必须立即阻止其执行任何命令。
+control-plane route 立即拒绝；terminal receipt 的 `detachment_basis` 区分 `desktop_ack` 与
+`authorization_expired`。
+
+所有 mutation 都有 `Idempotency-Key`。相同 route/actor/request digest 的响应在 10 分钟内以
+AES-256-GCM 密文回放，AAD 绑定 route、actor、digest；D1 不保存一次性 secret 明文。设备 rename
+与 push registration 都以 bearer 的 device scope 校验 path device，APNs token 不属于 Worker wire。
 
 ## 免费额度边界
 

@@ -1,7 +1,7 @@
 # OPL Link Service
 
 Owner: `opl-link/service`
-State: `workers_d1_target_legacy_go_sqlite_source_gap`
+State: `workers_d1_validation_source_present_not_live_qualified`
 
 ## 目标
 
@@ -14,6 +14,11 @@ OPL Link Service 是部署在 Cloudflare Workers Free + D1 Free 上的轻量控�
 - push registration authorization；
 - revoke、token renewal denial 和 terminal readback。
 
+当前 successor source 位于 `worker/`，可用 Wrangler 本地 dry-run 和 Vitest/Miniflare 测试。它是
+validation cohort source，不是已部署或 live-qualified endpoint；`worker/release-cohort.json` 使用
+`https://validation.invalid` 明确占位，并由 `npm run release:cohort` 在获得真实 origin 后确定性重算
+`config_digest`。旧 `service/*.go` 与 SQLite migration 保留为迁移回归，不是 runtime fallback。
+
 它不运行 Codex/OPL runtime，不保存 conversation history，不需要本机在线、Cloudflare Tunnel、VPN、
 OPL Cloud、TKE、VM、Docker 常驻容器或 SQLite persistent volume。
 
@@ -25,9 +30,10 @@ projection 并提供 canonical App bridge。该目标 Package 尚未实现，当
 ## 部署与配置边界
 
 目标部署只需要 Worker、D1 binding 和 HTTPS route。服务端 secrets 是
-`OPL_LINK_TOKEN_HASH_KEY`、`OPL_LINK_OPERATOR_TOKEN` 与 `ABLY_API_KEY`；D1 binding 为
-`OPL_LINK_DB`。这些值只进入 Cloudflare secret bindings，不进入仓库、iOS、desktop binary、QR、
-JWT payload 或日志。
+`OPL_LINK_TOKEN_HASH_KEY`、`OPL_LINK_IDEMPOTENCY_ENCRYPTION_KEY`、`OPL_LINK_OPERATOR_TOKEN` 与
+`ABLY_API_KEY`；D1 binding 为 `OPL_LINK_DB`。这些值只进入 Cloudflare secret bindings，不进入仓库、
+iOS、desktop binary、QR、JWT payload 或日志。Wrangler vars 只放 cohort、非 secret 限额和
+`OPL_LINK_SERVICE_ORIGIN`；真实 origin 未提供时只能使用 validation placeholder，不能当作已部署。
 
 Worker 必须从部署配置得到 canonical `service_url`，并把它写入一次性 pairing payload。localhost、
 LAN 地址、Tunnel 临时地址和带 query 的 URL 都不是发布配置。
@@ -41,28 +47,44 @@ LAN 地址、Tunnel 临时地址和带 query 的 URL 都不是发布配置。
 - iOS 解析短码并 claim 同一 pairing；
 - desktop 确认两端认证短语；
 - 两端读取 activation 并刷新 scoped Ably JWT；
-- 任一端撤销，随后读取 terminal revoke receipt。
+- 任一端撤销，desktop 使用旧撤销 credential 调用 detach ACK，随后读取 terminal revoke receipt；
+- 设备只能 PATCH 自己的 label，并 PUT/DELETE 自己的 opaque Ably push recipient。请求只接受
+  `push_recipient_id`，明确拒绝 APNs/device token。
 
-D1 是 invitation、pairing、device authorization、channel epoch 和 revoke 的唯一控制面 owner。
-验证阶段的 admission 固定为 20 个 active pair，15 个 active pair 触发 warning；这不是 provider
-seat limit。单次 invitation 消费、pair admission 与 claim 必须通过一个条件更新或事务语义原子提交。客户端
-不得维护 seat/capacity counter，也不得因为请求重试创建第二个 pairing。
+D1 是 invitation、pairing、device authorization、channel epoch、push registration 和 revoke 的唯一
+控制面 owner。固定 migration 表为 `schema_migrations`、`service_capacity`、`invitations`、
+`pairings`、`device_authorizations`、`push_registrations`、`revocations`、`idempotency_responses`。
+validation cohort 的 hard limit 为 20、warning threshold 为 15；pair TTL 为 5 分钟，邀请默认 72 小时、
+最长 7 天。这是固定验证 cohort，不是 provider seat limit。单次 invitation 消费、capacity 预留和
+pairing 创建由一个 D1 batch 条件事务提交；
+客户端不得维护 seat/capacity counter，也不得因为请求重试创建第二个 pairing。
+
+每个 mutation 都要求 `Idempotency-Key`。相同 route/actor/request digest 在 10 分钟内重放原响应；
+同 key 不同 digest 返回 409。响应中包含一次性 secret 时，D1 只保存 AES-256-GCM 密文，AAD 绑定
+route、actor 和 digest，密钥为 `OPL_LINK_IDEMPOTENCY_ENCRYPTION_KEY`；invitation、claim、manual、
+bearer 和 receipt 只保存 HMAC/SHA-256 hash。
 
 ## JWT 与 channel
 
-每个 active pair 使用两条 directional Ably channels。Worker 为调用设备签发最多 60 分钟的 JWT，
-只允许 publish 自己的 outbound channel、subscribe 自己的 inbound channel，并管理自己的 push
-registration。raw capability token 不进入 D1；Ably API key 永远不发给客户端。
+每个 active pair 使用两条带 channel epoch 的 directional Ably channels。Worker 为调用设备签发
+最多 60 分钟的 JWT，只允许 publish 自己的 outbound channel、subscribe 自己的 inbound channel，
+并在该设备的 scope 下使用 push-subscribe。raw capability token 不进入 D1；Ably API key 永远不发
+给客户端。
 
-revoke 后 D1 立即拒绝新 JWT，desktop connector detach 并删除 pair key。即使旧 JWT 尚未过期，
-它也不能再触发 desktop action。terminal receipt 只有在 token renewal 已拒绝、desktop 已 detach、
-push registration 已移除且 pair admission 已释放后返回完成。
+revoke 后 D1 立即拒绝新 JWT，并向旧 channel publish 无正文 `pair.revocation_requested` 事件。
+desktop connector 只能用已撤销的旧 desktop credential 调用 detach ACK；其他 route 均拒绝该 credential。
+没有 ACK 时，在最新 JWT expiry + clock skew 后以 `detachment_basis=authorization_expired` terminalize。
+即使旧 JWT 尚未过期，它也不能再触发 control-plane action。terminal receipt 只有在 token renewal 已
+拒绝、desktop 已 detach/过期收敛、push registration 已移除、channel epoch 已退役且 pair admission
+已释放后返回完成。
 
 ## 当前实现缺口
 
 `service/*.go`、SQLite migrations、Docker Compose 和 `TencentProvider` 是旧方案源码。它们可用
-`go test ./...` 做迁移回归，但不是目标 runtime、部署说明、fallback 或发布前置。当前尚无 Worker
-source、D1 schema、Ably JWT issuer、真实 endpoint 或 owner readback。
+`go test ./...` 做迁移回归，但不是目标 runtime、部署说明、fallback 或发布前置。Worker source、
+D1 schema、Ably JWT issuer 和本地验证已存在；真实 endpoint、真实 origin、Cloudflare secret/D1
+binding、Ably probe、跨端 pair/message/revoke 与 owner readback 仍未完成。
 
-本地 Go tests、JSON contracts 或 fake provider 通过，不能证明 Workers/D1、Ably、APNs、跨端 pair
-或 release qualification。
+本地 Worker tests/typecheck/dry-run、Go tests 或 JSON contracts 通过，不能证明真实 Workers/D1、
+Ably、APNs、跨端 pair 或 release qualification。真实部署前必须提供 Cloudflare account/project、
+D1 database id、真实 HTTPS origin、四个 secret bindings，以及大陆三网和实机 APNs 探针结果。

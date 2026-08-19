@@ -4,9 +4,13 @@
   "private": true,
   "description": "OPL Link iOS product and independent pairing service contracts",
   "scripts": {
-    "test": "node scripts/validate.mjs && npm run test:service",
+    "test": "node scripts/validate.mjs && npm run test:service && npm run test:worker",
     "test:service": "cd service && go test ./...",
-    "test:service:race": "cd service && go test -race ./..."
+    "test:service:race": "cd service && go test -race ./...",
+    "test:worker": "npm --prefix worker test -- --run",
+    "typecheck:worker": "npm --prefix worker run typecheck",
+    "dry-run:worker": "npm --prefix worker run dry-run",
+    "release:cohort": "npm --prefix worker run release:cohort"
   },
   "engines": {
     "node": ">=20"

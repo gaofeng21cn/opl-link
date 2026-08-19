@@ -54,9 +54,10 @@ Ably realtime、Worker token endpoint 与 Ably Push/APNs 探针。只有探针�
 - 一份 TestFlight carrier build 证据。
 
 旧 Tencent adapters、Go/SQLite Service 和 Tencent credential wire 不符合当前目标，均为
-`active_gap`。Ably adapter、Worker routes、D1 schema、scoped JWT、真实跨端 pair/message/revoke、
-APNs 与大陆三网均未完成。现有 TestFlight build 只证明编译、签名和上传，对判断 OPL Link 能否
-工作没有产品验收意义。
+`active_gap`。真实 Worker/D1 endpoint、真实跨端 pair/message/revoke、APNs 与大陆三网仍未完成。
+`worker/` 已提供 validation cohort source、D1 migration、scoped JWT、幂等密文回放和本地测试，
+但 `release-cohort.json` 使用 validation placeholder，不能当作已部署或 live qualification。现有
+TestFlight build 只证明编译、签名和上传，对判断 OPL Link 能否工作没有产品验收意义。
 
 后续顺序固定为：
 

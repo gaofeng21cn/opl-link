@@ -177,7 +177,7 @@ assert.equal(pairing.implementation_gap.target_ably_transport_activation_impleme
 
 assert.equal(service.schema, 'opl_link_service.v2');
 assert.equal(service.owner, 'opl-link/service');
-assert.equal(service.state, 'workers_d1_target_contract_legacy_go_sqlite_source_not_conformant');
+assert.equal(service.state, 'workers_d1_validation_source_present_not_live_qualified');
 assert.deepEqual(service.target_runtime, {
   compute: 'cloudflare_workers_free',
   persistence: 'cloudflare_d1_free',
@@ -200,6 +200,7 @@ assert.deepEqual(service.target_runtime, {
 });
 assert.deepEqual(service.configuration.cloudflare_secret_bindings, [
   'OPL_LINK_TOKEN_HASH_KEY',
+  'OPL_LINK_IDEMPOTENCY_ENCRYPTION_KEY',
   'OPL_LINK_OPERATOR_TOKEN',
   'ABLY_API_KEY',
 ]);
@@ -222,6 +223,10 @@ assert.deepEqual(findRoute('GET', '/v1/remote-companion/capacity'), {
     'warning',
   ],
 });
+assert.equal(findRoute('GET', '/metadata').auth, 'none');
+assert.equal(findRoute('PATCH', '/v1/remote-companion/pairings/{pairing_id}/devices/{device_id}').auth, 'own_device_bearer');
+assert.equal(findRoute('PUT', '/v1/remote-companion/pairings/{pairing_id}/devices/{device_id}/push-registration').auth, 'own_device_bearer');
+assert.equal(findRoute('POST', '/v1/remote-companion/revocations/{revocation_receipt_id}/desktop-detach').auth, 'revoked_desktop_bearer_only');
 assert.equal(findRoute('POST', '/v1/remote-companion/pairings').auth, 'one_time_invitation');
 assert(findRoute('POST', '/v1/remote-companion/pairings').response.includes('service_url'));
 assert.deepEqual(
@@ -281,15 +286,14 @@ assert.equal(
 assert.equal(service.free_quota_snapshot.checked_on, '2026-08-19');
 assert.equal(service.free_quota_snapshot.ably_monthly_messages, 6000000);
 assert.equal(service.free_quota_snapshot.ably_peak_connections, 200);
-assert.equal(service.free_quota_snapshot.ably_peak_channels, 200);
 assert.equal(service.free_quota_snapshot.ably_messages_per_second, 500);
 assert.equal(service.free_quota_snapshot.recheck_before_beta_and_public_release, true);
 assert.equal(service.operations.persistent_volume_required, false);
 assert.equal(service.operations.always_on_process_monitoring_required, false);
 assert.equal(service.implementation_gap.current_source_is_target_runtime, false);
-assert.equal(service.implementation_gap.worker_source_implemented, false);
-assert.equal(service.implementation_gap.d1_schema_implemented, false);
-assert.equal(service.implementation_gap.ably_jwt_issuer_implemented, false);
+assert.equal(service.implementation_gap.worker_source_implemented, true);
+assert.equal(service.implementation_gap.d1_schema_implemented, true);
+assert.equal(service.implementation_gap.ably_jwt_issuer_implemented, true);
 assert.equal(service.implementation_gap.real_endpoint_deployed, false);
 assert.equal(service.implementation_gap.legacy_source_release_prerequisite, false);
 

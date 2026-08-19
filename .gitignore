@@ -10,3 +10,5 @@ xcuserdata/
 service/.env
 service/*.sqlite
 service/.data/
+worker/node_modules/
+worker/.wrangler/

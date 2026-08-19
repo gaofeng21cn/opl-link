@@ -1,7 +1,7 @@
 {
   "schema": "opl_link_service.v2",
   "owner": "opl-link/service",
-  "state": "workers_d1_target_contract_legacy_go_sqlite_source_not_conformant",
+  "state": "workers_d1_validation_source_present_not_live_qualified",
   "target_runtime": {
     "compute": "cloudflare_workers_free",
     "persistence": "cloudflare_d1_free",
@@ -25,6 +25,7 @@
   "configuration": {
     "cloudflare_secret_bindings": [
       "OPL_LINK_TOKEN_HASH_KEY",
+      "OPL_LINK_IDEMPOTENCY_ENCRYPTION_KEY",
       "OPL_LINK_OPERATOR_TOKEN",
       "ABLY_API_KEY"
     ],
@@ -37,13 +38,21 @@
     },
     "provider_secret_in_client": false,
     "operator_invitation_authentication": "Authorization_Bearer_worker_secret",
-    "push_admin_capability_in_client": false
+    "push_admin_capability_in_client": false,
+    "service_origin_generation": "OPL_LINK_SERVICE_ORIGIN_or_explicit_validation_placeholder",
+    "idempotency_response_encryption": {
+      "algorithm": "AES-256-GCM",
+      "aad": "route_actor_request_digest",
+      "maximum_retention_seconds": 600,
+      "plaintext_secret_storage": false
+    }
   },
   "http": {
     "base_path": "/v1/remote-companion",
     "protocol_version": "opl_remote_transport.v1",
     "request_case": "snake_case",
     "mutation_header": "Idempotency-Key",
+    "all_mutations_require_idempotency_key": true,
     "strict_json": {
       "unknown_fields_rejected": true,
       "trailing_values_rejected": true,
@@ -75,6 +84,21 @@
           "active_pair_limit",
           "warning_threshold",
           "warning"
+        ]
+      },
+      {
+        "method": "GET",
+        "path": "/metadata",
+        "auth": "none",
+        "response": [
+          "protocol_version",
+          "provider",
+          "environment",
+          "cohort_id",
+          "service_origin",
+          "config_summary",
+          "config_digest",
+          "deployment_state"
         ]
       },
       {
@@ -182,8 +206,80 @@
           "desktop_connector_detached",
           "pair_admission_released"
         ]
+      },
+      {
+        "method": "PATCH",
+        "path": "/v1/remote-companion/pairings/{pairing_id}/devices/{device_id}",
+        "auth": "own_device_bearer",
+        "request": [
+          "protocol_version",
+          "device_label"
+        ],
+        "response": [
+          "protocol_version",
+          "pairing_id",
+          "device_id",
+          "device_label"
+        ]
+      },
+      {
+        "method": "PUT",
+        "path": "/v1/remote-companion/pairings/{pairing_id}/devices/{device_id}/push-registration",
+        "auth": "own_device_bearer",
+        "request": [
+          "protocol_version",
+          "push_recipient_id"
+        ],
+        "forbidden_request_fields": [
+          "apns_token",
+          "device_token",
+          "push_token"
+        ],
+        "response": [
+          "protocol_version",
+          "pairing_id",
+          "device_id",
+          "push_recipient_id"
+        ]
+      },
+      {
+        "method": "DELETE",
+        "path": "/v1/remote-companion/pairings/{pairing_id}/devices/{device_id}/push-registration",
+        "auth": "own_device_bearer",
+        "response": [
+          "protocol_version",
+          "pairing_id",
+          "device_id",
+          "push_recipient_id"
+        ]
+      },
+      {
+        "method": "POST",
+        "path": "/v1/remote-companion/revocations/{revocation_receipt_id}/desktop-detach",
+        "auth": "revoked_desktop_bearer_only",
+        "response": [
+          "protocol_version",
+          "pairing_id",
+          "state",
+          "desktop_connector_detached",
+          "pair_admission_released"
+        ]
       }
     ]
+  },
+  "persistence": {
+    "migration_tables": [
+      "schema_migrations",
+      "service_capacity",
+      "invitations",
+      "pairings",
+      "device_authorizations",
+      "push_registrations",
+      "revocations",
+      "idempotency_responses"
+    ],
+    "secret_columns": "only_hmac_or_sha256_hashes",
+    "raw_capability_token_persisted": false
   },
   "pairing": {
     "invitation_single_use": true,
@@ -202,6 +298,9 @@
       ]
     },
     "reservation_ttl_minutes": 5,
+    "pair_ttl_minutes": 5,
+    "invitation_default_ttl_hours": 72,
+    "invitation_max_ttl_days": 7,
     "authentication_string": "sha256_length_prefixed_pairing_id_and_both_public_keys_modulo_1000000_zero_padded_3_space_3",
     "activation": "only_after_desktop_confirmation",
     "public_keys": "X25519_raw_32_bytes_unpadded_base64url",
@@ -245,6 +344,16 @@
     "unexpired_token_policy": "may_reach_ably_until_expiry_but_cannot_execute_after_desktop_detach_and_key_deletion",
     "terminal_effect": "deny_future_control_plane_authentication_and_require_new_invited_pairing"
   },
+  "retention": {
+    "idempotency_responses_minutes": 10,
+    "expired_pair_metadata_hours": 24,
+    "revoked_metadata_days": 7
+  },
+  "observability": {
+    "logs": "request_id_route_status_error_code_only",
+    "secret_logging": false,
+    "readyz_secret_response": false
+  },
   "provider": {
     "selected": "ably",
     "plan": "free",
@@ -258,7 +367,6 @@
     "checked_on": "2026-08-19",
     "ably_monthly_messages": 6000000,
     "ably_peak_connections": 200,
-    "ably_peak_channels": 200,
     "ably_messages_per_second": 500,
     "workers_and_d1_limits_ref": [
       "https://developers.cloudflare.com/workers/platform/pricing/",
@@ -276,9 +384,9 @@
   "implementation_gap": {
     "current_source": "single_go_net_http_process_sqlite_volume_and_tencent_provider",
     "current_source_is_target_runtime": false,
-    "worker_source_implemented": false,
-    "d1_schema_implemented": false,
-    "ably_jwt_issuer_implemented": false,
+    "worker_source_implemented": true,
+    "d1_schema_implemented": true,
+    "ably_jwt_issuer_implemented": true,
     "real_endpoint_deployed": false,
     "legacy_source_release_prerequisite": false
   }
