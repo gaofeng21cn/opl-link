@@ -13,7 +13,35 @@ const transport = readJson('contracts/opl-link-transport.json');
 const pairing = readJson('contracts/opl-link-pairing-client.json');
 const service = readJson('contracts/opl-link-service-contract.json');
 const releaseCohort = readJson('release-cohort.json');
+const marketplace = readJson('.agents/plugins/marketplace.json');
+const connectorManifest = readJson('packages/opl-link-desktop-connector/opl-package.json');
 const wranglerConfig = read('worker/wrangler.toml');
+
+assert.equal(marketplace.name, 'opl-link');
+assert.deepEqual(marketplace.interface, { displayName: 'OPL Link' });
+assert.deepEqual(marketplace.plugins, [{
+  name: 'opl-link-desktop-connector',
+  source: {
+    source: 'local',
+    path: './packages/opl-link-desktop-connector',
+  },
+  policy: {
+    installation: 'AVAILABLE',
+    authentication: 'ON_INSTALL',
+  },
+  category: 'Developer Tools',
+}]);
+const connectorPlugin = marketplace.plugins[0];
+const connectorRoot = path.resolve(
+  root,
+  connectorPlugin.source.path,
+);
+assert.equal(connectorRoot, path.join(root, 'packages/opl-link-desktop-connector'));
+assert.equal(connectorManifest.package_id, connectorPlugin.name);
+assert.equal(
+  connectorManifest.codex_surface.configured_codex_plugin_carrier.plugin_selector,
+  `${connectorPlugin.name}@${marketplace.name}`,
+);
 
 assert.equal(releaseCohort.provider, 'ably');
 assert.equal(releaseCohort.protocol_version, 'opl_remote_transport.v1');
@@ -406,6 +434,7 @@ const trackedText = [
   'contracts/opl-link-pairing-client.json',
   'contracts/opl-link-service-contract.json',
   'release-cohort.json',
+  '.agents/plugins/marketplace.json',
   'scripts/validate.mjs',
 ]
   .map((relativePath) => read(relativePath))
