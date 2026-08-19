@@ -14,6 +14,7 @@
   },
   "files": [
     "dist",
+    ".codex-plugin/plugin.json",
     "opl-package.json",
     "release-cohort.json",
     "package.json",
@@ -24,7 +25,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "npm run build && node --experimental-strip-types --test tests/*.test.ts",
     "content-lock:check": "node --experimental-strip-types scripts/check-content-lock.ts",
-    "test:aggregate": "npm run build && npm run typecheck && npm test && npm run content-lock:check"
+    "validate:manifests": "node --experimental-strip-types scripts/validate-manifests.mjs",
+    "test:aggregate": "npm run build && npm run typecheck && npm test && npm run content-lock:check && npm run validate:manifests"
   },
   "engines": {
     "node": ">=20"

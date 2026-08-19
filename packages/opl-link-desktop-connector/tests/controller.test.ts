@@ -342,6 +342,16 @@ test('exposes only the zero-argument Framework factory shape', async () => {
   await disposable.dispose();
 });
 
+test('does not connect Ably while the connector is unpaired', async () => {
+  const state = await startConnector();
+  try {
+    assert.equal((await state.connector.remote_companion_access.read({})).status, 'unpaired');
+    assert.equal(state.transport.connectCalls, 0);
+  } finally {
+    await state.connector.close();
+  }
+});
+
 test('rejects a mismatched activation lock before any Worker or transport use', async () => {
   const blob = new MemoryBlob();
   const bridge = new FakeBridge();

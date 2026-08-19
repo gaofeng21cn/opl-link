@@ -114,6 +114,7 @@
     "algorithm": "sha256",
     "canonicalization": "ordered_path_length_file_length_bytes",
     "paths": [
+      ".codex-plugin/plugin.json",
       "release-cohort.json",
       "dist/ably-adapter.d.ts",
       "dist/ably-adapter.js",
@@ -140,12 +141,19 @@
       "package-lock.json",
       "package.json"
     ],
-    "digest": "sha256:6e1a730fe30f8be338d918094cafc9c2c01b0b30ba752016e0f43e596e61a01b"
+    "digest": "sha256:1f6f6ffdb5cb62120b001e4f53da62bf25aec9f449a4eac4acfca37e73ae8532"
   },
   "codex_surface": {
     "plugin_id": "opl-link-desktop-connector",
     "plugin_source_path": "packages/opl-link-desktop-connector",
     "codex_default_exposure": false,
+    "configured_codex_plugin_carrier": {
+      "kind": "codex_plugin_manager",
+      "plugin_selector": "opl-link-desktop-connector@opl-link",
+      "executor_route": "codex_cli",
+      "marketplace_source": "gaofeng21cn/opl-link",
+      "publication_ref": null
+    },
     "optional_install_policy": "all_exported_skills",
     "required_skill_ids": []
   },
