@@ -12,3 +12,4 @@ service/*.sqlite
 service/.data/
 worker/node_modules/
 worker/.wrangler/
+packages/opl-link-desktop-connector/node_modules/
