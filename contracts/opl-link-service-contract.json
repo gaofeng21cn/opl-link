@@ -371,7 +371,23 @@
       "release_pair_admission"
     ],
     "unexpired_token_policy": "may_reach_ably_until_expiry_but_cannot_execute_after_desktop_detach_and_key_deletion",
-    "terminal_effect": "deny_future_control_plane_authentication_and_require_new_invited_pairing"
+    "terminal_effect": "deny_future_control_plane_authentication_and_require_new_invited_pairing",
+    "control_signal": {
+      "name": "pair.revocation_requested",
+      "published_to": "both_directional_subscribe_channels",
+      "message": {
+        "data": "omitted",
+        "extras": {
+          "revocation_receipt_id": "opaque_non_secret_identifier"
+        }
+      },
+      "forbidden_fields": [
+        "revocation_receipt_token",
+        "conversation_content",
+        "workspace_path",
+        "pair_secret"
+      ]
+    }
   },
   "retention": {
     "idempotency_responses_minutes": 10,

@@ -89,7 +89,7 @@ export async function probeAbly(env: Env, probeId: string): Promise<boolean> {
   }
 }
 
-export async function publishRevocation(env: Env, pair: PairRow): Promise<void> {
+export async function publishRevocation(env: Env, pair: PairRow, revocationReceiptId: string): Promise<void> {
   let apiKey: AblyApiKey;
   try {
     apiKey = parseAblyApiKey(env.ABLY_API_KEY);
@@ -97,7 +97,13 @@ export async function publishRevocation(env: Env, pair: PairRow): Promise<void> 
     return;
   }
   const auth = base64Encode(utf8(apiKey.value));
-  const event = JSON.stringify([{ name: 'pair.revocation_requested' }]);
+  // The desktop uses this non-secret identifier to call desktop-detach with
+  // its already-held bearer. Never put the receipt token or conversation data
+  // in a provider control message.
+  const event = JSON.stringify([{
+    name: 'pair.revocation_requested',
+    extras: { revocation_receipt_id: revocationReceiptId },
+  }]);
   await Promise.all([
     channels(pair.id, 'desktop', pair.channel_epoch).subscribe,
     channels(pair.id, 'ios', pair.channel_epoch).subscribe,
@@ -107,7 +113,8 @@ export async function publishRevocation(env: Env, pair: PairRow): Promise<void> 
       await fetch(endpoint, {
         method: 'POST',
         headers: { Authorization: `Basic ${auth}`, 'Content-Type': 'application/json' },
-        // The event has no conversation or credential body; the name is the only signal.
+        // The event has no data body; only the opaque receipt identifier is
+        // carried as provider metadata.
         body: event,
       });
     } catch {

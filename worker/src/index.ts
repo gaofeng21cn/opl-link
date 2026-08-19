@@ -352,7 +352,13 @@ async function confirmPairing(request: Request, env: Env, config: ServiceConfig,
       env.OPL_LINK_DB.prepare('UPDATE pairings SET state = \'activating\', updated_at = ? WHERE id = ? AND state = \'awaiting_desktop_confirmation\' AND reservation_expires_at > ?').bind(now, pairingId, now),
       env.OPL_LINK_DB.prepare('UPDATE pairings SET state = \'active\', confirmed_at = ?, updated_at = ? WHERE id = ? AND state = \'activating\' AND reservation_expires_at > ? AND changes() = 1').bind(now, now, pairingId, now),
     ]);
-    if ((writes[1]?.meta?.changes ?? 0) !== 1) throw errors.pairingNotReady();
+    if ((writes[0]?.meta?.changes ?? 0) !== 1 || (writes[1]?.meta?.changes ?? 0) !== 1) {
+      // A reservation can expire after the initial reclaim pass but before the
+      // activation batch. Re-run the same owner cleanup before returning so a
+      // failed confirmation cannot retain a seat or authorization.
+      await reclaimExpired(env.OPL_LINK_DB, context.now);
+      throw errors.pairingNotReady();
+    }
     return jsonResult(200, { protocol_version: PROTOCOL_VERSION, pairing_id: pairingId, state: 'active' });
   });
 }
@@ -375,6 +381,11 @@ async function credentials(request: Request, env: Env, config: ServiceConfig, pa
     });
     const recorded = await env.OPL_LINK_DB.prepare('UPDATE device_authorizations SET latest_jwt_expires_at = ?, updated_at = ? WHERE id = ? AND status = \'active\' AND EXISTS (SELECT 1 FROM pairings WHERE id = ? AND state = \'active\' AND seat_released = 0 AND channel_epoch = ?)').bind(issued.expiresAt, context.now.toISOString(), auth.device.id, pairingId, pair.channel_epoch).run();
     if ((recorded.meta.changes ?? 0) !== 1) throw errors.pairingRevoked();
+    // Revoke may linearize immediately after the expiry write. Re-read the
+    // authorization and pair before returning so a committed revoke cannot
+    // leak a newly issued capability response.
+    const stillActive = await env.OPL_LINK_DB.prepare('SELECT 1 AS active FROM device_authorizations a JOIN pairings p ON p.id = a.pairing_id WHERE a.id = ? AND a.status = \'active\' AND p.id = ? AND p.state = \'active\' AND p.seat_released = 0 AND p.channel_epoch = ?').bind(auth.device.id, pairingId, pair.channel_epoch).first<{ active: number }>();
+    if (!stillActive) throw errors.pairingRevoked();
     const push = await env.OPL_LINK_DB.prepare('SELECT push_recipient_id FROM push_registrations WHERE pairing_id = ? AND device_id = ?').bind(pairingId, auth.device.device_id).first<{ push_recipient_id: string }>();
     return jsonResult(200, {
       protocol_version: PROTOCOL_VERSION,
@@ -395,7 +406,7 @@ async function revokePairing(request: Request, env: Env, config: ServiceConfig, 
   const body = await parseBody(request, ['protocol_version']);
   requireProtocol(body);
   const actor = await bearerActor(request, env);
-  let pairForPublish: PairRow | null = null;
+  const pairForPublish: { value: { pair: PairRow; receiptId: string } | null } = { value: null };
   const result = await runIdempotent(env, `${BASE_PATH}/pairings/${pairingId}`, actor, key, body, context.now, async () => {
     const auth = await authenticateDevice(request, env, pairingId, undefined, true);
     if (auth.device.status === 'revoked') {
@@ -407,7 +418,6 @@ async function revokePairing(request: Request, env: Env, config: ServiceConfig, 
     if (!pair) throw errors.credentialInvalid();
     if (pair.state === 'revoked' || pair.seat_released !== 0) throw errors.pairingRevoked();
     if (pair.state === 'revoking') throw errors.pairingNotReady();
-    pairForPublish = pair;
     const receiptId = randomId('receipt');
     const receiptToken = randomToken();
     const receiptHash = await tokenHash(env.OPL_LINK_TOKEN_HASH_KEY, receiptToken);
@@ -415,15 +425,27 @@ async function revokePairing(request: Request, env: Env, config: ServiceConfig, 
     const latest = desktopLatest?.latest ? Date.parse(desktopLatest.latest) : NaN;
     const offlineTerminalAt = new Date((Number.isFinite(latest) ? latest : context.now.getTime()) + config.clockSkewSeconds * 1000).toISOString();
     const now = context.now.toISOString();
-    const writes = await env.OPL_LINK_DB.batch([
-      env.OPL_LINK_DB.prepare('UPDATE device_authorizations SET status = \'revoked\', revoked_at = ?, updated_at = ? WHERE pairing_id = ? AND status = \'active\'').bind(now, now, pairingId),
-      env.OPL_LINK_DB.prepare('UPDATE pairings SET state = \'revoking\', updated_at = ? WHERE id = ? AND state NOT IN (\'revoked\', \'revoking\')').bind(now, pairingId),
-      env.OPL_LINK_DB.prepare('INSERT INTO revocations(id, pairing_id, receipt_token_hash, state, device_authorization_revoked, token_renewal_denied, desktop_connector_detached, push_registration_removed, channel_epoch_retired, pair_admission_released, detachment_basis, revocation_requested_at, offline_terminal_at, completed_at, updated_at) VALUES (?, ?, ?, \'revoking\', 1, 1, 0, 0, 0, 0, \'\', ?, ?, \'\', ?) ON CONFLICT(pairing_id) DO NOTHING').bind(receiptId, pairingId, receiptHash, now, offlineTerminalAt, now),
-    ]);
+    let writes: D1Result[];
+    try {
+      writes = await env.OPL_LINK_DB.batch([
+        env.OPL_LINK_DB.prepare('UPDATE device_authorizations SET status = \'revoked\', revoked_at = ?, updated_at = ? WHERE pairing_id = ? AND status = \'active\'').bind(now, now, pairingId),
+        env.OPL_LINK_DB.prepare('UPDATE pairings SET state = \'revoking\', updated_at = ? WHERE id = ? AND state NOT IN (\'revoked\', \'revoking\')').bind(now, pairingId),
+        env.OPL_LINK_DB.prepare('INSERT INTO revocations(id, pairing_id, receipt_token_hash, state, device_authorization_revoked, token_renewal_denied, desktop_connector_detached, push_registration_removed, channel_epoch_retired, pair_admission_released, detachment_basis, revocation_requested_at, offline_terminal_at, completed_at, updated_at) VALUES (?, ?, ?, \'revoking\', 1, 1, 0, 0, 0, 0, \'\', ?, ?, \'\', ?) ON CONFLICT(pairing_id) DO NOTHING').bind(receiptId, pairingId, receiptHash, now, offlineTerminalAt, now),
+      ]);
+    } catch (error) {
+      // D1 normally resolves the pairing uniqueness race through ON CONFLICT,
+      // but an implementation/provider-level unique error must not become a
+      // spurious 500 when another revoke already owns the terminal path.
+      const existing = await env.OPL_LINK_DB.prepare('SELECT id FROM revocations WHERE pairing_id = ?').bind(pairingId).first<{ id: string }>();
+      if (existing) throw errors.pairingNotReady();
+      throw error;
+    }
     if ((writes[1]?.meta?.changes ?? 0) !== 1 || (writes[2]?.meta?.changes ?? 0) !== 1) throw errors.pairingNotReady();
+    pairForPublish.value = { pair, receiptId };
     return jsonResult(202, { protocol_version: PROTOCOL_VERSION, pairing_id: pairingId, state: 'revoking', revocation_receipt_id: receiptId, revocation_receipt_token: receiptToken });
   });
-  if (pairForPublish && executionContext) executionContext.waitUntil(publishRevocation(env, pairForPublish));
+  const signal = pairForPublish.value;
+  if (signal && result.status === 202 && executionContext) executionContext.waitUntil(publishRevocation(env, signal.pair, signal.receiptId));
   return result;
 }
 

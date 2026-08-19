@@ -319,7 +319,7 @@ describe('revoke and terminal convergence', () => {
   it('publishes the revocation signal to the desktop subscribe channel', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 201 }));
     try {
-      await publishRevocation(env, { id: 'pair-channel', channel_epoch: 7 } as any);
+      await publishRevocation(env, { id: 'pair-channel', channel_epoch: 7 } as any, 'receipt-channel');
       expect(fetchMock).toHaveBeenCalledTimes(2);
       expect(fetchMock.mock.calls.map(([url]) => url).sort()).toEqual([
         'https://rest.ably.io/channels/opl-link%3Apair-channel%3Adesktop_to_ios%3A7/messages',
@@ -329,9 +329,10 @@ describe('revoke and terminal convergence', () => {
         expect(init).toEqual(expect.objectContaining({
           method: 'POST',
           headers: { Authorization: 'Basic dGVzdC1rZXk6dGVzdC1zZWNyZXQ=', 'Content-Type': 'application/json' },
-          body: JSON.stringify([{ name: 'pair.revocation_requested' }]),
+          body: JSON.stringify([{ name: 'pair.revocation_requested', extras: { revocation_receipt_id: 'receipt-channel' } }]),
         }));
         expect(init?.body).not.toContain('data');
+        expect(init?.body).not.toContain('receipt_token');
       }
     } finally {
       fetchMock.mockRestore();
