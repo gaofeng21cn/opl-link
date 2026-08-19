@@ -80,6 +80,7 @@ export declare class RemoteCompanionConnector {
     private finalizeRevocation;
     private assertPairingId;
     private assertCredentialProvider;
+    private clockSkewMs;
     private assertRenameResponse;
     private disconnectTransport;
     private markOperationFailure;

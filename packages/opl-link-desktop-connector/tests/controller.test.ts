@@ -547,6 +547,73 @@ test('rejects revocation control metadata carrying conversation or secret fields
   await state.connector.close();
 });
 
+test('uses the locked 30-second skew for authorization and revocation deadlines', async () => {
+  const activeWorker = new FakeWorker();
+  activeWorker.detachError = new Error('network_error');
+  activeWorker.revocationReadResponse = {
+    ...activeWorker.revocationReadResponse,
+    state: 'revoking',
+    desktop_connector_detached: false,
+    pair_admission_released: false,
+    detachment_basis: null,
+  };
+  const activeState = await activeConnector({ worker: activeWorker });
+  const activeResult = await activeState.connector.remote_companion_access.execute({
+    action_ref: `${ACTION_REF}pair.revoke`,
+    input: { pairing_id: 'pair-1' },
+  });
+  assert.equal(activeResult.projection.status, 'revoking');
+  const activeSaved = JSON.parse(Buffer.from(activeState.blob.value!).toString('utf8'));
+  assert.equal(activeSaved.pending_revocation.terminal_deadline, '2026-08-19T00:30:30.000Z');
+  await activeState.connector.close();
+
+  const pendingWorker = new FakeWorker();
+  pendingWorker.detachError = new Error('network_error');
+  pendingWorker.revocationReadResponse = {
+    ...pendingWorker.revocationReadResponse,
+    state: 'revoking',
+    desktop_connector_detached: false,
+    pair_admission_released: false,
+    detachment_basis: null,
+  };
+  const pendingState = await startConnector({ worker: pendingWorker });
+  await pendingState.connector.remote_companion_access.execute({
+    action_ref: `${ACTION_REF}pair.start`,
+    input: { invitation_code: 'invite', display_name: 'Desktop' },
+  });
+  const cancelResult = await pendingState.connector.remote_companion_access.execute({
+    action_ref: `${ACTION_REF}pair.cancel`,
+    input: { pairing_id: 'pair-1' },
+  });
+  assert.equal(cancelResult.projection.status, 'revoking');
+  const pendingSaved = JSON.parse(Buffer.from(pendingState.blob.value!).toString('utf8'));
+  assert.equal(pendingSaved.pending_revocation.terminal_deadline, '2099-01-01T00:00:30.000Z');
+  await pendingState.connector.close();
+});
+
+test('fails closed when the activation lock omits clock_skew_seconds', async () => {
+  const blob = new MemoryBlob();
+  const bridge = new FakeBridge();
+  const worker = new FakeWorker();
+  const transport = new FakeTransport();
+  const connector = new RemoteCompanionConnector({ workerClient: worker as any, transport: transport as any });
+  const configSummary = { ...IMPLEMENTATION_CONTENT_LOCK.config_summary };
+  delete configSummary.clock_skew_seconds;
+
+  await assert.rejects(
+    () => connector.start({
+      ...startInput(blob, bridge),
+      activation_context: {
+        ...activationContext(),
+        config_summary: configSummary,
+      },
+    }),
+    /config digest|config_summary|clock_skew_seconds/,
+  );
+  assert.equal(worker.createCalls.length, 0);
+  assert.equal(transport.connectCalls, 0);
+});
+
 test('deduplicates a colon-containing request id across restart', async () => {
   const first = await activeConnector();
   const requestId = 'request:with:colon';

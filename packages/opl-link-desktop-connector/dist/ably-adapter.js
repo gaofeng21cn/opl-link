@@ -1,4 +1,5 @@
 import * as Ably from 'ably';
+import { PAIR_REVOCATION_REQUESTED_MESSAGE } from './constants.js';
 const GENERIC_REFRESH_PUSH_EXTRAS = {
     push: {
         data: {
@@ -16,7 +17,12 @@ const GENERIC_REFRESH_PUSH_EXTRAS = {
     },
 };
 const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
-function decodeAblyInboundData(data) {
+function decodeAblyInboundData(data, messageName) {
+    if (data === null || data === undefined) {
+        if (messageName === PAIR_REVOCATION_REQUESTED_MESSAGE)
+            return '';
+        throw new Error('Ably inbound message data type is unsupported.');
+    }
     let decoded;
     if (typeof data === 'string') {
         decoded = data;
@@ -155,11 +161,12 @@ export class AblyTransport {
         if (!channel)
             throw new Error('Ably transport is not connected.');
         const messageListener = (message) => {
-            const data = decodeAblyInboundData(message.data);
+            const name = message.name ?? '';
+            const data = decodeAblyInboundData(message.data, name);
             const extras = message.extras && typeof message.extras === 'object' && !Array.isArray(message.extras)
                 ? message.extras
                 : undefined;
-            void listener({ name: message.name ?? '', body: data, extras: extras });
+            void listener({ name, body: data, extras: extras });
         };
         const subscription = channel.subscribe(messageListener);
         void subscription.catch(() => this.notifyStatus('attention'));

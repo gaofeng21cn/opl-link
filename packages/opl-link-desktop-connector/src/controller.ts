@@ -59,7 +59,6 @@ const CALLBACK_API_VERSION = '1.0.0' as const;
 const ACCESS_REF_PREFIX = 'remote_companion_access#';
 const ACCESS_DATA_REF = `${ACCESS_REF_PREFIX}state` as const;
 const ACTION_REFS = Object.freeze(SAFE_ACCESS_ACTIONS.map((action) => `${ACCESS_REF_PREFIX}${action}`));
-const COHORT_CLOCK_SKEW_MS = 5 * 60 * 1000;
 
 type PendingRevocation = PendingRevocationRecord;
 
@@ -555,7 +554,7 @@ export class RemoteCompanionConnector {
       pending.desktop_pair_token,
       pending.desktop_device_id,
       pending.display_name,
-      new Date(Date.parse(pending.expires_at) + COHORT_CLOCK_SKEW_MS).toISOString(),
+      new Date(Date.parse(pending.expires_at) + this.clockSkewMs()).toISOString(),
     );
     this.pending = null;
     return { projection: this.projection.read() };
@@ -663,7 +662,7 @@ export class RemoteCompanionConnector {
       this.active.device_credential,
       this.active.device_id,
       this.active.display_name,
-      new Date(Date.parse(this.active.transport.expires_at) + COHORT_CLOCK_SKEW_MS).toISOString(),
+      new Date(Date.parse(this.active.transport.expires_at) + this.clockSkewMs()).toISOString(),
     );
     return { projection: this.projection.read() };
   }
@@ -695,7 +694,7 @@ export class RemoteCompanionConnector {
       display_name: displayName,
       terminal_deadline: response.offline_terminal_at
         ?? terminalDeadline
-        ?? new Date(this.now().getTime() + COHORT_CLOCK_SKEW_MS).toISOString(),
+        ?? new Date(this.now().getTime() + this.clockSkewMs()).toISOString(),
     };
     this.active = null;
     this.pending = null;
@@ -917,8 +916,8 @@ export class RemoteCompanionConnector {
     const displayName = active?.display_name ?? existingRevocation?.display_name ?? this.pending?.display_name ?? null;
     const desktopCredential = active?.device_credential ?? existingRevocation?.desktop_credential ?? null;
     const terminalDeadline = active
-      ? new Date(Date.parse(active.transport.expires_at) + COHORT_CLOCK_SKEW_MS).toISOString()
-      : existingRevocation?.terminal_deadline ?? new Date(this.now().getTime() + COHORT_CLOCK_SKEW_MS).toISOString();
+      ? new Date(Date.parse(active.transport.expires_at) + this.clockSkewMs()).toISOString()
+      : existingRevocation?.terminal_deadline ?? new Date(this.now().getTime() + this.clockSkewMs()).toISOString();
     this.active = null;
     this.pending = null;
     this.pendingRevocation = desktopCredential
@@ -1000,7 +999,7 @@ export class RemoteCompanionConnector {
         this.active.device_credential,
         this.active.device_id,
         this.active.display_name,
-        new Date(Date.parse(this.active.transport.expires_at) + COHORT_CLOCK_SKEW_MS).toISOString(),
+        new Date(Date.parse(this.active.transport.expires_at) + this.clockSkewMs()).toISOString(),
       );
     }
   }
@@ -1189,6 +1188,14 @@ export class RemoteCompanionConnector {
 
   private assertCredentialProvider(provider: string): void {
     if (!this.lock || provider !== this.lock.provider) throw new Error('transport_provider_mismatch');
+  }
+
+  private clockSkewMs(): number {
+    const seconds = this.lock?.config_summary.clock_skew_seconds;
+    if (typeof seconds !== 'number' || !Number.isSafeInteger(seconds) || seconds < 0) {
+      throw new Error('Runtime content lock clock_skew_seconds is required.');
+    }
+    return seconds * 1000;
   }
 
   private assertRenameResponse(response: { pairing_id: string; device_id: string; display_name: string }, pairId: string, deviceId: string, displayName: string): void {

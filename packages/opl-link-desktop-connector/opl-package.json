@@ -141,7 +141,7 @@
       "package-lock.json",
       "package.json"
     ],
-    "digest": "sha256:bfc6176c4b4936432d7dc99a4d6ba1f2d66e73fea4e416a2807bbcb0c0daf08c"
+    "digest": "sha256:a56d21c3f9d06547a6ca1311a78ea3e8b234fc83323ab2593053876e1b710049"
   },
   "codex_surface": {
     "plugin_id": "opl-link-desktop-connector",

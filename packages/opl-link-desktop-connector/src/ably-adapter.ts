@@ -1,4 +1,5 @@
 import * as Ably from 'ably';
+import { PAIR_REVOCATION_REQUESTED_MESSAGE } from './constants.js';
 import type {
   ProviderNeutralTransport,
   TransportConnectOptions,
@@ -40,7 +41,11 @@ type AblyCredentialPayload = {
 
 const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 
-function decodeAblyInboundData(data: unknown): string {
+function decodeAblyInboundData(data: unknown, messageName: string): string {
+  if (data === null || data === undefined) {
+    if (messageName === PAIR_REVOCATION_REQUESTED_MESSAGE) return '';
+    throw new Error('Ably inbound message data type is unsupported.');
+  }
   let decoded: string;
   if (typeof data === 'string') {
     decoded = data;
@@ -169,11 +174,12 @@ export class AblyTransport implements ProviderNeutralTransport {
     const channel = this.inboundChannel;
     if (!channel) throw new Error('Ably transport is not connected.');
     const messageListener = (message: Ably.InboundMessage) => {
-      const data = decodeAblyInboundData(message.data);
+      const name = message.name ?? '';
+      const data = decodeAblyInboundData(message.data, name);
       const extras = message.extras && typeof message.extras === 'object' && !Array.isArray(message.extras)
         ? message.extras as Record<string, unknown>
         : undefined;
-      void listener({ name: message.name ?? '', body: data, extras: extras as TransportMessage['extras'] });
+      void listener({ name, body: data, extras: extras as TransportMessage['extras'] });
     };
     const subscription = channel.subscribe(messageListener);
     void subscription.catch(() => this.notifyStatus('attention'));

@@ -11,7 +11,6 @@ const CALLBACK_API_VERSION = '1.0.0';
 const ACCESS_REF_PREFIX = 'remote_companion_access#';
 const ACCESS_DATA_REF = `${ACCESS_REF_PREFIX}state`;
 const ACTION_REFS = Object.freeze(SAFE_ACCESS_ACTIONS.map((action) => `${ACCESS_REF_PREFIX}${action}`));
-const COHORT_CLOCK_SKEW_MS = 5 * 60 * 1000;
 function objectValue(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value))
         return {};
@@ -493,7 +492,7 @@ export class RemoteCompanionConnector {
             throw new Error('No pending pairing.');
         this.assertPairingId(pairingId, this.pending.pair_id);
         const pending = this.pending;
-        await this.beginRevocation(pending.pair_id, pending.desktop_pair_token, pending.desktop_device_id, pending.display_name, new Date(Date.parse(pending.expires_at) + COHORT_CLOCK_SKEW_MS).toISOString());
+        await this.beginRevocation(pending.pair_id, pending.desktop_pair_token, pending.desktop_device_id, pending.display_name, new Date(Date.parse(pending.expires_at) + this.clockSkewMs()).toISOString());
         this.pending = null;
         return { projection: this.projection.read() };
     }
@@ -597,7 +596,7 @@ export class RemoteCompanionConnector {
         if (!this.active)
             throw new Error('OPL Link is not paired.');
         this.assertPairingId(pairingId, this.active.pair_id);
-        await this.beginRevocation(this.active.pair_id, this.active.device_credential, this.active.device_id, this.active.display_name, new Date(Date.parse(this.active.transport.expires_at) + COHORT_CLOCK_SKEW_MS).toISOString());
+        await this.beginRevocation(this.active.pair_id, this.active.device_credential, this.active.device_id, this.active.display_name, new Date(Date.parse(this.active.transport.expires_at) + this.clockSkewMs()).toISOString());
         return { projection: this.projection.read() };
     }
     async beginRevocation(pairId, desktopCredential, desktopDeviceId, displayName, terminalDeadline) {
@@ -621,7 +620,7 @@ export class RemoteCompanionConnector {
             display_name: displayName,
             terminal_deadline: response.offline_terminal_at
                 ?? terminalDeadline
-                ?? new Date(this.now().getTime() + COHORT_CLOCK_SKEW_MS).toISOString(),
+                ?? new Date(this.now().getTime() + this.clockSkewMs()).toISOString(),
         };
         this.active = null;
         this.pending = null;
@@ -856,8 +855,8 @@ export class RemoteCompanionConnector {
         const displayName = active?.display_name ?? existingRevocation?.display_name ?? this.pending?.display_name ?? null;
         const desktopCredential = active?.device_credential ?? existingRevocation?.desktop_credential ?? null;
         const terminalDeadline = active
-            ? new Date(Date.parse(active.transport.expires_at) + COHORT_CLOCK_SKEW_MS).toISOString()
-            : existingRevocation?.terminal_deadline ?? new Date(this.now().getTime() + COHORT_CLOCK_SKEW_MS).toISOString();
+            ? new Date(Date.parse(active.transport.expires_at) + this.clockSkewMs()).toISOString()
+            : existingRevocation?.terminal_deadline ?? new Date(this.now().getTime() + this.clockSkewMs()).toISOString();
         this.active = null;
         this.pending = null;
         this.pendingRevocation = desktopCredential
@@ -943,7 +942,7 @@ export class RemoteCompanionConnector {
             await this.handlePublishFailure(error);
         }
         if (revokeAfter && this.active) {
-            await this.beginRevocation(this.active.pair_id, this.active.device_credential, this.active.device_id, this.active.display_name, new Date(Date.parse(this.active.transport.expires_at) + COHORT_CLOCK_SKEW_MS).toISOString());
+            await this.beginRevocation(this.active.pair_id, this.active.device_credential, this.active.device_id, this.active.display_name, new Date(Date.parse(this.active.transport.expires_at) + this.clockSkewMs()).toISOString());
         }
     }
     async refreshCanonicalState() {
@@ -1114,6 +1113,13 @@ export class RemoteCompanionConnector {
     assertCredentialProvider(provider) {
         if (!this.lock || provider !== this.lock.provider)
             throw new Error('transport_provider_mismatch');
+    }
+    clockSkewMs() {
+        const seconds = this.lock?.config_summary.clock_skew_seconds;
+        if (typeof seconds !== 'number' || !Number.isSafeInteger(seconds) || seconds < 0) {
+            throw new Error('Runtime content lock clock_skew_seconds is required.');
+        }
+        return seconds * 1000;
     }
     assertRenameResponse(response, pairId, deviceId, displayName) {
         if (response.pairing_id !== pairId || response.device_id !== deviceId || response.display_name !== displayName) {

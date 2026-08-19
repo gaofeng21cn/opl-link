@@ -30,8 +30,8 @@ class FakeChannel {
 
   unsubscribe(): void {}
 
-  emit(data: unknown, extras?: unknown): void {
-    this.messageListener?.({ name: 'opl-remote-transport.v1', data, extras });
+  emit(data: unknown, name = 'opl-remote-transport.v1', extras?: unknown): void {
+    this.messageListener?.({ name, data, extras });
   }
 }
 
@@ -230,6 +230,51 @@ test('rejects unsupported inbound data types', async () => {
   assert.throws(() => channel.emit(null), /data type is unsupported/);
   assert.throws(() => channel.emit({ ciphertext: 'object payload' }), /data type is unsupported/);
   assert.throws(() => channel.emit(42), /data type is unsupported/);
+
+  await transport.disconnect();
+});
+
+test('maps missing revocation control data to an empty body and preserves extras', async () => {
+  const transport = await connectTransport();
+  let received: unknown;
+  const extras = { revocation_receipt_id: 'receipt-1' };
+  transport.subscribe((message) => {
+    received = message;
+  });
+
+  channel.emit(undefined, 'pair.revocation_requested', extras);
+
+  assert.deepEqual(received, {
+    name: 'pair.revocation_requested',
+    body: '',
+    extras,
+  });
+  await transport.disconnect();
+});
+
+test('maps null revocation control data to an empty body', async () => {
+  const transport = await connectTransport();
+  let received: unknown;
+  transport.subscribe((message) => {
+    received = message;
+  });
+
+  channel.emit(null, 'pair.revocation_requested', { revocation_receipt_id: 'receipt-1' });
+
+  assert.deepEqual(received, {
+    name: 'pair.revocation_requested',
+    body: '',
+    extras: { revocation_receipt_id: 'receipt-1' },
+  });
+  await transport.disconnect();
+});
+
+test('rejects missing data for ordinary inbound messages', async () => {
+  const transport = await connectTransport();
+  transport.subscribe(() => {});
+
+  assert.throws(() => channel.emit(undefined), /data type is unsupported/);
+  assert.throws(() => channel.emit(null), /data type is unsupported/);
 
   await transport.disconnect();
 });
