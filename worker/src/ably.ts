@@ -56,17 +56,22 @@ export async function issueScopedJwt(env: Env, pair: PairRow, role: 'desktop' | 
 export async function publishRevocation(env: Env, pair: PairRow): Promise<void> {
   const apiKey = env.ABLY_API_KEY?.trim() ?? '';
   if (!apiKey) return;
-  const channel = `opl-link:${pair.id}:desktop_to_ios:${pair.channel_epoch}`;
-  const endpoint = `https://rest.ably.io/channels/${encodeURIComponent(channel)}/messages`;
   const auth = base64Encode(utf8(apiKey));
-  try {
-    await fetch(endpoint, {
-      method: 'POST',
-      headers: { Authorization: `Basic ${auth}`, 'Content-Type': 'application/json' },
-      // The event has no conversation or credential body; the name is the only signal.
-      body: JSON.stringify([{ name: 'pair.revocation_requested' }]),
-    });
-  } catch {
-    // D1 remains the revocation authority; the next reconcile/readback retries through the client.
-  }
+  const event = JSON.stringify([{ name: 'pair.revocation_requested' }]);
+  await Promise.all([
+    channels(pair.id, 'desktop', pair.channel_epoch).subscribe,
+    channels(pair.id, 'ios', pair.channel_epoch).subscribe,
+  ].map(async (channel) => {
+    const endpoint = `https://rest.ably.io/channels/${encodeURIComponent(channel)}/messages`;
+    try {
+      await fetch(endpoint, {
+        method: 'POST',
+        headers: { Authorization: `Basic ${auth}`, 'Content-Type': 'application/json' },
+        // The event has no conversation or credential body; the name is the only signal.
+        body: event,
+      });
+    } catch {
+      // D1 remains the revocation authority; the next reconcile/readback retries through the client.
+    }
+  }));
 }

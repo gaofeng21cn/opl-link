@@ -48,7 +48,7 @@ LAN 地址、Tunnel 临时地址和带 query 的 URL 都不是发布配置。
 - desktop 确认两端认证短语；
 - 两端读取 activation 并刷新 scoped Ably JWT；
 - 任一端撤销，desktop 使用旧撤销 credential 调用 detach ACK，随后读取 terminal revoke receipt；
-- 设备只能 PATCH 自己的 label，并 PUT/DELETE 自己的 opaque Ably push recipient。请求只接受
+- 设备只能 PATCH 自己的 `display_name`，并 PUT/DELETE 自己的 opaque Ably push recipient。请求只接受
   `push_recipient_id`，明确拒绝 APNs/device token。
 
 D1 是 invitation、pairing、device authorization、channel epoch、push registration 和 revoke 的唯一
@@ -71,7 +71,7 @@ bearer 和 receipt 只保存 HMAC/SHA-256 hash。
 并在该设备的 scope 下使用 push-subscribe。raw capability token 不进入 D1；Ably API key 永远不发
 给客户端。
 
-revoke 后 D1 立即拒绝新 JWT，并向旧 channel publish 无正文 `pair.revocation_requested` 事件。
+revoke 后 D1 立即拒绝新 JWT，并向两条旧 directional channel publish 无正文 `pair.revocation_requested` 事件。
 desktop connector 只能用已撤销的旧 desktop credential 调用 detach ACK；其他 route 均拒绝该 credential。
 没有 ACK 时，在最新 JWT expiry + clock skew 后以 `detachment_basis=authorization_expired` terminalize。
 即使旧 JWT 尚未过期，它也不能再触发 control-plane action。terminal receipt 只有在 token renewal 已

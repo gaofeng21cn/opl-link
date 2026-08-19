@@ -1,6 +1,8 @@
 import { env, SELF } from 'cloudflare:test';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import migration from '../migrations/0001_initial.sql?raw';
+import { publishRevocation } from '../src/ably';
+import { handleRequest } from '../src/index';
 
 const protocol = 'opl_remote_transport.v1';
 const operator = 'test-operator-token';
@@ -66,6 +68,28 @@ describe('worker metadata and health', () => {
     expect(value.service_origin).toBe('https://validation.invalid');
   });
 
+  it('keeps healthz alive when deployment configuration is malformed', async () => {
+    const response = await handleRequest(new Request('https://worker.test/healthz'), { ...env, OPL_LINK_SERVICE_ORIGIN: 'http://invalid' } as any);
+    expect(response.status).toBe(200);
+    expect((await json(response)).status).toBe('ok');
+  });
+
+  it('fails closed when the D1 capacity seed drifts from the validation lock', async () => {
+    await env.OPL_LINK_DB.prepare('UPDATE service_capacity SET active_pair_limit = 19, warning_threshold = 14').run();
+    const metadata = await request('GET', '/metadata');
+    expect(metadata.status).toBe(503);
+    expect((await json(metadata)).error_code).toBe('service_unavailable');
+    const ready = await request('GET', '/readyz', undefined, { Authorization: `Bearer ${operator}` });
+    expect(ready.status).toBe(503);
+    expect((await json(ready)).error_code).toBe('service_unavailable');
+  });
+
+  it('rejects a non-locked validation capacity before metadata is served', async () => {
+    const response = await handleRequest(new Request('https://worker.test/metadata'), { ...env, OPL_LINK_ACTIVE_PAIR_LIMIT: '19' } as any);
+    expect(response.status).toBe(500);
+    expect((await json(response)).error_code).toBe('internal_error');
+  });
+
   it('readyz verifies D1 read/write and scoped JWT without returning it', async () => {
     const response = await request('GET', '/readyz', undefined, { Authorization: `Bearer ${operator}` });
     const value = await json(response);
@@ -102,6 +126,24 @@ describe('pairing, capacity and idempotency', () => {
     expect(responses.filter((item) => item.status === 409)).toHaveLength(1);
     const capacity = await request('GET', '/v1/remote-companion/capacity', undefined, { Authorization: `Bearer ${operator}` });
     expect((await json(capacity)).active_pair_count).toBe(20);
+  });
+
+  it('reclaims an expired pending pairing once across concurrent reads', async () => {
+    const created = await createPair('pending-expiry');
+    const claimResponse = await request('POST', '/v1/remote-companion/pairings/claim', body({ pairing_id: created.pairingId, claim_secret_or_manual_code: created.claimSecret, ios_device_id: 'pending-ios', ios_public_key: publicKey }), { 'Idempotency-Key': 'pending-expiry-claim' });
+    expect(claimResponse.status).toBe(200);
+    await env.OPL_LINK_DB.prepare("UPDATE pairings SET reservation_expires_at = '1970-01-01T00:00:00.000Z' WHERE id = ?").bind(created.pairingId).run();
+    const reads = await Promise.all([
+      request('GET', `/v1/remote-companion/pairings/${created.pairingId}`, undefined, { Authorization: `Bearer ${created.desktopToken}` }),
+      request('GET', `/v1/remote-companion/pairings/${created.pairingId}`, undefined, { Authorization: `Bearer ${created.desktopToken}` }),
+    ]);
+    const readStatuses = reads.map((response) => response.status);
+    expect(readStatuses.every((status) => status === 401 || status === 410)).toBe(true);
+    expect(readStatuses).toContain(410);
+    const capacity = await request('GET', '/v1/remote-companion/capacity', undefined, { Authorization: `Bearer ${operator}` });
+    expect((await json(capacity)).active_pair_count).toBe(0);
+    const pair = await env.OPL_LINK_DB.prepare('SELECT state, seat_released, channel_epoch FROM pairings WHERE id = ?').bind(created.pairingId).first<{ state: string; seat_released: number; channel_epoch: number }>();
+    expect(pair).toEqual({ state: 'expired', seat_released: 1, channel_epoch: 1 });
   });
 });
 
@@ -142,18 +184,86 @@ describe('claim, scoped JWT and device self-service', () => {
     const claimResponse = await request('POST', '/v1/remote-companion/pairings/claim', body({ pairing_id: created.pairingId, claim_secret_or_manual_code: created.claimSecret, ios_device_id: 'self-ios', ios_public_key: publicKey }), { 'Idempotency-Key': 'self-claim' });
     const claim = await json(claimResponse);
     await request('POST', `/v1/remote-companion/pairings/${created.pairingId}/confirm`, body({ authentication_string: claim.authentication_string }), { Authorization: `Bearer ${created.desktopToken}`, 'Idempotency-Key': 'self-confirm' });
-    const rename = await request('PATCH', `/v1/remote-companion/pairings/${created.pairingId}/devices/self-ios`, body({ device_label: 'My phone' }), { Authorization: `Bearer ${claim.ios_claim_token}`, 'Idempotency-Key': 'self-rename' });
+    const rename = await request('PATCH', `/v1/remote-companion/pairings/${created.pairingId}/devices/self-ios`, body({ display_name: 'My phone' }), { Authorization: `Bearer ${claim.ios_claim_token}`, 'Idempotency-Key': 'self-rename' });
     expect(rename.status).toBe(200);
-    const forbidden = await request('PATCH', `/v1/remote-companion/pairings/${created.pairingId}/devices/${encodeURIComponent('jwt-ios')}`, body({ device_label: 'Nope' }), { Authorization: `Bearer ${claim.ios_claim_token}`, 'Idempotency-Key': 'self-rename-other' });
+    expect((await json(rename)).display_name).toBe('My phone');
+    const forbidden = await request('PATCH', `/v1/remote-companion/pairings/${created.pairingId}/devices/${encodeURIComponent('jwt-ios')}`, body({ display_name: 'Nope' }), { Authorization: `Bearer ${claim.ios_claim_token}`, 'Idempotency-Key': 'self-rename-other' });
     expect(forbidden.status).toBe(403);
     const push = await request('PUT', `/v1/remote-companion/pairings/${created.pairingId}/devices/self-ios/push-registration`, body({ push_recipient_id: 'ably-recipient-opaque' }), { Authorization: `Bearer ${claim.ios_claim_token}`, 'Idempotency-Key': 'self-push' });
     expect(push.status).toBe(200);
     const tokenRejected = await request('PUT', `/v1/remote-companion/pairings/${created.pairingId}/devices/self-ios/push-registration`, { ...body({ push_recipient_id: 'opaque' }), apns_token: 'raw-apns' }, { Authorization: `Bearer ${claim.ios_claim_token}`, 'Idempotency-Key': 'self-push-token' });
     expect(tokenRejected.status).toBe(400);
   });
+
+  it('does not activate a pending pairing after its reservation expires', async () => {
+    const created = await createPair('confirm-expiry');
+    const claimResponse = await request('POST', '/v1/remote-companion/pairings/claim', body({ pairing_id: created.pairingId, claim_secret_or_manual_code: created.claimSecret, ios_device_id: 'confirm-expiry-ios', ios_public_key: publicKey }), { 'Idempotency-Key': 'confirm-expiry-claim' });
+    const claim = await json(claimResponse);
+    await env.OPL_LINK_DB.prepare("UPDATE pairings SET reservation_expires_at = '1970-01-01T00:00:00.000Z' WHERE id = ?").bind(created.pairingId).run();
+    const confirm = await request('POST', `/v1/remote-companion/pairings/${created.pairingId}/confirm`, body({ authentication_string: claim.authentication_string }), { Authorization: `Bearer ${created.desktopToken}`, 'Idempotency-Key': 'confirm-expiry-confirm' });
+    expect(confirm.status).toBe(401);
+    const pair = await env.OPL_LINK_DB.prepare('SELECT state, seat_released FROM pairings WHERE id = ?').bind(created.pairingId).first<{ state: string; seat_released: number }>();
+    expect(pair).toEqual({ state: 'expired', seat_released: 1 });
+  });
 });
 
 describe('revoke and terminal convergence', () => {
+  it('publishes the revocation signal to the desktop subscribe channel', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 201 }));
+    try {
+      await publishRevocation(env, { id: 'pair-channel', channel_epoch: 7 } as any);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(fetchMock.mock.calls.map(([url]) => url).sort()).toEqual([
+        'https://rest.ably.io/channels/opl-link%3Apair-channel%3Adesktop_to_ios%3A7/messages',
+        'https://rest.ably.io/channels/opl-link%3Apair-channel%3Aios_to_desktop%3A7/messages',
+      ]);
+      for (const [, init] of fetchMock.mock.calls) {
+        expect(init).toEqual(expect.objectContaining({
+          method: 'POST',
+          headers: { Authorization: 'Basic dGVzdC1rZXk6dGVzdC1zZWNyZXQ=', 'Content-Type': 'application/json' },
+          body: JSON.stringify([{ name: 'pair.revocation_requested' }]),
+        }));
+        expect(init?.body).not.toContain('data');
+      }
+    } finally {
+      fetchMock.mockRestore();
+    }
+  });
+
+  it('returns a stable conflict for different concurrent revoke keys', async () => {
+    const created = await createPair('concurrent-revoke');
+    const claimResponse = await request('POST', '/v1/remote-companion/pairings/claim', body({ pairing_id: created.pairingId, claim_secret_or_manual_code: created.claimSecret, ios_device_id: 'concurrent-revoke-ios', ios_public_key: publicKey }), { 'Idempotency-Key': 'concurrent-revoke-claim' });
+    const claim = await json(claimResponse);
+    await request('POST', `/v1/remote-companion/pairings/${created.pairingId}/confirm`, body({ authentication_string: claim.authentication_string }), { Authorization: `Bearer ${created.desktopToken}`, 'Idempotency-Key': 'concurrent-revoke-confirm' });
+    const responses = await Promise.all([
+      request('DELETE', `/v1/remote-companion/pairings/${created.pairingId}`, undefined, { Authorization: `Bearer ${created.desktopToken}`, 'Idempotency-Key': 'concurrent-revoke-a' }),
+      request('DELETE', `/v1/remote-companion/pairings/${created.pairingId}`, undefined, { Authorization: `Bearer ${created.desktopToken}`, 'Idempotency-Key': 'concurrent-revoke-b' }),
+    ]);
+    expect(responses.map((response) => response.status).sort()).toEqual([202, 409]);
+    const accepted = responses.find((response) => response.status === 202);
+    expect(accepted).toBeDefined();
+    const receipt = await json(accepted!);
+    const read = await request('GET', `/v1/remote-companion/revocations/${receipt.revocation_receipt_id}`, undefined, { Authorization: `Bearer ${receipt.revocation_receipt_token}` });
+    expect((await json(read)).state).toBe('revoking');
+  });
+
+  it('does not resurrect a push registration across concurrent registration and revoke', async () => {
+    const created = await createPair('push-race');
+    const claimResponse = await request('POST', '/v1/remote-companion/pairings/claim', body({ pairing_id: created.pairingId, claim_secret_or_manual_code: created.claimSecret, ios_device_id: 'push-race-ios', ios_public_key: publicKey }), { 'Idempotency-Key': 'push-race-claim' });
+    const claim = await json(claimResponse);
+    await request('POST', `/v1/remote-companion/pairings/${created.pairingId}/confirm`, body({ authentication_string: claim.authentication_string }), { Authorization: `Bearer ${created.desktopToken}`, 'Idempotency-Key': 'push-race-confirm' });
+    const [push, revoke] = await Promise.all([
+      request('PUT', `/v1/remote-companion/pairings/${created.pairingId}/devices/push-race-ios/push-registration`, body({ push_recipient_id: 'push-race-recipient' }), { Authorization: `Bearer ${claim.ios_claim_token}`, 'Idempotency-Key': 'push-race-register' }),
+      request('DELETE', `/v1/remote-companion/pairings/${created.pairingId}`, undefined, { Authorization: `Bearer ${created.desktopToken}`, 'Idempotency-Key': 'push-race-revoke' }),
+    ]);
+    expect([200, 401, 410]).toContain(push.status);
+    expect(revoke.status).toBe(202);
+    const receipt = await json(revoke);
+    await request('POST', `/v1/remote-companion/revocations/${receipt.revocation_receipt_id}/desktop-detach`, body({ detachment_basis: 'desktop_ack' }), { Authorization: `Bearer ${created.desktopToken}`, 'Idempotency-Key': 'push-race-detach' });
+    const registration = await env.OPL_LINK_DB.prepare('SELECT push_recipient_id FROM push_registrations WHERE pairing_id = ? AND device_id = ?').bind(created.pairingId, 'push-race-ios').first<{ push_recipient_id: string }>();
+    expect(registration).toBeNull();
+  });
+
   it('denies refresh after revoke and reaches terminal state on desktop ACK', async () => {
     const created = await createPair('revoke');
     const claimResponse = await request('POST', '/v1/remote-companion/pairings/claim', body({ pairing_id: created.pairingId, claim_secret_or_manual_code: created.claimSecret, ios_device_id: 'revoke-ios', ios_public_key: publicKey }), { 'Idempotency-Key': 'revoke-claim' });
@@ -166,13 +276,20 @@ describe('revoke and terminal convergence', () => {
     expect(await json(replay)).toEqual(receipt);
     const refresh = await request('POST', `/v1/remote-companion/pairings/${created.pairingId}/credentials`, body({ device_id: 'revoke-ios' }), { Authorization: `Bearer ${claim.ios_claim_token}`, 'Idempotency-Key': 'revoke-refresh-after' });
     expect(refresh.status).toBe(401);
-    const detach = await request('POST', `/v1/remote-companion/revocations/${receipt.revocation_receipt_id}/desktop-detach`, body({ detachment_basis: 'desktop_ack' }), { Authorization: `Bearer ${created.desktopToken}`, 'Idempotency-Key': 'revoke-detach' });
-    expect(detach.status).toBe(200);
+    const detaches = await Promise.all([
+      request('POST', `/v1/remote-companion/revocations/${receipt.revocation_receipt_id}/desktop-detach`, body({ detachment_basis: 'desktop_ack' }), { Authorization: `Bearer ${created.desktopToken}`, 'Idempotency-Key': 'revoke-detach-a' }),
+      request('POST', `/v1/remote-companion/revocations/${receipt.revocation_receipt_id}/desktop-detach`, body({ detachment_basis: 'desktop_ack' }), { Authorization: `Bearer ${created.desktopToken}`, 'Idempotency-Key': 'revoke-detach-b' }),
+    ]);
+    expect(detaches.map((response) => response.status)).toEqual([200, 200]);
     const read = await request('GET', `/v1/remote-companion/revocations/${receipt.revocation_receipt_id}`, undefined, { Authorization: `Bearer ${receipt.revocation_receipt_token}` });
     const status = await json(read);
     expect(status.state).toBe('revoked');
     expect(status.desktop_connector_detached).toBe(true);
     expect(status.pair_admission_released).toBe(true);
+    const pair = await env.OPL_LINK_DB.prepare('SELECT seat_released, channel_epoch FROM pairings WHERE id = ?').bind(created.pairingId).first<{ seat_released: number; channel_epoch: number }>();
+    expect(pair).toEqual({ seat_released: 1, channel_epoch: 2 });
+    const capacity = await request('GET', '/v1/remote-companion/capacity', undefined, { Authorization: `Bearer ${operator}` });
+    expect((await json(capacity)).active_pair_count).toBe(0);
   });
 
   it('terminalizes a revocation after latest JWT expiry plus clock skew', async () => {
@@ -180,11 +297,21 @@ describe('revoke and terminal convergence', () => {
     const revoke = await request('DELETE', `/v1/remote-companion/pairings/${created.pairingId}`, undefined, { Authorization: `Bearer ${created.desktopToken}`, 'Idempotency-Key': 'offline-revoke' });
     const receipt = await json(revoke);
     await env.OPL_LINK_DB.prepare('UPDATE revocations SET offline_terminal_at = ? WHERE id = ?').bind('1970-01-01T00:00:00.000Z', receipt.revocation_receipt_id).run();
-    const read = await request('GET', `/v1/remote-companion/revocations/${receipt.revocation_receipt_id}`, undefined, { Authorization: `Bearer ${receipt.revocation_receipt_token}` });
-    const status = await json(read);
-    expect(status.state).toBe('revoked');
-    expect(status.detachment_basis).toBe('authorization_expired');
-    expect(status.pair_admission_released).toBe(true);
+    const reads = await Promise.all([
+      request('GET', `/v1/remote-companion/revocations/${receipt.revocation_receipt_id}`, undefined, { Authorization: `Bearer ${receipt.revocation_receipt_token}` }),
+      request('GET', `/v1/remote-companion/revocations/${receipt.revocation_receipt_id}`, undefined, { Authorization: `Bearer ${receipt.revocation_receipt_token}` }),
+    ]);
+    expect(reads.map((response) => response.status)).toEqual([200, 200]);
+    for (const read of reads) {
+      const status = await json(read);
+      expect(status.state).toBe('revoked');
+      expect(status.detachment_basis).toBe('authorization_expired');
+      expect(status.pair_admission_released).toBe(true);
+    }
+    const pair = await env.OPL_LINK_DB.prepare('SELECT seat_released, channel_epoch FROM pairings WHERE id = ?').bind(created.pairingId).first<{ seat_released: number; channel_epoch: number }>();
+    expect(pair).toEqual({ seat_released: 1, channel_epoch: 2 });
+    const capacity = await request('GET', '/v1/remote-companion/capacity', undefined, { Authorization: `Bearer ${operator}` });
+    expect((await json(capacity)).active_pair_count).toBe(0);
   });
 });
 

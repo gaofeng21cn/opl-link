@@ -8,8 +8,8 @@ const serviceOrigin = (process.env.OPL_LINK_SERVICE_ORIGIN || 'https://validatio
 const environment = process.env.OPL_LINK_ENVIRONMENT || 'validation';
 const cohortId = process.env.OPL_LINK_COHORT_ID || 'ably-validation-20260819';
 const configSummary = {
-  active_pair_limit: Number(process.env.OPL_LINK_ACTIVE_PAIR_LIMIT || 20),
-  warning_threshold: Number(process.env.OPL_LINK_WARNING_THRESHOLD || 15),
+  active_pair_limit: lockedCohortValue(process.env.OPL_LINK_ACTIVE_PAIR_LIMIT, 20, 'OPL_LINK_ACTIVE_PAIR_LIMIT'),
+  warning_threshold: lockedCohortValue(process.env.OPL_LINK_WARNING_THRESHOLD, 15, 'OPL_LINK_WARNING_THRESHOLD'),
   pair_ttl_seconds: 300,
   invitation_default_ttl_seconds: 259200,
   invitation_max_ttl_seconds: 604800,
@@ -49,4 +49,11 @@ function canonicalJson(value) {
   if (value === null || typeof value !== 'object') return JSON.stringify(value);
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
   return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(',')}}`;
+}
+
+function lockedCohortValue(value, expected, name) {
+  if (value === undefined || value.trim() === '') return expected;
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed !== expected) throw new Error(`${name} must remain locked to ${expected}`);
+  return expected;
 }

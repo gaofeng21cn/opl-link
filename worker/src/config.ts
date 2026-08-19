@@ -20,8 +20,8 @@ export function serviceConfig(env: Env): ServiceConfig {
   const serviceOrigin = originValue || VALIDATION_PLACEHOLDER;
   const serviceOriginSource = originValue ? 'deployment_config' : 'validation_placeholder';
   if (!isHttpsOrigin(serviceOrigin)) throw new Error('invalid_service_origin');
-  const activePairLimit = positiveInteger(env.OPL_LINK_ACTIVE_PAIR_LIMIT, COHORT_LIMIT);
-  const warningThreshold = positiveInteger(env.OPL_LINK_WARNING_THRESHOLD, COHORT_WARNING);
+  const activePairLimit = lockedCohortValue(env.OPL_LINK_ACTIVE_PAIR_LIMIT, COHORT_LIMIT, 'active_pair_limit');
+  const warningThreshold = lockedCohortValue(env.OPL_LINK_WARNING_THRESHOLD, COHORT_WARNING, 'warning_threshold');
   if (warningThreshold > activePairLimit) throw new Error('invalid_warning_threshold');
   return {
     environment: env.OPL_LINK_ENVIRONMENT?.trim() || 'validation',
@@ -72,6 +72,13 @@ function positiveInteger(value: string | undefined, fallback: number): number {
   const parsed = Number(value);
   if (!Number.isInteger(parsed) || parsed <= 0) throw new Error('invalid_positive_integer');
   return parsed;
+}
+
+function lockedCohortValue(value: string | undefined, expected: number, name: string): number {
+  if (value === undefined || value.trim() === '') return expected;
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed !== expected) throw new Error(`invalid_validation_cohort_${name}`);
+  return expected;
 }
 
 function isHttpsOrigin(value: string): boolean {

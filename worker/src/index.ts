@@ -31,21 +31,20 @@ export async function handleRequest(request: Request, env: Env, executionContext
     return response(errorResult(errors.invalidRequest(), requestId), requestId);
   }
   try {
-    const config = serviceConfig(env);
-    if (executionContext && env.OPL_LINK_DB) executionContext.waitUntil(cleanupRetention(env.OPL_LINK_DB, context.now).catch(() => undefined));
     if (request.method === 'GET' && (pathname === '/healthz' || pathname === `${BASE_PATH}/healthz`)) {
       return response(jsonResult(200, { status: 'ok' }), requestId);
     }
+    const config = serviceConfig(env);
+    if (executionContext && env.OPL_LINK_DB) executionContext.waitUntil(cleanupRetention(env.OPL_LINK_DB, context.now).catch(() => undefined));
     if (request.method === 'GET' && (pathname === '/metadata' || pathname === `${BASE_PATH}/metadata`)) {
-      return response(await metadataResult(config), requestId);
+      return response(await metadataResult(env, config), requestId);
     }
     if (pathname === '/readyz' || pathname === `${BASE_PATH}/readyz`) {
       return await ready(request, env, config, context);
     }
     if (request.method === 'GET' && pathname === `${BASE_PATH}/capacity`) {
       requireOperator(request, env);
-      const seat = await env.OPL_LINK_DB.prepare('SELECT active_pair_count, active_pair_limit, warning_threshold FROM service_capacity WHERE id = ?').bind('remote-companion').first<{ active_pair_count: number; active_pair_limit: number; warning_threshold: number }>();
-      if (!seat) throw errors.serviceUnavailable();
+      const seat = await readLockedCapacity(env.OPL_LINK_DB, config);
       return response(jsonResult(200, {
         protocol_version: PROTOCOL_VERSION,
         active_pair_count: seat.active_pair_count,
@@ -62,7 +61,8 @@ export async function handleRequest(request: Request, env: Env, executionContext
   }
 }
 
-async function metadataResult(config: ServiceConfig): Promise<MutationResult> {
+async function metadataResult(env: Env, config: ServiceConfig): Promise<MutationResult> {
+  await readLockedCapacity(env.OPL_LINK_DB, config);
   return jsonResult(200, {
     protocol_version: config.protocolVersion,
     provider: config.provider,
@@ -76,12 +76,17 @@ async function metadataResult(config: ServiceConfig): Promise<MutationResult> {
   });
 }
 
+async function readLockedCapacity(db: D1Database, config: ServiceConfig): Promise<{ active_pair_count: number; active_pair_limit: number; warning_threshold: number }> {
+  const seat = await db.prepare('SELECT active_pair_count, active_pair_limit, warning_threshold FROM service_capacity WHERE id = ?').bind('remote-companion').first<{ active_pair_count: number; active_pair_limit: number; warning_threshold: number }>();
+  if (!seat || seat.active_pair_limit !== config.activePairLimit || seat.warning_threshold !== config.warningThreshold) throw errors.serviceUnavailable();
+  return seat;
+}
+
 async function ready(request: Request, env: Env, config: ServiceConfig, context: RequestContext): Promise<Response> {
   if (request.method !== 'GET') throw errors.invalidRequest();
   requireOperator(request, env);
   try {
-    const before = await env.OPL_LINK_DB.prepare('SELECT active_pair_count FROM service_capacity WHERE id = ?').bind('remote-companion').first<{ active_pair_count: number }>();
-    if (!before) throw errors.serviceUnavailable();
+    await readLockedCapacity(env.OPL_LINK_DB, config);
     const marker = `ready-${randomToken(12)}`;
     const now = context.now.toISOString();
     const write = await env.OPL_LINK_DB.batch([
@@ -89,8 +94,7 @@ async function ready(request: Request, env: Env, config: ServiceConfig, context:
       env.OPL_LINK_DB.prepare('DELETE FROM idempotency_responses WHERE route = ? AND actor = ? AND idempotency_key = ?').bind('/readyz', 'operator', marker),
     ]);
     if ((write[0]?.meta?.changes ?? 0) !== 1) throw errors.serviceUnavailable();
-    const after = await env.OPL_LINK_DB.prepare('SELECT active_pair_count FROM service_capacity WHERE id = ?').bind('remote-companion').first<{ active_pair_count: number }>();
-    if (!after) throw errors.serviceUnavailable();
+    const after = await readLockedCapacity(env.OPL_LINK_DB, config);
     const testPair = fakeReadinessPair();
     if (!env.ABLY_API_KEY?.trim()) throw errors.providerUnavailable();
     await issueScopedJwt(env, testPair, 'desktop', 'readiness', context.now, 60);
@@ -295,6 +299,7 @@ async function confirmPairing(request: Request, env: Env, config: ServiceConfig,
   const authString = requiredString(body.authentication_string, 64);
   const actor = await bearerActor(request, env);
   return runIdempotent(env, `${BASE_PATH}/pairings/${pairingId}/confirm`, actor, key, body, context.now, async () => {
+    await reclaimExpired(env.OPL_LINK_DB, context.now);
     await authenticateDevice(request, env, pairingId, 'desktop', false);
     const pair = await getPair(env.OPL_LINK_DB, pairingId);
     if (!pair) throw errors.credentialInvalid();
@@ -304,8 +309,8 @@ async function confirmPairing(request: Request, env: Env, config: ServiceConfig,
     if (authString !== pair.authentication_string) throw errors.authenticationMismatch();
     const now = context.now.toISOString();
     const writes = await env.OPL_LINK_DB.batch([
-      env.OPL_LINK_DB.prepare('UPDATE pairings SET state = \'activating\', updated_at = ? WHERE id = ? AND state = \'awaiting_desktop_confirmation\'').bind(now, pairingId),
-      env.OPL_LINK_DB.prepare('UPDATE pairings SET state = \'active\', confirmed_at = ?, updated_at = ? WHERE id = ? AND state = \'activating\' AND changes() = 1').bind(now, now, pairingId),
+      env.OPL_LINK_DB.prepare('UPDATE pairings SET state = \'activating\', updated_at = ? WHERE id = ? AND state = \'awaiting_desktop_confirmation\' AND reservation_expires_at > ?').bind(now, pairingId, now),
+      env.OPL_LINK_DB.prepare('UPDATE pairings SET state = \'active\', confirmed_at = ?, updated_at = ? WHERE id = ? AND state = \'activating\' AND reservation_expires_at > ? AND changes() = 1').bind(now, now, pairingId, now),
     ]);
     if ((writes[1]?.meta?.changes ?? 0) !== 1) throw errors.pairingNotReady();
     return jsonResult(200, { protocol_version: PROTOCOL_VERSION, pairing_id: pairingId, state: 'active' });
@@ -328,7 +333,8 @@ async function credentials(request: Request, env: Env, config: ServiceConfig, pa
       if (error instanceof Error && error.message === 'ably_not_configured') throw errors.providerUnavailable();
       throw error;
     });
-    await env.OPL_LINK_DB.prepare('UPDATE device_authorizations SET latest_jwt_expires_at = ?, updated_at = ? WHERE id = ? AND status = \'active\'').bind(issued.expiresAt, context.now.toISOString(), auth.device.id).run();
+    const recorded = await env.OPL_LINK_DB.prepare('UPDATE device_authorizations SET latest_jwt_expires_at = ?, updated_at = ? WHERE id = ? AND status = \'active\' AND EXISTS (SELECT 1 FROM pairings WHERE id = ? AND state = \'active\' AND seat_released = 0 AND channel_epoch = ?)').bind(issued.expiresAt, context.now.toISOString(), auth.device.id, pairingId, pair.channel_epoch).run();
+    if ((recorded.meta.changes ?? 0) !== 1) throw errors.pairingRevoked();
     const push = await env.OPL_LINK_DB.prepare('SELECT push_recipient_id FROM push_registrations WHERE pairing_id = ? AND device_id = ?').bind(pairingId, auth.device.device_id).first<{ push_recipient_id: string }>();
     return jsonResult(200, {
       protocol_version: PROTOCOL_VERSION,
@@ -351,7 +357,12 @@ async function revokePairing(request: Request, env: Env, config: ServiceConfig, 
   const actor = await bearerActor(request, env);
   let pairForPublish: PairRow | null = null;
   const result = await runIdempotent(env, `${BASE_PATH}/pairings/${pairingId}`, actor, key, body, context.now, async () => {
-    await authenticateDevice(request, env, pairingId, undefined, false);
+    const auth = await authenticateDevice(request, env, pairingId, undefined, true);
+    if (auth.device.status === 'revoked') {
+      if (auth.pair.state === 'revoking') throw errors.pairingNotReady();
+      if (auth.pair.state === 'revoked' || auth.pair.seat_released !== 0) throw errors.pairingRevoked();
+      throw errors.credentialInvalid();
+    }
     const pair = await getPair(env.OPL_LINK_DB, pairingId);
     if (!pair) throw errors.credentialInvalid();
     if (pair.state === 'revoked' || pair.seat_released !== 0) throw errors.pairingRevoked();
@@ -367,9 +378,9 @@ async function revokePairing(request: Request, env: Env, config: ServiceConfig, 
     const writes = await env.OPL_LINK_DB.batch([
       env.OPL_LINK_DB.prepare('UPDATE device_authorizations SET status = \'revoked\', revoked_at = ?, updated_at = ? WHERE pairing_id = ? AND status = \'active\'').bind(now, now, pairingId),
       env.OPL_LINK_DB.prepare('UPDATE pairings SET state = \'revoking\', updated_at = ? WHERE id = ? AND state NOT IN (\'revoked\', \'revoking\')').bind(now, pairingId),
-      env.OPL_LINK_DB.prepare('INSERT INTO revocations(id, pairing_id, receipt_token_hash, state, device_authorization_revoked, token_renewal_denied, desktop_connector_detached, push_registration_removed, channel_epoch_retired, pair_admission_released, detachment_basis, revocation_requested_at, offline_terminal_at, completed_at, updated_at) VALUES (?, ?, ?, \'revoking\', 1, 1, 0, 0, 0, 0, \'\', ?, ?, \'\', ?)').bind(receiptId, pairingId, receiptHash, now, offlineTerminalAt, now),
+      env.OPL_LINK_DB.prepare('INSERT INTO revocations(id, pairing_id, receipt_token_hash, state, device_authorization_revoked, token_renewal_denied, desktop_connector_detached, push_registration_removed, channel_epoch_retired, pair_admission_released, detachment_basis, revocation_requested_at, offline_terminal_at, completed_at, updated_at) VALUES (?, ?, ?, \'revoking\', 1, 1, 0, 0, 0, 0, \'\', ?, ?, \'\', ?) ON CONFLICT(pairing_id) DO NOTHING').bind(receiptId, pairingId, receiptHash, now, offlineTerminalAt, now),
     ]);
-    if ((writes[1]?.meta?.changes ?? 0) !== 1) throw errors.pairingNotReady();
+    if ((writes[1]?.meta?.changes ?? 0) !== 1 || (writes[2]?.meta?.changes ?? 0) !== 1) throw errors.pairingNotReady();
     return jsonResult(202, { protocol_version: PROTOCOL_VERSION, pairing_id: pairingId, state: 'revoking', revocation_receipt_id: receiptId, revocation_receipt_token: receiptToken });
   });
   if (pairForPublish && executionContext) executionContext.waitUntil(publishRevocation(env, pairForPublish));
@@ -391,16 +402,16 @@ async function readRevocation(request: Request, env: Env, config: ServiceConfig,
 
 async function renameDevice(request: Request, env: Env, pairingId: string, deviceId: string, context: RequestContext): Promise<MutationResult> {
   const key = idempotencyKey(request);
-  const body = await parseBody(request, ['protocol_version', 'device_label']);
+  const body = await parseBody(request, ['protocol_version', 'display_name']);
   requireProtocol(body);
-  const label = optionalString(body.device_label, 256);
+  const label = optionalString(body.display_name, 256);
   const actor = await bearerActor(request, env);
   return runIdempotent(env, `${BASE_PATH}/pairings/${pairingId}/devices/${deviceId}`, actor, key, body, context.now, async () => {
     const auth = await authenticateDevice(request, env, pairingId, undefined, false);
     if (auth.device.device_id !== deviceId) throw errors.forbidden();
     const column = auth.device.role === 'desktop' ? 'desktop_device_label' : 'ios_device_label';
     await env.OPL_LINK_DB.prepare(`UPDATE pairings SET ${column} = ?, updated_at = ? WHERE id = ? AND state IN ('awaiting_desktop_confirmation', 'activating', 'active')`).bind(label, context.now.toISOString(), pairingId).run();
-    return jsonResult(200, { protocol_version: PROTOCOL_VERSION, pairing_id: pairingId, device_id: deviceId, device_label: label });
+    return jsonResult(200, { protocol_version: PROTOCOL_VERSION, pairing_id: pairingId, device_id: deviceId, display_name: label });
   });
 }
 
@@ -416,7 +427,9 @@ async function pushRegistration(request: Request, env: Env, pairingId: string, d
     if (!pair || pair.state === 'revoked' || pair.seat_released !== 0) throw errors.pairingRevoked();
     if (request.method === 'PUT') {
       const recipient = requiredOpaqueId(body.push_recipient_id, 512);
-      await env.OPL_LINK_DB.prepare('INSERT INTO push_registrations(pairing_id, device_id, push_recipient_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(pairing_id, device_id) DO UPDATE SET push_recipient_id = excluded.push_recipient_id, updated_at = excluded.updated_at').bind(pairingId, deviceId, recipient, context.now.toISOString(), context.now.toISOString()).run();
+      const now = context.now.toISOString();
+      const registration = await env.OPL_LINK_DB.prepare('INSERT INTO push_registrations(pairing_id, device_id, push_recipient_id, created_at, updated_at) SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM device_authorizations a JOIN pairings p ON p.id = a.pairing_id WHERE a.id = ? AND a.pairing_id = ? AND a.device_id = ? AND a.status = \'active\' AND p.state = \'active\' AND p.seat_released = 0) ON CONFLICT(pairing_id, device_id) DO UPDATE SET push_recipient_id = excluded.push_recipient_id, updated_at = excluded.updated_at WHERE EXISTS (SELECT 1 FROM device_authorizations a JOIN pairings p ON p.id = a.pairing_id WHERE a.id = ? AND a.pairing_id = ? AND a.device_id = ? AND a.status = \'active\' AND p.state = \'active\' AND p.seat_released = 0)').bind(pairingId, deviceId, recipient, now, now, auth.device.id, pairingId, deviceId, auth.device.id, pairingId, deviceId).run();
+      if ((registration.meta.changes ?? 0) !== 1) throw errors.pairingRevoked();
       return jsonResult(200, { protocol_version: PROTOCOL_VERSION, pairing_id: pairingId, device_id: deviceId, push_recipient_id: recipient });
     }
     await env.OPL_LINK_DB.prepare('DELETE FROM push_registrations WHERE pairing_id = ? AND device_id = ?').bind(pairingId, deviceId).run();
@@ -558,9 +571,9 @@ async function reclaimExpired(db: D1Database, now: Date): Promise<void> {
   if (ids.length === 0) return;
   const placeholders = ids.map(() => '?').join(',');
   await db.batch([
-    db.prepare(`UPDATE service_capacity SET active_pair_count = MAX(0, active_pair_count - ?), updated_at = ? WHERE id = 'remote-companion'`).bind(ids.length, now.toISOString()),
-      db.prepare(`UPDATE pairings SET state = 'expired', seat_released = 1, revoked_at = ?, updated_at = ? WHERE id IN (${placeholders}) AND seat_released = 0`).bind(now.toISOString(), now.toISOString(), ...ids),
-    db.prepare(`UPDATE device_authorizations SET status = 'revoked', revoked_at = ?, updated_at = ? WHERE pairing_id IN (${placeholders})`).bind(now.toISOString(), now.toISOString(), ...ids),
+    db.prepare(`UPDATE pairings SET state = 'expired', seat_released = 1, revoked_at = ?, updated_at = ? WHERE id IN (${placeholders}) AND state IN ('reserved', 'awaiting_desktop_confirmation', 'activating') AND seat_released = 0`).bind(now.toISOString(), now.toISOString(), ...ids),
+    db.prepare("UPDATE service_capacity SET active_pair_count = MAX(0, active_pair_count - changes()), updated_at = ? WHERE id = 'remote-companion' AND changes() > 0").bind(now.toISOString()),
+    db.prepare(`UPDATE device_authorizations SET status = 'revoked', revoked_at = ?, updated_at = ? WHERE pairing_id IN (${placeholders}) AND status = 'active' AND changes() > 0`).bind(now.toISOString(), now.toISOString(), ...ids),
   ]);
 }
 
@@ -600,9 +613,9 @@ async function registerManualFailure(db: D1Database, pair: PairRow, now: Date): 
   if (!current) return true;
   if (current.manual_attempts >= MANUAL_CODE_MAX_ATTEMPTS && current.seat_released === 0) {
     await db.batch([
-      db.prepare("UPDATE service_capacity SET active_pair_count = MAX(0, active_pair_count - 1), updated_at = ? WHERE id = 'remote-companion' AND EXISTS (SELECT 1 FROM pairings WHERE id = ? AND seat_released = 0)").bind(now.toISOString(), pair.id),
-      db.prepare("UPDATE pairings SET state = 'expired', seat_released = 1, revoked_at = ?, updated_at = ? WHERE id = ? AND seat_released = 0").bind(now.toISOString(), now.toISOString(), pair.id),
-      db.prepare("UPDATE device_authorizations SET status = 'revoked', revoked_at = ?, updated_at = ? WHERE pairing_id = ?").bind(now.toISOString(), now.toISOString(), pair.id),
+      db.prepare("UPDATE pairings SET state = 'expired', seat_released = 1, revoked_at = ?, updated_at = ? WHERE id = ? AND state = 'reserved' AND seat_released = 0 AND manual_attempts >= 5").bind(now.toISOString(), now.toISOString(), pair.id),
+      db.prepare("UPDATE service_capacity SET active_pair_count = MAX(0, active_pair_count - changes()), updated_at = ? WHERE id = 'remote-companion' AND changes() > 0").bind(now.toISOString()),
+      db.prepare("UPDATE device_authorizations SET status = 'revoked', revoked_at = ?, updated_at = ? WHERE pairing_id = ? AND status = 'active' AND changes() > 0").bind(now.toISOString(), now.toISOString(), pair.id),
     ]);
   }
   return current.manual_attempts >= MANUAL_CODE_MAX_ATTEMPTS;
@@ -611,9 +624,9 @@ async function registerManualFailure(db: D1Database, pair: PairRow, now: Date): 
 async function finalizeRevocation(db: D1Database, receipt: RevocationRow, now: Date, basis: string): Promise<void> {
   const nowString = now.toISOString();
   await db.batch([
-    db.prepare("UPDATE service_capacity SET active_pair_count = MAX(0, active_pair_count - 1), updated_at = ? WHERE id = 'remote-companion' AND EXISTS (SELECT 1 FROM pairings WHERE id = ? AND seat_released = 0)").bind(nowString, receipt.pairing_id),
     db.prepare("UPDATE pairings SET state = 'revoked', seat_released = 1, channel_epoch = channel_epoch + 1, revoked_at = ?, updated_at = ? WHERE id = ? AND state = 'revoking' AND seat_released = 0").bind(nowString, nowString, receipt.pairing_id),
-    db.prepare("UPDATE device_authorizations SET status = 'revoked', revoked_at = ?, updated_at = ? WHERE pairing_id = ?").bind(nowString, nowString, receipt.pairing_id),
+    db.prepare("UPDATE service_capacity SET active_pair_count = MAX(0, active_pair_count - changes()), updated_at = ? WHERE id = 'remote-companion' AND changes() > 0").bind(nowString),
+    db.prepare("UPDATE device_authorizations SET status = 'revoked', revoked_at = ?, updated_at = ? WHERE pairing_id = ? AND status = 'active' AND changes() > 0").bind(nowString, nowString, receipt.pairing_id),
     db.prepare('DELETE FROM push_registrations WHERE pairing_id = ?').bind(receipt.pairing_id),
     db.prepare("UPDATE revocations SET state = 'revoked', desktop_connector_detached = 1, push_registration_removed = 1, channel_epoch_retired = 1, pair_admission_released = 1, detachment_basis = ?, completed_at = ?, updated_at = ? WHERE id = ? AND state = 'revoking'").bind(basis, nowString, nowString, receipt.id),
   ]);

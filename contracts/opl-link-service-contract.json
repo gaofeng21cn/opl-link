@@ -213,13 +213,13 @@
         "auth": "own_device_bearer",
         "request": [
           "protocol_version",
-          "device_label"
+          "display_name"
         ],
         "response": [
           "protocol_version",
           "pairing_id",
           "device_id",
-          "device_label"
+          "display_name"
         ]
       },
       {
