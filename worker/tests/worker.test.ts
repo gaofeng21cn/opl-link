@@ -138,6 +138,25 @@ describe('pairing, capacity and idempotency', () => {
     expect(responses.filter((item) => item.status === 409)).toHaveLength(1);
     const capacity = await request('GET', '/v1/remote-companion/capacity', undefined, { Authorization: `Bearer ${operator}` });
     expect((await json(capacity)).active_pair_count).toBe(20);
+    const totals = await env.OPL_LINK_DB.prepare('SELECT (SELECT COUNT(*) FROM pairings) AS pair_count, (SELECT COUNT(*) FROM device_authorizations) AS auth_count').first<{ pair_count: number; auth_count: number }>();
+    expect(totals).toEqual({ pair_count: 20, auth_count: 20 });
+  });
+
+  it('rejects same-invitation concurrent pairing with one stable error and one pair', async () => {
+    const invitation = await createInvitation('same-invitation-concurrent');
+    const requestBody = body({ invitation_code: invitation, desktop_device_id: 'same-invitation-desktop', desktop_public_key: publicKey });
+    const responses = await Promise.all([
+      request('POST', '/v1/remote-companion/pairings', requestBody, { 'Idempotency-Key': 'same-invitation-a' }),
+      request('POST', '/v1/remote-companion/pairings', requestBody, { 'Idempotency-Key': 'same-invitation-b' }),
+    ]);
+    expect(responses.map((response) => response.status).sort()).toEqual([201, 400]);
+    const rejected = responses.find((response) => response.status === 400);
+    expect(rejected).toBeDefined();
+    expect((await json(rejected!)).error_code).toBe('invitation_invalid');
+    const totals = await env.OPL_LINK_DB.prepare('SELECT (SELECT COUNT(*) FROM pairings) AS pair_count, (SELECT COUNT(*) FROM device_authorizations) AS auth_count').first<{ pair_count: number; auth_count: number }>();
+    expect(totals).toEqual({ pair_count: 1, auth_count: 1 });
+    const capacity = await request('GET', '/v1/remote-companion/capacity', undefined, { Authorization: `Bearer ${operator}` });
+    expect((await json(capacity)).active_pair_count).toBe(1);
   });
 
   it('reclaims an expired pending pairing once across concurrent reads', async () => {
