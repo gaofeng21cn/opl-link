@@ -17,6 +17,46 @@ State: `target_selected_execution_not_started`
 Gate 0 只回答技术选型是否可达，不需要先完成全部 App。通过后锁定 Ably cohort；不通过时记录
 明确 evidence 和新的 provider decision，选择 Tencent 单一 cohort。不得同时实现两套生产写路径。
 
+## Desktop Connector Package 实施计划
+
+这是 `opl-link-desktop-connector` 的唯一实施计划。它负责关闭 OPL Connect/桌面插件化缺口，但不
+代替 Gate 0 的 provider 选择，也不代表 Worker/D1、真实跨端链路或发布资格已经完成。可以把下列
+步骤作为一个统一 objective 实施，但必须保持 successor-first 顺序：
+
+1. **建立 Package 边界**：在 `packages/opl-link-desktop-connector` 创建目标 Package，固定
+   `opl-link-desktop-connector` identity 和 `remote_companion_connector` 类型；descriptor 只声明
+   capability、依赖、`channel_access` contribution 与 action refs，不创建第二个 Host，也不携带
+   任意 UI 代码。
+2. **迁移 provider-neutral 核心**：把 Shell
+   `packages/desktop/src/process/services/remote-companion` 中的 protocol、E2EE envelope、pairing、
+   revoke、request dedupe 与 transport orchestration 迁入 Package。Shell 只保留 Framework
+   projection renderer 和 admitted canonical App read/action bridge；Package 通过公开边界调用，
+   不反向导入 Shell 私有实现。
+3. **接入已选择的目标路线**：Gate 0 锁定 Ably cohort 后，在 Package 中实现 desktop Ably adapter
+   和 Worker/D1 control-plane client。现有 Tencent adapter、broker credential wire 与 Go/SQLite
+   client 只用于迁移回归，不能成为自动 fallback、双写或新的 Package 依赖。
+4. **接入唯一 Framework Host**：让 OPL Framework 从 current installed descriptor 动态发现、启用
+   和调用该 Package，并把 `channel_access` 与 canonical action refs 投影到
+   `app_state.ui_contributions`。Framework、App 与 Shell 都不得增加 OPL Link Package ID 白名单。
+5. **切换真实 caller**：先用目标 Package 跑通 Gate 1 的 pair、JWT、加密 command/event 和 revoke，
+   再把唯一 desktop production caller 从 Shell `remoteCompanionBridge` 切到 Framework-hosted Package。
+   Package 不可用时只隐藏 OPL Link 设置并保持普通桌面工作台可用，不回退到旧 Tencent 路径。
+6. **退役旧实现**：caller 切换、真实 readback 和回归通过后，删除 Shell 中已经无调用者的 provider、
+   pairing、credential 和静态 OPL Link 设置源码；保留 canonical App bridge 与通用
+   `channel_access` renderer，不保留永久兼容层。
+
+完成必须同时满足：
+
+- Package 可以被安装、启用、停用和移除，Framework readback 与实际状态一致；
+- 全链路只有一个 Framework Cordis Host，运行时成员来自 descriptor，不来自固定品牌清单；
+- Package/Host 未就绪时设置页无 OPL Link 入口；就绪但未配对时显示连接或配对动作；
+- provider key、pair master key、conversation 正文和 workspace path 不进入 descriptor、设置投影或日志；
+- Gate 1 的真实 iPhone -> Ably -> desktop -> canonical action -> Ably -> iPhone 往返及 terminal revoke
+  通过，旧 token 不能继续执行命令；
+- Shell 旧业务 caller 为零且目标源码已删除，App/Link 合同中的
+  `desktop_connector_target_package_implemented` 和 `legacy_shell_connector_migration_required` 只在上述
+  证据闭合后更新。
+
 ## Gate 1：最小真实纵向链路
 
 在 canonical Worker/D1、Ably、Framework-hosted `opl-link-desktop-connector` 与 iPhone 上完成：
