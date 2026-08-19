@@ -352,8 +352,8 @@ async function credentials(request: Request, env: Env, config: ServiceConfig, pa
 
 async function revokePairing(request: Request, env: Env, config: ServiceConfig, pairingId: string, context: RequestContext, executionContext?: ExecutionContext): Promise<MutationResult> {
   const key = idempotencyKey(request);
-  const body = await parseBody(request, ['protocol_version'], false, true);
-  if (Object.keys(body).length > 0) requireProtocol(body);
+  const body = await parseBody(request, ['protocol_version']);
+  requireProtocol(body);
   const actor = await bearerActor(request, env);
   let pairForPublish: PairRow | null = null;
   const result = await runIdempotent(env, `${BASE_PATH}/pairings/${pairingId}`, actor, key, body, context.now, async () => {
@@ -417,8 +417,8 @@ async function renameDevice(request: Request, env: Env, pairingId: string, devic
 
 async function pushRegistration(request: Request, env: Env, pairingId: string, deviceId: string, context: RequestContext): Promise<MutationResult> {
   const key = idempotencyKey(request);
-  const body = await parseBody(request, request.method === 'PUT' ? ['protocol_version', 'push_recipient_id'] : ['protocol_version'], true, request.method === 'DELETE');
-  if (Object.keys(body).length > 0) requireProtocol(body);
+  const body = await parseBody(request, request.method === 'PUT' ? ['protocol_version', 'push_recipient_id'] : ['protocol_version']);
+  requireProtocol(body);
   const actor = await bearerActor(request, env);
   return runIdempotent(env, `${BASE_PATH}/pairings/${pairingId}/devices/${deviceId}/push-registration`, actor, key, body, context.now, async () => {
     const auth = await authenticateDevice(request, env, pairingId, undefined, false);
@@ -439,8 +439,8 @@ async function pushRegistration(request: Request, env: Env, pairingId: string, d
 
 async function desktopDetach(request: Request, env: Env, config: ServiceConfig, receiptId: string, context: RequestContext): Promise<MutationResult> {
   const key = idempotencyKey(request);
-  const body = await parseBody(request, ['protocol_version', 'detachment_basis'], true, true);
-  if (Object.keys(body).length > 0) requireProtocol(body);
+  const body = await parseBody(request, ['protocol_version', 'detachment_basis']);
+  requireProtocol(body);
   const bearer = requireBearer(request);
   const bearerHash = await tokenHash(env.OPL_LINK_TOKEN_HASH_KEY, bearer);
   const auth = await env.OPL_LINK_DB.prepare('SELECT id, pairing_id, device_id, role, bearer_hash, status, created_at, updated_at, revoked_at, latest_jwt_expires_at FROM device_authorizations WHERE bearer_hash = ? AND role = \'desktop\' AND status = \'revoked\'').bind(bearerHash).first<DeviceAuthRow>();
@@ -494,14 +494,10 @@ function constantTime(left: string, right: string): boolean {
   return diff === 0;
 }
 
-async function parseBody(request: Request, allowed: string[], requireBody = true, allowEmpty = false): Promise<Record<string, any>> {
+async function parseBody(request: Request, allowed: string[]): Promise<Record<string, any>> {
   const raw = await request.text();
   if (new TextEncoder().encode(raw).byteLength > MAX_BODY_BYTES) throw errors.invalidRequest();
-  if (!raw.trim()) {
-    if (allowEmpty) return {};
-    if (requireBody) throw errors.invalidRequest();
-    return {};
-  }
+  if (!raw.trim()) throw errors.invalidRequest();
   let value: unknown;
   try {
     value = JSON.parse(raw);

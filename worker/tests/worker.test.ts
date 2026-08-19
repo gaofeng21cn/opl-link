@@ -103,6 +103,18 @@ describe('worker metadata and health', () => {
 });
 
 describe('pairing, capacity and idempotency', () => {
+  it('requires and replays idempotent manual-code resolution', async () => {
+    const created = await createPair('resolve-replay');
+    const requestBody = body({ manual_code: created.manualCode });
+    const missingKey = await request('POST', '/v1/remote-companion/pairings/resolve', requestBody);
+    expect(missingKey.status).toBe(400);
+    const first = await request('POST', '/v1/remote-companion/pairings/resolve', requestBody, { 'Idempotency-Key': 'resolve-replay-key' });
+    expect(first.status).toBe(200);
+    const firstValue = await json(first);
+    const replay = await request('POST', '/v1/remote-companion/pairings/resolve', requestBody, { 'Idempotency-Key': 'resolve-replay-key' });
+    expect(await json(replay)).toEqual(firstValue);
+  });
+
   it('replays an encrypted response and rejects same-key digest conflict', async () => {
     const invitation = await createInvitation('replay-invite');
     const requestBody = body({ invitation_code: invitation, desktop_device_id: 'replay-desktop', desktop_public_key: publicKey });
@@ -193,6 +205,8 @@ describe('claim, scoped JWT and device self-service', () => {
     expect(push.status).toBe(200);
     const tokenRejected = await request('PUT', `/v1/remote-companion/pairings/${created.pairingId}/devices/self-ios/push-registration`, { ...body({ push_recipient_id: 'opaque' }), apns_token: 'raw-apns' }, { Authorization: `Bearer ${claim.ios_claim_token}`, 'Idempotency-Key': 'self-push-token' });
     expect(tokenRejected.status).toBe(400);
+    const pushDelete = await request('DELETE', `/v1/remote-companion/pairings/${created.pairingId}/devices/self-ios/push-registration`, body(), { Authorization: `Bearer ${claim.ios_claim_token}`, 'Idempotency-Key': 'self-push-delete' });
+    expect(pushDelete.status).toBe(200);
   });
 
   it('does not activate a pending pairing after its reservation expires', async () => {
@@ -236,8 +250,8 @@ describe('revoke and terminal convergence', () => {
     const claim = await json(claimResponse);
     await request('POST', `/v1/remote-companion/pairings/${created.pairingId}/confirm`, body({ authentication_string: claim.authentication_string }), { Authorization: `Bearer ${created.desktopToken}`, 'Idempotency-Key': 'concurrent-revoke-confirm' });
     const responses = await Promise.all([
-      request('DELETE', `/v1/remote-companion/pairings/${created.pairingId}`, undefined, { Authorization: `Bearer ${created.desktopToken}`, 'Idempotency-Key': 'concurrent-revoke-a' }),
-      request('DELETE', `/v1/remote-companion/pairings/${created.pairingId}`, undefined, { Authorization: `Bearer ${created.desktopToken}`, 'Idempotency-Key': 'concurrent-revoke-b' }),
+      request('DELETE', `/v1/remote-companion/pairings/${created.pairingId}`, body(), { Authorization: `Bearer ${created.desktopToken}`, 'Idempotency-Key': 'concurrent-revoke-a' }),
+      request('DELETE', `/v1/remote-companion/pairings/${created.pairingId}`, body(), { Authorization: `Bearer ${created.desktopToken}`, 'Idempotency-Key': 'concurrent-revoke-b' }),
     ]);
     expect(responses.map((response) => response.status).sort()).toEqual([202, 409]);
     const accepted = responses.find((response) => response.status === 202);
@@ -254,7 +268,7 @@ describe('revoke and terminal convergence', () => {
     await request('POST', `/v1/remote-companion/pairings/${created.pairingId}/confirm`, body({ authentication_string: claim.authentication_string }), { Authorization: `Bearer ${created.desktopToken}`, 'Idempotency-Key': 'push-race-confirm' });
     const [push, revoke] = await Promise.all([
       request('PUT', `/v1/remote-companion/pairings/${created.pairingId}/devices/push-race-ios/push-registration`, body({ push_recipient_id: 'push-race-recipient' }), { Authorization: `Bearer ${claim.ios_claim_token}`, 'Idempotency-Key': 'push-race-register' }),
-      request('DELETE', `/v1/remote-companion/pairings/${created.pairingId}`, undefined, { Authorization: `Bearer ${created.desktopToken}`, 'Idempotency-Key': 'push-race-revoke' }),
+      request('DELETE', `/v1/remote-companion/pairings/${created.pairingId}`, body(), { Authorization: `Bearer ${created.desktopToken}`, 'Idempotency-Key': 'push-race-revoke' }),
     ]);
     expect([200, 401, 410]).toContain(push.status);
     expect(revoke.status).toBe(202);
@@ -269,10 +283,10 @@ describe('revoke and terminal convergence', () => {
     const claimResponse = await request('POST', '/v1/remote-companion/pairings/claim', body({ pairing_id: created.pairingId, claim_secret_or_manual_code: created.claimSecret, ios_device_id: 'revoke-ios', ios_public_key: publicKey }), { 'Idempotency-Key': 'revoke-claim' });
     const claim = await json(claimResponse);
     await request('POST', `/v1/remote-companion/pairings/${created.pairingId}/confirm`, body({ authentication_string: claim.authentication_string }), { Authorization: `Bearer ${created.desktopToken}`, 'Idempotency-Key': 'revoke-confirm' });
-    const revoke = await request('DELETE', `/v1/remote-companion/pairings/${created.pairingId}`, undefined, { Authorization: `Bearer ${created.desktopToken}`, 'Idempotency-Key': 'revoke-request' });
+    const revoke = await request('DELETE', `/v1/remote-companion/pairings/${created.pairingId}`, body(), { Authorization: `Bearer ${created.desktopToken}`, 'Idempotency-Key': 'revoke-request' });
     const receipt = await json(revoke);
     expect(revoke.status).toBe(202);
-    const replay = await request('DELETE', `/v1/remote-companion/pairings/${created.pairingId}`, undefined, { Authorization: `Bearer ${created.desktopToken}`, 'Idempotency-Key': 'revoke-request' });
+    const replay = await request('DELETE', `/v1/remote-companion/pairings/${created.pairingId}`, body(), { Authorization: `Bearer ${created.desktopToken}`, 'Idempotency-Key': 'revoke-request' });
     expect(await json(replay)).toEqual(receipt);
     const refresh = await request('POST', `/v1/remote-companion/pairings/${created.pairingId}/credentials`, body({ device_id: 'revoke-ios' }), { Authorization: `Bearer ${claim.ios_claim_token}`, 'Idempotency-Key': 'revoke-refresh-after' });
     expect(refresh.status).toBe(401);
@@ -294,7 +308,7 @@ describe('revoke and terminal convergence', () => {
 
   it('terminalizes a revocation after latest JWT expiry plus clock skew', async () => {
     const created = await createPair('offline-expiry');
-    const revoke = await request('DELETE', `/v1/remote-companion/pairings/${created.pairingId}`, undefined, { Authorization: `Bearer ${created.desktopToken}`, 'Idempotency-Key': 'offline-revoke' });
+    const revoke = await request('DELETE', `/v1/remote-companion/pairings/${created.pairingId}`, body(), { Authorization: `Bearer ${created.desktopToken}`, 'Idempotency-Key': 'offline-revoke' });
     const receipt = await json(revoke);
     await env.OPL_LINK_DB.prepare('UPDATE revocations SET offline_terminal_at = ? WHERE id = ?').bind('1970-01-01T00:00:00.000Z', receipt.revocation_receipt_id).run();
     const reads = await Promise.all([
