@@ -10,8 +10,11 @@
 <!--
 Owner: opl-link
 Purpose: public_ios_product_entry
-State: target_source_implemented_deployment_and_live_qualification_pending
+State: frozen_pending_manual_restart
 -->
+
+当前为长期保留、暂停开发状态（2026-09-06）。目标源码已存在，真实部署与跨端可用性尚未验收。
+只有用户明确要求才重启；[冻结基线与分阶段重启计划](docs/delivery-plan.md) 是下一次开发入口。
 
 ## 产品边界
 
@@ -33,7 +36,8 @@ turn、处理允许的审批、接收通用更新提醒并撤销连接。`task` 
 
 两端只发起出站 TLS/WSS/HTTPS 连接，因此用户电脑不需要公网 IP、端口转发、VPN、Tailscale、
 Cloudflare Tunnel、本机常驻公网 Service 或 OPL Cloud。Workers 按请求运行，D1 提供控制面状态；
-免费额度内没有固定服务器费用，也没有每 6 个月手动续期。
+免费额度内没有固定服务器费用。这里不承诺长期零费用或零维护；免费条款采用历史快照，
+重启时复核账号、配额与真实流量。被连接的电脑仍须在线并运行 OPL App，睡眠或离线时手机只读。
 
 验证阶段的 pair admission 由 Worker/D1 固定控制为 20 个 active pair，达到 15 个 active pair
 触发 warning。这个验证 cohort 上限不属于 TestFlight，也不是 Ably provider seat limit；最终
@@ -60,13 +64,9 @@ Ably realtime、Worker token endpoint 与 Ably Push/APNs 探针。只有探针�
 APNs 与大陆三网仍未完成。`release-cohort.json` 使用 validation placeholder，不能当作已部署或 live qualification。现有
 TestFlight build 只证明编译、签名和上传，对判断 OPL Link 能否工作没有产品验收意义。
 
-后续顺序固定为：
-
-1. provider + control-plane 大陆网络探针；
-2. 真实 Worker/D1 + Ably pair-token-message-revoke 纵向链路；
-3. 在已证明 transport 上完成全部对话能力；
-4. 实机、APNs、三网、clean install 与 TestFlight qualification；
-5. 最后才允许 release-ready 或 App Store 完成声明。
+未来按可行性验证、小范围自用和外部 Beta 三段推进，每段有独立终点。
+Gate 0-3 的质量要求保留，重启不默认授权一次完成全部发布工作；具体要求只在
+[交付门禁](docs/delivery-plan.md) 维护。
 
 ## 开发验证
 
@@ -76,14 +76,14 @@ TestFlight build 只证明编译、签名和上传，对判断 OPL Link 能否�
 npm test
 ```
 
-旧 iOS/Tencent source 仍可用于迁移回归：
+当前 iOS 工程使用精确锁定的 Ably SPM 依赖：
 
 ```bash
 xcodegen generate
-pod install
-open OPLLink.xcworkspace
+open OPLLink.xcodeproj
 ```
 
+旧 CocoaPods/Tencent 文件仅保留为迁移证据，不是当前构建入口。冻结不要求定时运行以上命令。
 这些命令只证明对应源码与合同，不证明 Ably、Workers/D1、APNs、实机网络或发布状态。
 
 ## 文档

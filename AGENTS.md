@@ -2,6 +2,14 @@
 
 始终用中文回复，先给结论；最新直接用户指令是任务 SSOT。
 
+## 开发冻结
+
+2026-09-06 用户决定保留 OPL Link 长线规划，完成基线整理后冻结开发，仅接受用户明确的手动重启。
+执行策略归 App `contracts/app-remote-companion.json#delivery_governance.execution_policy`，重启步骤归
+`docs/delivery-plan.md`。冻结期间不续派开发、不发起 OAuth、部署、邀请、探针或 TestFlight，
+不因登录恢复、CI、巡检、依赖升级建议或旧任务回调自动恢复。本仓未完成项是保留缺口，不是待自动执行的队列。
+保留目标源码和迁移证据；冻结不等于项目退役、产品可用或允许删除旧 provider。
+
 ## 产品对象边界
 
 - OPL Link 是 OPL App 的原生 iOS 对话连接器。用户可见、可恢复的核心对象是 Codex

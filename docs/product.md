@@ -4,6 +4,8 @@ Owner: `opl-link`（iOS 体验实施）
 Cross-surface authority: `one-person-lab-app/contracts/app-remote-companion.json`
 State: `conversation_and_target_transport_source_present_not_live_qualified`
 
+产品规划长期保留，开发已冻结；仅由用户手动重启。执行范围与验收顺序见 [交付门禁](delivery-plan.md)。
+
 ## 产品定位
 
 OPL Link 面向已经在个人电脑上使用 OPL App 的用户。手机端解决离开电脑后的轻量连续工作：
@@ -22,8 +24,9 @@ OPL Link 面向已经在个人电脑上使用 OPL App 的用户。手机端解�
    签发短期、pair-scoped、direction-scoped Ably JWT。
 4. 两端连接各自允许的 Ably directional channel。iPhone 完成 desktop canonical refresh 前保持只读。
 5. 用户进入 conversation、发送文字或执行允许动作。未知终态先刷新 canonical thread，不盲目重发。
-6. 任一端撤销后，D1 拒绝 token 续签，desktop connector 立即 detach 并删除 pair key；iPhone
-   清除本地 material，再次使用必须重新受邀配对。
+6. 任一端撤销后，D1 拒绝 token 续签；desktop connector 收到撤销或确认授权失效后阻断命令并
+   删除 pair key。手机区分“撤销中”与已收敛终态，不能在桌面失联时声称已远程删除密钥。
+   iPhone 清除本地 material，再次使用必须重新受邀配对。
 
 Worker/D1 control plane、provider-neutral credential、Ably iOS adapter 与 desktop Connector source 已实现。
 Tencent、Go/SQLite 与旧 broker source 仍在 Gate 1 caller 切换前作为迁移缺口保留，不是运行时 fallback。

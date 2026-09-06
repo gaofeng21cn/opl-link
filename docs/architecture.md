@@ -3,6 +3,8 @@
 Owner: `opl-link`（iOS 与 Service 实施架构）
 State: `validation_worker_source_present_not_live_qualified`
 
+执行已冻结，只有用户手动重启才推进；见 [交付门禁](delivery-plan.md)。本文持有保留方案的理由与技术缺口。
+
 ## 结论
 
 OPL Link 是 desktop-authoritative 的薄客户端。当前目标是 **Ably Free + Cloudflare Workers Free +
@@ -122,6 +124,30 @@ AES-256-GCM 密文回放，AAD 绑定 route、actor、digest；D1 不保存一�
 和 500 messages/s。Workers/D1 同样受各自 Free plan 配额约束；当前 20 active / 15 warning 是
 验证 cohort 的固定 admission，而不是对免费额度的永久承诺。Beta 和公开发布前必须重新核验额度、
 实测流量和是否需要调整 admission。
+
+20 pair 最多通常需要 40 个双端连接与 40 个方向频道，但配对数不能约束流式消息量。
+按 30 天、20 pair、桌面每 30 秒一条 heartbeat 连续在线估算，仅 publish 就有
+`20 × 86400 × 30 / 30 = 1,728,000` 条；若每条都送达一台手机且按发布与投递分别计费，
+则为约 346 万计费消息，尚未计命令、响应、恢复与流式输出。此为预算示例，不是当前账单。
+100-250 ms batching 对持续输出相当于每秒 4-10 次发送，仍可能耗尽历史 600 万/月额度。
+重启时先用实际连接时长、批大小与 provider 计费口径测算；先优化闲置 heartbeat 和更新合并，
+不靠盲目增加容量或增加第二 provider 解决。Free 仅是验证预算，Apple 开发者资格等成本另计。
+
+## 重启前必须验证的设计缺口
+
+以下是源码支持的保留风险，不在冻结期继续实现：
+
+| 决策 | 已观察到的依据与影响 | 重启时的最小处理 |
+| --- | --- | --- |
+| 托管控制面合理，`workers.dev` 可达性待证 | `worker/wrangler.toml` 的 D1 ID 与 cohort origin 仍占位；服务端 REST probe 不能证明手机 WSS、APNs 或大陆直连 | 先部署 validation，再在真实网络测端到端；记录是否经过代理，不能用代理成功代替大陆直连；失败后由用户决定路线 |
+| APNs 是提示，不保证后台持续运行 | `src/ably-adapter.ts` 的 push extras 是 background/content-available；`controller.ts` 对非 heartbeat 事件默认附带 push，包含流式事件 | 对完成/审批等需要注意的变化合并、节流推送；区分静默刷新与可见提醒；前台恢复始终 canonical refresh，不能承诺每个 delta 唤醒手机 |
+| revoke 是有界收敛，不是所有网络分区下立即失效 | Worker 拒绝 JWT 续签；已有 JWT 最长仍有 60 分钟寿命，control signal 可能丢失 | 验证 signal 丢失与旧 JWT 的命令拒绝；明确等待 ACK 或授权过期的窗口，需要更短窗口时再选择短 TTL/owner 授权检查，不能把 D1 标记当作远端已删除密钥 |
+| 过期回收需要真实执行入口 | `worker/src/index.ts` 只有 fetch；retention 随请求执行，授权过期 terminalize 在 receipt read 中触发 | 补验无客户端继续轮询时的容量释放和保留期；先复用 capacity/admission 请求做 reconcile，只有需要无流量时限保证才加托管定时任务 |
+| Host 绑定必须基于重启时的 App authority | Framework 托管 Connector，Aion Shell 已有 bridge；未来 App carrier 可能变化 | 按 App active-shell 选择一个真实桌面构建，验证已有公开 ABI，不同时为每个 renderer 重建 Link，也不把 Link 放入 Studio 自有 DSH Host |
+
+表中 Connector 源码路径相对 `packages/opl-link-desktop-connector/`。上述问题不需要推翻
+provider-neutral core、E2EE、单一 Host 或独立 Worker/D1；它们说明“源代码存在”与“产品可用”之间
+仍有可验证的差距。保留 20/15、TTL 和 wire 内容锁，本轮不改协议或重新生成占位 cohort。
 
 ## 故障边界
 

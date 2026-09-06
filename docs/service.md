@@ -3,6 +3,8 @@
 Owner: `opl-link/service`
 State: `workers_d1_validation_source_present_not_live_qualified`
 
+开发与部署已冻结，重启入口见 [交付门禁](delivery-plan.md)。以下是保留的技术设计，不是部署指令。
+
 ## 目标
 
 OPL Link Service 是部署在 Cloudflare Workers Free + D1 Free 上的轻量控制面，不是 24 小时常驻
@@ -24,8 +26,8 @@ OPL Cloud、TKE、VM、Docker 常驻容器或 SQLite persistent volume。
 
 目标 desktop Connector 是本仓 `packages/opl-link-desktop-connector`，归类为 OPL Connect 的
 `remote_companion_connector`，由 OPL Framework 唯一 Cordis Host 托管。Shell 只渲染 Framework
-projection 并提供 canonical App bridge。目标 Package source 已在本仓实现；Framework/Shell caller
-绑定、安装态和真实链路仍是跨仓迁移缺口，不能由本仓源码状态代替。
+projection 并提供 canonical App bridge。Package、Framework Host 和 Aion Shell bridge 已有主线源码，
+2026-08-19 有安装与投影回读；重启时仍需按当前 App carrier 验证有效态，真实链路尚未闭合。
 
 ## 部署与配置边界
 
@@ -74,7 +76,8 @@ bearer 和 receipt 只保存 HMAC/SHA-256 hash。
 
 revoke 后 D1 立即拒绝新 JWT，并向两条旧 directional channel publish 无正文 `pair.revocation_requested` 事件。
 desktop connector 只能用已撤销的旧 desktop credential 调用 detach ACK；其他 route 均拒绝该 credential。
-没有 ACK 时，在最新 JWT expiry + clock skew 后以 `detachment_basis=authorization_expired` terminalize。
+没有 ACK 时，在最新 JWT expiry + clock skew 后具备以 `detachment_basis=authorization_expired` terminalize 的条件；
+当前由 receipt read 触发，尚不能承诺无人访问时自动释放容量。
 即使旧 JWT 尚未过期，它也不能再触发 control-plane action。terminal receipt 只有在 token renewal 已
 拒绝、desktop 已 detach/过期收敛、push registration 已移除、channel epoch 已退役且 pair admission
 已释放后返回完成。
@@ -84,7 +87,8 @@ desktop connector 只能用已撤销的旧 desktop credential 调用 detach ACK�
 `service/*.go`、SQLite migrations、Docker Compose 和 `TencentProvider` 是旧方案源码。它们可用
 `go test ./...` 做迁移回归，但不是目标 runtime、部署说明、fallback 或发布前置。Worker source、
 D1 schema、Ably JWT issuer 和本地验证已存在；真实 endpoint、真实 origin、Cloudflare secret/D1
-binding、Ably probe、跨端 pair/message/revoke 与 owner readback 仍未完成。
+binding、Ably probe、跨端 pair/message/revoke 与 owner readback 仍未完成。保留期清理当前依赖请求触发，
+冻结后不继续轮询；重启需补验授权过期的无人值守收敛，详见 [架构评估](architecture.md#重启前必须验证的设计缺口)。
 
 ## 免费额度与依赖证据
 
@@ -102,4 +106,5 @@ callback 自动刷新；Push 的 APNs 注册由 iPhone 与 Ably 直接完成，W
 
 本地 Worker tests/typecheck/dry-run、Go tests 或 JSON contracts 通过，不能证明真实 Workers/D1、
 Ably、APNs、跨端 pair 或 release qualification。真实部署前必须提供 Cloudflare account/project、
-D1 database id、真实 HTTPS origin、四个 secret bindings，以及大陆三网和实机 APNs 探针结果。
+D1 database id、真实 HTTPS origin 和四个 secret bindings；先部署有界 validation，才能取得大陆三网
+和实机 APNs 探针结果。这些结果是后续 Beta 的前置，不能反过来阻止首次 validation 部署。

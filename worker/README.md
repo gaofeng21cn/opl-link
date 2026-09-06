@@ -1,5 +1,8 @@
 # OPL Link Worker
 
+开发与云端部署已冻结，等待用户手动重启；本页只保留技术说明，执行入口见
+[交付门禁](../docs/delivery-plan.md)。
+
 这是 OPL Link 的 Cloudflare Workers + D1 validation cohort successor source。当前
 仓库根 `release-cohort.json` 使用 `https://validation.invalid` 占位，`deployment_state` 保持
 `not_live_qualified`；它不表示 Worker、D1 或 Ably 已部署。
