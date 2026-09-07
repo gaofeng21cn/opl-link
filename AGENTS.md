@@ -28,9 +28,10 @@
   Apple carrier。
 - `packages/opl-link-desktop-connector` 是目标 desktop Connector Package，归类为 OPL Connect 的
   `remote_companion_connector`；本仓持有其 provider adapter 与配对逻辑。
-- OPL Framework 唯一 Cordis Host 持有 Connector lifecycle/composition；`opl-aion-shell` 或其已准入
+- OPL Framework 在 runtime/Package graph/App projection 范围的 Cordis Host 持有 Connector lifecycle/composition；`opl-aion-shell` 或其已准入
   successor 只渲染 Framework projection 并提供 canonical App state/action bridge，不持有长期
-  Connector 业务逻辑，也不得创建第二个 Host。
+  Connector 业务逻辑，也不得复制 Framework 的 Connector Host。Studio 自有 DSH Host 的
+  profile/plugin/executor 与 delivery composition 属于独立范围，只通过公开合同协作。
 - `opl-link/service` 的目标 owner surface 是 Cloudflare Workers + D1，拥有邀请资格、pair
   admission、短期 pair-scoped Ably JWT、设备授权、push registration 和 revoke；它不依赖桌面
   session、OPL Cloud、TKE、Tunnel、VPN、本机常驻服务或用户维护的 24 小时服务器。
@@ -65,6 +66,15 @@
   发布前置或 release-ready evidence。
 
 ## Documentation And Verification
+
+README 只作公开入口，`docs/product.md` 持有 iOS 体验，`docs/architecture.md` 持有分层、
+E2EE 与设计风险，`docs/service.md` 持有 Worker 控制面，`docs/delivery-plan.md` 持有冻结及重启
+顺序，`worker/README.md` 只持有本地开发入口。跨端安全及 wire 由 App 合同持有。
+
+主题改变时同步修改正文与全部入链，删除被替代结论，不追加测试数量、安装快照或会话日志。
+历史由 Git 与现有合同引用保存；只有仍影响设计的理由和迁移约束留在正文。
+冻结的有效目标不是废弃实现；对应 caller 切换和替代链路证明完成后清理迁移源码与说明，
+不因文档整理创建兼容页、恢复旧 provider 或自动重启功能开发。
 
 文档按 OPL Doc 治理：每个语义主题只有一个 current owner；区分 current truth、active gap、
 support detail 与 history。脚本只能检查 JSON、链接、资源、secret、构建和测试等确定性边界，

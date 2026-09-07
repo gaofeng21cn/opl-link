@@ -24,7 +24,7 @@ caller、`service/*.go`、SQLite 与 Tencent source 仍作为 successor 纵向�
 | iOS UI、状态、E2EE、transport adapter | `opl-link` |
 | 邀请、pair admission、JWT、授权、push registration 与 revoke | `opl-link/worker` on Workers/D1 |
 | desktop Connector Package 与 provider/pairing adapter | `opl-link/packages/opl-link-desktop-connector` |
-| Connector lifecycle/composition | OPL Framework 唯一 Cordis Host |
+| Connector lifecycle/composition | OPL Framework 的 runtime/Package graph/App projection Host |
 | Shell renderer 与 canonical App bridge | `opl-aion-shell` 或已准入 successor |
 | realtime 与 push transport | Ably |
 | conversation history、turn、模型与权限 | Codex App Server + desktop OPL runtime |
@@ -32,11 +32,13 @@ caller、`service/*.go`、SQLite 与 Tencent source 仍作为 successor 纵向�
 ## OPL Connect 与设置贡献
 
 OPL Connect 管理 Connector Package，不接管被连接的完整产品。OPL Link iOS App 与
-`opl-link/service` 仍是独立 OPL Link 产品面；只有 desktop Connector 归入 OPL Connect，类型为
+Worker 控制面仍是独立 OPL Link 产品面；只有 desktop Connector 归入 OPL Connect，类型为
 `remote_companion_connector`。目标 Package ID 为 `opl-link-desktop-connector`，目标路径为
 `packages/opl-link-desktop-connector`。
 
-该 Package 必须复用 OPL Framework 唯一 Cordis Host。Shell 只消费
+该 Package 复用 Framework 对应范围的 Cordis Host。Studio 的 DSH Host 持有自己的
+profile/plugin/executor 与 delivery composition，不接管 Link Connector 或 Framework Package graph。
+两者只通过公开 App/authentication/channel callback 合同协作。Shell 只消费
 `app_state.ui_contributions` 并通过 canonical App action bridge 执行动作，不做独立 Package
 discovery、provider lifecycle 或配对状态持久化。目标 Package source 已在本仓实现；Framework
 projection/payload、Shell caller 切换、安装态和真实纵向链路仍分别以 owner 仓和运行时回读为准。
@@ -101,27 +103,16 @@ sender sequence 和方向；随机 96-bit nonce、单调 sequence 和 request ID
 只读 projection 与草稿使用系统数据保护。Ably API key、Cloudflare secrets、pair master key 和邀请
 明文不得持久化在客户端或日志中。
 
-## Pair admission 与 revoke
+## 控制面边界
 
-邀请不直接占用 transport connection。Worker 在 D1 中原子消费 invitation、预留 validation cohort
-capacity 并创建单一 pairing record。当前 validation hard limit 为 20、warning threshold 为 15；
-这些值来自无 secret release content lock，不是 provider seat limit，也不在 iOS 或 TestFlight 中
-分配或回收 capacity。
-
-revoke 顺序是：D1 标记设备授权撤销、拒绝 JWT 续签、publish 空正文
-`pair.revocation_requested`、desktop detach ACK 或 latest JWT expiry + clock skew 收敛、移除 push
-registration、退役 channel epoch、释放 pair admission。旧 JWT 可能在密码学上存活到过期，但
-control-plane route 立即拒绝；terminal receipt 的 `detachment_basis` 区分 `desktop_ack` 与
-`authorization_expired`。
-
-所有 mutation 都有 `Idempotency-Key`。相同 route/actor/request digest 的响应在 10 分钟内以
-AES-256-GCM 密文回放，AAD 绑定 route、actor、digest；D1 不保存一次性 secret 明文。设备 rename
-与 push registration 都以 bearer 的 device scope 校验 path device，APNs token 不属于 Worker wire。
+Pair admission、JWT 签发、设备 scope、幂等、push registration 和 revoke 顺序只在
+[Service](service.md)维护。D1 决定授权与容量，客户端不推断配额或把本地删除密钥当作远端
+撤销完成。旧 JWT 的密码学生命周期与 desktop detach/授权过期收敛窗口必须保留区别。
 
 ## 免费额度边界
 
-2026-08-19 的 Ably Free 页面显示 600 万 messages/月、200 peak connections、200 peak channels
-和 500 messages/s。Workers/D1 同样受各自 Free plan 配额约束；当前 20 active / 15 warning 是
+免费额度历史快照归 `contracts/opl-link-service-contract.json#free_quota_snapshot`，
+重启时须重新核验官方条件。当前 20 active / 15 warning 是
 验证 cohort 的固定 admission，而不是对免费额度的永久承诺。Beta 和公开发布前必须重新核验额度、
 实测流量和是否需要调整 admission。
 
@@ -146,8 +137,8 @@ AES-256-GCM 密文回放，AAD 绑定 route、actor、digest；D1 不保存一�
 | Host 绑定必须基于重启时的 App authority | Framework 托管 Connector，Aion Shell 已有 bridge；未来 App carrier 可能变化 | 按 App active-shell 选择一个真实桌面构建，验证已有公开 ABI，不同时为每个 renderer 重建 Link，也不把 Link 放入 Studio 自有 DSH Host |
 
 表中 Connector 源码路径相对 `packages/opl-link-desktop-connector/`。上述问题不需要推翻
-provider-neutral core、E2EE、单一 Host 或独立 Worker/D1；它们说明“源代码存在”与“产品可用”之间
-仍有可验证的差距。保留 20/15、TTL 和 wire 内容锁，本轮不改协议或重新生成占位 cohort。
+provider-neutral core、E2EE、唯一 Connector lifecycle 或独立 Worker/D1；它们说明“源代码存在”与“产品可用”之间
+仍有可验证的差距。20/15、TTL 和 wire 内容锁继续由现有合同持有，冻结期间不重新生成占位 cohort。
 
 ## 故障边界
 

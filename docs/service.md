@@ -1,6 +1,6 @@
 # OPL Link Service
 
-Owner: `opl-link/service`
+Owner: `opl-link/worker`
 State: `workers_d1_validation_source_present_not_live_qualified`
 
 开发与部署已冻结，重启入口见 [交付门禁](delivery-plan.md)。以下是保留的技术设计，不是部署指令。
@@ -25,9 +25,9 @@ validation cohort source，不是已部署或 live-qualified endpoint；仓库�
 OPL Cloud、TKE、VM、Docker 常驻容器或 SQLite persistent volume。
 
 目标 desktop Connector 是本仓 `packages/opl-link-desktop-connector`，归类为 OPL Connect 的
-`remote_companion_connector`，由 OPL Framework 唯一 Cordis Host 托管。Shell 只渲染 Framework
-projection 并提供 canonical App bridge。Package、Framework Host 和 Aion Shell bridge 已有主线源码，
-2026-08-19 有安装与投影回读；重启时仍需按当前 App carrier 验证有效态，真实链路尚未闭合。
+`remote_companion_connector`，由 Framework 的 Package graph/App projection Host 托管。
+Host 与 Shell 边界归[架构](architecture.md)。重启时按当前 App carrier 与 Framework 回读
+实际安装和投影；真实链路尚未闭合。
 
 ## 部署与配置边界
 
@@ -92,9 +92,7 @@ binding、Ably probe、跨端 pair/message/revoke 与 owner readback 仍未完�
 
 ## 免费额度与依赖证据
 
-2026-08-19 官方回读基线：Ably Free 为 600 万消息/月、200 并发连接、200 并发频道、500 msg/s；
-Workers Free 为 10 万请求/日、每次 HTTP 请求 10 ms CPU 和 50 个 subrequest；D1 Free 为 500 万行读/日、
-10 万行写/日、5 GB 总存储、单库 500 MB。精确数字和官方链接归
+免费额度历史快照的精确数字、日期和官方链接归
 `contracts/opl-link-service-contract.json#free_quota_snapshot`；这些额度只证明免费验证容量，不证明大陆网络
 可达、服务等级或发布资格。
 

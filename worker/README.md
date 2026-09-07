@@ -22,8 +22,5 @@ npm run dry-run
 再用生成的无 secret 根 `release-cohort.json` 做 config digest/readback；不要把 secret 写入仓库或
 `wrangler.toml`。
 
-固定 D1 migration 表：`schema_migrations`、`service_capacity`、`invitations`、`pairings`、
-`device_authorizations`、`push_registrations`、`revocations`、`idempotency_responses`。
-所有 mutation 都要求 `Idempotency-Key`；一次性 response 以 AES-GCM 密文写入 D1，route、actor
-和 request digest 绑定 AAD，最多保留 10 分钟。Worker 只接收 opaque Ably `push_recipient_id`，
-不接收或保存 APNs/device token。
+本页只负责 Worker 本地开发与配置入口。HTTP、D1、幂等、JWT、push 和撤销语义归
+[Service](../docs/service.md)及 `src/`、`migrations/`；部署资格与顺序归交付门禁。
