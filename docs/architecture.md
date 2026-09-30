@@ -25,9 +25,12 @@ caller、`service/*.go`、SQLite 与 Tencent source 仍作为 successor 纵向�
 | 邀请、pair admission、JWT、授权、push registration 与 revoke | `opl-link/worker` on Workers/D1 |
 | desktop Connector Package 与 provider/pairing adapter | `opl-link/packages/opl-link-desktop-connector` |
 | Connector lifecycle/composition | OPL Framework 的 runtime/Package graph/App projection Host |
-| Shell renderer 与 canonical App bridge | `opl-aion-shell` 或已准入 successor |
+| Shell renderer 与 canonical App bridge | App 准入的 active Shell，当前为 `opl-studio` |
 | realtime 与 push transport | Ably |
 | conversation history、turn、模型与权限 | Codex App Server + desktop OPL runtime |
+
+当前 Shell 选择由 [App Shell adapter](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-shell-adapter.json)
+持有。旧 Aion bridge 只作为迁移基线保留；Link 的 caller 切换和纵向验收仍是冻结的实现缺口。
 
 ## OPL Connect 与设置贡献
 
@@ -134,7 +137,7 @@ Pair admission、JWT 签发、设备 scope、幂等、push registration 和 revo
 | APNs 是提示，不保证后台持续运行 | `src/ably-adapter.ts` 的 push extras 是 background/content-available；`controller.ts` 对非 heartbeat 事件默认附带 push，包含流式事件 | 对完成/审批等需要注意的变化合并、节流推送；区分静默刷新与可见提醒；前台恢复始终 canonical refresh，不能承诺每个 delta 唤醒手机 |
 | revoke 是有界收敛，不是所有网络分区下立即失效 | Worker 拒绝 JWT 续签；已有 JWT 最长仍有 60 分钟寿命，control signal 可能丢失 | 验证 signal 丢失与旧 JWT 的命令拒绝；明确等待 ACK 或授权过期的窗口，需要更短窗口时再选择短 TTL/owner 授权检查，不能把 D1 标记当作远端已删除密钥 |
 | 过期回收需要真实执行入口 | `worker/src/index.ts` 只有 fetch；retention 随请求执行，授权过期 terminalize 在 receipt read 中触发 | 补验无客户端继续轮询时的容量释放和保留期；先复用 capacity/admission 请求做 reconcile，只有需要无流量时限保证才加托管定时任务 |
-| Host 绑定必须基于重启时的 App authority | Framework 托管 Connector，Aion Shell 已有 bridge；未来 App carrier 可能变化 | 按 App active-shell 选择一个真实桌面构建，验证已有公开 ABI，不同时为每个 renderer 重建 Link，也不把 Link 放入 Studio 自有 DSH Host |
+| Host 绑定必须基于重启时的 App authority | Framework 托管 Connector；Studio 是当前 App Shell，旧 Aion bridge 只提供迁移基线 | 重启时按 App active-shell 选择一个真实桌面构建，完成 caller 切换并验证公开 ABI，不同时为每个 renderer 重建 Link，也不把 Link 放入 Studio 自有 DSH Host |
 
 表中 Connector 源码路径相对 `packages/opl-link-desktop-connector/`。上述问题不需要推翻
 provider-neutral core、E2EE、唯一 Connector lifecycle 或独立 Worker/D1；它们说明“源代码存在”与“产品可用”之间
