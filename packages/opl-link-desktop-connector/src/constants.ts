@@ -1,5 +1,5 @@
 export const PACKAGE_ID = 'opl-link-desktop-connector' as const;
-export const PACKAGE_VERSION = '0.1.0' as const;
+export const PACKAGE_VERSION = '0.1.1' as const;
 export const FRAMEWORK_ABI = 'opl.link.remote-companion.framework.v1' as const;
 export const PROTOCOL_VERSION = 'opl_remote_transport.v1' as const;
 export const PROVIDER = 'ably' as const;

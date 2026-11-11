@@ -111,6 +111,7 @@ assert.deepEqual(normalized.entrypoints, manifest.entrypoints);
 assert.equal(normalized.content_lock_paths.includes('dist/index.js'), true);
 assert.deepEqual(normalized.configured_codex_plugin_carrier, {
   packageId: manifest.package_id,
+  interactionMode: 'headless_internal',
   carrier: {
     kind: 'codex_plugin_manager',
     pluginId: 'opl-link-desktop-connector@opl-link',
@@ -120,7 +121,7 @@ assert.deepEqual(normalized.configured_codex_plugin_carrier, {
     route: 'codex_cli',
     requiredSkillIds: [],
   },
-  publicationRef: null,
+  publicationRef: 'ghcr.io/gaofeng21cn/one-person-lab-private-packages/opl-link-desktop-connector:latest-stable',
 });
 
 const unlockedManifest = JSON.parse(JSON.stringify(manifest));

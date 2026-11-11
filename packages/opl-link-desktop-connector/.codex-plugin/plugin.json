@@ -1,6 +1,6 @@
 {
   "name": "opl-link-desktop-connector",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Framework-hosted OPL Link remote companion connector for the Ably cohort.",
   "author": {
     "name": "One Person Lab",

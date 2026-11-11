@@ -39,6 +39,8 @@ Worker 控制面仍是独立 OPL Link 产品面；只有 desktop Connector 归�
 `remote_companion_connector`。目标 Package ID 为 `opl-link-desktop-connector`，目标路径为
 `packages/opl-link-desktop-connector`。
 
+桌面 Connector 是本机运行组件，使用 `management_scope=local_component` 进入软件中心的运行组件视图。它通过获授权的 OCI Package 分发，仓库为 `ghcr.io/gaofeng21cn/one-person-lab-private-packages/opl-link-desktop-connector`，安装入口为 `opl packages install opl-link-desktop-connector --json`。Framework 复用 `github_packages` 凭据 provider 核对制品权限，安装绑定精确 digest；开发 checkout 只作显式覆盖。软件包分发独立于 iOS、Worker 的部署和配对资格，不解除功能开发冻结，也不产生可用的远端服务或已完成配对。
+
 该 Package 复用 Framework 对应范围的 Cordis Host。Studio 的 DSH Host 持有自己的
 profile/plugin/executor 与 delivery composition，不接管 Link Connector 或 Framework Package graph。
 两者只通过公开 App/authentication/channel callback 合同协作。Shell 只消费
