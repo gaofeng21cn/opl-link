@@ -1,42 +1,42 @@
-name: Publish private OPL Link Desktop Connector Package
-run-name: OPL Link Desktop Connector ${{ inputs.expected_package_version }} / ${{ inputs.publication_request_id }}
+name: Publish private opl-link-desktop-connector Package
+run-name: Package opl-link-desktop-connector ${{ inputs.expected_package_version }} / ${{ inputs.publication_request_id }}
 
 on:
   workflow_dispatch:
     inputs:
       expected_package_version:
-        description: Exact stable SemVer selected by the pinned Framework projection
         required: true
         type: string
       expected_owner_source_commit:
-        description: Exact owner commit selected by the annotated version tag
         required: true
         type: string
       expected_latest_stable_predecessor:
-        description: Exact predecessor digest, verified none, or resolve-authenticated
         required: true
         type: string
       publication_request_id:
-        description: Unique publication correlation id
         required: true
+        type: string
+      automation_source_run_id:
+        required: false
+        default: ''
         type: string
 
 permissions:
   contents: read
+  actions: read
   packages: write
   id-token: write
 
 jobs:
   publish-package:
     if: github.ref == 'refs/heads/main'
-    # This private owner supplies the token and protected release environment.
-    # The shared workflow owns publication, signing, and access verification.
-    uses: gaofeng21cn/one-person-lab/.github/workflows/publish-package.yml@9d7cfe6f7b7b342589b66cf22e72072d21b2bf64
+    uses: gaofeng21cn/one-person-lab/.github/workflows/publish-package.yml@7198bb6e14f703e87b8d3dc6e585ff171450f0f0
     with:
       package_id: opl-link-desktop-connector
+      expected_framework_source_commit: 7198bb6e14f703e87b8d3dc6e585ff171450f0f0
       expected_package_version: ${{ inputs.expected_package_version }}
       expected_owner_source_commit: ${{ inputs.expected_owner_source_commit }}
-      expected_framework_source_commit: 9d7cfe6f7b7b342589b66cf22e72072d21b2bf64
       expected_latest_stable_predecessor: ${{ inputs.expected_latest_stable_predecessor }}
       publication_request_id: ${{ inputs.publication_request_id }}
+      automation_source_run_id: ${{ inputs.automation_source_run_id }}
     secrets: inherit
