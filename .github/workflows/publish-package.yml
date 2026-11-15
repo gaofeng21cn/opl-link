@@ -1,0 +1,42 @@
+name: Publish private opl-link-desktop-connector Package
+run-name: Package opl-link-desktop-connector ${{ inputs.expected_package_version }} / ${{ inputs.publication_request_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_package_version:
+        required: true
+        type: string
+      expected_owner_source_commit:
+        required: true
+        type: string
+      expected_latest_stable_predecessor:
+        required: true
+        type: string
+      publication_request_id:
+        required: true
+        type: string
+      automation_source_run_id:
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+  packages: write
+  id-token: write
+
+jobs:
+  publish-package:
+    if: github.ref == 'refs/heads/main'
+    uses: gaofeng21cn/one-person-lab/.github/workflows/publish-package.yml@d6871507526e17a3029d619503081449efaa630f
+    with:
+      package_id: opl-link-desktop-connector
+      expected_framework_source_commit: d6871507526e17a3029d619503081449efaa630f
+      expected_package_version: ${{ inputs.expected_package_version }}
+      expected_owner_source_commit: ${{ inputs.expected_owner_source_commit }}
+      expected_latest_stable_predecessor: ${{ inputs.expected_latest_stable_predecessor }}
+      publication_request_id: ${{ inputs.publication_request_id }}
+      automation_source_run_id: ${{ inputs.automation_source_run_id }}
+    secrets: inherit
