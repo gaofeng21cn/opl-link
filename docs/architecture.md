@@ -36,7 +36,7 @@ SSE 复用原有 UTF-8 字节 parser，保留 LF/CRLF 空行边界。受限读�
 
 ## 文件与本机数据
 
-每消息最多五个附件，每个 10 MiB。先创建绑定设备与精确 thread/workspace 的 upload，按 512 KiB 顺序追加，并检查 receipt offset、总尺寸及 ready 状态；turn 只携带 uploadId，接受后释放 upload receipt。未知 append 不推进本机 offset，也不发送引用它的 turn。
+每消息最多五个附件，每个 10 MiB。先创建绑定设备与精确 thread/workspace 的 upload，托管连接按 128 KiB、直接 HTTP 按 512 KiB 顺序追加，并检查 receipt offset、总尺寸及 ready 状态。托管 HTTP 将上传 JSON 再编码为 base64；JSON 不额外转义 `/`，单次追加含两层 base64、Noise 与分片开销保持在 256 KiB 内，适配既有 30 秒 RPC 预算，服务端单片上限仍为 512 KiB。turn 只携带 uploadId，接受后释放 upload receipt。未知 append 不推进本机 offset，也不发送引用它的 turn。
 
 下载以 512 KiB 范围请求进行，首片记录 ETag 与总尺寸，后续发送 If-Match，并核对 offset/eof。数据直接写受保护 `.part` 文件；变化、越限、中断或失败删除 partial，最大 256 MiB。文件仍由 Host 的 canonical workspace/realpath/symlink 边界授权。Markdown 使用同一原生阅读器（最多 2 MiB），其余格式 QuickLook/系统分享。
 

@@ -118,6 +118,12 @@ public actor LinkAPI {
     public func inspectUpload(_ id: String) async throws -> JSONValue { try await json("uploads/" + id) }
     public func removeUpload(_ id: String) async throws { _ = try await json("uploads/" + id, method: "DELETE") }
 
+    static func uploadPart(_ data: Data, offset: Int, managed: Bool) -> (end: Int, body: JSONValue) {
+        // Managed HTTP wraps this base64 JSON in another base64 RPC body. Keep
+        // one append within the existing RPC deadline on a TURN connection.
+        let end = min(offset + (managed ? 131072 : 524288), data.count)
+        return (end, .object(["offset": .number(Double(offset)), "base64": .string(data[offset..<end].base64EncodedString())]))
+    }
     public func upload(_ attachment: Attachment, threadID: String?, cwd: String?, requestID: String) async throws -> JSONValue {
         var body: [String: JSONValue] = ["requestId": .string(requestID), "name": .string(attachment.name), "mimeType": .string(attachment.mimeType), "size": .number(Double(attachment.data.count)), "sha256": .string(attachment.sha256)]
         if let threadID { body["threadId"] = .string(threadID) }
@@ -130,8 +136,8 @@ public actor LinkAPI {
         do {
             while offset < attachment.data.count {
                 try Task.checkCancellation()
-                let end = min(offset + 524288, attachment.data.count)
-                let receipt = try await json("uploads/" + id, method: "PUT", body: .object(["offset": .number(Double(offset)), "base64": .string(attachment.data[offset..<end].base64EncodedString())]))
+                let (end, part) = Self.uploadPart(attachment.data, offset: offset, managed: relay != nil)
+                let receipt = try await json("uploads/" + id, method: "PUT", body: part)
                 guard receipt["id"].string == id, try RemoteWire.integer(receipt["receivedBytes"], maximum: attachment.data.count) == end, try RemoteWire.integer(receipt["size"], maximum: 10485760) == attachment.data.count else { throw LinkError.invalidResponse }
                 offset = end
                 if end == attachment.data.count { guard receipt["status"].string == "ready" else { throw LinkError.invalidResponse } }
@@ -238,14 +244,10 @@ public actor LinkAPI {
         return HTTPResult(status: http.statusCode, headers: Dictionary(uniqueKeysWithValues: http.allHeaderFields.map { (String(describing: $0.key).lowercased(), String(describing: $0.value)) }), data: data)
     }
     private func remoteOpen(_ relay: RelayTransport, id: String, generation: UUID, path: String, query: [URLQueryItem] = [], method: String, body: JSONValue?, headers: [String: String]) async throws -> HTTPResult {
-        guard !path.contains(".."), !path.hasPrefix("/"), !path.contains("?") else { throw LinkError.invalidEndpoint }
-        var components = URLComponents(); components.path = "/api/link/" + path; if !query.isEmpty { components.queryItems = query }
-        var requestHeaders = headers; if requestHeaders["Accept"] == nil { requestHeaders["Accept"] = "application/json" }
+        var requestHeaders = headers
         if let token { requestHeaders["Authorization"] = "Bearer " + token }
-        var params: [String: JSONValue] = ["op": .string("http.open"), "id": .string(id), "port": .number(43177), "path": .string(components.string!), "method": .string(method)]
-        if let body { requestHeaders["Content-Type"] = "application/json"; params["body"] = .string(try JSONEncoder().encode(body).base64EncodedString()) }
-        params["headers"] = .array(requestHeaders.sorted { $0.key < $1.key }.map { .array([.string($0.key), .string($0.value)]) })
-        let head = try await relay.rpc("loopback.call", .object(params), session: generation)
+        let params = try Self.remoteOpenParameters(id: id, path: path, query: query, method: method, body: body, headers: requestHeaders)
+        let head = try await relay.rpc("loopback.call", params, session: generation)
         let status = try RemoteWire.integer(head["status"], minimum: 100, maximum: 599)
         guard case .array = head["headers"] else { throw LinkError.invalidResponse }
         var resultHeaders: [String: String] = [:]
@@ -256,6 +258,19 @@ public actor LinkAPI {
         // A redirect never leaves the approved virtual origin or consumes credentials.
         guard !(300...399).contains(status) else { throw LinkError.invalidResponse }
         return HTTPResult(status: status, headers: resultHeaders, data: Data())
+    }
+    static func remoteOpenParameters(id: String, path: String, query: [URLQueryItem] = [], method: String, body: JSONValue?, headers: [String: String]) throws -> JSONValue {
+        guard !path.contains(".."), !path.hasPrefix("/"), !path.contains("?") else { throw LinkError.invalidEndpoint }
+        var components = URLComponents(); components.path = "/api/link/" + path; if !query.isEmpty { components.queryItems = query }
+        var requestHeaders = headers; if requestHeaders["Accept"] == nil { requestHeaders["Accept"] = "application/json" }
+        var params: [String: JSONValue] = ["op": .string("http.open"), "id": .string(id), "port": .number(43177), "path": .string(components.string!), "method": .string(method)]
+        if let body {
+            requestHeaders["Content-Type"] = "application/json"
+            let encoder = JSONEncoder(); encoder.outputFormatting = .withoutEscapingSlashes
+            params["body"] = .string(try encoder.encode(body).base64EncodedString())
+        }
+        params["headers"] = .array(requestHeaders.sorted { $0.key < $1.key }.map { .array([.string($0.key), .string($0.value)]) })
+        return .object(params)
     }
     private func remoteClose(_ relay: RelayTransport, id: String, generation: UUID) async {
         // Stream cancellation must still release its exact old-session handle.
