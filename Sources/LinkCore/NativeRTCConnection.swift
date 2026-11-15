@@ -19,6 +19,10 @@ final class NativeRTCConnection: NSObject, @unchecked Sendable {
     private var incoming = RTCChunkCodec()
     private var closed = false
     private var resolvingPath = false
+    private var localCandidateTypes: [String: Int] = [:]
+    private var remoteCandidateTypes: [String: Int] = [:]
+    private var iceServerCount = 0
+    private var credentialServerCount = 0
 
     override init() {
         let stream = AsyncStream<Event>.makeStream(bufferingPolicy: .bufferingOldest(256))
@@ -31,6 +35,8 @@ final class NativeRTCConnection: NSObject, @unchecked Sendable {
                 queue.async {
                     guard !self.closed, self.peer == nil else { result.resume(throwing: LinkError.disconnected); return }
                     self.opening = result
+                    self.iceServerCount = servers.count
+                    self.credentialServerCount = servers.filter { $0.username?.isEmpty == false && $0.credential?.isEmpty == false }.count
                     let timer = DispatchWorkItem { self.finish() }
                     self.deadline = timer; self.queue.asyncAfter(deadline: .now() + timeout, execute: timer)
                     let config = RTCConfiguration()
@@ -79,6 +85,7 @@ final class NativeRTCConnection: NSObject, @unchecked Sendable {
         let candidate = RTCIceCandidate(sdp: sdp, sdpMLineIndex: Int32(index), sdpMid: payload["sdpMid"].string)
         queue.async {
             guard !self.closed, let peer = self.peer else { return }
+            self.remoteCandidateTypes[Self.candidateType(sdp), default: 0] += 1
             if self.remoteSet { peer.add(candidate, completionHandler: { _ in }) }
             else if self.remoteCandidates.count < 256 { self.remoteCandidates.append(candidate) }
             else { self.finish() }
@@ -147,12 +154,24 @@ final class NativeRTCConnection: NSObject, @unchecked Sendable {
     func close() { queue.async { self.finish() } }
     private func finish() {
         guard !closed else { return }
+        #if DEBUG
+        if opening != nil, ProcessInfo.processInfo.environment["OPL_LINK_TRACE_RTC"] == "1" {
+            let diagnostic: [String: Any] = ["iceServerCount": iceServerCount, "credentialServerCount": credentialServerCount, "localCandidateTypes": localCandidateTypes, "remoteCandidateTypes": remoteCandidateTypes, "iceState": peer?.iceConnectionState.rawValue ?? -1, "gatheringState": peer?.iceGatheringState.rawValue ?? -1, "channelState": channel?.readyState.rawValue ?? -1]
+            if let data = try? JSONSerialization.data(withJSONObject: diagnostic, options: [.sortedKeys]) { print("OPL_LINK_RTC_FAILURE " + String(decoding: data, as: UTF8.self)) }
+        }
+        #endif
         closed = true; deadline?.cancel(); deadline = nil
         let result = opening; opening = nil; result?.resume(throwing: LinkError.disconnected)
         channel?.delegate = nil; channel?.close(); channel = nil
         peer?.delegate = nil; peer?.close(); peer = nil
         remoteCandidates.removeAll(); incoming = RTCChunkCodec(); outgoing = RTCChunkCodec()
         continuation.yield(.closed); continuation.finish()
+    }
+    private static func candidateType(_ sdp: String) -> String {
+        let words = sdp.split(separator: " ")
+        guard let index = words.firstIndex(of: "typ"), words.indices.contains(index + 1) else { return "unknown" }
+        let value = String(words[index + 1])
+        return ["host", "srflx", "prflx", "relay"].contains(value) ? value : "unknown"
     }
 }
 
@@ -166,7 +185,10 @@ extension NativeRTCConnection: RTCPeerConnectionDelegate, RTCDataChannelDelegate
     }
     func peerConnection(_ peerConnection: RTCPeerConnection, didChange newState: RTCIceGatheringState) {}
     func peerConnection(_ peerConnection: RTCPeerConnection, didGenerate candidate: RTCIceCandidate) {
-        queue.async { self.emit(.signal("signal.ice", .object(["candidate": .object(["candidate": .string(candidate.sdp), "sdpMid": candidate.sdpMid.map(JSONValue.string) ?? .null, "sdpMLineIndex": .number(Double(candidate.sdpMLineIndex))])]))) }
+        queue.async {
+            self.localCandidateTypes[Self.candidateType(candidate.sdp), default: 0] += 1
+            self.emit(.signal("signal.ice", .object(["candidate": .object(["candidate": .string(candidate.sdp), "sdpMid": candidate.sdpMid.map(JSONValue.string) ?? .null, "sdpMLineIndex": .number(Double(candidate.sdpMLineIndex))])])))
+        }
     }
     func peerConnection(_ peerConnection: RTCPeerConnection, didRemove candidates: [RTCIceCandidate]) {}
     func peerConnection(_ peerConnection: RTCPeerConnection, didOpen dataChannel: RTCDataChannel) {

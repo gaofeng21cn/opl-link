@@ -13,6 +13,7 @@ actor RelayTransport {
     private var negotiateTimeout = 12.0
     private var selectedTransport: String?
     private var directAttempted = false
+    private var rtcAttempted = false
     private var relayFallback = false
     private var bytesSent = 0
     private var bytesReceived = 0
@@ -57,7 +58,7 @@ actor RelayTransport {
         catch { connectTask = nil; throw error }
     }
     private func open() async throws {
-        directAttempted = false; relayFallback = false
+        directAttempted = false; rtcAttempted = false; relayFallback = false
         #if DEBUG
         let mode = ProcessInfo.processInfo.environment["OPL_LINK_TEST_TRANSPORT"]
         let attempts: [Attempt] = mode == "relay" ? [.relay] : mode == "turn" ? [.turn, .relay] : [.direct, .turn, .relay]
@@ -251,6 +252,7 @@ actor RelayTransport {
         servers = servers.compactMap { $0.forAttempt(turn: turn) }
         guard !turn || !servers.isEmpty else { failed(RTCUnavailable(), generation: generation); return }
         if !turn { directAttempted = true }
+        rtcAttempted = true
         let native = NativeRTCConnection(); rtc = native
         rtcEvents = Task { [weak self] in
             for await event in native.events {
@@ -271,7 +273,7 @@ actor RelayTransport {
     }
     private func startNoise(transport: String, generation: UUID) async throws {
         guard generation == epoch, let id = connectionID, let identity else { throw LinkError.disconnected }
-        selectedTransport = transport; relayFallback = transport == "relay" && directAttempted
+        selectedTransport = transport; relayFallback = transport == "relay" && rtcAttempted
         try await sendControl("transport.selected", .object(["connectionId": .string(id), "targetDeviceId": .string(peer.hostDeviceID), "transport": .string(transport)]), generation: generation)
         phase = "noise"; armReadyTimeout(seconds: 15, generation: generation)
         let channel = try NoiseChannel(privateKey: identity.privateKey, remoteKey: RemoteWire.unbase64URL(peer.hostIdentityKey), prologue: NoiseChannel.prologue(connection: id, host: peer.hostDeviceID, client: identity.deviceID))
