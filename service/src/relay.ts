@@ -7,6 +7,8 @@ import { z } from 'zod';
 import { Gateway } from '../vendor/dsh-remote/apps/server/src/gateway.js';
 import { Store, ApiError, hash } from '../vendor/dsh-remote/apps/server/src/store.js';
 import { Logger } from '../vendor/dsh-remote/apps/server/src/logger.js';
+import { buildIceServers, parseIceConfig, type IceConfig } from '../vendor/dsh-remote/apps/server/src/ice.js';
+import { requireHostGrant } from './grant-control.js';
 import { hostDeviceDescriptorSchema, clientDeviceDescriptorSchema, deviceRegistrationRequestSchema, deviceRefreshRequestSchema, parseWireJson, type AccountDeviceDescriptor } from '../vendor/dsh-remote/packages/protocol/src/index.js';
 
 const SCOPE = /^[A-Za-z0-9_-]{43}$/;
@@ -38,6 +40,7 @@ export interface RelayConfig {
   maxConnections?: number;
   maxConnectionsPerAccount?: number;
   logLevel?: 'info' | 'warn' | 'error' | 'silent';
+  ice?: IceConfig;
   /** Programmatic test harness only. The production executable never enables it. */
   allowInsecureLoopbackForTests?: boolean;
 }
@@ -109,6 +112,14 @@ async function boundedResponse(response: Response): Promise<unknown> {
 export function createRelayService(config: RelayConfig) {
   const publicOrigin = origin(config.publicOrigin, config.allowInsecureLoopbackForTests);
   const gatewayOrigin = origin(config.gatewayOrigin ?? 'https://gateway.medopl.com', config.allowInsecureLoopbackForTests);
+  if (config.ice?.turnUsername !== undefined || config.ice?.turnPassword !== undefined) throw new Error('Static TURN credentials are not supported.');
+  const ice = parseIceConfig({
+    DSH_SERVER_STUN_URLS: (config.ice?.stunUrls ?? ['stun:stun.cloudflare.com:3478']).join(','),
+    DSH_SERVER_TURN_URLS: config.ice?.turnUrls.join(','),
+    DSH_SERVER_TURN_SECRET: config.ice?.turnSecret,
+    DSH_SERVER_TURN_TTL_SECONDS: config.ice?.turnTtlSeconds.toString(),
+  });
+  if (ice.turnSecret !== undefined && Buffer.byteLength(ice.turnSecret) < 32) throw new Error('A TURN shared secret of at least 32 bytes is required.');
   if (config.serverSecret.byteLength < 32) throw new Error('A persistent server secret of at least 32 bytes is required.');
   const secret = Buffer.from(config.serverSecret);
   const maxAccounts = limit(config.maxAccounts, 256, 4096);
@@ -184,8 +195,16 @@ export function createRelayService(config: RelayConfig) {
     const password = createHmac('sha256', secret).update(`opl-link-store\0${scope}`).digest('base64url');
     const store = new Store(stateFile, scope, password);
     const transport = createServer(); // Mounted through public HTTP upgrade events; never listens on a port.
-    const gateway = new Gateway(transport, store, currentOrigin(), { logLevel: config.logLevel ?? 'info', turnEnabled: false });
+    const gatewayLogger = new Logger('gateway', config.logLevel ?? 'info', (_line, entry) => {
+      const { remoteAddress: _address, ...meta } = entry.meta;
+      const line = JSON.stringify({ ...entry, meta });
+      if (entry.level === 'error') console.error(line);
+      else if (entry.level === 'warn') console.warn(line);
+      else console.info(line);
+    });
+    const gateway = new Gateway(transport, store, currentOrigin(), { logger: gatewayLogger, turnEnabled: ice.turnUrls.length > 0 });
     hub = { scope, store, gateway, transport, meta, metaFile, sockets: new Set(), lastUsed: Date.now(), enrollmentResponses: new Map() };
+    requireHostGrant(gateway, (clientId, hostId) => hub!.meta.grants[clientId] === hostId);
     writeMeta(hub);
     knownScopes.add(scope); hubs.set(scope, hub);
     return hub;
@@ -279,6 +298,21 @@ export function createRelayService(config: RelayConfig) {
       json(res, 200, response); return;
     }
     const { hub, device } = authenticated(req);
+    if (method === 'GET' && url.pathname === '/api/v1/turn/credentials') {
+      const entries = [...url.searchParams];
+      const connectionId = url.searchParams.get('connection_id') ?? '';
+      if (entries.length !== 1 || entries[0]![0] !== 'connection_id' || !connectionId || connectionId.length > 128) throw apiError('INVALID_MESSAGE');
+      if (!hub.gateway.authorizeIce(device.descriptor.deviceId, connectionId)) throw apiError('CONNECTION_NOT_FOUND', 404);
+      const participants = device.descriptor.role === 'client'
+        ? [hub.meta.grants[device.descriptor.deviceId]].filter((id): id is string => id !== undefined)
+        : Object.entries(hub.meta.grants).filter(([, hostId]) => hostId === device.descriptor.deviceId).map(([clientId]) => clientId);
+      const granted = participants.some(id => {
+        if (!hub.gateway.authorizeIce(id, connectionId)) return false;
+        try { return peerAllowed(hub, device.descriptor, hub.store.get(id).descriptor); } catch { return false; }
+      });
+      if (!granted) throw apiError('CONNECTION_NOT_FOUND', 404);
+      json(res, 200, { iceServers: buildIceServers(ice, device.descriptor.deviceId) }); return;
+    }
     if (method === 'GET' && url.pathname === '/api/v1/me' && !url.search) { json(res, 200, describe(hub, device)); return; }
     if (method === 'POST' && url.pathname === '/api/v1/link/invitations' && !url.search) {
       if (device.descriptor.role !== 'host') throw apiError('DEVICE_SCOPE_REQUIRED', 403);

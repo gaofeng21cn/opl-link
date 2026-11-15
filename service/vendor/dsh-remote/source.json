@@ -54,6 +54,10 @@
     {
       "path": "LICENSE",
       "sha256": "6e41a78bbbe0c3ed54d085b661eb5af5a7836f4d40460d54f1469f43b386285d"
+    },
+    {
+      "path": "apps/server/src/ice.ts",
+      "sha256": "63597c2c8d41c094b151b0642ee71c855927e2651a33f672ff55c905ddcc5bd7"
     }
   ]
 }

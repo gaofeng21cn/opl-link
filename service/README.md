@@ -2,7 +2,7 @@
 
 This service carries the existing OPL Link conversation bridge through an encrypted DSH Remote channel. Product authority remains in [the App internet contract](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-internet.json). The service holds device credentials, account-to-device mappings and short-lived enrollment grants; conversation history, execution and approval authority remain on the selected desktop Host.
 
-The pinned MIT Gateway, Store, crypto and protocol sources are unchanged. `vendor/dsh-remote/source.json` records their upstream revision and hashes. Each authenticated Gateway account receives a separate Gateway/Store and virtual Node HTTP server. `X-OPL-Account` selects that server; the upstream device-token hello authenticates the socket. REST peer discovery additionally checks the exact host/client enrollment grant.
+The pinned MIT Gateway, Store, ICE helper, crypto and protocol sources are unchanged. `vendor/dsh-remote/source.json` records their upstream revision and hashes. Each authenticated Gateway account receives a separate Gateway/Store and virtual Node HTTP server. `X-OPL-Account` selects that server; the upstream device-token hello authenticates the socket. REST peer discovery and new control connections additionally check the exact host/client enrollment grant.
 
 ## Run and verify
 
@@ -18,6 +18,16 @@ The runtime requires `OPL_LINK_SERVER_SECRET_FILE` containing at least 32 persis
 `GET /healthz` and `GET /readyz` return only bounded readiness. `/ws/v1/connect` is the unmodified upstream WSS control and opaque relay route. No endpoint proxies arbitrary loopback targets or returns OPL conversation contents. Tokens appear only in authenticated request/response material, not logs or stored JSON; disk stores hashes. The persistent server secret must be reused on update because it derives stable account scopes and upstream Store verifiers.
 
 The current single-writer deployment uses one replica, `Recreate`, and an existing dedicated persistent volume. Defaults allow 256 stored accounts, 128 concurrent sockets globally and 16 per account. The upstream Gateway bounds frames, heartbeat timeouts and slow consumers; Instance admission owns the final resource/capacity settings. Idle virtual Gateways close after ten minutes without sockets.
+
+## Direct transport and ICE
+
+The unchanged upstream Gateway coordinates `signal.offer`, `signal.answer`, `signal.ice` and `transport.selected` over authenticated WSS. LAN/P2P/TURN selection and the negotiated 12-second fallback deadline remain upstream behavior; peers establish a fresh connection and Noise session when falling back. This service neither implements ICE/NAT traversal nor replays business mutations.
+
+`GET /api/v1/turn/credentials?connection_id=<id>` returns the upstream `{iceServers}` shape. It requires the scope header and a device Bearer, both online participants in an accepted/handshake connection, and their exact enrollment grant. Missing, extra or duplicate query fields are rejected. Pending, ready, unrelated, revoked or disconnected connections cannot obtain ICE configuration.
+
+`OPL_LINK_STUN_URLS` is a comma-separated list, defaulting to `stun:stun.cloudflare.com:3478`. Instance may configure `OPL_LINK_TURN_URLS`, `OPL_LINK_TURN_SECRET_FILE` and `OPL_LINK_TURN_TTL_SECONDS` (60–3600 seconds, default 300). The secret file supplies at least 32 bytes of shared secret to the unchanged coturn REST credential issuer; responses contain only a device-bound expiring username and HMAC credential. Static permanent username/password pairs are rejected. TURN is advertised only with a complete configured provider; the default STUN/P2P and Relay path works without TURN. Provider deployment and public TURN reachability remain Instance acceptance, separate from this source implementation.
+
+The pinned `f214c5a` Gateway has no Host-grant authorization callback. `src/grant-control.ts` therefore composes its public peer Map registration point and public WebSocket EventEmitter message listener: it adds only OPL authorization before `connect.request` and delegates protocol and connection state to the original listener. Registration-order drift fails closed. The adapter must be replaced by an upstream authorization callback when one is available. Socket replacements, late frames, listener failures and revocation are covered by executable tests. Gateway logging suppresses socket addresses; SDP and ICE contents are never logged.
 
 ## Account and enrollment API
 

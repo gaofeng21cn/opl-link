@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { createRelayService } from './relay.js';
+import { parseIceConfig } from '../vendor/dsh-remote/apps/server/src/ice.js';
 
 const secretFile = process.env.OPL_LINK_SERVER_SECRET_FILE;
 if (!secretFile) throw new Error('OPL_LINK_SERVER_SECRET_FILE is required.');
@@ -7,10 +8,17 @@ const secret = readFileSync(secretFile);
 const port = Number(process.env.PORT ?? 8788);
 if (!Number.isSafeInteger(port) || port < 1 || port > 65535) throw new Error('Invalid listen port.');
 const number = (key: string): number | undefined => process.env[key] === undefined ? undefined : Number(process.env[key]);
+const ice = parseIceConfig({
+  DSH_SERVER_STUN_URLS: process.env.OPL_LINK_STUN_URLS ?? 'stun:stun.cloudflare.com:3478',
+  DSH_SERVER_TURN_URLS: process.env.OPL_LINK_TURN_URLS,
+  DSH_SERVER_TURN_SECRET: process.env.OPL_LINK_TURN_SECRET_FILE ? readFileSync(process.env.OPL_LINK_TURN_SECRET_FILE, 'utf8').trim() : undefined,
+  DSH_SERVER_TURN_TTL_SECONDS: process.env.OPL_LINK_TURN_TTL_SECONDS,
+});
 const app = createRelayService({
   publicOrigin: process.env.OPL_LINK_PUBLIC_ORIGIN ?? 'https://link.medopl.com',
   gatewayOrigin: process.env.OPL_LINK_GATEWAY_ORIGIN ?? 'https://gateway.medopl.com',
   dataDir: process.env.OPL_LINK_DATA_DIR ?? '/data', serverSecret: secret,
+  ice,
   maxAccounts: number('OPL_LINK_MAX_ACCOUNTS'), maxConnections: number('OPL_LINK_MAX_CONNECTIONS'),
   maxConnectionsPerAccount: number('OPL_LINK_MAX_CONNECTIONS_PER_ACCOUNT'),
 });
