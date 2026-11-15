@@ -35,8 +35,14 @@ Duo 原生运行验收使用 iOS 27.2 SDK。当前源码 CI 的 Xcode 16.4 使�
 
 ## 本次互联网接入
 
-已实现原生 Relay-only、每 host Keychain identity/refresh、固定 host 公钥的 Noise IK、loopback HTTP/SSE、受限上传与 ETag 范围下载。上游完整 IK fixture 的双方固定 static/ephemeral、两步握手与双向密文逐字节通过；真实 Node clatterjs 1.0.0 与 Swift swift-noise 双向随机握手及最大分片尺寸帧互通通过。未签名 iOS Simulator 构建通过。
+此前已实现并验证原生 Relay-only、每 host Keychain identity/refresh、固定 host 公钥的 Noise IK、loopback HTTP/SSE、受限上传与 ETag 范围下载。上游完整 IK fixture 的双方固定 static/ephemeral、两步握手与双向密文逐字节通过；真实 Node clatterjs 1.0.0 与 Swift swift-noise 双向随机握手及最大分片尺寸帧互通通过。未签名 iOS Simulator 构建通过。
 
 本轮任务专用 Duo 模拟器的扫码电脑身份确认、键盘输入与原生旋转草稿连续性 2 项 UI tests 通过，截图已回读。本地实际 Relay + DSH Host 与 Swift 客户端已完成 enrollment、固定公钥 Noise 内 claim、同一 canonical thread 读回、1 MiB + 117 bytes 分段 upload/inspect/delete、Range 下载全文比对、SSE ready、重新连接和双层撤销；执行器使用隔离的 canonical fakeCodex fixture，不冒充实际模型业务验收。公网 WSS、真实模型/真机及移动网络切换仍另列；既有视觉与 Debug 直连结果不替代这些验收。服务部署、远端 SSOT 吸收与 Apple 分发分别由当前任务 owner 收口。
 
 原生 App 的实际 Relay/Host UI lane 已通过：扫码后人工确认电脑指纹、真实 Keychain 保存、读取 `thread-source`、键入草稿、Home → active 后重新同步并保留草稿、terminate → launch 不消费 QR 而从 Keychain 恢复，再次打开同一 thread 保留草稿且可写。该用例全程没有发送业务 turn。与上面的 Swift Core 文件/撤销链路共同证明本地真实 transport 和原生持久化；公网服务部署与移动网络仍由相应验收另行证明。
+
+## 直连优先扩展
+
+原生实现已加入成熟 WebRTC DataChannel 和上游信令/RTCH 分片，按服务实际能力依次尝试 LAN/P2P、TURN 和 WSS Relay；失败路径使用 fresh connection/Noise，业务未知结果继续禁止自动重发。`RemoteLiveTests/testManagedRelayRealHost` 对实际选择路径校验候选 pair 与双向密文字节；可用 `OPL_LINK_EXPECT_TRANSPORT` 指定本次应证明的 lan/p2p/turn/relay，并输出不含地址或凭据的 `OPL_LINK_TRANSPORT_EVIDENCE`。Debug `OPL_LINK_TEST_TRANSPORT=turn|relay` 只用于隔离资格验证，Release 沿默认顺序。
+
+本次新增 RTCH 边界、真实 selected candidate 分类、TURN/Direct ICE 过滤及 scoped ICE 请求测试。`npm test` 29 项中 27 项通过、2 项外部联调按未配置跳过；未签名 iOS Simulator 构建通过。真实 Host Direct/TURN/Relay 与公网原生证据在实际完成后追加；既有 Relay 结果只证明对应路径。

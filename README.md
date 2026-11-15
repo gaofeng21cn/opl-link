@@ -6,7 +6,7 @@ OPL Link 是 OPL App 的原生 iPhone / iPad 伴侣：离开电脑后继续同�
 
 在电脑 OPL App 中登录现有 OPL 账号，打开「手机访问」，生成一次性二维码。手机点击「扫码连接电脑」，扫描后核对电脑身份并确认。配对 120 秒有效；电脑可撤销这台手机。手机不需输入账号密码、域名或网络参数，也不需安装其他网络软件。电脑需开机、联网并运行 OPL App。
 
-手机通过内置 OPL Link 服务建立 DSH Remote v1 Relay 连接，以二维码固定的电脑公钥完成 Noise IK 加密。传输 enrollment 与电脑本机的会话 claim 分别授权；本机 claim、会话和文件均在加密通道中发送。手机与桌面继续同一 Codex 会话。返回前台和断线恢复后重新同步。
+手机通过内置 OPL Link 服务协商 DSH Remote v1 LAN/P2P → TURN → WSS Relay 连接，以二维码固定的电脑公钥完成 Noise IK 加密。传输 enrollment 与电脑本机的会话 claim 分别授权；本机 claim、会话和文件均在加密通道中发送。手机与桌面继续同一 Codex 会话。返回前台和断线恢复后重新同步。
 
 ## 原生界面
 
@@ -27,7 +27,7 @@ xcodebuild -project OPLLink.xcodeproj -scheme OPLLink -destination 'platform=iOS
 
 状态与原生 UI 的既有验证保留；新的互联网路径单独验证，不能用先前 Debug 直连结果证明公网接入。当前边界见[交付说明](docs/delivery-plan.md)。
 
-真实 Node Relay / Studio 联调用 `RemoteLiveTests/testManagedRelayRealHost`。设置 `OPL_LINK_PAIRING_FILE` 为权限 600 的新配对链接文件，可选 `OPL_LINK_TEST_THREAD_ID`、`OPL_LINK_TEST_FILE_PATH`（workspace 内相对路径）和 `OPL_LINK_TEST_FILE_SOURCE`（本机比对文件）。它执行 enrollment、Noise 内 claim、canonical 读回、1 MiB 多段上传/inspect/delete、SSE ready、重新连接和本机授权撤销，不发送 turn。Debug loopback 服务另需显式 `OPL_LINK_ALLOW_LOOPBACK_HTTP=1`。普通测试跳过外部联调。
+真实 Node Relay / Studio 联调用 `RemoteLiveTests/testManagedRelayRealHost`。设置 `OPL_LINK_PAIRING_FILE` 为权限 600 的新配对链接文件，可选 `OPL_LINK_TEST_THREAD_ID`、`OPL_LINK_TEST_FILE_PATH`（workspace 内相对路径）和 `OPL_LINK_TEST_FILE_SOURCE`（本机比对文件）。它执行 enrollment、Noise 内 claim、canonical 读回、1 MiB 多段上传/inspect/delete、SSE ready、重新连接和本机授权撤销，不发送 turn。Debug loopback 服务另需显式 `OPL_LINK_ALLOW_LOOPBACK_HTTP=1`。普通测试跳过外部联调。`OPL_LINK_EXPECT_TRANSPORT=lan|p2p|turn|relay` 校验真实候选 pair 与密文字节，输出不含地址或凭据的路径证据；Debug `OPL_LINK_TEST_TRANSPORT=turn|relay` 可隔离对应路径。
 
 跨语言 Noise 检查使用临时安装的 `@lukeburns/clatterjs@1.0.0`：将安装目录传入 `OPL_NOISE_NODE_MODULE_ROOT`，运行 `RemoteLiveTests/testLiveNodeSwiftBidirectionalNoise`。固定上游向量、严格 wire 解码和分片边界始终包含在 `npm test` 中。配对 secret、token 和私钥不放进源码或日志。
 

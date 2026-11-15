@@ -98,4 +98,20 @@ final class RemoteAccountTests: XCTestCase {
         await accounts.removeGrantAfterLocalConfirmation()
         XCTAssertNil(store.snapshot)
     }
+    func testIceUsesAuthorizedScopedUpstreamConnectionQuery() async throws {
+        var initial = RemoteAccount(); initial.credentials = try RemoteCredentials(pair())
+        let target = try peer, store = CredentialMemory(initial)
+        AccountURLProtocol.handler = { request in
+            XCTAssertEqual(request.httpMethod, "GET")
+            XCTAssertEqual(request.url?.path, "/api/v1/turn/credentials")
+            XCTAssertEqual(URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems, [URLQueryItem(name: "connection_id", value: "exact-connection-id")])
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer access-token-public-test-value")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-OPL-Account"), target.accountScope)
+            XCTAssertEqual(request.timeoutInterval, 10)
+            return (200, .object(["iceServers": .array([.object(["urls": .string("stun:stun.cloudflare.com:3478")])])]))
+        }
+        let accounts = RemoteAccountSession(peer: target, store: store, session: session())
+        let servers = try await accounts.iceServers(connectionID: "exact-connection-id")
+        XCTAssertEqual(servers.first?.urls, ["stun:stun.cloudflare.com:3478"])
+    }
 }

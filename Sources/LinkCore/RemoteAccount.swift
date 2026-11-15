@@ -113,9 +113,18 @@ actor RemoteAccountSession {
         } catch { }
         try? await store.removeAccount(key: peer.accountKey); account = nil
     }
-    private func request(_ path: String, method: String = "POST", body: JSONValue? = nil, bearer: String? = nil) async throws -> JSONValue {
+    func iceServers(connectionID: String) async throws -> [RTCIceServer] {
+        let current = try await authorizedIdentity()
+        guard let token = current.credentials?.accessToken else { throw LinkError.disconnected }
+        let value = try await request("api/v1/turn/credentials", method: "GET", bearer: token, query: [URLQueryItem(name: "connection_id", value: connectionID)], timeout: 10)
+        guard case .array(let entries) = value["iceServers"], entries.count <= 32 else { throw LinkError.invalidResponse }
+        return try entries.map(RTCIceServer.init)
+    }
+    private func request(_ path: String, method: String = "POST", body: JSONValue? = nil, bearer: String? = nil, query: [URLQueryItem] = [], timeout: Double = 30) async throws -> JSONValue {
         let origin = try peer.origin.validated()
-        var request = URLRequest(url: origin.url.appendingPathComponent(path)); request.httpMethod = method
+        var components = URLComponents(url: origin.url.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
+        if !query.isEmpty { components.queryItems = query }
+        var request = URLRequest(url: components.url!); request.httpMethod = method; request.timeoutInterval = timeout
         request.setValue(peer.accountScope, forHTTPHeaderField: "X-OPL-Account")
         if let bearer { request.setValue("Bearer " + bearer, forHTTPHeaderField: "Authorization") }
         if let body { request.setValue("application/json", forHTTPHeaderField: "Content-Type"); request.httpBody = try JSONEncoder().encode(body) }

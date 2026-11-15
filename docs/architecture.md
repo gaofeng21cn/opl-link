@@ -1,6 +1,6 @@
 # OPL Link 架构
 
-OPL Link 是 SwiftUI 客户端。`LinkCore` 负责受限 wire、Relay/Noise 适配、文件分段和 canonical 投影；App 层负责 Keychain、本机偏好和原生界面。手机经已有 `loopback.call` 桥访问 Studio 的 `/api/link/`，继续同一个 `opl-codex-native` / Codex App Server 的 thread、turn、item 和 pending request，不启动第二个 runtime。
+OPL Link 是 SwiftUI 客户端。`LinkCore` 负责受限 wire、WebRTC/Relay/Noise 适配、文件分段和 canonical 投影；App 层负责 Keychain、本机偏好和原生界面。手机经已有 `loopback.call` 桥访问 Studio 的 `/api/link/`，继续同一个 `opl-codex-native` / Codex App Server 的 thread、turn、item 和 pending request，不启动第二个 runtime。
 
 跨端 authority 由 App 的[产品合同](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json)、[业务 wire](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-wire.json)和[互联网接入合同](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-internet.json)持有。Studio 持有本机配对 claim、设备 bearer、方法白名单和 workspace 边界；Link 服务只持有账户隔离的传输身份与授权关系，不读取对话明文。
 
@@ -12,7 +12,13 @@ OPL Link 是 SwiftUI 客户端。`LinkCore` 负责受限 wire、Relay/Noise 适�
 
 二维码携带内置服务 origin、公共 account scope、host device ID、公钥、一次性 enrollment token，以及 120 秒本机 claim code 和到期时间。客户端拒绝重复字段、混入 endpoint、未知参数、非规范密钥和过期链接；扫码直接解析，不打开网页。用户确认电脑身份后，手机先把该 `origin | scope | hostDeviceID` 对应的稳定 X25519 私钥/设备 ID 保存到 Keychain，再 enrollment。每台电脑使用独立的手机传输凭据，撤销一台不会影响其他电脑。scope header 只做路由提示，真正鉴权使用 scoped device token。
 
-正常构建只接受内置 `https://link.medopl.com` 与系统信任证书；HTTP redirect 全部拒绝。Debug 显式环境开关只允许 loopback 服务，普通 LAN HTTP 不获例外。手机使用 `URLSessionWebSocketTask` 连接 `/ws/v1/connect`，仅协商 `transport.relay`；没有 P2P、外部 VPN 或运行时直连 fallback。
+正常构建只接受内置 `https://link.medopl.com` 与系统信任证书；HTTP redirect 全部拒绝。Debug 显式环境开关只允许 loopback 服务，普通 LAN HTTP 不获例外。手机使用 `URLSessionWebSocketTask` 连接 `/ws/v1/connect`，按服务器实际能力协商 LAN/P2P → TURN → WSS Relay。首次 Direct 尝试仅使用 STUN 与主机候选；失败后关闭整条旧连接，另建 TURN-only 连接（仅在服务配置和能力存在时），再失败则另建 Relay-only 连接。每次都使用新的 connection ID、Noise 会话和 epoch，在任何业务请求发送前完成选择。无需用户配置外部 VPN、TURN 或网络参数。
+
+WebRTC 使用固定 `stasel/WebRTC` 157.0.0 的 Apple XCFramework，来源为 WebRTC M157 commit `95554e4a0c5c343fdc989387d9d0ce18e2a2294b`，二进制 SHA-256 `ffb1221be2138ecc6bc92300ae4f0157e18694d652db9921e4251992ea91a328`。SwiftPM 两个锁文件同时固定包 revision。libwebrtc 持有 ICE/DTLS/SCTP；原生适配只创建可靠、有序的 `dsh` DataChannel，不创建音视频轨道或申请麦克风/摄像头权限。扫码相机权限沿用原有用途。
+
+`signal.offer`、`signal.answer`、`signal.ice` 与 `transport.selected` 复用固定 DSH Remote v1；ICE 配置从 scoped bearer 鉴权的 `GET /api/v1/turn/credentials?connection_id=...` 获取，短期 TURN 凭据只留在当前连接内存。协商时限按上游服务器提示限在 6–12 秒，无 STUN/TURN 时最多 4 秒尝试同 LAN。DataChannel 密文沿用上游 `RTCH` 12-byte header、8 KiB chunk、4 MiB/8 inflight/30 秒重组上限，并设发送积压与 15 秒发送时限。
+
+控制 WSS 在 DataChannel 使用期间保持活跃。当前客户端不宣告 control-resume/lease 能力；WSS 关闭、超过 75 秒无控制帧、ICE/DataChannel 失败时立即关闭当前会话，后续恢复从新连接重新同步。路径证据仅取实际 succeeded selected/nominated ICE candidate pair；host/private 路径识别 LAN，公网直连为 P2P，至少一端 relay candidate 为 TURN，WSS 密文为 Relay。对外证据仅包含路径、候选类型、状态、实际密文字节计数和 fallback 标志，不含地址、SDP、candidate ID 或凭据。
 
 加密固定为 `Noise_IK_25519_ChaChaPoly_SHA256`。客户端绑定 MIT `swift-libp2p/swift-noise` 的固定 revision；状态机、密钥推导和 UInt64 nonce 全由库持有。prologue 绑定 connection、host 和 client ID，host static key 固定为二维码公钥。业务 claim 只在 IK 完成后发送。新连接使用新的握手和独立双向计数；发送严格串行，发送失败即关闭该通道，不以相同 nonce 重试。
 
@@ -38,4 +44,4 @@ SSE 复用原有 UTF-8 字节 parser，保留 LF/CRLF 空行边界。受限读�
 
 ## 复用来源
 
-网络和 loopback 使用 DSH Remote v1 协议；Noise 状态机使用固定版本的 Swift 开源库。DSH Go 用于界面研究，未复制其界面源码或素材。旧 Ably、腾讯 IM、Cloudflare Worker、独立 Connector、Go 配对服务和私有加密 envelope 不进入当前运行路径。
+网络、RTC 分片和 loopback 使用 DSH Remote v1 协议；Noise 状态机使用固定版本的 Swift 开源库，ICE/NAT 使用持续维护的 BSD WebRTC 运行时。DSH Go 用于界面研究，未复制其界面源码或素材。旧 Ably、腾讯 IM、Cloudflare Worker、独立 Connector、Go 配对服务和私有加密 envelope 不进入当前运行路径。

@@ -42,6 +42,19 @@ final class RemoteLiveTests: XCTestCase {
         }
         let watchdog = Task { try await Task.sleep(for: .seconds(25)); events.cancel() }
         let ready = try await events.value; watchdog.cancel(); XCTAssertTrue(ready)
+        let currentTransport = await client.transportEvidence()
+        let transport = try XCTUnwrap(currentTransport)
+        XCTAssertGreaterThan(transport.bytesSent, 0); XCTAssertGreaterThan(transport.bytesReceived, 0)
+        if let expected = ProcessInfo.processInfo.environment["OPL_LINK_EXPECT_TRANSPORT"] { XCTAssertEqual(transport.selectedTransport, expected) }
+        if transport.selectedTransport == "relay" { XCTAssertNil(transport.candidatePairState) }
+        else {
+            XCTAssertEqual(transport.candidatePairState, "succeeded")
+            if transport.selectedTransport == "turn" { XCTAssertTrue(transport.localCandidateType == "relay" || transport.remoteCandidateType == "relay") }
+            else { XCTAssertNotEqual(transport.localCandidateType, "relay"); XCTAssertNotEqual(transport.remoteCandidateType, "relay") }
+        }
+        let evidence = try JSONEncoder().encode(transport)
+        print("OPL_LINK_TRANSPORT_EVIDENCE " + String(decoding: evidence, as: UTF8.self))
+        if let output = ProcessInfo.processInfo.environment["OPL_LINK_TRANSPORT_EVIDENCE_FILE"] { try evidence.write(to: URL(fileURLWithPath: output), options: .atomic) }
         await client.close()
         let reconnected = LinkAPI(connection: connection, store: store)
         let afterReconnect = try await reconnected.bootstrap()

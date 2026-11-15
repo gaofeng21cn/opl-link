@@ -6,7 +6,7 @@
 
 - `one-person-lab-app/contracts/app-remote-companion.json`、`app-remote-companion-wire.json` 与 `app-remote-companion-internet.json` 持有跨端产品、业务 wire 与互联网接入 authority。本仓持有原生 iOS / iPadOS 客户端、`service/` 托管 Relay 及各自体验和工程文档。
 - `opl-studio` 持有 `/api/link`、桌面配对设置与设备授权，并复用同一 `opl-codex-native` / Codex App Server。手机不启动 runtime、不另存历史真相、不管理模型凭据或 Package 生命周期。
-- 当前路线复用固定 DSH Remote v1 Relay、Noise IK 与 loopback HTTP/SSE。`service/` 只持有账户隔离的传输身份、设备授权关系和密文中继；公网域名、证书、持久卷与部署由 `opl-instance-medopl` 持有。用户在 OPL App 登录并开启手机访问，Link 扫码核对电脑，无需配置外部网络服务。旧 Connector、Ably、腾讯 IM、Worker、Go 服务和自动 fallback 只从 Git 历史追溯。
+- 当前路线复用固定 DSH Remote v1 WebRTC/Relay、Noise IK 与 loopback HTTP/SSE。`service/` 只持有账户隔离的传输身份、设备授权关系和密文中继；公网域名、证书、持久卷与部署由 `opl-instance-medopl` 持有。用户在 OPL App 登录并开启手机访问，Link 扫码核对电脑，无需配置外部网络服务。原生客户端依服务器能力使用 LAN/P2P → TURN → WSS Relay，每次失败重建 connection/Noise；未知业务 mutation 禁止重播。旧 Connector、Ably、腾讯 IM、Worker 和 Go 服务只从 Git 历史追溯。
 
 ## 实现
 
@@ -14,6 +14,7 @@
 - 每个异步回调绑定连接 epoch 和确切客户端，涉及会话时检查 thread selection。SSE 无 cursor 的 delta 触发 canonical reread，不能和恢复快照重复追加。
 - 正常构建只接受系统信任 HTTPS，拒绝全部 redirect。Debug loopback HTTP 必须显式开关，不能扩展到普通 LAN。
 - 凭据只进 Keychain；草稿/置顶使用受保护文件。无离线命令队列，未知 mutation 结果不自动重试。审批不扩大 owner 可用动作；文件允许前必须取得精确请求对应的完整可读 diff。
+- 原生 WebRTC 使用锁定的持续维护运行时，只创建 DataChannel；ICE/NAT 由库持有，不增加音视频权限。路径证据来自实际 selected ICE candidate pair/Relay 密文字节，日志不含 IP、SDP 或 ICE 凭据。
 - 保留系统 Dynamic Type、VoiceOver、浅深色和 iPad 分栏。设计参考用于体验，不代表复制第三方源码。
 - Relay 固定复用 `service/vendor/dsh-remote/source.json` 标识的 MIT 上游原字节文件。Gateway token 仅向固定 OPL Gateway 核验，scope header 只做选路；每账户独立 Gateway/Store，客户端只授权给准确 Host。Relay 不持有会话明文、模型凭据或执行权限。
 - 生产入口只接受 HTTPS origin；服务以 UID/GID 1000 运行，持久 secret 与账户数据由 Instance 管理。更新复用相同 secret 和持久卷；禁止用移动 tag、临时 secret 或多 writer 替代 immutable digest 与单 writer 部署。
