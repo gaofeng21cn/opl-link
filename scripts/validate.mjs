@@ -4,7 +4,7 @@ const root = process.cwd();
 async function walk(directory) {
   const files = [];
   for (const entry of await readdir(directory, { withFileTypes: true })) {
-    if (entry.name.startsWith('.') || ['node_modules', 'Pods', 'DerivedData'].includes(entry.name)) continue;
+    if (entry.name.startsWith('.') || ['node_modules', 'Pods', 'DerivedData', 'dist'].includes(entry.name)) continue;
     const file = path.join(directory, entry.name);
     if (entry.isDirectory()) files.push(...await walk(file));
     else files.push(file);
@@ -23,5 +23,9 @@ for (const file of files) {
     }
   }
 }
-for (const file of ['project.yml', 'Sources/OPLLink/Info.plist', 'Resources/Assets.xcassets/AppIcon.appiconset/Contents.json']) await access(path.join(root, file));
-console.log('JSON, local document links and required resources are valid.');
+for (const file of [
+  'project.yml', 'Sources/OPLLink/Info.plist', 'Resources/Assets.xcassets/AppIcon.appiconset/Contents.json',
+  'service/package.json', 'service/package-lock.json', 'service/src/main.ts', 'service/Dockerfile',
+  'service/vendor/dsh-remote/source.json', '.github/workflows/link-service.yml',
+]) await access(path.join(root, file));
+console.log('JSON, local document links and required native/Relay resources are valid.');

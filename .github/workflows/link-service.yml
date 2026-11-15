@@ -36,8 +36,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-      id-token: write
-      attestations: write
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -55,11 +53,6 @@ jobs:
           tags: ghcr.io/gaofeng21cn/opl-link-service:git-${{ github.sha }}
           build-args: SOURCE_SHA=${{ github.sha }}
           provenance: mode=max
-      - uses: actions/attest-build-provenance@v3
-        with:
-          subject-name: ghcr.io/gaofeng21cn/opl-link-service
-          subject-digest: ${{ steps.build.outputs.digest }}
-          push-to-registry: true
       - name: Record immutable image
         env:
           IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
@@ -77,6 +70,7 @@ jobs:
             image_digest: process.env.IMAGE_DIGEST,
             platform: 'linux/amd64',
             workflow_run_id: process.env.WORKFLOW_RUN_ID,
+            provenance: 'buildkit_oci_v1',
           };
           if (!/^sha256:[a-f0-9]{64}$/.test(receipt.image_digest)) throw new Error('Invalid image digest.');
           writeFileSync('receipt.json', JSON.stringify(receipt, null, 2) + '\n');

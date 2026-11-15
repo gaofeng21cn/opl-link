@@ -4,9 +4,9 @@
 
 ## Owner 边界
 
-- `one-person-lab-app/contracts/app-remote-companion.json` 与 `app-remote-companion-wire.json` 持有跨端产品和 wire authority。本仓只持有原生 iOS / iPadOS 客户端及其体验文档。
+- `one-person-lab-app/contracts/app-remote-companion.json`、`app-remote-companion-wire.json` 与 `app-remote-companion-internet.json` 持有跨端产品、业务 wire 与互联网接入 authority。本仓持有原生 iOS / iPadOS 客户端、`service/` 托管 Relay 及各自体验和工程文档。
 - `opl-studio` 持有 `/api/link`、桌面配对设置与设备授权，并复用同一 `opl-codex-native` / Codex App Server。手机不启动 runtime、不另存历史真相、不管理模型凭据或 Package 生命周期。
-- 当前路线是 HTTPS JSON + SSE，无独立 Connector、Ably、腾讯 IM、Worker、Go 服务、provider cohort 或自动 fallback。旧路线只从 Git 历史追溯，不恢复为运行路径。
+- 当前路线复用固定 DSH Remote v1 Relay、Noise IK 与 loopback HTTP/SSE。`service/` 只持有账户隔离的传输身份、设备授权关系和密文中继；公网域名、证书、持久卷与部署由 `opl-instance-medopl` 持有。用户在 OPL App 登录并开启手机访问，Link 扫码核对电脑，无需配置外部网络服务。旧 Connector、Ably、腾讯 IM、Worker、Go 服务和自动 fallback 只从 Git 历史追溯。
 
 ## 实现
 
@@ -15,9 +15,13 @@
 - 正常构建只接受系统信任 HTTPS，拒绝全部 redirect。Debug loopback HTTP 必须显式开关，不能扩展到普通 LAN。
 - 凭据只进 Keychain；草稿/置顶使用受保护文件。无离线命令队列，未知 mutation 结果不自动重试。审批不扩大 owner 可用动作；文件允许前必须取得精确请求对应的完整可读 diff。
 - 保留系统 Dynamic Type、VoiceOver、浅深色和 iPad 分栏。设计参考用于体验，不代表复制第三方源码。
+- Relay 固定复用 `service/vendor/dsh-remote/source.json` 标识的 MIT 上游原字节文件。Gateway token 仅向固定 OPL Gateway 核验，scope header 只做选路；每账户独立 Gateway/Store，客户端只授权给准确 Host。Relay 不持有会话明文、模型凭据或执行权限。
+- 生产入口只接受 HTTPS origin；服务以 UID/GID 1000 运行，持久 secret 与账户数据由 Instance 管理。更新复用相同 secret 和持久卷；禁止用移动 tag、临时 secret 或多 writer 替代 immutable digest 与单 writer 部署。
 
 ## 文档与验证
 
 `docs/product.md` 持有产品体验，`PRODUCT.md` 为入口；`DESIGN.md` 持有设计规则；`docs/architecture.md` 持有实现与同步；`docs/delivery-plan.md` 区分源码、模拟器、真实 Host、真机和分发。跨端合同链接原 owner，不复制平行 truth。
 
-实现改动运行 `npm test` 与相应未签名模拟器构建，改变交互时运行受影响 UI test 并查看实际截图。临时构建与结果放 `/tmp` 或机器缓存，不写入 Git。CI 只做源码测试和模拟器构建，不发布。对外 commit / PR / Issue 新文本使用英文。
+原生改动运行 `npm test` 与相应未签名模拟器构建，改变交互时运行受影响 UI test 并查看实际截图。Relay 改动运行 `npm run check --prefix service`、`npm test --prefix service` 与 `npm run build --prefix service`；容器变化验证真实运行入口。临时构建与结果放 `/tmp` 或机器缓存，不写入 Git。
+
+原生 CI 只做源码测试和模拟器构建，不发布 Apple App。独立 `link-service.yml` 在 main 发布 Node Relay 的 immutable 镜像、provenance 与 receipt；Instance 仅消费准确 digest 并负责部署和公网资格验证。服务镜像发布不构成 iOS、TestFlight、App Store 或桌面安装发布授权。对外 commit / PR / Issue 新文本使用英文。

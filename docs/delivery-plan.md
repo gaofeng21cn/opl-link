@@ -1,6 +1,6 @@
 # OPL Link 交付边界
 
-本轮交付目标是原生伴侣源码、当前跨端合同与可执行回归入口进入远端 canonical main。Apple 分发和已安装桌面 App 更新属于后续单独交付。
+本轮交付目标是原生伴侣与托管 Relay 源码、当前跨端合同和可执行回归入口进入远端 canonical main，并发布固定摘要的 Node Relay 镜像供 Instance 部署与公网验收。Apple 分发和已安装桌面 App 更新属于单独交付。
 
 ## 已实现的源码范围
 
@@ -11,6 +11,8 @@
 | 层次 | 证据与完成含义 |
 | --- | --- |
 | 本仓源码 | `npm test` 验证确定性结构与 LinkCore 状态边界；CI 执行同一入口及未签名 iOS Simulator build |
+| Relay 服务 | 独立 Node 检查、真实 WSS/Noise 测试与容器入口 smoke；镜像 workflow 发布 digest、provenance、source SHA/tree receipt，发布结果由实际 run 回读 |
+| 公网部署 | Instance 消费准确镜像 digest，持有证书与持久卷；两组独立普通账号运行 `service/scripts/qualify-public.mjs` 验证公网 WSS、Noise、隔离与撤销，再由原生/Studio 回读同一 canonical 对话 |
 | 原生模拟器 | Xcode 构建和 UI tests 覆盖项目目录、正文、Markdown 与审批面板；原生截图用于 iPhone/iPad 视觉回读 |
 | source Host 联调 | 已在本地 Debug loopback 完成真实 Studio Host → ad-hoc 签名 iPhone 模拟器配对/Keychain、同一 canonical thread 续发、桌面 owner 回读、前后台重新同步、workspace 文件下载与 Markdown 正文预览；此为历史直连证据，新的互联网路径另列 |
 | 真实 iPhone | 需内置服务与受信任 WSS 可用，验证扫码、前后台恢复、文件分享和撤销；尚未完成 |

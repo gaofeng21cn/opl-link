@@ -14,7 +14,7 @@ DSH Go 是主要视觉参考：中性底色、清晰正文、克制蓝色交互�
 
 ## 开发
 
-需要 macOS、Xcode 16+（Swift 6；最低部署 iOS 17）、XcodeGen 与 Node.js 20+。
+原生开发需要 macOS、Xcode 16+（Swift 6；最低部署 iOS 17）与 XcodeGen；工程检查和 Relay 开发使用 Node.js 22+。
 
 ```sh
 npm test
@@ -23,7 +23,7 @@ xcodebuild -project OPLLink.xcodeproj -scheme OPLLink -destination 'generic/plat
 xcodebuild -project OPLLink.xcodeproj -scheme OPLLink -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -derivedDataPath /tmp/opl-link-derived CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM='' test
 ```
 
-`npm test` 验证本仓 JSON、资源与本地文档链接，并运行 LinkCore 状态及安全边界测试。构建的 SwiftPM 依赖由项目锁文件固定。Debug 构建传入 `--demo` 可审看示例数据；示例请求不会发送给电脑。源码 CI 只运行测试与未签名模拟器构建，不上传或发布 App。实际连接的模拟器构建需保留 Xcode 的本地 ad-hoc 签名，使 Keychain 正常工作；不需要 Apple 设备分发签名。
+`npm test` 验证本仓 JSON、原生与 Relay 必需资源、本地文档链接，并运行 LinkCore 状态及安全边界测试。构建的 SwiftPM 依赖由项目锁文件固定。Debug 构建传入 `--demo` 可审看示例数据；示例请求不会发送给电脑。原生源码 CI 只运行测试与未签名模拟器构建，不上传或发布 App。实际连接的模拟器构建需保留 Xcode 的本地 ad-hoc 签名，使 Keychain 正常工作；不需要 Apple 设备分发签名。
 
 状态与原生 UI 的既有验证保留；新的互联网路径单独验证，不能用先前 Debug 直连结果证明公网接入。当前边界见[交付说明](docs/delivery-plan.md)。
 
@@ -33,6 +33,19 @@ xcodebuild -project OPLLink.xcodeproj -scheme OPLLink -destination 'platform=iOS
 
 原生托管 Relay 的 Keychain/前后台/终止后恢复用例为 `testManagedRelayNativeKeychainAndResumeWhenConfigured`，不发送 turn；旧 source Host UI lane 为 `testSourceHostCanonicalLoopWhenExplicitlyConfigured`。两者均需显式配置 runner 的 `OPL_LINK_LIVE_PAIRING_FILE`、`OPL_LINK_LIVE_THREAD`，扫码身份页需确认后才连接。`OPL_LINK_LIVE_READONLY=1` 只读已有测试回答、恢复连接和预览文件。
 
+## 托管 Relay
+
+`service/` 持有 Node Relay：复用固定 DSH Remote Gateway/Store，按 OPL Gateway 普通用户身份隔离账户，提供短时设备 enrollment、准确电脑授权、WSS 密文转发与撤销。对话和执行仍由桌面持有。服务开发、持久化和公网资格入口见[Relay 工程说明](service/README.md)。
+
+```sh
+npm ci --prefix service --ignore-scripts
+npm run check --prefix service
+npm test --prefix service
+npm run build --prefix service
+```
+
+[镜像 workflow](.github/workflows/link-service.yml) 在 main 发布 `ghcr.io/gaofeng21cn/opl-link-service` 的固定摘要镜像、构建 provenance 和 `link-service-image/receipt.json`。`opl-instance-medopl` 负责公网域名、证书、持久 secret/volume、单 writer 部署和公网资格验证；这些是服务运营配置，用户无需处理。此流程独立于 Apple 分发。
+
 ## 文档与归属
 
 - [产品体验](docs/product.md)：本仓产品正文，`PRODUCT.md` 是其入口。
@@ -40,5 +53,6 @@ xcodebuild -project OPLLink.xcodeproj -scheme OPLLink -destination 'platform=iOS
 - [架构](docs/architecture.md)：authority、配对、同步和存储。
 - [交付边界](docs/delivery-plan.md)：源码、模拟器、真机与分发。
 - [第三方许可](THIRD_PARTY_NOTICES.md)。
+- [Relay 工程](service/README.md)：服务实现、容器、镜像与公网资格验证。
 
-跨端产品与 wire 的唯一合同由 [one-person-lab-app](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json) 、[wire contract](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-wire.json) 与[互联网接入合同](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-internet.json)持有。桌面接入由 `opl-studio` 持有。本仓不复制跨端协议真相，也不拥有第二套对话历史、执行器、模型或 Package 管理。
+跨端产品与 wire 的唯一合同由 [one-person-lab-app](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json)、[wire contract](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-wire.json)与[互联网接入合同](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-internet.json)持有。桌面接入由 `opl-studio` 持有。本仓持有原生客户端和托管 Relay 实现，不复制跨端协议真相，也不拥有第二套对话历史、执行器、模型或 Package 管理。
