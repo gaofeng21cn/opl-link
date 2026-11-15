@@ -8,7 +8,7 @@ struct OPLLinkApp: App {
     var body: some Scene {
         WindowGroup {
             RootView(model: model)
-                .tint(.primary)
+                .tint(LinkTheme.accent)
                 .task { await model.start() }
                 .onOpenURL { url in
                     if url.scheme == "opllink", url.host == "pair" { Task { await model.pair(url.absoluteString) } }

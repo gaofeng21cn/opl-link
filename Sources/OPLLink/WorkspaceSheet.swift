@@ -31,8 +31,8 @@ struct WorkspaceSheet: View {
                     } label: {
                         HStack(spacing: 12) {
                             Image(systemName: entry.isDirectory ? "folder" : ArtifactReference(relativePath: entry.relativePath, kind: .referenced).symbol).font(.title3).frame(width: 26)
-                            VStack(alignment: .leading, spacing: 4) { Text(entry.name).foregroundStyle(.primary).lineLimit(2); if let size = entry.sizeBytes { Text(Int64(size), format: .byteCount(style: .file)).font(.caption).foregroundStyle(.secondary) } }
-                            Spacer(); Image(systemName: entry.isDirectory ? "chevron.right" : "arrow.down.circle").font(.caption).foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 4) { Text(entry.name).foregroundStyle(LinkTheme.ink).lineLimit(2); if let size = entry.sizeBytes { Text(Int64(size), format: .byteCount(style: .file)).font(.caption).foregroundStyle(LinkTheme.muted) } }
+                            Spacer(); Image(systemName: entry.isDirectory ? "chevron.right" : "arrow.down.circle").font(.caption).foregroundStyle(LinkTheme.muted)
                         }
                     }.disabled(entry.kind == "symlink" || loading || !model.online)
                 }

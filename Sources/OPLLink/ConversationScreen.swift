@@ -7,6 +7,7 @@ import LinkCore
 struct ConversationScreen: View {
     @Bindable var model: AppModel
     @State private var following = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var fileImporter = false
     @State private var files = false
@@ -18,7 +19,7 @@ struct ConversationScreen: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 24) {
-                    if model.demo { Label("演示模式 · 示例内容", systemImage: "play.circle").font(.caption).foregroundStyle(.secondary) }
+                    if model.demo { Label("演示模式 · 示例内容", systemImage: "play.circle").font(.caption).foregroundStyle(LinkTheme.muted) }
                     if let conversation {
                         if conversation.turns.isEmpty { ContentUnavailableView("还没有消息", systemImage: "bubble.left", description: Text("发送消息，让电脑继续处理。")) }
                         ForEach(conversation.turns) { turn in
@@ -32,7 +33,7 @@ struct ConversationScreen: View {
                                         VStack(alignment: .leading, spacing: 5) { Text(request.title).font(.headline); Text(request.detail).font(.subheadline).lineLimit(3) }
                                         Spacer(); Image(systemName: "chevron.right").font(.caption)
                                     }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
-                                        .foregroundStyle(.primary).background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 18))
+                                        .foregroundStyle(LinkTheme.ink).background(LinkTheme.attentionSurface, in: RoundedRectangle(cornerRadius: 14))
                                 }.buttonStyle(.plain).accessibilityIdentifier("pendingRequest")
                             }
                         }
@@ -46,14 +47,14 @@ struct ConversationScreen: View {
                                             Image(systemName: artifact.symbol).font(.title3).frame(width: 24)
                                             VStack(alignment: .leading, spacing: 3) {
                                                 Text(artifact.name).font(.subheadline.weight(.medium)).lineLimit(2)
-                                                Text(artifact.kind == .changed ? "改动的文件" : "对话中引用的文件").font(.caption).foregroundStyle(.secondary)
+                                                Text(artifact.kind == .changed ? "改动的文件" : "对话中引用的文件").font(.caption).foregroundStyle(LinkTheme.muted)
                                             }
                                             Spacer()
-                                            if downloading == artifact.id { ProgressView() } else { Image(systemName: "arrow.down.circle").foregroundStyle(.secondary) }
-                                        }.foregroundStyle(.primary)
+                                            if downloading == artifact.id { ProgressView() } else { Image(systemName: "arrow.down.circle").foregroundStyle(LinkTheme.muted) }
+                                        }.foregroundStyle(LinkTheme.ink)
                                     }.buttonStyle(.plain).disabled(!model.online || downloading != nil || model.demo)
                                 }
-                            }.padding(18).background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
+                            }.padding(18).background(LinkTheme.surface, in: RoundedRectangle(cornerRadius: 16))
                         }
                     } else { newConversationContent }
                     if let error = model.error {
@@ -70,25 +71,19 @@ struct ConversationScreen: View {
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
             .simultaneousGesture(DragGesture(minimumDistance: 8).onChanged { _ in following = false })
-            .onChange(of: signature) { _, _ in if following { withAnimation(.easeOut(duration: 0.18)) { proxy.scrollTo("bottom", anchor: .bottom) } } }
+            .onChange(of: signature) { _, _ in if following { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { proxy.scrollTo("bottom", anchor: .bottom) } } }
             .onChange(of: model.selection) { _, _ in following = true; proxy.scrollTo("bottom", anchor: .bottom) }
             .overlay(alignment: .bottomTrailing) {
                 if !following {
-                    Button { following = true; withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } } label: { Image(systemName: "arrow.down").padding(13).background(.regularMaterial, in: Circle()) }
+                    Button { following = true; withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { proxy.scrollTo("bottom", anchor: .bottom) } } label: { Image(systemName: "arrow.down").padding(13).background(.regularMaterial, in: Circle()) }
                         .accessibilityLabel("回到最新消息").padding(18)
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) { composer }
         }
-        .background(Color(.systemBackground))
-        .navigationTitle(conversation?.title ?? "新对话").navigationBarTitleDisplayMode(.inline)
+        .background(LinkTheme.canvas)
+        .modifier(LinkNavigationContext(title: conversation?.title ?? "新对话", subtitle: "\(model.deviceName) · \(model.online ? conversation?.state.label ?? "已连接" : "连接已断开")"))
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                VStack(spacing: 3) {
-                    Text(conversation?.title ?? "新对话").font(.headline).lineLimit(1)
-                    Text("\(model.deviceName) · \(model.online ? conversation?.state.label ?? "已连接" : "连接已断开")").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                }
-            }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button { files = true } label: { Label("项目文件", systemImage: "folder") }.disabled(conversation == nil || !model.online)
@@ -127,18 +122,17 @@ struct ConversationScreen: View {
         VStack(alignment: .leading, spacing: 18) {
             Image(systemName: "sparkle").font(.system(size: 34, weight: .light)).padding(.top, 50)
             Text("接下来，做点什么？").font(.largeTitle.bold())
-            Text("沿用电脑当前的工作环境。\n你可以发送说明，也可以附上材料。").font(.body).foregroundStyle(.secondary).lineSpacing(5)
-            if !model.deviceName.isEmpty { Label(model.deviceName, systemImage: "desktopcomputer").font(.subheadline).foregroundStyle(.secondary).padding(.top, 4) }
+            Text("沿用电脑当前的工作环境。\n你可以发送说明，也可以附上材料。").font(.body).foregroundStyle(LinkTheme.muted).lineSpacing(5)
+            if !model.deviceName.isEmpty { Label(model.deviceName, systemImage: "desktopcomputer").font(.subheadline).foregroundStyle(LinkTheme.muted).padding(.top, 4) }
         }.frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 48)
     }
     private var composer: some View {
         VStack(spacing: 8) {
             if !model.online {
-                Label(model.reconnecting ? "正在重新连接，草稿已保留" : "离线时可编辑草稿，连接后再发送", systemImage: "wifi.slash").font(.caption).foregroundStyle(.secondary)
+                Label(model.reconnecting ? "正在重新连接，草稿已保留" : "离线时可编辑草稿，连接后再发送", systemImage: "wifi.slash").font(.caption).foregroundStyle(LinkTheme.muted)
             } else if let conversation, conversation.state == .running || conversation.state == .waiting {
                 HStack(spacing: 8) {
-                    Circle().fill(conversation.state == .waiting ? .orange : .green).frame(width: 6, height: 6)
-                    Text(conversation.state.label).font(.caption.weight(.medium))
+                    RunStatusLabel(state: conversation.state).font(.caption.weight(.medium))
                     Spacer()
                     if conversation.activeTurnID != nil { Button("停止") { Task { await model.stopTurn() } }.font(.caption.weight(.semibold)).accessibilityIdentifier("stopTurn") }
                 }.padding(.horizontal, 12)
@@ -175,20 +169,20 @@ struct ConversationScreen: View {
                             }
                         }
                     }
-                } label: { Image(systemName: "plus").font(.title3).frame(width: 38, height: 42) }.accessibilityLabel("添加附件与选择模型")
+                } label: { Image(systemName: "plus").font(.title3).frame(width: 44, height: 44) }.accessibilityLabel("添加附件与选择模型")
                 TextField("给电脑上的 OPL App 发消息…", text: $model.draft, axis: .vertical)
                     .lineLimit(1...7).padding(.vertical, 10).accessibilityIdentifier("messageComposer")
                 Button {
                     following = true
                     Task { await model.send(steer: conversation?.activeTurnID != nil) }
                 } label: {
-                    if model.sending { ProgressView().frame(width: 38, height: 38) }
-                    else { Image(systemName: conversation?.activeTurnID != nil ? "arrow.turn.up.right" : "arrow.up").font(.body.weight(.semibold)).foregroundStyle(model.canSend ? Color(.systemBackground) : Color.secondary).frame(width: 38, height: 38).background(model.canSend ? Color.primary : Color(.tertiarySystemFill), in: Circle()) }
+                    if model.sending { ProgressView().frame(width: 44, height: 44) }
+                    else { Image(systemName: conversation?.activeTurnID != nil ? "arrow.turn.up.right" : "arrow.up").font(.body.weight(.semibold)).foregroundStyle(model.canSend ? LinkTheme.onAccent : Color.secondary).frame(width: 44, height: 44).background(model.canSend ? LinkTheme.accent : LinkTheme.inset, in: Circle()) }
                 }.disabled(!model.canSend).accessibilityLabel(conversation?.activeTurnID != nil ? "立即补充要求" : "发送").accessibilityIdentifier("sendMessage")
-            }.padding(.horizontal, 7).padding(.vertical, 5).background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 28))
-            if !model.selectedModel.isEmpty { Text("本次使用 \(model.selectedModel)").font(.caption2).foregroundStyle(.secondary) }
-            if !model.reasoningEffort.isEmpty { Text("思考深度：\(model.reasoningEffort)").font(.caption2).foregroundStyle(.secondary) }
-        }.padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 8).background(.bar)
+            }.padding(.horizontal, 8).padding(.vertical, 6).background(LinkTheme.surface, in: RoundedRectangle(cornerRadius: 20))
+            if !model.selectedModel.isEmpty { Text("本次使用 \(model.selectedModel)").font(.caption2).foregroundStyle(LinkTheme.muted) }
+            if !model.reasoningEffort.isEmpty { Text("思考深度：\(model.reasoningEffort)").font(.caption2).foregroundStyle(LinkTheme.muted) }
+        }.padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 8).frame(maxWidth: 760).frame(maxWidth: .infinity).background(.bar)
     }
     private func open(_ artifact: ArtifactReference, thread: String) {
         downloading = artifact.id
@@ -206,7 +200,7 @@ private struct TurnView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             ForEach(turn.items.filter { $0.kind == .user }) { item in
-                HStack { Spacer(minLength: 35); Text(item.text).font(.body).textSelection(.enabled).padding(.horizontal, 16).padding(.vertical, 12).background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 22)) }
+                HStack { Spacer(minLength: 35); Text(item.text).font(.body).textSelection(.enabled).padding(.horizontal, 16).padding(.vertical, 12).background(LinkTheme.userMessage, in: RoundedRectangle(cornerRadius: 18)) }
             }
             if !turn.process.isEmpty {
                 DisclosureGroup(isExpanded: $expanded) {
@@ -214,14 +208,14 @@ private struct TurnView: View {
                         ForEach(turn.process) { step in
                             VStack(alignment: .leading, spacing: 7) {
                                 HStack { Image(systemName: step.kind == .reasoning ? "sparkle" : "terminal"); Text(step.title).font(.subheadline.weight(.medium)); Spacer(); if step.status == "inProgress" { ProgressView() } }
-                                if !step.text.isEmpty { Text(step.text).font(.system(.caption, design: step.kind == .tool ? .monospaced : .default)).foregroundStyle(.secondary).lineLimit(12).textSelection(.enabled) }
+                                if !step.text.isEmpty { Text(step.text).font(.system(.caption, design: step.kind == .tool ? .monospaced : .default)).foregroundStyle(LinkTheme.muted).lineLimit(12).textSelection(.enabled) }
                             }
                         }
                     }.padding(.top, 12).padding(.leading, 6)
                 } label: {
                     Label("\(turn.status == "inProgress" ? "执行中" : "过程") · \(turn.process.count) 步", systemImage: turn.status == "inProgress" ? "circle.dotted" : "checkmark.circle")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                }.tint(.secondary)
+                        .font(.subheadline).foregroundStyle(LinkTheme.muted)
+                }.tint(LinkTheme.muted)
             }
             ForEach(turn.items.filter { $0.kind == .assistant }) { item in MarkdownText(text: item.text) }
             if turn.status == "failed" { Label("这次执行未完成，可查看过程或继续提问。", systemImage: "exclamationmark.circle").font(.subheadline).foregroundStyle(.red) }

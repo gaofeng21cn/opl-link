@@ -15,6 +15,7 @@
 		9393C7A9DB757192819E7597 /* DemoContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7A63E0560E2FFA6E84F3734 /* DemoContent.swift */; };
 		A1054D942AC1F9CBCCCC1BE7 /* RequestSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B999F1673936C505620EDA7 /* RequestSheet.swift */; };
 		A8C797D040C51D7835E93669 /* LinkCore in Frameworks */ = {isa = PBXBuildFile; productRef = 11B59B67CFEAF77E65887746 /* LinkCore */; };
+		BDC9433EAA49385541409FF1 /* LinkTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = E26C8B6AC23AB0B4414D688C /* LinkTheme.swift */; };
 		C40540B20D1EA620A9077ADF /* cmark-gfm.txt in Resources */ = {isa = PBXBuildFile; fileRef = 2A60084E1B7E819975ECED43 /* cmark-gfm.txt */; };
 		CB97CEBB94E62A1BAC980B28 /* Persistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F1138F3A3C822BD001BE73F /* Persistence.swift */; };
 		CC439D68587C6E1847DADCFD /* MarkdownUI.txt in Resources */ = {isa = PBXBuildFile; fileRef = 54D6188719CFC099FAD392AB /* MarkdownUI.txt */; };
@@ -55,6 +56,7 @@
 		7B999F1673936C505620EDA7 /* RequestSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RequestSheet.swift; sourceTree = "<group>"; };
 		B7A63E0560E2FFA6E84F3734 /* DemoContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoContent.swift; sourceTree = "<group>"; };
 		C1FA697F1664654087C7ACD0 /* ConversationScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationScreen.swift; sourceTree = "<group>"; };
+		E26C8B6AC23AB0B4414D688C /* LinkTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkTheme.swift; sourceTree = "<group>"; };
 		F8AAACA4E9FCDB57D40A5F21 /* OPLLinkApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OPLLinkApp.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -88,6 +90,7 @@
 				C1FA697F1664654087C7ACD0 /* ConversationScreen.swift */,
 				B7A63E0560E2FFA6E84F3734 /* DemoContent.swift */,
 				759EF6F81EA0A6331F7B433C /* Info.plist */,
+				E26C8B6AC23AB0B4414D688C /* LinkTheme.swift */,
 				5D0D4E7704E7469551BE9368 /* MarkdownText.swift */,
 				F8AAACA4E9FCDB57D40A5F21 /* OPLLinkApp.swift */,
 				39E2A7FD1FF86513912B3C38 /* PairingSheet.swift */,
@@ -276,6 +279,7 @@
 				0C6CB84FACFA1CA4F4CC4697 /* AppModel.swift in Sources */,
 				1F376E72AABA0E534636AD05 /* ConversationScreen.swift in Sources */,
 				9393C7A9DB757192819E7597 /* DemoContent.swift in Sources */,
+				BDC9433EAA49385541409FF1 /* LinkTheme.swift in Sources */,
 				E9DCADF5B15B52CB17DE07E2 /* MarkdownText.swift in Sources */,
 				D3A9F5674E96AEE33439C7A0 /* OPLLinkApp.swift in Sources */,
 				DCD1949D48E7821227263F18 /* PairingSheet.swift in Sources */,

@@ -17,6 +17,6 @@
 | 大陆网络 | 需在实际移动网络和切网恢复中验收；尚未完成 |
 | 已安装与分发 | 本轮不替换 `/Applications/One Person Lab.app`，未完成 Apple 签名、TestFlight 或 App Store 发布 |
 
-原生 iPhone 与 iPad 竖屏已做截图回读；iPad 横屏的模拟器截图存在 compositor 裁切，横屏视觉需要真机继续回读。
+本轮原生视觉以 DSH Go 为主要参考，已完成普通 iPhone 浅色目录/对话/审批的真实截图回读；Duo 专用官方 runtime、内外屏与开合连续性验收正在进行，完成结果由本任务进一步回读。iPad 作为独立设备类别验证，不代替 Duo。
 
 模拟器演示明确标注示例数据，不用于证明真实连接、执行或文件可用。本版没有 APNs、Widget 和 Live Activity。产品源码可继续开发，release-ready 仍为 false。

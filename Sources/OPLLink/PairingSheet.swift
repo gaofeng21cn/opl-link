@@ -13,27 +13,27 @@ struct PairingSheet: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("把电脑连接到手机").font(.title.bold())
                         Text("在电脑 OPL App 的设置中打开「连接手机」，生成配对二维码。")
-                            .font(.body).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            .font(.body).foregroundStyle(LinkTheme.muted).fixedSize(horizontal: false, vertical: true)
                     }
                     Button { camera = true } label: { Label("扫描电脑上的二维码", systemImage: "camera").frame(maxWidth: .infinity).padding(.vertical, 7) }
-                        .buttonStyle(.borderedProminent).controlSize(.large).buttonBorderShape(.capsule)
+                        .buttonStyle(.borderedProminent).foregroundStyle(LinkTheme.onAccent).controlSize(.large).buttonBorderShape(.capsule)
                     Divider().padding(.vertical, 4)
                     VStack(alignment: .leading, spacing: 10) {
                         Text("也可以粘贴配对链接").font(.headline)
                         TextField("opllink://pair?…", text: $model.pairingInput, axis: .vertical)
                             .textInputAutocapitalization(.never).autocorrectionDisabled().lineLimit(2...4)
-                            .padding(14).background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+                            .padding(14).background(LinkTheme.surface, in: RoundedRectangle(cornerRadius: 14))
                             .privacySensitive().accessibilityIdentifier("pairingLink")
                         Button { Task { await model.pair(model.pairingInput) } } label: {
                             HStack { if model.connecting { ProgressView() }; Text("连接电脑").frame(maxWidth: .infinity) }.padding(.vertical, 7)
                         }.buttonStyle(.bordered).controlSize(.large).disabled(model.connecting || model.pairingInput.isEmpty)
                         Text("配对二维码两分钟内有效，只能使用一次。")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.caption).foregroundStyle(LinkTheme.muted)
                     }
                     if let error = model.error { Label(error, systemImage: "exclamationmark.circle").font(.subheadline).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
                 }.padding(24).frame(maxWidth: 560).frame(maxWidth: .infinity)
             }
-            .background(Color(.systemGroupedBackground))
+            .background(LinkTheme.canvas)
             .navigationTitle("连接电脑").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
             .sheet(isPresented: $camera) {

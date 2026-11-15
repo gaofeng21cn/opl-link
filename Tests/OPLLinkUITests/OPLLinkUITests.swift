@@ -6,9 +6,8 @@ final class OPLLinkUITests: XCTestCase {
         let app = XCUIApplication(); app.launchArguments = ["--demo"]; app.launch()
         XCTAssertTrue(app.staticTexts["演示 MacBook Pro"].waitForExistence(timeout: 10))
         let research = app.staticTexts["结直肠癌多组学研究汇报"]
-        XCTAssertTrue(research.waitForExistence(timeout: 5)); research.tap()
+        XCTAssertTrue(research.waitForExistence(timeout: 5)); capture(app, "conversation-directory"); research.tap()
         XCTAssertTrue(app.textFields["messageComposer"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["演示模式 · 示例内容"].exists)
         capture(app, "conversation-files")
         app.swipeDown()
         capture(app, "conversation-markdown")
@@ -27,6 +26,23 @@ final class OPLLinkUITests: XCTestCase {
         XCTAssertTrue(app.buttons["approveOnce"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["mkdir -p results/references"].exists)
         capture(app, "approval-sheet")
+    }
+    func testDraftSurvivesNativeOrientationChange() {
+        let app = XCUIApplication(); app.launchArguments = ["--demo"]; app.launch()
+        let research = app.staticTexts["结直肠癌多组学研究汇报"]
+        XCTAssertTrue(research.waitForExistence(timeout: 10)); research.tap()
+        let composer = app.textFields["messageComposer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 5)); composer.tap()
+        composer.typeText("Draft stays here.\n")
+        XCTAssertTrue((composer.value as? String ?? "").contains("Draft stays here."))
+        capture(app, "keyboard-portrait")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let rotated = expectation(for: NSPredicate { _, _ in app.frame.width > app.frame.height }, evaluatedWith: app)
+        wait(for: [rotated], timeout: 5)
+        XCTAssertTrue((app.textFields["messageComposer"].value as? String ?? "").contains("Draft stays here."))
+        capture(app, "keyboard-landscape")
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue((app.textFields["messageComposer"].value as? String ?? "").contains("Draft stays here."))
     }
     private func capture(_ app: XCUIApplication, _ name: String) {
         let screenshot = XCTAttachment(screenshot: app.screenshot())

@@ -9,7 +9,7 @@ struct MarkdownText: View {
             .markdownBlockStyle(\.codeBlock) { configuration in
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        Text(configuration.language ?? "代码").font(.caption).foregroundStyle(.secondary)
+                        Text(configuration.language ?? "代码").font(.caption).foregroundStyle(LinkTheme.muted)
                         Spacer()
                         Button { UIPasteboard.general.string = configuration.content } label: { Image(systemName: "doc.on.doc") }
                             .accessibilityLabel("复制代码")
@@ -21,11 +21,13 @@ struct MarkdownText: View {
                     }
                 }
                 .padding(14)
-                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
+                .background(LinkTheme.inset, in: RoundedRectangle(cornerRadius: 14))
             }
             .markdownBlockStyle(\.table) { configuration in
                 ScrollView(.horizontal) { configuration.label.fixedSize(horizontal: true, vertical: false) }
             }
+            .markdownTextStyle(\.text) { FontSize(17); ForegroundColor(LinkTheme.ink) }
+            .markdownTextStyle(\.link) { ForegroundColor(LinkTheme.accent) }
             .markdownTheme(.gitHub)
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)

@@ -22,6 +22,6 @@ OPL Link 是 OPL App 的原生 iOS / iPadOS 伴侣，面向离开电脑后继续
 
 ## 设计参考与实现取舍
 
-Fish Pocket 提供原生 iOS 阅读、过程折叠、底部审批与 iPad 导航参考；DSH Go 提供运行状态、补充/停止、文件成果与渐进展开参考；Agents Anywhere 提供设备—项目—对话的上下文参考。这些是体验学习对象，本次没有复制三个项目的源码。代码复用与桌面兼容由真实 owner 边界决定。
+DSH Go 是主要视觉参考：中性阅读底色、克制蓝色操作、清晰正文、过程折叠与文件成果；Fish Pocket 仅提供原生阅读与底部决策交互参考，Agents Anywhere 提供设备—项目—对话的上下文参考。这些是体验学习对象，本次没有复制三个项目的源码。代码复用与桌面兼容由真实 owner 边界决定。
 
-界面使用 SwiftUI 与系统组件，最低 iOS 17，适配 iPhone / iPad、浅色/深色、Dynamic Type 与 VoiceOver。具体视觉与交互规则见 [DESIGN.md](../DESIGN.md)。
+界面使用 SwiftUI 与系统组件，最低 iOS 17，适配 iPhone / iPad、浅色/深色、Dynamic Type 与 VoiceOver。折叠或展开时按照当前窗口可用空间调整单栏/双栏，沿用同一设备、对话、草稿和请求；iPhone Duo 内外屏由实际模拟器验证，布局不依赖机型或设备 idiom。具体视觉与交互规则见 [DESIGN.md](../DESIGN.md)。

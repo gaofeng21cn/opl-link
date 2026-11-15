@@ -10,8 +10,24 @@ struct RootView: View {
     @State private var archived: Conversation?
     @State private var visibility = NavigationSplitViewVisibility.all
     @State private var compactColumn = NavigationSplitViewColumn.detail
+    @State private var expanded = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
+        GeometryReader { geometry in
+            navigation
+                .onAppear { adapt(to: geometry.size) }
+                .onChange(of: geometry.size) { _, size in adapt(to: size) }
+                .onChange(of: dynamicTypeSize) { _, _ in adapt(to: geometry.size) }
+        }
+    }
+    private func adapt(to size: CGSize) {
+        let next = size.width >= 840 && !dynamicTypeSize.isAccessibilitySize
+        guard expanded != next else { return }
+        expanded = next
+        visibility = next ? .all : .automatic
+    }
+    private var navigation: some View {
         NavigationSplitView(columnVisibility: $visibility, preferredCompactColumn: $compactColumn) {
             List(selection: Binding(get: { model.selection }, set: { id in if let id { Task { await model.open(id) } } })) {
                 deviceSection
@@ -23,15 +39,15 @@ struct RootView: View {
                 }
                 if model.demo {
                     Label("演示模式 · 示例数据", systemImage: "play.circle")
-                        .font(.caption).foregroundStyle(.secondary).listRowSeparator(.hidden)
+                        .font(.caption).foregroundStyle(LinkTheme.muted).listRowSeparator(.hidden)
                 }
                 if !model.projection.requests.isEmpty {
                     Section {
                         Button { requests = true } label: {
                             HStack {
-                                Image(systemName: "hand.raised").foregroundStyle(.orange)
-                                Text("待你处理").foregroundStyle(.primary)
-                                Spacer(); Text("\(model.projection.requests.count)").foregroundStyle(.secondary)
+                                Image(systemName: "hand.raised").foregroundStyle(LinkTheme.attention)
+                                Text("待你处理").foregroundStyle(LinkTheme.ink)
+                                Spacer(); Text("\(model.projection.requests.count)").foregroundStyle(LinkTheme.muted)
                             }
                         }
                     }
@@ -52,7 +68,7 @@ struct RootView: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(group.title)
                             if model.groups.filter({ $0.title == group.title }).count > 1 { Text(group.workspace).font(.caption2).lineLimit(1) }
-                        }
+                        }.foregroundStyle(LinkTheme.muted)
                     }
                 }
                 if model.groups.isEmpty, model.connection != nil || model.demo {
@@ -61,12 +77,15 @@ struct RootView: View {
                 }
             }
             .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
+            .background(LinkTheme.canvas)
+            .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 320)
             .searchable(text: $model.search, prompt: "搜索已载入的对话")
             .refreshable { await model.refresh() }
             .navigationTitle("OPL Link")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { model.newConversation(); visibility = .detailOnly } label: { Image(systemName: "square.and.pencil") }
+                    Button { model.newConversation(); compactColumn = .detail; visibility = expanded ? .all : .detailOnly } label: { Image(systemName: "square.and.pencil") }
                         .accessibilityLabel("新对话").accessibilityIdentifier("newConversation")
                 }
                 ToolbarItem(placement: .bottomBar) {
@@ -81,6 +100,8 @@ struct RootView: View {
             else { ConversationScreen(model: model) }
         }
         .navigationSplitViewStyle(.balanced)
+        .background(LinkTheme.canvas)
+        .onChange(of: model.selection) { _, selected in if selected != nil { compactColumn = .detail } }
         .onChange(of: model.demo) { _, demo in compactColumn = demo || model.connection != nil ? .sidebar : .detail }
         .onChange(of: model.selectedConnectionID) { _, id in compactColumn = id != nil || model.demo ? .sidebar : .detail }
         .onAppear { compactColumn = model.connection != nil || model.demo ? .sidebar : .detail }
@@ -94,9 +115,9 @@ struct RootView: View {
                         Task { await model.openRequest(request, afterDismissal: true) }
                     } label: {
                         VStack(alignment: .leading, spacing: 5) {
-                            Text(request.title).font(.headline).foregroundStyle(.primary)
-                            Text(model.projection.conversations.first(where: { $0.id == request.threadID })?.title ?? "桌面对话").font(.subheadline).foregroundStyle(.secondary)
-                            Text(request.detail).font(.caption).lineLimit(2).foregroundStyle(.secondary)
+                            Text(request.title).font(.headline).foregroundStyle(LinkTheme.ink)
+                            Text(model.projection.conversations.first(where: { $0.id == request.threadID })?.title ?? "桌面对话").font(.subheadline).foregroundStyle(LinkTheme.muted)
+                            Text(request.detail).font(.caption).lineLimit(2).foregroundStyle(LinkTheme.muted)
                         }
                     }
                 }
@@ -129,12 +150,12 @@ struct RootView: View {
                 HStack(spacing: 12) {
                     Image(systemName: "desktopcomputer").font(.title3)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(model.deviceName).font(.headline).foregroundStyle(.primary)
-                        Label(model.demo ? "示例数据，未连接电脑" : model.online ? "已连接" : model.reconnecting ? "正在重新连接…" : "尚未连接", systemImage: model.online ? "circle.fill" : "circle")
-                            .font(.caption).foregroundStyle(model.online ? .green : .secondary)
+                        Text(model.deviceName).font(.headline).foregroundStyle(LinkTheme.ink)
+                        Label(model.demo ? "示例数据，未连接电脑" : model.online ? "已连接" : model.reconnecting ? "正在重新连接…" : "尚未连接", systemImage: model.demo ? "play.circle" : model.online ? "link" : "wifi.slash")
+                            .font(.caption).foregroundStyle(LinkTheme.muted)
                     }
-                    Spacer(); Image(systemName: "chevron.down").font(.caption).foregroundStyle(.secondary)
-                }.padding(.vertical, 5)
+                    Spacer(); Image(systemName: "chevron.down").font(.caption).foregroundStyle(LinkTheme.muted)
+                }.padding(.vertical, 5).foregroundStyle(LinkTheme.ink)
             }
         }
     }
@@ -145,15 +166,13 @@ struct ConversationRow: View {
     let pinned: Bool
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Circle().fill(conversation.state == .waiting ? .orange : conversation.state == .running ? .green : .clear)
-                .frame(width: 6, height: 6).padding(.top, 8)
             VStack(alignment: .leading, spacing: 5) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(conversation.title).font(.body.weight(.medium)).lineLimit(2)
-                    if pinned { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.secondary) }
+                    if pinned { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(LinkTheme.muted) }
                 }
-                Text(conversation.preview.isEmpty ? conversation.state.label : conversation.preview).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                if conversation.state != .idle { Text(conversation.state.label).font(.caption2.weight(.medium)).foregroundStyle(conversation.state == .waiting ? .orange : .secondary) }
+                Text(conversation.preview.isEmpty ? conversation.state.label : conversation.preview).font(.caption).foregroundStyle(LinkTheme.muted).lineLimit(2)
+                if conversation.state != .idle { RunStatusLabel(state: conversation.state).font(.caption.weight(.medium)) }
             }
         }.padding(.vertical, 5)
         .accessibilityElement(children: .combine)
@@ -165,11 +184,11 @@ struct ConnectWelcome: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                Image("LinkLogo").resizable().scaledToFit().frame(width: 76, height: 76).accessibilityHidden(true)
+                Image(systemName: "link").font(.largeTitle.weight(.semibold)).foregroundStyle(LinkTheme.accent).frame(width: 64, height: 64).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 12) {
                     Text("离开电脑，\n工作接着来。").font(.system(.largeTitle, design: .rounded, weight: .bold))
                     Text("查看进展、回复请求，\n把电脑上的成果带在身边。")
-                        .font(.title3).foregroundStyle(.secondary).lineSpacing(5)
+                        .font(.title3).foregroundStyle(LinkTheme.muted).lineSpacing(5)
                 }
                 VStack(alignment: .leading, spacing: 20) {
                     WelcomeFeature(symbol: "bubble.left.and.bubble.right", title: "继续同一段对话", detail: "电脑上的上下文、文件和工作环境都在。")
@@ -181,9 +200,9 @@ struct ConnectWelcome: View {
                         .accessibilityIdentifier("connectionError")
                 }
                 Button { model.connectionSheet = true } label: { Label("连接我的 OPL App", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity).padding(.vertical, 9) }
-                    .buttonStyle(.borderedProminent).controlSize(.large).buttonBorderShape(.capsule)
+                    .buttonStyle(.borderedProminent).foregroundStyle(LinkTheme.onAccent).controlSize(.large).buttonBorderShape(.capsule)
                     .accessibilityIdentifier("connectComputer")
-                Button("先看看演示") { model.loadDemo() }.frame(maxWidth: .infinity).foregroundStyle(.secondary)
+                Button("先看看演示") { model.loadDemo() }.frame(maxWidth: .infinity).foregroundStyle(LinkTheme.muted)
             }.padding(28).frame(maxWidth: 560).frame(maxWidth: .infinity)
         }.navigationTitle("OPL Link").navigationBarTitleDisplayMode(.inline)
     }
@@ -193,7 +212,7 @@ private struct WelcomeFeature: View {
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
             Image(systemName: symbol).font(.title3).frame(width: 26).padding(.top, 2)
-            VStack(alignment: .leading, spacing: 5) { Text(title).font(.headline); Text(detail).font(.subheadline).foregroundStyle(.secondary) }
+            VStack(alignment: .leading, spacing: 5) { Text(title).font(.headline); Text(detail).font(.subheadline).foregroundStyle(LinkTheme.muted) }
         }
     }
 }
@@ -217,7 +236,7 @@ struct SettingsSheet: View {
                     Text("工作在电脑上执行。电脑需要开机、联网，并运行 OPL App。")
                     Text("返回前台时会重新读取最新状态。离线时保留草稿，不会替你排队发送命令。")
                     Text("此版本没有远程推送。离开 App 后的进展，回到 App 即可同步查看。")
-                }.font(.subheadline).foregroundStyle(.secondary)
+                }.font(.subheadline).foregroundStyle(LinkTheme.muted)
                 Section {
                     if model.demo { Button("退出演示") { model.demo = false; model.projection = SessionProjection(); dismiss() } }
                     else { Button("查看演示") { model.loadDemo(); dismiss() } }
