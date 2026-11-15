@@ -12,9 +12,11 @@
 | --- | --- |
 | 本仓源码 | `npm test` 验证确定性结构与 LinkCore 状态边界；CI 执行同一入口及未签名 iOS Simulator build |
 | 原生模拟器 | Xcode 构建和 UI tests 覆盖项目目录、正文、Markdown 与审批面板；原生截图用于 iPhone/iPad 视觉回读 |
-| source Host 联调 | 最终 Studio source Host 配对到模拟器，继续同一 canonical thread 并回读；由 App 集成 owner 记录实际完成结果 |
+| source Host 联调 | 已在本地 Debug loopback 完成真实 Studio Host → ad-hoc 签名 iPhone 模拟器配对/Keychain、同一 canonical thread 续发、桌面 owner 回读、前后台重新同步、workspace 文件下载与 Markdown 正文预览；正常产品 HTTPS 的真机验证另列 |
 | 真实 iPhone | 需手机可达、系统信任 HTTPS endpoint，验证扫码、前后台恢复、文件分享和撤销；尚未完成 |
 | 大陆网络 | 需在实际移动网络和切网恢复中验收；尚未完成 |
 | 已安装与分发 | 本轮不替换 `/Applications/One Person Lab.app`，未完成 Apple 签名、TestFlight 或 App Store 发布 |
+
+原生 iPhone 与 iPad 竖屏已做截图回读；iPad 横屏的模拟器截图存在 compositor 裁切，横屏视觉需要真机继续回读。
 
 模拟器演示明确标注示例数据，不用于证明真实连接、执行或文件可用。本版没有 APNs、Widget 和 Live Activity。产品源码可继续开发，release-ready 仍为 false。

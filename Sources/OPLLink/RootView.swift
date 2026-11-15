@@ -15,6 +15,12 @@ struct RootView: View {
         NavigationSplitView(columnVisibility: $visibility, preferredCompactColumn: $compactColumn) {
             List(selection: Binding(get: { model.selection }, set: { id in if let id { Task { await model.open(id) } } })) {
                 deviceSection
+                if let error = model.error {
+                    Section {
+                        Label(error, systemImage: "exclamationmark.circle").font(.subheadline).foregroundStyle(.red)
+                        Button("重新连接") { Task { await model.connectSelected() } }.disabled(model.connecting || model.demo)
+                    }
+                }
                 if model.demo {
                     Label("演示模式 · 示例数据", systemImage: "play.circle")
                         .font(.caption).foregroundStyle(.secondary).listRowSeparator(.hidden)
@@ -34,6 +40,7 @@ struct RootView: View {
                     Section {
                         ForEach(group.conversations) { conversation in
                             ConversationRow(conversation: conversation, pinned: model.isPinned(conversation.id))
+                                .accessibilityIdentifier("thread-\(conversation.id)")
                                 .tag(conversation.id)
                                 .contextMenu {
                                     Button { model.togglePin(conversation.id) } label: { Label(model.isPinned(conversation.id) ? "取消置顶" : "置顶", systemImage: "pin") }
@@ -169,6 +176,10 @@ struct ConnectWelcome: View {
                     WelcomeFeature(symbol: "hand.raised", title: "需要你时，及时回应", detail: "阅读操作说明，确认或回答后继续工作。")
                     WelcomeFeature(symbol: "doc.richtext", title: "随手查看工作成果", detail: "预览报告、演示稿和表格，再用系统分享。")
                 }.padding(.vertical, 10)
+                if let error = model.error {
+                    Label(error, systemImage: "exclamationmark.circle").font(.subheadline).foregroundStyle(.red)
+                        .accessibilityIdentifier("connectionError")
+                }
                 Button { model.connectionSheet = true } label: { Label("连接我的 OPL App", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity).padding(.vertical, 9) }
                     .buttonStyle(.borderedProminent).controlSize(.large).buttonBorderShape(.capsule)
                     .accessibilityIdentifier("connectComputer")

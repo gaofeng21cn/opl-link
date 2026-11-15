@@ -55,9 +55,27 @@ struct WorkspaceSheet: View {
 struct FilePreview: View {
     let file: PreviewFile
     @Environment(\.dismiss) private var dismiss
+    @State private var markdown: String?
+    @State private var previewError: String?
+    private var isMarkdown: Bool { ["md", "markdown"].contains(file.url.pathExtension.lowercased()) }
     var body: some View {
         NavigationStack {
-            QuickLookView(url: file.url)
+            Group {
+                if isMarkdown {
+                    ScrollView {
+                        if let markdown { MarkdownText(text: markdown).padding(24).frame(maxWidth: 760).frame(maxWidth: .infinity) }
+                        else if let previewError { ContentUnavailableView("可在其他 App 中查看", systemImage: "doc.text", description: Text(previewError)) }
+                        else { ProgressView("正在打开文件…").padding() }
+                    }
+                    .task {
+                        do {
+                            let size = (try FileManager.default.attributesOfItem(atPath: file.url.path)[.size] as? NSNumber)?.intValue ?? 0
+                            guard size <= 2 * 1024 * 1024 else { previewError = "文件较大，请使用右上角的系统分享打开。"; return }
+                            markdown = try String(contentsOf: file.url, encoding: .utf8)
+                        } catch { previewError = "无法按文本预览，请使用右上角的系统分享打开。" }
+                    }
+                } else { QuickLookView(url: file.url) }
+            }
                 .navigationTitle(file.url.lastPathComponent).navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } }

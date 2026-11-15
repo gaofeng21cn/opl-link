@@ -21,6 +21,13 @@ final class LinkCoreTests: XCTestCase {
         XCTAssertEqual(try parser.line("")?["method"].string, "turn/started")
         XCTAssertNil(try parser.line(""))
     }
+    func testSSEWireBytesPreserveBlankFramesAndUTF8() throws {
+        let wire = "data: {\"method\":\"host/ready\",\"params\":{}}\n\n: heartbeat\r\n\r\ndata: {\"method\":\"item/agentMessage/delta\",\"params\":{\"delta\":\"结果\"}}\r\n\r\n"
+        var parser = SSEByteParser(), events: [JSONValue] = []
+        for byte in wire.utf8 { if let event = try parser.byte(byte) { events.append(event) } }
+        XCTAssertEqual(events.map { $0["method"].string }, ["host/ready", "item/agentMessage/delta"])
+        XCTAssertEqual(events.last?["params"]["delta"].string, "结果")
+    }
     func testDecodedEndpointIsRevalidatedBeforeRequest() async throws {
         let decoded = try JSONDecoder().decode(Endpoint.self, from: Data(#"{"url":"http://192.168.1.8/"}"#.utf8))
         let api = LinkAPI(endpoint: decoded)

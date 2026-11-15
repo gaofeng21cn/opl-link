@@ -1,6 +1,7 @@
 import XCTest
 
 final class OPLLinkUITests: XCTestCase {
+    override func setUp() { continueAfterFailure = false }
     func testDemoShowsProjectsAndCanonicalStyleConversation() {
         let app = XCUIApplication(); app.launchArguments = ["--demo"]; app.launch()
         XCTAssertTrue(app.staticTexts["演示 MacBook Pro"].waitForExistence(timeout: 10))
@@ -30,5 +31,47 @@ final class OPLLinkUITests: XCTestCase {
     private func capture(_ app: XCUIApplication, _ name: String) {
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = name; screenshot.lifetime = .keepAlways; add(screenshot)
+    }
+    func testSourceHostCanonicalLoopWhenExplicitlyConfigured() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let file = env["OPL_LINK_LIVE_PAIRING_FILE"], let threadID = env["OPL_LINK_LIVE_THREAD"] else {
+            throw XCTSkip("Requires an explicitly configured source Host and one-time pairing file")
+        }
+        let pairing = try String(contentsOfFile: file, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        let app = XCUIApplication()
+        app.launchEnvironment["OPL_LINK_PAIRING_URL"] = pairing
+        app.launchEnvironment["OPL_LINK_ALLOW_LOOPBACK_HTTP"] = "1"
+        app.launch()
+        app.swipeDown()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 20)); search.tap(); search.typeText("OPL_LINK_SOURCE_OK")
+        let row = app.descendants(matching: .any)["thread-\(threadID)"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 20), "The paired source Host should expose its canonical thread")
+        row.tap()
+        let composer = app.textFields["messageComposer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 10))
+        let connected = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", " · 已完成")).firstMatch
+        XCTAssertTrue(connected.waitForExistence(timeout: 20))
+        let answer = app.staticTexts["OPL_LINK_IOS_OK"].firstMatch
+        if env["OPL_LINK_LIVE_READONLY"] == "1" { XCTAssertTrue(answer.waitForExistence(timeout: 20)) }
+        else if !answer.exists {
+            composer.tap()
+            composer.typeText("Only reply OPL_LINK_IOS_OK\n")
+            let send = app.buttons["sendMessage"]
+            let enabled = expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: send)
+            wait(for: [enabled], timeout: 5); send.tap()
+            XCTAssertTrue(answer.waitForExistence(timeout: 60))
+        }
+        capture(app, "source-host-ios-reply")
+        XCUIDevice.shared.press(.home); app.activate()
+        XCTAssertTrue(answer.waitForExistence(timeout: 20))
+        let restored = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", " · 已完成")).firstMatch
+        XCTAssertTrue(restored.waitForExistence(timeout: 20))
+        app.buttons["对话操作"].tap(); app.buttons["项目文件"].tap()
+        let fileRow = app.buttons.containing(.staticText, identifier: "source-result.md").firstMatch
+        XCTAssertTrue(fileRow.waitForExistence(timeout: 10)); fileRow.tap()
+        XCTAssertTrue(app.navigationBars["source-result.md"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["This file belongs to the task-owned workspace."].waitForExistence(timeout: 10))
+        capture(app, "source-host-file-preview")
     }
 }

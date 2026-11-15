@@ -1,9 +1,11 @@
 import Foundation
 import Security
 import LinkCore
+import os
 
 struct DeviceVault {
     private let service = "com.onepersonlab.link.v2"
+    private let logger = Logger(subsystem: "com.onepersonlab.link", category: "DeviceVault")
     func load() throws -> [Connection] {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                    kSecAttrAccount as String: "connections", kSecReturnData as String: true]
@@ -21,8 +23,8 @@ struct DeviceVault {
         if status == errSecItemNotFound {
             let addition = query.merging(update) { _, new in new }
             let inserted = SecItemAdd(addition as CFDictionary, nil)
-            guard inserted == errSecSuccess else { throw VaultError(inserted) }
-        } else if status != errSecSuccess { throw VaultError(status) }
+            guard inserted == errSecSuccess else { logger.error("Keychain insert failed: \(inserted, privacy: .public)"); throw VaultError(inserted) }
+        } else if status != errSecSuccess { logger.error("Keychain update failed: \(status, privacy: .public)"); throw VaultError(status) }
     }
 }
 struct VaultError: LocalizedError {

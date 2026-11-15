@@ -35,6 +35,25 @@ public struct SSEParser: Sendable {
     }
 }
 
+/// AsyncBytes.lines drops empty lines on supported Foundation implementations.
+/// SSE needs those blank lines to delimit events, so decode the wire bytes directly.
+public struct SSEByteParser: Sendable {
+    private var lineBytes = Data()
+    private var frames = SSEParser()
+    public init() {}
+    public mutating func byte(_ byte: UInt8) throws -> JSONValue? {
+        guard byte == 10 else {
+            lineBytes.append(byte)
+            guard lineBytes.count <= 8 * 1024 * 1024 else { throw LinkError.invalidResponse }
+            return nil
+        }
+        if lineBytes.last == 13 { lineBytes.removeLast() }
+        guard let line = String(data: lineBytes, encoding: .utf8) else { throw LinkError.invalidResponse }
+        lineBytes.removeAll(keepingCapacity: true)
+        return try frames.line(line)
+    }
+}
+
 public actor LinkAPI {
     public let endpoint: Endpoint
     private let token: String?
@@ -87,10 +106,10 @@ public actor LinkAPI {
                     let (bytes, response) = try await session.bytes(for: request)
                     try Self.validate(response, data: Data())
                     guard (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type")?.contains("text/event-stream") == true else { throw LinkError.invalidResponse }
-                    var parser = SSEParser()
-                    for try await line in bytes.lines {
+                    var parser = SSEByteParser()
+                    for try await byte in bytes {
                         try Task.checkCancellation()
-                        if let value = try parser.line(line) { continuation.yield(try OwnerEvent(value)) }
+                        if let value = try parser.byte(byte) { continuation.yield(try OwnerEvent(value)) }
                     }
                     continuation.finish()
                 } catch { continuation.finish(throwing: error) }

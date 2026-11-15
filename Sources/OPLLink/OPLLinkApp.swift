@@ -15,7 +15,7 @@ struct OPLLinkApp: App {
                 }
                 .onChange(of: scenePhase) { old, new in
                     if new == .background { model.suspend() }
-                    if old == .background, new == .active { Task { await model.resume() } }
+                    if new == .active { Task { await model.resume() } }
                 }
         }
     }

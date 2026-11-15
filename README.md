@@ -16,12 +16,14 @@ OPL Link 是 OPL App 的原生 iPhone / iPad 伴侣：离开电脑后继续同�
 npm test
 xcodegen generate
 xcodebuild -project OPLLink.xcodeproj -scheme OPLLink -destination 'generic/platform=iOS Simulator' -derivedDataPath /tmp/opl-link-derived CODE_SIGNING_ALLOWED=NO build
-xcodebuild -project OPLLink.xcodeproj -scheme OPLLink -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -derivedDataPath /tmp/opl-link-derived CODE_SIGNING_ALLOWED=NO test
+xcodebuild -project OPLLink.xcodeproj -scheme OPLLink -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -derivedDataPath /tmp/opl-link-derived CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM='' test
 ```
 
-`npm test` 验证本仓 JSON、资源与本地文档链接，并运行 LinkCore 状态及安全边界测试。构建的 SwiftPM 依赖由项目锁文件固定。Debug 构建传入 `--demo` 可审看示例数据；示例请求不会发送给电脑。源码 CI 只运行测试与未签名模拟器构建，不上传或发布 App。
+`npm test` 验证本仓 JSON、资源与本地文档链接，并运行 LinkCore 状态及安全边界测试。构建的 SwiftPM 依赖由项目锁文件固定。Debug 构建传入 `--demo` 可审看示例数据；示例请求不会发送给电脑。源码 CI 只运行测试与未签名模拟器构建，不上传或发布 App。实际连接的模拟器构建需保留 Xcode 的本地 ad-hoc 签名，使 Keychain 正常工作；不需要 Apple 设备分发签名。
 
-本次重构已在 iOS 26.5 模拟器完成原生构建、状态测试和对话/审批交互检查。源码 Host 联调、真机 HTTPS、网络恢复与 Apple 分发的完成边界见[交付说明](docs/delivery-plan.md)。测试或演示数据通过只证明对应层面。
+本次重构已在 iOS 26.5 模拟器完成原生构建、状态测试和对话/审批交互检查，并与真实 Studio source Host 完成同一对话续发与前后台恢复。真机 HTTPS、网络恢复与 Apple 分发的完成边界见[交付说明](docs/delivery-plan.md)。
+
+Source Host 联调用条件 UI test `testSourceHostCanonicalLoopWhenExplicitlyConfigured`：测试 runner 需显式配置 `OPL_LINK_LIVE_PAIRING_FILE`（权限 600 的一次性链接文件）和 `OPL_LINK_LIVE_THREAD`。普通测试自动跳过它。测试 fixture 是包含 `OPL_LINK_SOURCE_OK` 的任务专用对话及其 workspace 内的 `source-result.md`；`OPL_LINK_LIVE_READONLY=1` 只回读已有回答、恢复连接和预览文件。配对 secret 不放进源码、参数或日志。
 
 ## 文档与归属
 

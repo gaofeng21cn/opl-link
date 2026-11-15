@@ -2,6 +2,7 @@ import SwiftUI
 import Observation
 import LinkCore
 import UniformTypeIdentifiers
+import os
 
 @MainActor @Observable
 final class AppModel {
@@ -33,7 +34,9 @@ final class AppModel {
     private var generation: UUID { projection.epoch }
     private var snapshotRefreshTask: Task<Void, Never>?
     private var snapshotDirty = false
+    private var suspended = false
     private let vault = DeviceVault()
+    private let connectionLog = Logger(subsystem: "com.onepersonlab.link", category: "Connection")
     var connection: Connection? { connections.first { $0.id == selectedConnectionID } }
     var deviceName: String { demo ? "演示 MacBook Pro" : connection?.name ?? "尚未连接" }
     var online: Bool { demo || projection.isSynchronized }
@@ -92,7 +95,12 @@ final class AppModel {
             let connection = try await client.claim(code: pair.code, deviceName: UIDevice.current.name)
             var updated = connections.filter { $0.hostID != connection.hostID || $0.endpoint != connection.endpoint }
             updated.append(connection)
-            try vault.save(updated)
+            do { try vault.save(updated) }
+            catch {
+                let persistenceError = error
+                try? await LinkAPI(endpoint: pair.endpoint, token: connection.token).disconnect()
+                throw persistenceError
+            }
             connections = updated; selectedConnectionID = connection.id; selection = nil; attachments = []; selectedModel = ""; reasoningEffort = ""; connectionSheet = false; pairingInput = ""
             connecting = false
             await connectSelected()
@@ -122,7 +130,7 @@ final class AppModel {
             guard isCurrent(current, client) else { return }
             connecting = false
             beginStream(client, generation: current)
-        } catch { guard isCurrent(current, client) else { return }; connecting = false; self.error = error.localizedDescription }
+        } catch { guard isCurrent(current, client) else { return }; logFailure("setup", error); connecting = false; self.error = error.localizedDescription }
     }
     private func beginStream(_ client: LinkAPI, generation current: UUID) {
         streamTask = Task { [weak self] in
@@ -136,6 +144,7 @@ final class AppModel {
                             try await self.refresh(using: client, generation: current)
                             guard self.isCurrent(current, client), !Task.isCancelled else { return }
                             self.projection.isSynchronized = true; self.reconnecting = false; delay = 1
+                            self.connectionLog.notice("SSE canonical ready")
                         } else {
                             self.projection.apply(event)
                             if self.projection.needsThreadRefresh || ["thread/started", "thread/archived", "thread/unarchived", "codex/server-requests-cleared"].contains(event.method) {
@@ -145,6 +154,7 @@ final class AppModel {
                     }
                 } catch {
                     if Task.isCancelled || !self.isCurrent(current, client) { return }
+                    self.logFailure("stream", error)
                     if case LinkError.server(401, _, _) = error { self.error = error.localizedDescription; self.projection.disconnected(); return }
                 }
                 guard self.generation == current else { return }
@@ -164,7 +174,7 @@ final class AppModel {
                 try? await Task.sleep(for: .milliseconds(350))
                 guard !Task.isCancelled, self.isCurrent(current, client) else { return }
                 do { try await self.refresh(using: client, generation: current) }
-                catch { if self.isCurrent(current, client) { self.projection.disconnected() } }
+                catch { if !Task.isCancelled, self.isCurrent(current, client) { self.logFailure("snapshot", error); self.projection.disconnected() } }
             }
             if self.isCurrent(current, client) { self.snapshotRefreshTask = nil }
         }
@@ -333,8 +343,16 @@ final class AppModel {
             await connectSelected()
         } catch { if isCurrent(current, api) { self.error = "未能在电脑上撤销连接。\(error.localizedDescription)" } }
     }
-    func suspend() { pendingRequest = nil; if !demo { streamTask?.cancel(); snapshotRefreshTask?.cancel(); snapshotRefreshTask = nil; projection.disconnected() } }
-    func resume() async { if !demo, connection != nil { await connectSelected() } }
+    private func logFailure(_ phase: String, _ error: Error) {
+        if case let LinkError.server(status, code, _) = error { connectionLog.error("Connection \(phase, privacy: .public): HTTP \(status, privacy: .public) code \(code, privacy: .public)") }
+        else { let failure = error as NSError; connectionLog.error("Connection \(phase, privacy: .public): \(failure.domain, privacy: .public) \(failure.code, privacy: .public)") }
+    }
+    func suspend() { pendingRequest = nil; if !demo { suspended = true; connectionLog.notice("Scene suspended"); streamTask?.cancel(); snapshotRefreshTask?.cancel(); snapshotRefreshTask = nil; projection.disconnected() } }
+    func resume() async {
+        guard suspended else { return }
+        suspended = false
+        if !demo, connection != nil { await connectSelected() }
+    }
     func loadDemo() {
         streamTask?.cancel(); snapshotRefreshTask?.cancel(); snapshotRefreshTask = nil; snapshotDirty = false; demo = true; selection = nil; selectedConnectionID = nil
         projection = DemoContent.projection(); pendingRequest = nil; resetComposerOperation(); capabilities = Set(["startTurn", "listThreadWorkspace", "readCodexModels"]); models = []
