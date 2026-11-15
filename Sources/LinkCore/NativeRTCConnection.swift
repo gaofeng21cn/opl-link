@@ -182,8 +182,13 @@ extension NativeRTCConnection: RTCPeerConnectionDelegate, RTCDataChannelDelegate
     }
     func dataChannel(_ dataChannel: RTCDataChannel, didReceiveMessageWith buffer: RTCDataBuffer) {
         queue.async {
-            guard !self.closed, dataChannel === self.channel, buffer.isBinary else { self.finish(); return }
-            do { if let complete = try self.incoming.decode(buffer.data) { self.emit(.data(complete)) } }
+            guard !self.closed, dataChannel === self.channel, buffer.isBinary, buffer.data.count <= RTCChunkCodec.chunkBytes + 12 else { self.finish(); return }
+            do {
+                if let complete = try self.incoming.decode(buffer.data) {
+                    guard complete.count <= 65535 else { self.finish(); return }
+                    self.emit(.data(complete))
+                }
+            }
             catch { self.finish() }
         }
     }

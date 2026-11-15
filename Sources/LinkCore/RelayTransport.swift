@@ -16,6 +16,8 @@ actor RelayTransport {
     private var relayFallback = false
     private var bytesSent = 0
     private var bytesReceived = 0
+    private var earlyCiphertexts: [Data] = []
+    private var earlyCiphertextBytes = 0
     private var lastControlReceive = ContinuousClock.now
     private var controlWatchdog: Task<Void, Never>?
     private struct Pending {
@@ -212,6 +214,10 @@ actor RelayTransport {
             guard payload["step"].number == 2, let encoded = payload["data"].string, let noise, !noise.complete else { throw LinkError.invalidResponse }
             do { try noise.readHandshake(RemoteWire.unbase64URL(encoded)) } catch { throw LinkError.identityChanged }
             guard noise.complete else { throw LinkError.invalidResponse }
+            // WSS handshake and UDP DataChannel have independent delivery
+            // order. Authenticate the bounded early ciphertexts only now.
+            let buffered = earlyCiphertexts; earlyCiphertexts.removeAll(); earlyCiphertextBytes = 0
+            for bytes in buffered { try receiveEncrypted(bytes) }
             phase = "ready"
             readyTimeout?.cancel(); readyTimeout = nil; let completed = ready; ready = nil; completed?.resume()
         case "relay":
@@ -281,7 +287,11 @@ actor RelayTransport {
             try await sendControl(type, .object(fields), generation: generation)
         case .data(let bytes):
             guard selectedTransport != nil, selectedTransport != "relay" else { throw LinkError.invalidResponse }
-            try receiveEncrypted(bytes)
+            if noise?.complete == true { try receiveEncrypted(bytes) }
+            else {
+                guard phase == "noise", bytes.count <= 65535, earlyCiphertexts.count < 8, earlyCiphertextBytes + bytes.count <= 512 * 1024 else { throw LinkError.invalidResponse }
+                earlyCiphertexts.append(bytes); earlyCiphertextBytes += bytes.count
+            }
         case .closed:
             failed(noise?.complete == true ? LinkError.disconnected : RTCUnavailable(), generation: generation)
         }
@@ -337,6 +347,7 @@ actor RelayTransport {
         epoch = UUID(); negotiation?.cancel(); negotiation = nil; rtcEvents?.cancel(); rtcEvents = nil; rtc?.close(); rtc = nil
         controlWatchdog?.cancel(); controlWatchdog = nil
         selectedTransport = nil; bytesSent = 0; bytesReceived = 0; negotiated = []; negotiateTimeout = 12
+        earlyCiphertexts.removeAll(); earlyCiphertextBytes = 0
         receiverTask?.cancel(); receiverTask = nil; writer?.cancel(); writer = nil
         socket?.cancel(with: .goingAway, reason: nil); socket = nil
         readyTimeout?.cancel(); readyTimeout = nil; let completion = ready; ready = nil; completion?.resume(throwing: reason)
