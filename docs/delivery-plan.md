@@ -37,7 +37,7 @@ Duo 原生运行验收使用 iOS 27.2 SDK。当前源码 CI 的 Xcode 16.4 使�
 
 此前已实现并验证原生 Relay-only、每 host Keychain identity/refresh、固定 host 公钥的 Noise IK、loopback HTTP/SSE、受限上传与 ETag 范围下载。上游完整 IK fixture 的双方固定 static/ephemeral、两步握手与双向密文逐字节通过；真实 Node clatterjs 1.0.0 与 Swift swift-noise 双向随机握手及最大分片尺寸帧互通通过。未签名 iOS Simulator 构建通过。
 
-本轮任务专用 Duo 模拟器的扫码电脑身份确认、键盘输入与原生旋转草稿连续性 2 项 UI tests 通过，截图已回读。本地实际 Relay + DSH Host 与 Swift 客户端已完成 enrollment、固定公钥 Noise 内 claim、同一 canonical thread 读回、1 MiB + 117 bytes 分段 upload/inspect/delete、Range 下载全文比对、SSE ready、重新连接和双层撤销；执行器使用隔离的 canonical fakeCodex fixture，不冒充实际模型业务验收。公网 WSS、真实模型/真机及移动网络切换仍另列；既有视觉与 Debug 直连结果不替代这些验收。服务部署、远端 SSOT 吸收与 Apple 分发分别由当前任务 owner 收口。
+本轮任务专用 Duo 模拟器的扫码电脑身份确认、键盘输入与原生旋转草稿连续性 2 项 UI tests 通过，截图已回读。本地实际 Relay + DSH Host 与 Swift 客户端已完成 enrollment、固定公钥 Noise 内 claim、同一 canonical thread 读回、1 MiB + 117 bytes 分段 upload/inspect/delete、Range 下载全文比对、SSE ready、重新连接和双层撤销；执行器使用隔离的 canonical fakeCodex fixture。公网 WSS 与 TURN 补充证据见下；真实模型、物理手机与移动网络切换仍单独验收。服务部署、远端 SSOT 吸收与 Apple 分发分别由当前任务 owner 收口。
 
 原生 App 的实际 Relay/Host UI lane 已通过：扫码后人工确认电脑指纹、真实 Keychain 保存、读取 `thread-source`、键入草稿、Home → active 后重新同步并保留草稿、terminate → launch 不消费 QR 而从 Keychain 恢复，再次打开同一 thread 保留草稿且可写。该用例全程没有发送业务 turn。与上面的 Swift Core 文件/撤销链路共同证明本地真实 transport 和原生持久化；公网服务部署与移动网络仍由相应验收另行证明。
 
@@ -45,7 +45,7 @@ Duo 原生运行验收使用 iOS 27.2 SDK。当前源码 CI 的 Xcode 16.4 使�
 
 原生实现已加入成熟 WebRTC DataChannel 和上游信令/RTCH 分片，按服务实际能力依次尝试 LAN/P2P、TURN 和 WSS Relay；失败路径使用 fresh connection/Noise，业务未知结果继续禁止自动重发。`RemoteLiveTests/testManagedRelayRealHost` 对实际选择路径校验候选 pair 与双向密文字节；可用 `OPL_LINK_EXPECT_TRANSPORT` 指定本次应证明的 lan/p2p/turn/relay，并输出不含地址或凭据的 `OPL_LINK_TRANSPORT_EVIDENCE`。Debug `OPL_LINK_TEST_TRANSPORT=turn|relay` 只用于隔离资格验证，Release 沿默认顺序。
 
-本次新增 RTCH 边界、真实 selected candidate 分类、TURN/Direct ICE 过滤及 scoped ICE 请求测试。`npm test` 29 项中 27 项通过、2 项外部联调按未配置跳过；未签名 iOS Simulator 构建通过。公网原生证据独立追加；既有 Relay 结果只证明对应路径。
+本次新增 RTCH 边界、真实 selected candidate 分类、TURN/Direct ICE 过滤、scoped ICE 请求及托管上传预算/多片完整性测试。`npm test` 31 项中 29 项通过、2 项外部联调按未配置跳过；未签名 iOS Simulator 构建通过。
 
 隔离 canonical fakeCodex Host 与任务专用 iPhone Duo / iOS 27.2 的实际原生验证：
 
@@ -57,4 +57,14 @@ Duo 原生运行验收使用 iOS 27.2 SDK。当前源码 CI 的 Xcode 16.4 使�
 
 已通过的三条 lane 均完成 enrollment、加密 claim、同一 thread 读回、1 MiB + 117 bytes 多段上传/inspect/delete、512 KiB + 31 bytes 范围下载全文比对、SSE、fresh reconnect 与双层撤销；没有发送真实业务 turn。该证据不代表物理 iPhone、真实模型或移动网络验收。
 
-TURN lane 通过 Debug TURN-only 选择隔离数据路径；真实候选和双向业务证明 TURN，不能用配置字段或通道打开替代。最初 Docker loopback 映射可分配候选但返回数据不持续；同一官方 Host/客户端切到同 namespace 的原生 coturn 后完整通过，未修改 RTC/Noise 协议或放过 ICE failed。公网服务、物理手机与跨移动网络另行验收。
+TURN lane 通过 Debug TURN-only 选择隔离数据路径；真实候选和双向业务证明 TURN，不能用配置字段或通道打开替代。最初 Docker loopback 映射可分配候选但返回数据不持续；同一官方 Host/客户端切到同 namespace 的原生 coturn 后完整通过，未修改 RTC/Noise 协议或放过 ICE failed。
+
+## 公网 TURN 完整链路
+
+2026-11-16，任务专用 Duo / iOS 27.2 经生产 `https://link.medopl.com` 与生产 coturn，连接外网 Mac Host；客户端源码 `d4b9a450ad57e0faff39ddb985c96e64b24aab23`，Studio `be442af2a3bbf6300cab335395b3db178675f816`，Host 原生 WebRTC provider 为 `@roamhq/wrtc` 0.10.0。实际原生用例 `external-host-managed-upload-be442af-d4b9` 在 168.887 秒内完成 enrollment、固定公钥 Noise 内 claim/bootstrap、同一 thread 读回、1 MiB + 117 bytes 分片 upload/inspect/delete、下载全文比对、SSE、fresh reconnect 与双层撤销；xcresult 为 1 pass / 0 fail / 0 skip，进程正常退出。
+
+首连接实际 selected pair 为 local `relay` / remote `prflx`、`succeeded`，Noise 密文发送 1,890,810 bytes、接收 732,333 bytes，`relayFallback=false`。业务附件确实通过 TURN；末尾重新连接也完成 ICE/DataChannel 与加密业务。此前默认自适应公网用例已完成 direct attempt 后 fresh Relay 的同一完整业务链路。
+
+托管上传使用 128 KiB 顺序追加，既有 30 秒 RPC 与 15 秒单 Noise 帧发送期限保持不变。新增回归对普通数据和全 `0xff` 数据分别验证 1 MiB + 117 bytes 的 9 片完整性：真实双层 base64、DSHF、Noise、RTCH 往返后 offset、全文和 SHA-256 一致；含 1024 bytes 测试 Authorization 值时，每次追加的 DataChannel 总字节最多 235,066，低于 256 KiB。服务端 512 KiB 上限与直接 HTTP 的 512 KiB 分片保持不变。
+
+公网证据使用隔离 canonical fakeCodex fixture；物理 iPhone、真实模型业务、移动网络切换与 Apple 分发仍有各自验收入口。
