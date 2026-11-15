@@ -47,18 +47,26 @@ struct LinkNavigationContext: ViewModifier {
     let title: String
     let subtitle: String
     @ViewBuilder func body(content: Content) -> some View {
+        // Older SDKs cannot type-check navigationSubtitle behind a runtime check.
+        #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
             content.navigationTitle(title).navigationSubtitle(subtitle).navigationBarTitleDisplayMode(.inline)
         } else {
-            content.navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .principal) {
-                        VStack(spacing: 3) {
-                            Text(title).font(.headline).lineLimit(1)
-                            Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        }
+            legacyNavigation(content: content)
+        }
+        #else
+        legacyNavigation(content: content)
+        #endif
+    }
+    private func legacyNavigation(content: Content) -> some View {
+        content.navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    VStack(spacing: 3) {
+                        Text(title).font(.headline).lineLimit(1)
+                        Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
-        }
+            }
     }
 }
