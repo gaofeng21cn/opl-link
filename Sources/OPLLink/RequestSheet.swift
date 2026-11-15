@@ -1,0 +1,111 @@
+import SwiftUI
+import LinkCore
+
+struct RequestSheet: View {
+    @Bindable var model: AppModel
+    let request: PendingRequest
+    @Environment(\.dismiss) private var dismiss
+    @State private var page = 0
+    @State private var answers: [String: [String]] = [:]
+    @State private var custom: [String: String] = [:]
+    @State private var busy = false
+    @State private var failure: String?
+    private var changes: [FileChange] { request.scopedChanges(in: model.selectedConversation) }
+    private var readableScope: Bool { request.method != "item/fileChange/requestApproval" || (!changes.isEmpty && changes.allSatisfy { !$0.path.isEmpty && $0.diff != nil && ($0.diff?.utf8.count ?? 0) <= 65536 }) }
+    private var questions: [JSONValue] { request.params["questions"].array }
+    private var current: JSONValue { questions.indices.contains(page) ? questions[page] : .null }
+    private var questionID: String { current["id"].string ?? "question-\(page)" }
+    private var ready: Bool { !questions.isEmpty && questions.enumerated().allSatisfy { index, q in let key = q["id"].string ?? "question-\(index)"; return !(answers[key] ?? []).isEmpty || !(custom[key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } }
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    if model.demo { Label("演示请求，不会发送给电脑", systemImage: "play.circle").font(.caption).foregroundStyle(.secondary) }
+                    if request.isQuestion { questionContent }
+                    else {
+                        Text(request.canApprove ? "允许这次操作？" : "请在电脑上处理").font(.title2.bold())
+                        if let reason = request.params["reason"].string { Text(reason).font(.body).fixedSize(horizontal: false, vertical: true) }
+                        if let command = request.params["command"].string {
+                            ScrollView(.horizontal) { Text(command).font(.system(.subheadline, design: .monospaced)).textSelection(.enabled).padding(14) }
+                                .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+                        }
+                        if let cwd = request.params["cwd"].string { Label(cwd, systemImage: "folder").font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
+                        if !request.canApprove { Text("这类权限需要在电脑上确认，手机不会替你扩大授权范围。").foregroundStyle(.secondary) }
+                        if request.method == "item/fileChange/requestApproval" {
+                            if readableScope {
+                                ForEach(Array(changes.enumerated()), id: \.offset) { _, change in
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        Label(change.path, systemImage: "doc.badge.gearshape").font(.subheadline.weight(.medium)).textSelection(.enabled)
+                                        ScrollView(.horizontal) { Text(change.diff ?? "").font(.system(.caption, design: .monospaced)).textSelection(.enabled).padding(12) }
+                                            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+                                    }
+                                }
+                            } else { Text("尚未取得这次请求对应的完整变更，请在电脑上审阅并允许。手机仍可拒绝本次操作。").font(.subheadline).foregroundStyle(.secondary) }
+                        }
+                    }
+                    if let failure { Text(failure).font(.footnote).foregroundStyle(.red) }
+                }.padding(24).frame(maxWidth: 640).frame(maxWidth: .infinity)
+            }
+            .safeAreaInset(edge: .bottom) { actions.padding(20).background(.regularMaterial) }
+            .navigationTitle(request.title).navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("稍后") { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+    }
+    @ViewBuilder private var questionContent: some View {
+        if questions.isEmpty {
+            Text("问题内容尚未同步").font(.title2.bold())
+            Text("请刷新桌面对话后重试。").foregroundStyle(.secondary)
+        } else {
+            if questions.count > 1 { Text("问题 \(page + 1) / \(questions.count)").font(.subheadline).foregroundStyle(.secondary) }
+            Text(current["question"].string ?? current["header"].string ?? "需要你的意见").font(.title2.bold())
+            ForEach(Array(current["options"].array.enumerated()), id: \.offset) { _, option in
+                let label = option["label"].string ?? ""
+                Button {
+                    answers[questionID] = [label]; custom[questionID] = ""
+                } label: {
+                    HStack(alignment: .top, spacing: 12) {
+                        Image(systemName: (answers[questionID] ?? []).contains(label) ? "checkmark.circle.fill" : "circle").padding(.top, 2)
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(label).font(.body.weight(.medium)).foregroundStyle(.primary)
+                            if let description = option["description"].string { Text(description).font(.subheadline).foregroundStyle(.secondary) }
+                        }; Spacer(minLength: 0)
+                    }.padding(15).frame(maxWidth: .infinity, alignment: .leading)
+                        .background((answers[questionID] ?? []).contains(label) ? Color.primary.opacity(0.07) : Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+                }.buttonStyle(.plain)
+            }
+            if current["isSecret"].bool == true {
+                SecureField("输入你的回答", text: Binding(get: { custom[questionID] ?? "" }, set: { custom[questionID] = $0; answers[questionID] = [] })).textFieldStyle(.roundedBorder)
+            } else {
+                TextField("或输入你的回答", text: Binding(get: { custom[questionID] ?? "" }, set: { custom[questionID] = $0; answers[questionID] = [] }), axis: .vertical)
+                    .lineLimit(2...6).padding(14).background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+            }
+        }
+    }
+    @ViewBuilder private var actions: some View {
+        if request.isQuestion {
+            HStack(spacing: 12) {
+                if page > 0 { Button("上一题") { page -= 1 }.buttonStyle(.bordered).controlSize(.large) }
+                Button(page < questions.count - 1 ? "下一题" : "提交回答") {
+                    if page < questions.count - 1 { page += 1 }
+                    else {
+                        var submitted = answers
+                        for (key, text) in custom where !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { submitted[key] = [text] }
+                        perform(request.answers(submitted))
+                    }
+                }.buttonStyle(.borderedProminent).controlSize(.large).frame(maxWidth: .infinity)
+                    .disabled(busy || (page == questions.count - 1 && !ready))
+            }
+        } else if request.canApprove {
+            HStack(spacing: 14) {
+                if request.canDecline { Button("拒绝") { perform(request.decision(false)) }.buttonStyle(.bordered).frame(maxWidth: .infinity) }
+                if request.canAccept && readableScope { Button("允许本次") { perform(request.decision(true)) }.buttonStyle(.borderedProminent).frame(maxWidth: .infinity).accessibilityIdentifier("approveOnce") }
+                else { Button("到电脑上处理") { dismiss() }.buttonStyle(.bordered).frame(maxWidth: .infinity) }
+            }.controlSize(.large).disabled(busy)
+        } else { Button("回到对话") { dismiss() }.buttonStyle(.borderedProminent).controlSize(.large).frame(maxWidth: .infinity) }
+    }
+    private func perform(_ payload: JSONValue) {
+        busy = true
+        Task { if await model.respond(request, payload: payload) { dismiss() } else { failure = model.error }; busy = false }
+    }
+}

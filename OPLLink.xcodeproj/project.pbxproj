@@ -7,45 +7,26 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		02965E61F92D5D5313F0AF4A /* BrokerClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22E5692F0F35639DC5936EE1 /* BrokerClient.swift */; };
-		040C97653C289EAA6A7F52BB /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4AC13009A401F42C91BFC79 /* RootView.swift */; };
-		1B5FA1095F6E92F7571AA31D /* ConversationListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D2A445541A65481B03484F1 /* ConversationListView.swift */; };
-		20586E563FF212B18793310C /* ConversationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1C176F1CDF3EA49EF400F58 /* ConversationView.swift */; };
-		236A56264588411E1DD35980 /* LinkDesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 864909BD83763923485545A3 /* LinkDesignSystem.swift */; };
-		23C899EA255929E7E55652B8 /* PushNotifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BF633A06DEA6DD1FE871E69 /* PushNotifications.swift */; };
-		2B6B6BA02A826D0D5286975F /* ProtectedAppStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15B63EC5FB0ED5D412C0CA4E /* ProtectedAppStorage.swift */; };
-		31233106C411FB3AAF5CF493 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04A0084D630B4F36EF937710 /* SettingsView.swift */; };
-		49048D3AA9E88FDA0B808981 /* BrokerWireTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B9880DAF208A640603FE0E4 /* BrokerWireTests.swift */; };
-		591677CD31D8A400D07C7AB9 /* RemoteSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7B3A1BE2878CD37782FEEBE /* RemoteSession.swift */; };
-		6DF7D89B09C5C1AD2E78EA0D /* ModelFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45440EBF6652F973C1125566 /* ModelFlowTests.swift */; };
-		71F570F1D2DEB4FEEC010BC1 /* StateAndPrivacyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 104F9E6C873D5691E00F313E /* StateAndPrivacyTests.swift */; };
-		836D1B600DDEEEE8243490CE /* DeterministicTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37B4B326CFBB1362548CE815 /* DeterministicTransport.swift */; };
-		888D1DD4951ACF6D7251E498 /* ReleaseContentLock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25756B48AFC78AAB8E0F9224 /* ReleaseContentLock.swift */; };
-		A8C797D040C51D7835E93669 /* Ably in Frameworks */ = {isa = PBXBuildFile; productRef = C62A636DA569378F4FB2E067 /* Ably */; };
-		B2CB7FA49641AC0D8C684F08 /* AppEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8AD81E8D1F70CFAC73AADBB /* AppEnvironment.swift */; };
-		BD5F28B4127FF7EE3C4091A3 /* PairingState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D5810484EA37A6BD992685E /* PairingState.swift */; };
-		C64149D694815F91CEB4DE0D /* EnvelopeCrypto.swift in Sources */ = {isa = PBXBuildFile; fileRef = 593393A29C841F83CAF04AEB /* EnvelopeCrypto.swift */; };
-		CFA1C435E90186D7E20A2389 /* EnvelopeCryptoTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE5602E75D336C64866BA0A /* EnvelopeCryptoTests.swift */; };
-		D29129A66BAF2BC89F351861 /* LinkAppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3D5A0BED0CD7137621258DC /* LinkAppModel.swift */; };
+		0C6CB84FACFA1CA4F4CC4697 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73FB7570BBA63DEC0F390405 /* AppModel.swift */; };
+		1F376E72AABA0E534636AD05 /* ConversationScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1FA697F1664654087C7ACD0 /* ConversationScreen.swift */; };
+		4FAA263BE838FFB42ACA27AC /* MarkdownUI in Frameworks */ = {isa = PBXBuildFile; productRef = 9ECE8B7C34CC113A2457D07F /* MarkdownUI */; };
+		510ADDD94436AC6A5FB381CD /* WorkspaceSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 461EE0E73B3A52E51895895B /* WorkspaceSheet.swift */; };
+		5298989B0F07DD5CC00CC0DE /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BA56E81D924768BB4DF6A35 /* RootView.swift */; };
+		9393C7A9DB757192819E7597 /* DemoContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7A63E0560E2FFA6E84F3734 /* DemoContent.swift */; };
+		A1054D942AC1F9CBCCCC1BE7 /* RequestSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B999F1673936C505620EDA7 /* RequestSheet.swift */; };
+		A8C797D040C51D7835E93669 /* LinkCore in Frameworks */ = {isa = PBXBuildFile; productRef = 11B59B67CFEAF77E65887746 /* LinkCore */; };
+		C40540B20D1EA620A9077ADF /* cmark-gfm.txt in Resources */ = {isa = PBXBuildFile; fileRef = 2A60084E1B7E819975ECED43 /* cmark-gfm.txt */; };
+		CB97CEBB94E62A1BAC980B28 /* Persistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F1138F3A3C822BD001BE73F /* Persistence.swift */; };
+		CC439D68587C6E1847DADCFD /* MarkdownUI.txt in Resources */ = {isa = PBXBuildFile; fileRef = 54D6188719CFC099FAD392AB /* MarkdownUI.txt */; };
+		D3A9F5674E96AEE33439C7A0 /* OPLLinkApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8AAACA4E9FCDB57D40A5F21 /* OPLLinkApp.swift */; };
+		DC6BA9E1A905BED0E16671D6 /* NetworkImage.txt in Resources */ = {isa = PBXBuildFile; fileRef = 03824564200ED492F45FE17D /* NetworkImage.txt */; };
+		DCD1949D48E7821227263F18 /* PairingSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39E2A7FD1FF86513912B3C38 /* PairingSheet.swift */; };
 		DFF2FA9B234EB533D50876EB /* OPLLinkUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FBEEC6F8FFA66A6243200B8 /* OPLLinkUITests.swift */; };
-		E8D632EFB85C8A0B827073B6 /* PairingViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB36B18C6E49954F1E07AAF9 /* PairingViews.swift */; };
-		EC01BEC0AB459245D4F6CF74 /* OPLLinkApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8868FCEC6370842B5725842 /* OPLLinkApp.swift */; };
-		EE2E19A4A06AA478BCF4910F /* AblyRemoteTransportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B36383869D645F2BA9C16B3 /* AblyRemoteTransportTests.swift */; };
-		EFA7A15A9238DBA16A443453 /* RemoteTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51112B703A2FB623B3CC7E2D /* RemoteTransport.swift */; };
-		F2DC493C1B5A8D92C1F3DC90 /* RemoteWire.swift in Sources */ = {isa = PBXBuildFile; fileRef = 374FF2A182326E4D678428DE /* RemoteWire.swift */; };
-		F51DA9298073DF04D1603114 /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6A32737564FBB94DFC59D75 /* KeychainStore.swift */; };
-		F7A3F1D77ED69DD6948AA83B /* AblyRemoteTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = F14B50970F0564E07E9E77D3 /* AblyRemoteTransport.swift */; };
+		E9DCADF5B15B52CB17DE07E2 /* MarkdownText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D0D4E7704E7469551BE9368 /* MarkdownText.swift */; };
 		F8AC0A8985F03E19C8BCDDB5 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 51F30E5B968EC70A5B308DD5 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
-		2A8304DBF2316925B23414BE /* PBXContainerItemProxy */ = {
-			isa = PBXContainerItemProxy;
-			containerPortal = A23FC45B2280B76605E009C0 /* Project object */;
-			proxyType = 1;
-			remoteGlobalIDString = 70A104C73080A24CD492EE07;
-			remoteInfo = OPLLink;
-		};
 		87218619566B07A40B8C19F3 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = A23FC45B2280B76605E009C0 /* Project object */;
@@ -56,37 +37,25 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
-		04A0084D630B4F36EF937710 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		03824564200ED492F45FE17D /* NetworkImage.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = NetworkImage.txt; sourceTree = "<group>"; };
 		0FBEEC6F8FFA66A6243200B8 /* OPLLinkUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OPLLinkUITests.swift; sourceTree = "<group>"; };
-		104F9E6C873D5691E00F313E /* StateAndPrivacyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StateAndPrivacyTests.swift; sourceTree = "<group>"; };
-		15B63EC5FB0ED5D412C0CA4E /* ProtectedAppStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProtectedAppStorage.swift; sourceTree = "<group>"; };
-		1B36383869D645F2BA9C16B3 /* AblyRemoteTransportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AblyRemoteTransportTests.swift; sourceTree = "<group>"; };
-		1D2A445541A65481B03484F1 /* ConversationListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationListView.swift; sourceTree = "<group>"; };
-		22E5692F0F35639DC5936EE1 /* BrokerClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrokerClient.swift; sourceTree = "<group>"; };
-		25756B48AFC78AAB8E0F9224 /* ReleaseContentLock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReleaseContentLock.swift; sourceTree = "<group>"; };
-		374FF2A182326E4D678428DE /* RemoteWire.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteWire.swift; sourceTree = "<group>"; };
-		37B4B326CFBB1362548CE815 /* DeterministicTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeterministicTransport.swift; sourceTree = "<group>"; };
+		2A60084E1B7E819975ECED43 /* cmark-gfm.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "cmark-gfm.txt"; sourceTree = "<group>"; };
+		39E2A7FD1FF86513912B3C38 /* PairingSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingSheet.swift; sourceTree = "<group>"; };
 		3A408C919CA8C0B7C1C33613 /* OPLLink.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = OPLLink.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		3D5810484EA37A6BD992685E /* PairingState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingState.swift; sourceTree = "<group>"; };
-		45440EBF6652F973C1125566 /* ModelFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelFlowTests.swift; sourceTree = "<group>"; };
-		51112B703A2FB623B3CC7E2D /* RemoteTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteTransport.swift; sourceTree = "<group>"; };
+		3BA56E81D924768BB4DF6A35 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		461EE0E73B3A52E51895895B /* WorkspaceSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceSheet.swift; sourceTree = "<group>"; };
 		51F30E5B968EC70A5B308DD5 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
-		593393A29C841F83CAF04AEB /* EnvelopeCrypto.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EnvelopeCrypto.swift; sourceTree = "<group>"; };
+		54D6188719CFC099FAD392AB /* MarkdownUI.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = MarkdownUI.txt; sourceTree = "<group>"; };
 		59441092961778B49D1BFC52 /* OPLLinkUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = OPLLinkUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		864909BD83763923485545A3 /* LinkDesignSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkDesignSystem.swift; sourceTree = "<group>"; };
-		87927EF6B66C2B2FAB2E70F3 /* OPLLinkTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = OPLLinkTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		9B9880DAF208A640603FE0E4 /* BrokerWireTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrokerWireTests.swift; sourceTree = "<group>"; };
-		9BF633A06DEA6DD1FE871E69 /* PushNotifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushNotifications.swift; sourceTree = "<group>"; };
-		A3D5A0BED0CD7137621258DC /* LinkAppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkAppModel.swift; sourceTree = "<group>"; };
-		B8868FCEC6370842B5725842 /* OPLLinkApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OPLLinkApp.swift; sourceTree = "<group>"; };
-		C1C176F1CDF3EA49EF400F58 /* ConversationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationView.swift; sourceTree = "<group>"; };
-		C7B3A1BE2878CD37782FEEBE /* RemoteSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteSession.swift; sourceTree = "<group>"; };
-		D4AC13009A401F42C91BFC79 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
-		D6A32737564FBB94DFC59D75 /* KeychainStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainStore.swift; sourceTree = "<group>"; };
-		D8AD81E8D1F70CFAC73AADBB /* AppEnvironment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppEnvironment.swift; sourceTree = "<group>"; };
-		EB36B18C6E49954F1E07AAF9 /* PairingViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingViews.swift; sourceTree = "<group>"; };
-		F14B50970F0564E07E9E77D3 /* AblyRemoteTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AblyRemoteTransport.swift; sourceTree = "<group>"; };
-		FAE5602E75D336C64866BA0A /* EnvelopeCryptoTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EnvelopeCryptoTests.swift; sourceTree = "<group>"; };
+		5D0D4E7704E7469551BE9368 /* MarkdownText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownText.swift; sourceTree = "<group>"; };
+		5F1138F3A3C822BD001BE73F /* Persistence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Persistence.swift; sourceTree = "<group>"; };
+		73FB7570BBA63DEC0F390405 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
+		7589922F4AF4078CDEBAC926 /* opl-link */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "opl-link"; path = .; sourceTree = SOURCE_ROOT; };
+		759EF6F81EA0A6331F7B433C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		7B999F1673936C505620EDA7 /* RequestSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RequestSheet.swift; sourceTree = "<group>"; };
+		B7A63E0560E2FFA6E84F3734 /* DemoContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoContent.swift; sourceTree = "<group>"; };
+		C1FA697F1664654087C7ACD0 /* ConversationScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationScreen.swift; sourceTree = "<group>"; };
+		F8AAACA4E9FCDB57D40A5F21 /* OPLLinkApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OPLLinkApp.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -94,101 +63,55 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				A8C797D040C51D7835E93669 /* Ably in Frameworks */,
+				A8C797D040C51D7835E93669 /* LinkCore in Frameworks */,
+				4FAA263BE838FFB42ACA27AC /* MarkdownUI in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
-		1880A26ADB9544BD6BC8A8DD /* Broker */ = {
+		240344832ADDF12237E14C18 /* ThirdPartyLicenses */ = {
 			isa = PBXGroup;
 			children = (
-				22E5692F0F35639DC5936EE1 /* BrokerClient.swift */,
+				2A60084E1B7E819975ECED43 /* cmark-gfm.txt */,
+				54D6188719CFC099FAD392AB /* MarkdownUI.txt */,
+				03824564200ED492F45FE17D /* NetworkImage.txt */,
 			);
-			path = Broker;
-			sourceTree = "<group>";
-		};
-		1F0ECE4B80AE5254A112FC4B /* App */ = {
-			isa = PBXGroup;
-			children = (
-				D8AD81E8D1F70CFAC73AADBB /* AppEnvironment.swift */,
-				A3D5A0BED0CD7137621258DC /* LinkAppModel.swift */,
-				B8868FCEC6370842B5725842 /* OPLLinkApp.swift */,
-				9BF633A06DEA6DD1FE871E69 /* PushNotifications.swift */,
-			);
-			path = App;
+			path = ThirdPartyLicenses;
 			sourceTree = "<group>";
 		};
 		2F944DEF057EA932433EB834 /* OPLLink */ = {
 			isa = PBXGroup;
 			children = (
-				1F0ECE4B80AE5254A112FC4B /* App */,
-				1880A26ADB9544BD6BC8A8DD /* Broker */,
-				6BD2734E89D60D2A70C0E66A /* Demo */,
-				9584488089A60902B20CC34F /* Domain */,
-				757DB2D7ABFF59255F393854 /* Persistence */,
-				47437E1DBACC8B790498C892 /* Security */,
-				D7E0855AD82715E8CD5BAF35 /* Transport */,
-				6BFEE3C26E643BC4AEDC08A4 /* UI */,
+				73FB7570BBA63DEC0F390405 /* AppModel.swift */,
+				C1FA697F1664654087C7ACD0 /* ConversationScreen.swift */,
+				B7A63E0560E2FFA6E84F3734 /* DemoContent.swift */,
+				759EF6F81EA0A6331F7B433C /* Info.plist */,
+				5D0D4E7704E7469551BE9368 /* MarkdownText.swift */,
+				F8AAACA4E9FCDB57D40A5F21 /* OPLLinkApp.swift */,
+				39E2A7FD1FF86513912B3C38 /* PairingSheet.swift */,
+				5F1138F3A3C822BD001BE73F /* Persistence.swift */,
+				7B999F1673936C505620EDA7 /* RequestSheet.swift */,
+				3BA56E81D924768BB4DF6A35 /* RootView.swift */,
+				461EE0E73B3A52E51895895B /* WorkspaceSheet.swift */,
 			);
 			path = OPLLink;
 			sourceTree = "<group>";
 		};
-		47437E1DBACC8B790498C892 /* Security */ = {
+		40942A646DA2DEB2A8E00CE7 /* Packages */ = {
 			isa = PBXGroup;
 			children = (
-				593393A29C841F83CAF04AEB /* EnvelopeCrypto.swift */,
-				D6A32737564FBB94DFC59D75 /* KeychainStore.swift */,
+				7589922F4AF4078CDEBAC926 /* opl-link */,
 			);
-			path = Security;
-			sourceTree = "<group>";
-		};
-		557BB7B7002FB367594C25BC /* OPLLinkTests */ = {
-			isa = PBXGroup;
-			children = (
-				1B36383869D645F2BA9C16B3 /* AblyRemoteTransportTests.swift */,
-				9B9880DAF208A640603FE0E4 /* BrokerWireTests.swift */,
-				FAE5602E75D336C64866BA0A /* EnvelopeCryptoTests.swift */,
-				45440EBF6652F973C1125566 /* ModelFlowTests.swift */,
-				104F9E6C873D5691E00F313E /* StateAndPrivacyTests.swift */,
-			);
-			path = OPLLinkTests;
-			sourceTree = "<group>";
-		};
-		6BD2734E89D60D2A70C0E66A /* Demo */ = {
-			isa = PBXGroup;
-			children = (
-				37B4B326CFBB1362548CE815 /* DeterministicTransport.swift */,
-			);
-			path = Demo;
-			sourceTree = "<group>";
-		};
-		6BFEE3C26E643BC4AEDC08A4 /* UI */ = {
-			isa = PBXGroup;
-			children = (
-				1D2A445541A65481B03484F1 /* ConversationListView.swift */,
-				C1C176F1CDF3EA49EF400F58 /* ConversationView.swift */,
-				864909BD83763923485545A3 /* LinkDesignSystem.swift */,
-				EB36B18C6E49954F1E07AAF9 /* PairingViews.swift */,
-				D4AC13009A401F42C91BFC79 /* RootView.swift */,
-				04A0084D630B4F36EF937710 /* SettingsView.swift */,
-			);
-			path = UI;
-			sourceTree = "<group>";
-		};
-		757DB2D7ABFF59255F393854 /* Persistence */ = {
-			isa = PBXGroup;
-			children = (
-				15B63EC5FB0ED5D412C0CA4E /* ProtectedAppStorage.swift */,
-			);
-			path = Persistence;
+			name = Packages;
 			sourceTree = "<group>";
 		};
 		91692D25BA478C3B8E06B2A7 /* Resources */ = {
 			isa = PBXGroup;
 			children = (
 				51F30E5B968EC70A5B308DD5 /* Assets.xcassets */,
+				240344832ADDF12237E14C18 /* ThirdPartyLicenses */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -196,27 +119,15 @@
 		9307F99F3DC773B5EB8BB3E7 /* Tests */ = {
 			isa = PBXGroup;
 			children = (
-				557BB7B7002FB367594C25BC /* OPLLinkTests */,
 				EC6341A2CC0F7CAD9775C36E /* OPLLinkUITests */,
 			);
 			path = Tests;
-			sourceTree = "<group>";
-		};
-		9584488089A60902B20CC34F /* Domain */ = {
-			isa = PBXGroup;
-			children = (
-				3D5810484EA37A6BD992685E /* PairingState.swift */,
-				25756B48AFC78AAB8E0F9224 /* ReleaseContentLock.swift */,
-				374FF2A182326E4D678428DE /* RemoteWire.swift */,
-			);
-			path = Domain;
 			sourceTree = "<group>";
 		};
 		CC8B02E042E660991C8A507F /* Products */ = {
 			isa = PBXGroup;
 			children = (
 				3A408C919CA8C0B7C1C33613 /* OPLLink.app */,
-				87927EF6B66C2B2FAB2E70F3 /* OPLLinkTests.xctest */,
 				59441092961778B49D1BFC52 /* OPLLinkUITests.xctest */,
 			);
 			name = Products;
@@ -230,16 +141,6 @@
 			path = Sources;
 			sourceTree = "<group>";
 		};
-		D7E0855AD82715E8CD5BAF35 /* Transport */ = {
-			isa = PBXGroup;
-			children = (
-				F14B50970F0564E07E9E77D3 /* AblyRemoteTransport.swift */,
-				C7B3A1BE2878CD37782FEEBE /* RemoteSession.swift */,
-				51112B703A2FB623B3CC7E2D /* RemoteTransport.swift */,
-			);
-			path = Transport;
-			sourceTree = "<group>";
-		};
 		EC6341A2CC0F7CAD9775C36E /* OPLLinkUITests */ = {
 			isa = PBXGroup;
 			children = (
@@ -251,6 +152,7 @@
 		FB040BF1032E0343F9CB58B4 = {
 			isa = PBXGroup;
 			children = (
+				40942A646DA2DEB2A8E00CE7 /* Packages */,
 				91692D25BA478C3B8E06B2A7 /* Resources */,
 				D203B866B093CFFFAD849F45 /* Sources */,
 				9307F99F3DC773B5EB8BB3E7 /* Tests */,
@@ -279,29 +181,10 @@
 			productReference = 59441092961778B49D1BFC52 /* OPLLinkUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
-		6E720198E6E780B8A7691298 /* OPLLinkTests */ = {
-			isa = PBXNativeTarget;
-			buildConfigurationList = 126960916B1E7D353C1498EF /* Build configuration list for PBXNativeTarget "OPLLinkTests" */;
-			buildPhases = (
-				9B2AB9B476DBEA8C87B85650 /* Sources */,
-			);
-			buildRules = (
-			);
-			dependencies = (
-				5E778912CDA777A82AFAB399 /* PBXTargetDependency */,
-			);
-			name = OPLLinkTests;
-			packageProductDependencies = (
-			);
-			productName = OPLLinkTests;
-			productReference = 87927EF6B66C2B2FAB2E70F3 /* OPLLinkTests.xctest */;
-			productType = "com.apple.product-type.bundle.unit-test";
-		};
 		70A104C73080A24CD492EE07 /* OPLLink */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 2686F456B447DA55D6DFF871 /* Build configuration list for PBXNativeTarget "OPLLink" */;
 			buildPhases = (
-				E53E04F764CD44167B302EE8 /* Validate canonical release cohort */,
 				2A1CF8AC70A58117D19EC9C1 /* Sources */,
 				2A6054DC3271F4AC1ACED1BD /* Resources */,
 				B64EC66D569F23B8B7018879 /* Frameworks */,
@@ -312,7 +195,8 @@
 			);
 			name = OPLLink;
 			packageProductDependencies = (
-				C62A636DA569378F4FB2E067 /* Ably */,
+				11B59B67CFEAF77E65887746 /* LinkCore */,
+				9ECE8B7C34CC113A2457D07F /* MarkdownUI */,
 			);
 			productName = OPLLink;
 			productReference = 3A408C919CA8C0B7C1C33613 /* OPLLink.app */;
@@ -332,10 +216,6 @@
 						ProvisioningStyle = Automatic;
 						TestTargetID = 70A104C73080A24CD492EE07;
 					};
-					6E720198E6E780B8A7691298 = {
-						DevelopmentTeam = SVVC4TA784;
-						ProvisioningStyle = Automatic;
-					};
 					70A104C73080A24CD492EE07 = {
 						DevelopmentTeam = SVVC4TA784;
 						ProvisioningStyle = Automatic;
@@ -352,7 +232,8 @@
 			mainGroup = FB040BF1032E0343F9CB58B4;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				55CF6AFB73778D4C172F8C02 /* XCRemoteSwiftPackageReference "ably-cocoa" */,
+				2CBDD6F82D0CD8FBA7A32BD8 /* XCRemoteSwiftPackageReference "swift-markdown-ui" */,
+				E0A5614573C0E6FE0349A08F /* XCLocalSwiftPackageReference "." */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = CC8B02E042E660991C8A507F /* Products */;
@@ -360,7 +241,6 @@
 			projectRoot = "";
 			targets = (
 				70A104C73080A24CD492EE07 /* OPLLink */,
-				6E720198E6E780B8A7691298 /* OPLLinkTests */,
 				3FF0C0A0B02CCCFACF7EDFD3 /* OPLLinkUITests */,
 			);
 		};
@@ -372,35 +252,13 @@
 			buildActionMask = 2147483647;
 			files = (
 				F8AC0A8985F03E19C8BCDDB5 /* Assets.xcassets in Resources */,
+				CC439D68587C6E1847DADCFD /* MarkdownUI.txt in Resources */,
+				DC6BA9E1A905BED0E16671D6 /* NetworkImage.txt in Resources */,
+				C40540B20D1EA620A9077ADF /* cmark-gfm.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
-
-/* Begin PBXShellScriptBuildPhase section */
-		E53E04F764CD44167B302EE8 /* Validate canonical release cohort */ = {
-			isa = PBXShellScriptBuildPhase;
-			alwaysOutOfDate = 1;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-			);
-			inputPaths = (
-				"$(SRCROOT)/release-cohort.json",
-			);
-			name = "Validate canonical release cohort";
-			outputFileListPaths = (
-			);
-			outputPaths = (
-				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/release-cohort.json",
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "node \"${SRCROOT}/scripts/validate-release-cohort.mjs\" \"${SRCROOT}/release-cohort.json\"\nif [ -f \"${SRCROOT}/release-cohort.json\" ]; then\n  mkdir -p \"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}\"\n  cp \"${SRCROOT}/release-cohort.json\" \"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/release-cohort.json\"\nfi\n";
-			showEnvVarsInLog = 0;
-		};
-/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		23735EC6A625C645516CD100 /* Sources */ = {
@@ -415,39 +273,16 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				F7A3F1D77ED69DD6948AA83B /* AblyRemoteTransport.swift in Sources */,
-				B2CB7FA49641AC0D8C684F08 /* AppEnvironment.swift in Sources */,
-				02965E61F92D5D5313F0AF4A /* BrokerClient.swift in Sources */,
-				1B5FA1095F6E92F7571AA31D /* ConversationListView.swift in Sources */,
-				20586E563FF212B18793310C /* ConversationView.swift in Sources */,
-				836D1B600DDEEEE8243490CE /* DeterministicTransport.swift in Sources */,
-				C64149D694815F91CEB4DE0D /* EnvelopeCrypto.swift in Sources */,
-				F51DA9298073DF04D1603114 /* KeychainStore.swift in Sources */,
-				D29129A66BAF2BC89F351861 /* LinkAppModel.swift in Sources */,
-				236A56264588411E1DD35980 /* LinkDesignSystem.swift in Sources */,
-				EC01BEC0AB459245D4F6CF74 /* OPLLinkApp.swift in Sources */,
-				BD5F28B4127FF7EE3C4091A3 /* PairingState.swift in Sources */,
-				E8D632EFB85C8A0B827073B6 /* PairingViews.swift in Sources */,
-				2B6B6BA02A826D0D5286975F /* ProtectedAppStorage.swift in Sources */,
-				23C899EA255929E7E55652B8 /* PushNotifications.swift in Sources */,
-				888D1DD4951ACF6D7251E498 /* ReleaseContentLock.swift in Sources */,
-				591677CD31D8A400D07C7AB9 /* RemoteSession.swift in Sources */,
-				EFA7A15A9238DBA16A443453 /* RemoteTransport.swift in Sources */,
-				F2DC493C1B5A8D92C1F3DC90 /* RemoteWire.swift in Sources */,
-				040C97653C289EAA6A7F52BB /* RootView.swift in Sources */,
-				31233106C411FB3AAF5CF493 /* SettingsView.swift in Sources */,
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		9B2AB9B476DBEA8C87B85650 /* Sources */ = {
-			isa = PBXSourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-				EE2E19A4A06AA478BCF4910F /* AblyRemoteTransportTests.swift in Sources */,
-				49048D3AA9E88FDA0B808981 /* BrokerWireTests.swift in Sources */,
-				CFA1C435E90186D7E20A2389 /* EnvelopeCryptoTests.swift in Sources */,
-				6DF7D89B09C5C1AD2E78EA0D /* ModelFlowTests.swift in Sources */,
-				71F570F1D2DEB4FEEC010BC1 /* StateAndPrivacyTests.swift in Sources */,
+				0C6CB84FACFA1CA4F4CC4697 /* AppModel.swift in Sources */,
+				1F376E72AABA0E534636AD05 /* ConversationScreen.swift in Sources */,
+				9393C7A9DB757192819E7597 /* DemoContent.swift in Sources */,
+				E9DCADF5B15B52CB17DE07E2 /* MarkdownText.swift in Sources */,
+				D3A9F5674E96AEE33439C7A0 /* OPLLinkApp.swift in Sources */,
+				DCD1949D48E7821227263F18 /* PairingSheet.swift in Sources */,
+				CB97CEBB94E62A1BAC980B28 /* Persistence.swift in Sources */,
+				A1054D942AC1F9CBCCCC1BE7 /* RequestSheet.swift in Sources */,
+				5298989B0F07DD5CC00CC0DE /* RootView.swift in Sources */,
+				510ADDD94436AC6A5FB381CD /* WorkspaceSheet.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -459,39 +294,13 @@
 			target = 70A104C73080A24CD492EE07 /* OPLLink */;
 			targetProxy = 87218619566B07A40B8C19F3 /* PBXContainerItemProxy */;
 		};
-		5E778912CDA777A82AFAB399 /* PBXTargetDependency */ = {
-			isa = PBXTargetDependency;
-			target = 70A104C73080A24CD492EE07 /* OPLLink */;
-			targetProxy = 2A8304DBF2316925B23414BE /* PBXContainerItemProxy */;
-		};
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		3A8C44E4E6BBEB14D0326049 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				APS_ENVIRONMENT = development;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CODE_SIGN_ENTITLEMENTS = Sources/OPLLink/OPLLink.entitlements;
-				CODE_SIGN_IDENTITY = "Apple Development";
-				INFOPLIST_FILE = Sources/OPLLink/Info.plist;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.onepersonlab.link;
-				PRODUCT_NAME = "OPL Link";
-				SDKROOT = iphoneos;
-				TARGETED_DEVICE_FAMILY = 1;
-			};
-			name = Debug;
-		};
-		507A2E4D0846104B17C404FC /* Release */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				APS_ENVIRONMENT = production;
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CODE_SIGN_ENTITLEMENTS = Sources/OPLLink/OPLLink.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = Sources/OPLLink/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -499,43 +308,28 @@
 					"@executable_path/Frameworks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.onepersonlab.link;
+				PRODUCT_MODULE_NAME = OPLLink;
 				PRODUCT_NAME = "OPL Link";
 				SDKROOT = iphoneos;
-				TARGETED_DEVICE_FAMILY = 1;
-			};
-			name = Release;
-		};
-		5D5A57CA5B7BA03DCEA08A53 /* Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				BUNDLE_LOADER = "$(TEST_HOST)";
-				GENERATE_INFOPLIST_FILE = YES;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-					"@loader_path/Frameworks",
-				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.onepersonlab.link.tests;
-				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/OPL Link.app/OPL Link";
 			};
 			name = Debug;
 		};
-		601FE3F02FD54B31BFB0804E /* Release */ = {
+		507A2E4D0846104B17C404FC /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				BUNDLE_LOADER = "$(TEST_HOST)";
-				GENERATE_INFOPLIST_FILE = YES;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = Sources/OPLLink/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
-					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.onepersonlab.link.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = com.onepersonlab.link;
+				PRODUCT_MODULE_NAME = OPLLink;
+				PRODUCT_NAME = "OPL Link";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/OPL Link.app/OPL Link";
 			};
 			name = Release;
 		};
@@ -588,7 +382,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.0.0;
+				MARKETING_VERSION = 2.0.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -654,7 +448,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.0.0;
+				MARKETING_VERSION = 2.0.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -703,15 +497,6 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		126960916B1E7D353C1498EF /* Build configuration list for PBXNativeTarget "OPLLinkTests" */ = {
-			isa = XCConfigurationList;
-			buildConfigurations = (
-				5D5A57CA5B7BA03DCEA08A53 /* Debug */,
-				601FE3F02FD54B31BFB0804E /* Release */,
-			);
-			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Debug;
-		};
 		21BE9EFD749E779C835260BE /* Build configuration list for PBXNativeTarget "OPLLinkUITests" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
@@ -741,22 +526,33 @@
 		};
 /* End XCConfigurationList section */
 
+/* Begin XCLocalSwiftPackageReference section */
+		E0A5614573C0E6FE0349A08F /* XCLocalSwiftPackageReference "." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = .;
+		};
+/* End XCLocalSwiftPackageReference section */
+
 /* Begin XCRemoteSwiftPackageReference section */
-		55CF6AFB73778D4C172F8C02 /* XCRemoteSwiftPackageReference "ably-cocoa" */ = {
+		2CBDD6F82D0CD8FBA7A32BD8 /* XCRemoteSwiftPackageReference "swift-markdown-ui" */ = {
 			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/ably/ably-cocoa.git";
+			repositoryURL = "https://github.com/gonzalezreal/swift-markdown-ui.git";
 			requirement = {
 				kind = exactVersion;
-				version = 1.3.0;
+				version = 2.4.1;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		C62A636DA569378F4FB2E067 /* Ably */ = {
+		11B59B67CFEAF77E65887746 /* LinkCore */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 55CF6AFB73778D4C172F8C02 /* XCRemoteSwiftPackageReference "ably-cocoa" */;
-			productName = Ably;
+			productName = LinkCore;
+		};
+		9ECE8B7C34CC113A2457D07F /* MarkdownUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 2CBDD6F82D0CD8FBA7A32BD8 /* XCRemoteSwiftPackageReference "swift-markdown-ui" */;
+			productName = MarkdownUI;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

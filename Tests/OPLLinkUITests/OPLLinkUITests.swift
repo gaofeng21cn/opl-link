@@ -1,76 +1,34 @@
 import XCTest
 
 final class OPLLinkUITests: XCTestCase {
-    func testLaunchPairingFlowWithManualFallback() {
-        let app = makeApp(arguments: ["-opl-link-ui-test", "-opl-link-reset"])
-        app.launch()
-
-        assertModernFullScreen(app)
-        XCTAssertTrue(app.buttons["continueInviteButton"].waitForExistence(timeout: 5))
-        app.buttons["continueInviteButton"].tap()
-        XCTAssertTrue(app.buttons["scanCodeButton"].waitForExistence(timeout: 5))
-        app.textFields["manualPairingCode"].tap()
-        app.textFields["manualPairingCode"].typeText("DEMO-PAIR")
-        app.buttons["claimCodeButton"].tap()
-        XCTAssertTrue(app.buttons["completePairingButton"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["authenticationString"].exists)
-        app.buttons["completePairingButton"].tap()
-
-        XCTAssertTrue(app.otherElements["pairedShell"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.tabBars.buttons["对话"].exists)
-        XCTAssertTrue(app.tabBars.buttons["设置"].exists)
-        XCTAssertFalse(app.tabBars.buttons["任务"].exists)
+    func testDemoShowsProjectsAndCanonicalStyleConversation() {
+        let app = XCUIApplication(); app.launchArguments = ["--demo"]; app.launch()
+        XCTAssertTrue(app.staticTexts["演示 MacBook Pro"].waitForExistence(timeout: 10))
+        let research = app.staticTexts["结直肠癌多组学研究汇报"]
+        XCTAssertTrue(research.waitForExistence(timeout: 5)); research.tap()
+        XCTAssertTrue(app.textFields["messageComposer"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["演示模式 · 示例内容"].exists)
+        capture(app, "conversation-files")
+        app.swipeDown()
+        capture(app, "conversation-markdown")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let rotated = expectation(for: NSPredicate { _, _ in app.frame.width > app.frame.height }, evaluatedWith: app)
+        wait(for: [rotated], timeout: 5)
+        capture(app, "conversation-landscape")
+        XCUIDevice.shared.orientation = .portrait
     }
-
-    func testFakePairedConversationCreateContinueStopSettingsAndRevoke() {
-        let app = makeApp(arguments: ["-opl-link-ui-test", "-opl-link-start-paired", "-opl-link-reset"])
-        app.launch()
-
-        assertModernFullScreen(app)
-        XCTAssertTrue(app.otherElements["pairedShell"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.buttons["newConversationButton"].waitForExistence(timeout: 5))
-        app.buttons["newConversationButton"].tap()
-        let newConversationField = app.textFields["startConversationText"]
-        XCTAssertTrue(newConversationField.waitForExistence(timeout: 5))
-        newConversationField.typeText("安排明天的研究计划")
-        app.buttons["startConversationButton"].tap()
-        XCTAssertTrue(app.staticTexts["安排明天的研究计划"].waitForExistence(timeout: 5))
-
-        let conversationRow = app.buttons["conversationRow-thread-demo-1"]
-        XCTAssertTrue(conversationRow.waitForExistence(timeout: 5))
-        conversationRow.tap()
-        XCTAssertTrue(app.textFields["conversationComposer"].waitForExistence(timeout: 5))
-        app.textFields["conversationComposer"].tap()
-        app.textFields["conversationComposer"].typeText("继续处理")
-        app.buttons["sendTextButton"].tap()
-        XCTAssertTrue(app.buttons["stopTurnButton"].waitForExistence(timeout: 5))
-        app.buttons["stopTurnButton"].tap()
-
-        XCTAssertTrue(app.buttons["dismissKeyboardButton"].waitForExistence(timeout: 3))
-        app.buttons["dismissKeyboardButton"].tap()
-        app.tabBars.buttons["设置"].tap()
-        let revokeButton = app.buttons["revokePairingButton"]
-        let settingsList = app.collectionViews.firstMatch
-        settingsList.swipeUp()
-        XCTAssertTrue(revokeButton.waitForExistence(timeout: 5))
-        revokeButton.tap()
-        let revokeConfirmation = app.buttons["撤销配对"]
-        XCTAssertTrue(revokeConfirmation.waitForExistence(timeout: 3))
-        revokeConfirmation.tap()
-        XCTAssertTrue(app.buttons["continueInviteButton"].waitForExistence(timeout: 8))
+    func testFirstRunAndNativeApprovalSheet() {
+        let app = XCUIApplication(); app.launchArguments = ["--demo"]; app.launch()
+        let approval = app.staticTexts["整理项目参考材料"]
+        XCTAssertTrue(approval.waitForExistence(timeout: 5)); approval.tap()
+        let request = app.buttons["pendingRequest"]
+        XCTAssertTrue(request.waitForExistence(timeout: 5)); request.tap()
+        XCTAssertTrue(app.buttons["approveOnce"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["mkdir -p results/references"].exists)
+        capture(app, "approval-sheet")
     }
-
-    private func makeApp(arguments: [String]) -> XCUIApplication {
-        let app = XCUIApplication()
-        app.launchArguments = arguments
-        return app
-    }
-
-    private func assertModernFullScreen(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        let window = app.windows.firstMatch
-        XCTAssertTrue(window.waitForExistence(timeout: 5), file: file, line: line)
-        let frame = window.frame
-        XCTAssertLessThan(frame.minY, 2, "App window is vertically letterboxed", file: file, line: line)
-        XCTAssertGreaterThan(frame.height / frame.width, 1.75, "App is running in a legacy 3:2 compatibility canvas", file: file, line: line)
+    private func capture(_ app: XCUIApplication, _ name: String) {
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = name; screenshot.lifetime = .keepAlways; add(screenshot)
     }
 }

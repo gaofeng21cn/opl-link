@@ -5,99 +5,69 @@ options:
     iOS: "17.0"
   createIntermediateGroups: true
 packages:
-  Ably:
-    url: https://github.com/ably/ably-cocoa.git
-    exactVersion: 1.3.0
+  LinkCore:
+    path: .
+  MarkdownUI:
+    url: https://github.com/gonzalezreal/swift-markdown-ui.git
+    exactVersion: 2.4.1
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    IPHONEOS_DEPLOYMENT_TARGET: "17.0"
     DEVELOPMENT_TEAM: SVVC4TA784
     CODE_SIGN_STYLE: Automatic
-    MARKETING_VERSION: "1.0.0"
+    MARKETING_VERSION: "2.0.0"
     CURRENT_PROJECT_VERSION: "1"
 targets:
   OPLLink:
     type: application
     platform: iOS
     sources:
-      - path: Sources/OPLLink
-        includes:
-          - "**/*.swift"
-        excludes:
-          - "Transport/TencentIMTransport.swift"
-      - path: Resources
+      - Sources/OPLLink
+      - Resources
+    dependencies:
+      - package: LinkCore
+        product: LinkCore
+      - package: MarkdownUI
+        product: MarkdownUI
     info:
       path: Sources/OPLLink/Info.plist
       properties:
-        NSCameraUsageDescription: 用于扫描桌面 OPL App 生成的一次性配对二维码。
-        OPLLinkReleaseCohortResource: release-cohort
+        NSCameraUsageDescription: 用于扫描电脑 OPL App 生成的一次性配对二维码。
+        NSLocalNetworkUsageDescription: 在你明确连接电脑时访问本地 OPL App。
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        CFBundleURLTypes:
+          - CFBundleURLName: com.onepersonlab.link.pairing
+            CFBundleURLSchemes:
+              - opllink
         UILaunchScreen: {}
-        UIBackgroundModes:
-          - remote-notification
-    entitlements:
-      path: Sources/OPLLink/OPLLink.entitlements
-      properties:
-        aps-environment: "$(APS_ENVIRONMENT)"
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.onepersonlab.link
+        PRODUCT_MODULE_NAME: OPLLink
         PRODUCT_NAME: OPL Link
-        TARGETED_DEVICE_FAMILY: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        CODE_SIGN_ENTITLEMENTS: Sources/OPLLink/OPLLink.entitlements
-      configs:
-        Debug:
-          APS_ENVIRONMENT: development
-          CODE_SIGN_IDENTITY: Apple Development
-        Release:
-          APS_ENVIRONMENT: production
-    preBuildScripts:
-      - name: Validate canonical release cohort
-        script: |
-          node "${SRCROOT}/scripts/validate-release-cohort.mjs" "${SRCROOT}/release-cohort.json"
-          if [ -f "${SRCROOT}/release-cohort.json" ]; then
-            mkdir -p "${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}"
-            cp "${SRCROOT}/release-cohort.json" "${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/release-cohort.json"
-          fi
-        inputFiles:
-          - "$(SRCROOT)/release-cohort.json"
-        outputFiles:
-          - "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/release-cohort.json"
-        basedOnDependencyAnalysis: false
-        showEnvVars: false
-    dependencies:
-      - package: Ably
-        product: Ably
     scheme:
       testTargets:
-        - OPLLinkTests
         - OPLLinkUITests
-  OPLLinkTests:
-    type: bundle.unit-test
-    platform: iOS
-    sources:
-      - path: Tests/OPLLinkTests
-        excludes:
-          - "TencentIMTransportTests.swift"
-    dependencies:
-      - target: OPLLink
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.onepersonlab.link.tests
-        GENERATE_INFOPLIST_FILE: "YES"
-        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/OPL Link.app/OPL Link"
-        BUNDLE_LOADER: "$(TEST_HOST)"
   OPLLinkUITests:
     type: bundle.ui-testing
     platform: iOS
     sources:
-      - path: Tests/OPLLinkUITests
+      - Tests/OPLLinkUITests
     dependencies:
       - target: OPLLink
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.onepersonlab.link.uitests
-        GENERATE_INFOPLIST_FILE: "YES"
+        GENERATE_INFOPLIST_FILE: YES

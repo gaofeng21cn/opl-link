@@ -3,14 +3,8 @@
 .build/
 .swiftpm/
 DerivedData/
-Pods/
 xcuserdata/
 .env
 .env.*
-service/.env
-service/*.sqlite
-service/.data/
-worker/node_modules/
-worker/.wrangler/
-packages/opl-link-desktop-connector/node_modules/
-/OPLLink.xcworkspace/xcshareddata/swiftpm/Package.resolved
+node_modules/
+*.xcresult/

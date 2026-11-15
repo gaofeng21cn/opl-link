@@ -1,0 +1,21 @@
+name: Native source checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Validate source and LinkCore behavior
+        run: npm test
+      - name: Verify Release endpoint policy
+        run: swift test --configuration release --scratch-path "$RUNNER_TEMP/opl-link-release-tests" --filter testDecodedEndpointIsRevalidatedBeforeRequest
+      - name: Build unsigned iOS Simulator app
+        run: xcodebuild -project OPLLink.xcodeproj -scheme OPLLink -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/opl-link-derived" CODE_SIGNING_ALLOWED=NO build

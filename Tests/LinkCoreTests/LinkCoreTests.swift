@@ -1,0 +1,126 @@
+import XCTest
+@testable import LinkCore
+
+final class LinkCoreTests: XCTestCase {
+    func testPairingRequiresSecureOriginAndUniqueSecret() throws {
+        XCTAssertThrowsError(try PairingLink("opllink://pair?endpoint=http%3A%2F%2Fexample.com&code=abcdefghijklmnopqrstuvwxyz"))
+        XCTAssertThrowsError(try PairingLink("opllink://pair?endpoint=https%3A%2F%2Fa.test&code=abcdefghijklmnopqrstuvwxyz&code=anotherlongsecretvalue"))
+        XCTAssertThrowsError(try Endpoint("https://user:password@example.com"))
+        XCTAssertThrowsError(try Endpoint("https://example.com/?token=secret"))
+        XCTAssertThrowsError(try Endpoint("https://example.com/%2e%2e/path"))
+        let pair = try PairingLink("opllink://pair?endpoint=https%3A%2F%2Fexample.com%2Fworkspace%2F&code=abcdefghijklmnopqrstuvwxyz")
+        XCTAssertEqual(pair.endpoint.route("claim").absoluteString, "https://example.com/workspace/api/link/claim")
+        XCTAssertThrowsError(try Endpoint("http://192.168.1.8", allowLoopbackHTTP: true))
+        XCTAssertEqual(try Endpoint("http://127.0.0.1:3080", allowLoopbackHTTP: true).route("events").absoluteString, "http://127.0.0.1:3080/api/link/events")
+    }
+    func testSSEFramesCommentsAndMultilineJSON() throws {
+        var parser = SSEParser()
+        XCTAssertNil(try parser.line(": heartbeat"))
+        XCTAssertNil(try parser.line("data: {\"method\":\"turn/started\","))
+        XCTAssertNil(try parser.line("data: \"params\":{\"threadId\":\"a\"}}"))
+        XCTAssertEqual(try parser.line("")?["method"].string, "turn/started")
+        XCTAssertNil(try parser.line(""))
+    }
+    func testDecodedEndpointIsRevalidatedBeforeRequest() async throws {
+        let decoded = try JSONDecoder().decode(Endpoint.self, from: Data(#"{"url":"http://192.168.1.8/"}"#.utf8))
+        let api = LinkAPI(endpoint: decoded)
+        do { _ = try await api.bootstrap(); XCTFail("Decoded non-HTTPS endpoint must never reach the network") }
+        catch { XCTAssertEqual(error as? LinkError, .insecureEndpoint) }
+        #if !DEBUG
+        let loopback = try JSONDecoder().decode(Endpoint.self, from: Data(#"{"url":"http://127.0.0.1:3080/"}"#.utf8))
+        do { _ = try await LinkAPI(endpoint: loopback).bootstrap(); XCTFail("Release must reject persisted Debug loopback endpoints") }
+        catch { XCTAssertEqual(error as? LinkError, .insecureEndpoint) }
+        #endif
+    }
+    func testCanonicalHistoryAndDeltasShareIdentity() throws {
+        let data = Data(#"{"id":"t","cwd":"/work/research","turns":[{"id":"u","status":"inProgress","items":[{"id":"m","type":"agentMessage","text":"研究"}]}]}"#.utf8)
+        var projection = SessionProjection()
+        try projection.replaceThread(JSONValue.decode(data))
+        projection.isSynchronized = true
+        projection.apply(try OwnerEvent(.object(["method": .string("item/agentMessage/delta"), "params": .object(["threadId": .string("t"), "turnId": .string("u"), "itemId": .string("m"), "delta": .string("结果")])])))
+        XCTAssertEqual(projection.selected?.turns[0].items.count, 1)
+        XCTAssertEqual(projection.selected?.turns[0].items[0].text, "研究")
+        XCTAssertTrue(projection.needsThreadRefresh, "Uncursorred deltas invalidate canonical content rather than duplicating recovery text")
+        projection.disconnected(); XCTAssertFalse(projection.canWrite)
+        try projection.replaceThread(JSONValue.decode(data))
+        XCTAssertEqual(projection.selected?.turns[0].items[0].text, "研究")
+        XCTAssertFalse(projection.canWrite, "A cached snapshot alone cannot authorize sending")
+    }
+    func testLateResponseCannotReplaceAnotherOwnerAndRecoveryDeltasDoNotDuplicate() throws {
+        var projection = SessionProjection()
+        let old = projection.epoch
+        projection = SessionProjection()
+        let value = try JSONValue.decode(Data(#"{"id":"late-thread","turns":[]}"#.utf8))
+        XCTAssertFalse(try projection.replaceThread(value, epoch: old))
+        XCTAssertNil(projection.selected)
+        let current = projection.epoch
+        XCTAssertTrue(try projection.replaceThread(value, epoch: current))
+        let restored = try JSONValue.decode(Data(#"{"id":"late-thread","turns":[{"id":"turn","status":"inProgress","items":[{"id":"message","type":"agentMessage","text":"already included"}]}]}"#.utf8))
+        try projection.replaceThread(restored, epoch: current)
+        let duplicate = try OwnerEvent(.object(["method": .string("item/agentMessage/delta"), "params": .object(["threadId": .string("late-thread"), "turnId": .string("turn"), "itemId": .string("message"), "delta": .string("included")])]))
+        projection.apply(duplicate)
+        XCTAssertEqual(projection.selected?.turns[0].items[0].text, "already included")
+        XCTAssertTrue(projection.needsThreadRefresh)
+        try projection.replaceThread(restored, epoch: current)
+        XCTAssertFalse(projection.needsThreadRefresh)
+    }
+    func testArtifactsOnlyReferenceCanonicalWorkspaceFiles() throws {
+        let value = try JSONValue.decode(Data(#"{"id":"t","cwd":"/work/research","turns":[{"id":"u","status":"completed","items":[{"id":"m","type":"agentMessage","text":"[报告](report.pdf) [PPT](/work/research/talk.pptx) [外链](https://example.com/x.pdf) [越界](../secret)"},{"id":"c","type":"fileChange","changes":[{"path":"analysis.py"}]}]}]}"#.utf8))
+        let artifacts = ArtifactReference.collect(try Conversation(value))
+        XCTAssertEqual(artifacts.map(\.relativePath), ["report.pdf", "talk.pptx", "analysis.py"])
+        XCTAssertEqual(artifacts.last?.kind, .changed)
+        XCTAssertNil(WorkspaceEntry(.object(["name": .string("secret"), "relativePath": .string("../secret")])) )
+    }
+    func testApprovalOnlyOffersOneTimeKnownDecisions() {
+        let permission = PendingRequest(.object(["id": .number(4), "method": .string("item/permissions/requestApproval"), "params": .object([:])]))
+        XCTAssertFalse(permission.canApprove)
+        let command = PendingRequest(.object(["id": .number(5), "method": .string("item/commandExecution/requestApproval"), "params": .object(["threadId": .string("t")])]))
+        XCTAssertTrue(command.canApprove)
+        XCTAssertEqual(command.decision(true)["response"]["result"]["decision"].string, "accept")
+        XCTAssertEqual(command.decision(false)["id"], .number(5))
+        XCTAssertEqual(command.answers(["q": ["yes"]])["response"]["result"]["answers"]["q"]["answers"].array, [.string("yes")])
+    }
+    func testWorkspaceIdentitySurvivesIdenticalDisplayNames() {
+        let first = WorkspaceGroup(workspace: "/research/a/report", conversations: [])
+        let second = WorkspaceGroup(workspace: "/projects/b/report", conversations: [])
+        XCTAssertEqual(first.title, second.title)
+        XCTAssertNotEqual(first.id, second.id)
+    }
+    func testApprovalDecisionsRespectOwnerAvailability() {
+        func request(_ decisions: [String]) -> PendingRequest {
+            PendingRequest(.object(["id": .string("request"), "method": .string("item/commandExecution/requestApproval"), "params": .object(["availableDecisions": .array(decisions.map(JSONValue.string))])]))
+        }
+        XCTAssertFalse(request([]).canApprove)
+        XCTAssertTrue(request(["accept"]).canAccept)
+        XCTAssertFalse(request(["accept"]).canDecline)
+        XCTAssertFalse(request(["decline"]).canAccept)
+        XCTAssertTrue(request(["decline"]).canDecline)
+        XCTAssertFalse(request(["acceptForSession", "acceptWithExecpolicyAmendment"]).canApprove)
+    }
+    func testPendingRequestCannotCrossOwnerEpochEvenWhenWireIDCollides() throws {
+        let value = try JSONValue.decode(Data(#"[{"id":4,"method":"item/commandExecution/requestApproval","params":{"threadId":"thread"}}]"#.utf8))
+        var old = SessionProjection(); old.replaceRequests(value)
+        let stale = try XCTUnwrap(old.requests.first)
+        var current = SessionProjection(); current.replaceRequests(value)
+        XCTAssertTrue(old.owns(stale))
+        XCTAssertFalse(current.owns(stale))
+        let live = try XCTUnwrap(current.requests.first)
+        current.requests = []
+        XCTAssertFalse(current.owns(live))
+    }
+    func testFileApprovalDiffBelongsToExactThreadTurnAndItem() throws {
+        let conversation = try Conversation(JSONValue.decode(Data(#"{"id":"thread","turns":[{"id":"older","items":[{"id":"same-item","type":"fileChange","changes":[{"path":"old.swift","diff":"old"}]}]},{"id":"current","items":[{"id":"same-item","type":"fileChange","changes":[{"path":"current.swift","diff":"+safe"}]}]}]}"#.utf8)))
+        func request(thread: String = "thread", turn: String = "current", item: String = "same-item") -> PendingRequest {
+            PendingRequest(.object(["id": .number(7), "method": .string("item/fileChange/requestApproval"), "params": .object(["threadId": .string(thread), "turnId": .string(turn), "itemId": .string(item)])]))
+        }
+        XCTAssertEqual(request().scopedChanges(in: conversation).first?.diff, "+safe")
+        XCTAssertTrue(request(thread: "another").scopedChanges(in: conversation).isEmpty)
+        XCTAssertTrue(request(turn: "missing").scopedChanges(in: conversation).isEmpty)
+        XCTAssertTrue(request(item: "missing").scopedChanges(in: conversation).isEmpty)
+    }
+    func testAttachmentBoundAndBasename() throws {
+        XCTAssertThrowsError(try Attachment(name: "too-big", mimeType: "image/png", data: Data(count: 10 * 1024 * 1024 + 1)))
+        let file = try Attachment(name: "/tmp/photo.png", mimeType: "image/png", data: Data([1,2]))
+        XCTAssertEqual(file.name, "photo.png"); XCTAssertEqual(file.wire["base64"].string, "AQI=")
+    }
+}

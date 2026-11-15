@@ -44,17 +44,6 @@
             parallelizable = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "6E720198E6E780B8A7691298"
-               BuildableName = "OPLLinkTests.xctest"
-               BlueprintName = "OPLLinkTests"
-               ReferencedContainer = "container:OPLLink.xcodeproj">
-            </BuildableReference>
-         </TestableReference>
-         <TestableReference
-            skipped = "NO"
-            parallelizable = "NO">
-            <BuildableReference
-               BuildableIdentifier = "primary"
                BlueprintIdentifier = "3FF0C0A0B02CCCFACF7EDFD3"
                BuildableName = "OPLLinkUITests.xctest"
                BlueprintName = "OPLLinkUITests"
