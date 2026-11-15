@@ -1,0 +1,101 @@
+import XCTest
+@testable import LinkCore
+
+private enum TestStoreError: Error { case locked }
+private final class CredentialMemory: RemoteCredentialStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: RemoteAccount?
+    let rejectSave: Bool
+    init(_ value: RemoteAccount? = nil, rejectSave: Bool = false) { self.value = value; self.rejectSave = rejectSave }
+    var snapshot: RemoteAccount? { lock.withLock { value } }
+    func loadAccount(key: String) async -> RemoteAccount? { snapshot }
+    func saveAccount(_ account: RemoteAccount, key: String) async throws {
+        if rejectSave { throw TestStoreError.locked }
+        lock.withLock { value = account }
+    }
+    func removeAccount(key: String) async { lock.withLock { value = nil } }
+}
+private final class AccountURLProtocol: URLProtocol, @unchecked Sendable {
+    static var handler: ((URLRequest) throws -> (Int, JSONValue))?
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        do {
+            guard let handler = Self.handler else { throw LinkError.invalidResponse }
+            let (status, value) = try handler(request)
+            let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: try JSONEncoder().encode(value)); client?.urlProtocolDidFinishLoading(self)
+        } catch { client?.urlProtocol(self, didFailWithError: error) }
+    }
+    override func stopLoading() {}
+}
+final class RemoteAccountTests: XCTestCase {
+    private var peer: RemotePeer { get throws { RemotePeer(origin: try RemoteServiceOrigin(RemoteServiceOrigin.production), accountScope: RemoteWire.base64URL(Data(repeating: 3, count: 32)), hostDeviceID: "26fe3c55-eedc-40b5-bf07-5688fe9d3547", hostIdentityKey: "NYBy1jZYgNGu6jKa35EhODhR7SGijjt16WXQ0s0WYlQ") } }
+    private func session() -> URLSession { let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [AccountURLProtocol.self]; return URLSession(configuration: config) }
+    private func pair(expired: Bool = false) -> JSONValue {
+        let now = Date().timeIntervalSince1970 * 1000
+        return .object(["accessToken": .string("access-token-public-test-value"), "refreshToken": .string("refresh-token-public-test-value"), "accessTokenExpiresAt": .number((now + (expired ? -1 : 3600000)).rounded()), "refreshTokenExpiresAt": .number((now + 7200000).rounded())])
+    }
+    override func tearDown() { AccountURLProtocol.handler = nil }
+    func testIdentityMustPersistBeforeEnrollmentCanReachNetwork() async throws {
+        let store = CredentialMemory(rejectSave: true)
+        AccountURLProtocol.handler = { _ in XCTFail("A locked Keychain must prevent enrollment"); throw LinkError.invalidResponse }
+        let accounts = try RemoteAccountSession(peer: peer, store: store, session: session())
+        do { try await accounts.enroll(token: "public-test-enrollment", name: "Test phone"); XCTFail("Expected Keychain error") }
+        catch is TestStoreError { }
+        XCTAssertNil(store.snapshot)
+    }
+    func testRefreshedCredentialMustPersistBeforeUse() async throws {
+        var initial = RemoteAccount(); initial.credentials = try RemoteCredentials(pair(expired: true))
+        let store = CredentialMemory(initial, rejectSave: true), tokens = pair(), target = try peer
+        AccountURLProtocol.handler = { request in
+            XCTAssertEqual(request.url?.path, "/api/v1/auth/refresh")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-OPL-Account"), target.accountScope)
+            return (200, tokens)
+        }
+        let accounts = RemoteAccountSession(peer: target, store: store, session: session())
+        do { _ = try await accounts.authorizedIdentity(); XCTFail("Unpersisted refresh must not become usable") }
+        catch is TestStoreError { }
+        XCTAssertEqual(store.snapshot, initial)
+    }
+    func testOnlyConfirmedEnrollmentReplacesExplicitlyRevokedIdentity() async throws {
+        let old = RemoteAccount(), store = CredentialMemory(old), target = try peer
+        var calls = 0
+        var response = pair().object!; response["serverUrl"] = .string(RemoteServiceOrigin.production); response["accountScope"] = .string(target.accountScope); response["hostDeviceId"] = .string(target.hostDeviceID)
+        let enrolled = JSONValue.object(response)
+        AccountURLProtocol.handler = { request in
+            calls += 1
+            if calls == 1 { return (403, .object(["error": .object(["code": .string("DEVICE_REVOKED"), "message": .string("revoked")])])) }
+            XCTAssertNotEqual(store.snapshot?.deviceID, old.deviceID)
+            XCTAssertNil(store.snapshot?.credentials, "The replacement identity is saved before its enrollment response exists")
+            return (200, enrolled)
+        }
+        let accounts = RemoteAccountSession(peer: target, store: store, session: session())
+        try await accounts.enroll(token: "fresh-user-confirmed-qr", name: "Test phone")
+        XCTAssertEqual(calls, 2); XCTAssertNotNil(store.snapshot?.credentials)
+    }
+    func testHostGrantKeyAndQRRejectMixedOrigin() throws {
+        let first = try peer, second = RemotePeer(origin: first.origin, accountScope: first.accountScope, hostDeviceID: "another-host", hostIdentityKey: first.hostIdentityKey)
+        XCTAssertNotEqual(first.accountKey, second.accountKey)
+        var parts = URLComponents(); parts.scheme = "opllink"; parts.host = "pair"
+        parts.queryItems = [URLQueryItem(name: "serverUrl", value: RemoteServiceOrigin.production), URLQueryItem(name: "accountScope", value: first.accountScope), URLQueryItem(name: "hostDeviceId", value: first.hostDeviceID), URLQueryItem(name: "hostIdentityKey", value: first.hostIdentityKey), URLQueryItem(name: "enrollmentToken", value: "public-test-enrollment"), URLQueryItem(name: "code", value: "public-test-claim-secret"), URLQueryItem(name: "expiresAt", value: String(Int(Date().timeIntervalSince1970 * 1000) + 120000))]
+        XCTAssertEqual(try PairingLink(parts.string!).remote, first)
+        parts.queryItems!.append(URLQueryItem(name: "endpoint", value: "https://untrusted.test"))
+        XCTAssertThrowsError(try PairingLink(parts.string!))
+        XCTAssertThrowsError(try RemoteServiceOrigin("https://untrusted.test"))
+    }
+    func testRelayFailureAfterConfirmedLocalRevokeStillClearsHostContext() async throws {
+        var initial = RemoteAccount(); initial.credentials = try RemoteCredentials(pair())
+        let store = CredentialMemory(initial), target = try peer
+        AccountURLProtocol.handler = { request in
+            XCTAssertEqual(request.httpMethod, "DELETE")
+            XCTAssertEqual(request.url?.path, "/api/v1/link/devices/" + initial.deviceID)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer access-token-public-test-value")
+            return (503, .object(["error": .object(["code": .string("UNAVAILABLE")])]))
+        }
+        let accounts = RemoteAccountSession(peer: target, store: store, session: session())
+        await accounts.removeGrantAfterLocalConfirmation()
+        XCTAssertNil(store.snapshot)
+    }
+}

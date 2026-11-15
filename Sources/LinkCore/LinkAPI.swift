@@ -1,6 +1,6 @@
 import Foundation
 
-private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         // Pairing and bearer requests never follow redirects, including a proxy login redirect.
@@ -24,7 +24,7 @@ public struct SSEParser: Sendable {
         if line.isEmpty {
             defer { dataLines.removeAll(keepingCapacity: true) }
             guard !dataLines.isEmpty else { return nil }
-            return try JSONValue.decode(Data(dataLines.joined(separator: "\n").utf8))
+            return try RemoteWire.decode(Data(dataLines.joined(separator: "\n").utf8), maximum: 8 * 1024 * 1024)
         }
         if line.hasPrefix("data:") {
             let value = line.dropFirst(5)
@@ -56,21 +56,49 @@ public struct SSEByteParser: Sendable {
 
 public actor LinkAPI {
     public let endpoint: Endpoint
-    private let token: String?
+    private var token: String?
     private let session: URLSession
     private let delegate: NoRedirectDelegate
+    private let peer: RemotePeer?
+    private let accounts: RemoteAccountSession?
+    private let relay: RelayTransport?
+    deinit { session.invalidateAndCancel() }
     public init(endpoint: Endpoint, token: String? = nil) {
-        self.endpoint = endpoint; self.token = token
+        self.endpoint = endpoint; self.token = token; peer = nil; accounts = nil; relay = nil
         delegate = NoRedirectDelegate()
+        session = Self.makeSession(delegate)
+    }
+    public init(connection: Connection, store: any RemoteCredentialStore) {
+        endpoint = connection.endpoint; token = connection.token; peer = connection.remote
+        delegate = NoRedirectDelegate(); session = Self.makeSession(delegate)
+        if let remote = connection.remote {
+            let account = RemoteAccountSession(peer: remote, store: store, session: session)
+            accounts = account; relay = RelayTransport(peer: remote, accounts: account, session: session)
+        } else { accounts = nil; relay = nil }
+    }
+    public init(pairing: PairingLink, store: any RemoteCredentialStore) {
+        endpoint = pairing.endpoint; token = nil; peer = pairing.remote
+        delegate = NoRedirectDelegate(); session = Self.makeSession(delegate)
+        if let remote = pairing.remote {
+            let account = RemoteAccountSession(peer: remote, store: store, session: session)
+            accounts = account; relay = RelayTransport(peer: remote, accounts: account, session: session)
+        } else { accounts = nil; relay = nil }
+    }
+    private static func makeSession(_ delegate: NoRedirectDelegate) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil; configuration.urlCredentialStorage = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.timeoutIntervalForRequest = 30
-        session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+        return URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+    }
+    public func enroll(token: String, deviceName: String) async throws {
+        guard let accounts else { throw LinkError.invalidPairingLink }
+        try await accounts.enroll(token: token, name: deviceName)
     }
     public func claim(code: String, deviceName: String) async throws -> Connection {
         let response = try await json("claim", body: .object(["code": .string(code), "deviceName": .string(deviceName)]))
-        return try Connection(claim: response, endpoint: endpoint)
+        let connection = try Connection(claim: response, endpoint: endpoint, remote: peer)
+        token = connection.token; return connection
     }
     public func bootstrap() async throws -> JSONValue {
         let response = try await json("bootstrap")
@@ -80,36 +108,98 @@ public actor LinkAPI {
     public func invoke(_ method: String, _ payload: JSONValue = .object([:]), requestID: String = UUID().uuidString) async throws -> JSONValue {
         try await json("invoke", body: .object(["method": .string(method), "payload": payload, "requestId": .string(requestID)]))["result"]
     }
-    public func disconnect() async throws { _ = try await json("disconnect", body: .object([:])) }
-    public func download(threadID: String, relativePath: String) async throws -> URL {
-        let request = try makeRequest("download", body: .object(["threadId": .string(threadID), "relativePath": .string(relativePath)]))
-        let (location, response) = try await session.download(for: request)
+    public func disconnect() async throws {
+        _ = try await json("disconnect", body: .object([:]))
+        await accounts?.removeGrantAfterLocalConfirmation()
+        await close()
+    }
+    public func close() async { await relay?.close(); session.invalidateAndCancel() }
+    public func inspectUpload(_ id: String) async throws -> JSONValue { try await json("uploads/" + id) }
+    public func removeUpload(_ id: String) async throws { _ = try await json("uploads/" + id, method: "DELETE") }
+
+    public func upload(_ attachment: Attachment, threadID: String?, cwd: String?, requestID: String) async throws -> JSONValue {
+        var body: [String: JSONValue] = ["requestId": .string(requestID), "name": .string(attachment.name), "mimeType": .string(attachment.mimeType), "size": .number(Double(attachment.data.count)), "sha256": .string(attachment.sha256)]
+        if let threadID { body["threadId"] = .string(threadID) }
+        else if let cwd, !cwd.isEmpty { body["cwd"] = .string(cwd) }
+        else { throw LinkError.invalidResponse }
+        let created = try await json("uploads", body: .object(body))
+        guard let id = created["id"].string, UUID(uuidString: id) != nil else { throw LinkError.invalidResponse }
+        var offset = try RemoteWire.integer(created["receivedBytes"], maximum: attachment.data.count)
+        guard offset == 0 else { throw LinkError.invalidResponse }
         do {
-            let attributes = try FileManager.default.attributesOfItem(atPath: location.path)
-            let size = (attributes[.size] as? NSNumber)?.int64Value ?? 0
-            guard size <= 256 * 1024 * 1024 else { throw LinkError.oversizedFile }
-            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                let errorData = size <= 65536 ? try Data(contentsOf: location) : Data()
-                try Self.validate(response, data: errorData)
+            while offset < attachment.data.count {
+                try Task.checkCancellation()
+                let end = min(offset + 524288, attachment.data.count)
+                let receipt = try await json("uploads/" + id, method: "PUT", body: .object(["offset": .number(Double(offset)), "base64": .string(attachment.data[offset..<end].base64EncodedString())]))
+                guard receipt["id"].string == id, try RemoteWire.integer(receipt["receivedBytes"], maximum: attachment.data.count) == end, try RemoteWire.integer(receipt["size"], maximum: 10485760) == attachment.data.count else { throw LinkError.invalidResponse }
+                offset = end
+                if end == attachment.data.count { guard receipt["status"].string == "ready" else { throw LinkError.invalidResponse } }
             }
-            try Self.validate(response, data: Data())
-            return location
-        } catch { try? FileManager.default.removeItem(at: location); throw error }
+            if attachment.data.isEmpty { guard created["status"].string == "ready" else { throw LinkError.invalidResponse } }
+            return .object(["uploadId": .string(id)])
+        } catch {
+            // Cleanup is not a replay of the turn. Unknown append never advances
+            // the local offset, and this upload ID is never sent to startTurn.
+            _ = try? await json("uploads/" + id, method: "DELETE")
+            throw error
+        }
+    }
+    public func download(threadID: String, relativePath: String) async throws -> URL {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("LinkDownload-" + UUID().uuidString + ".part")
+        guard FileManager.default.createFile(atPath: file.path, contents: nil, attributes: [.protectionKey: FileProtectionType.complete]) else { throw LinkError.invalidResponse }
+        let output = try FileHandle(forWritingTo: file)
+        var offset = 0, expectedSize: Int?, etag: String?
+        do {
+            while true {
+                try Task.checkCancellation()
+                let query = [URLQueryItem(name: "threadId", value: threadID), URLQueryItem(name: "relativePath", value: relativePath), URLQueryItem(name: "offset", value: String(offset)), URLQueryItem(name: "length", value: "524288")]
+                let response = try await http("download", query: query, headers: etag.map { ["If-Match": $0] } ?? [:], maximum: 524288)
+                try Self.validate(status: response.status, data: response.data)
+                guard let newETag = response.headers["etag"], !newETag.isEmpty,
+                      let sizeString = response.headers["x-opl-file-size"], let size = Int(sizeString), (0...268435456).contains(size),
+                      response.headers["x-opl-file-offset"] == String(offset), let eof = response.headers["x-opl-file-eof"], ["true", "false"].contains(eof),
+                      (etag == nil || etag == newETag), (expectedSize == nil || expectedSize == size),
+                      response.data.count <= size - offset, (eof == "true") == (offset + response.data.count == size),
+                      eof == "true" || !response.data.isEmpty else { throw LinkError.invalidResponse }
+                etag = newETag; expectedSize = size
+                try output.write(contentsOf: response.data); offset += response.data.count
+                if eof == "true" { try output.close(); return file }
+            }
+        } catch { try? output.close(); try? FileManager.default.removeItem(at: file); throw error }
     }
     public func events() -> AsyncThrowingStream<OwnerEvent, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    var request = try makeRequest("events")
-                    request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-                    request.timeoutInterval = 60
-                    let (bytes, response) = try await session.bytes(for: request)
-                    try Self.validate(response, data: Data())
-                    guard (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type")?.contains("text/event-stream") == true else { throw LinkError.invalidResponse }
-                    var parser = SSEByteParser()
-                    for try await byte in bytes {
-                        try Task.checkCancellation()
-                        if let value = try parser.byte(byte) { continuation.yield(try OwnerEvent(value)) }
+                    if let relay {
+                        let generation = try await relay.sessionEpoch(), id = UUID().uuidString
+                        do {
+                            let head = try await remoteOpen(relay, id: id, generation: generation, path: "events", method: "GET", body: nil, headers: ["Accept": "text/event-stream"])
+                            try Self.validate(status: head.status, data: Data())
+                            guard head.headers["content-type"]?.contains("text/event-stream") == true else { throw LinkError.invalidResponse }
+                            var parser = SSEByteParser(), length = 0
+                            while true {
+                                try Task.checkCancellation()
+                                let read = try await relay.rpc("loopback.call", .object(["op": .string("http.read"), "id": .string(id)]), timeout: 25, session: generation)
+                                guard let encoded = read["data"].string, let done = read["done"].bool else { throw LinkError.invalidResponse }
+                                let bytes = try RemoteWire.unbase64(encoded); length += bytes.count
+                                guard length <= 64 * 1024 * 1024, bytes.count <= 1024 * 1024 else { throw LinkError.invalidResponse }
+                                for byte in bytes { if let value = try parser.byte(byte) { continuation.yield(try OwnerEvent(value)) } }
+                                if done { break }
+                            }
+                        } catch { await remoteClose(relay, id: id, generation: generation); throw error }
+                        await remoteClose(relay, id: id, generation: generation)
+                    } else {
+                        var request = try makeRequest("events", headers: ["Accept": "text/event-stream"]); request.timeoutInterval = 60
+                        let (bytes, response) = try await session.bytes(for: request)
+                        try Self.validate(response, data: Data())
+                        guard (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type")?.contains("text/event-stream") == true else { throw LinkError.invalidResponse }
+                        var parser = SSEByteParser(), length = 0
+                        for try await byte in bytes {
+                            try Task.checkCancellation(); length += 1
+                            guard length <= 64 * 1024 * 1024 else { throw LinkError.invalidResponse }
+                            if let value = try parser.byte(byte) { continuation.yield(try OwnerEvent(value)) }
+                        }
                     }
                     continuation.finish()
                 } catch { continuation.finish(throwing: error) }
@@ -117,37 +207,84 @@ public actor LinkAPI {
             continuation.onTermination = { _ in task.cancel() }
         }
     }
-    private func json(_ path: String, body: JSONValue? = nil) async throws -> JSONValue {
-        let request = try makeRequest(path, body: body)
-        let (data, response) = try await session.data(for: request)
-        try Self.validate(response, data: data)
-        guard data.count <= 16 * 1024 * 1024 else { throw LinkError.invalidResponse }
-        return try JSONValue.decode(data)
+    private struct HTTPResult { let status: Int; let headers: [String: String]; let data: Data }
+    private func json(_ path: String, method: String? = nil, body: JSONValue? = nil) async throws -> JSONValue {
+        let response = try await http(path, method: method ?? (body == nil ? "GET" : "POST"), body: body)
+        try Self.validate(status: response.status, data: response.data)
+        return try RemoteWire.decode(response.data, maximum: 16 * 1024 * 1024)
     }
-    private func makeRequest(_ path: String, body: JSONValue? = nil) throws -> URLRequest {
-        // Revalidate persisted/decoded endpoints under this process's build policy.
-        // A Debug loopback connection in Keychain never enables HTTP in Release.
+    private func http(_ path: String, query: [URLQueryItem] = [], method: String = "GET", body: JSONValue? = nil, headers: [String: String] = [:], maximum: Int = 16 * 1024 * 1024) async throws -> HTTPResult {
+        if let relay {
+            let generation = try await relay.sessionEpoch(), id = UUID().uuidString
+            do {
+                let head = try await remoteOpen(relay, id: id, generation: generation, path: path, query: query, method: method, body: body, headers: headers)
+                var data = Data()
+                while true {
+                    try Task.checkCancellation()
+                    let read = try await relay.rpc("loopback.call", .object(["op": .string("http.read"), "id": .string(id)]), timeout: 25, session: generation)
+                    guard let encoded = read["data"].string, let done = read["done"].bool else { throw LinkError.invalidResponse }
+                    let part = try RemoteWire.unbase64(encoded)
+                    guard part.count <= 1024 * 1024, data.count + part.count <= maximum else { throw LinkError.invalidResponse }
+                    data.append(part); if done { break }
+                }
+                await remoteClose(relay, id: id, generation: generation)
+                return HTTPResult(status: head.status, headers: head.headers, data: data)
+            } catch { await remoteClose(relay, id: id, generation: generation); throw error }
+        }
+        let request = try makeRequest(path, query: query, method: method, body: body, headers: headers)
+        let (data, response) = try await session.data(for: request)
+        guard data.count <= maximum, let http = response as? HTTPURLResponse else { throw LinkError.invalidResponse }
+        return HTTPResult(status: http.statusCode, headers: Dictionary(uniqueKeysWithValues: http.allHeaderFields.map { (String(describing: $0.key).lowercased(), String(describing: $0.value)) }), data: data)
+    }
+    private func remoteOpen(_ relay: RelayTransport, id: String, generation: UUID, path: String, query: [URLQueryItem] = [], method: String, body: JSONValue?, headers: [String: String]) async throws -> HTTPResult {
+        guard !path.contains(".."), !path.hasPrefix("/"), !path.contains("?") else { throw LinkError.invalidEndpoint }
+        var components = URLComponents(); components.path = "/api/link/" + path; if !query.isEmpty { components.queryItems = query }
+        var requestHeaders = headers; if requestHeaders["Accept"] == nil { requestHeaders["Accept"] = "application/json" }
+        if let token { requestHeaders["Authorization"] = "Bearer " + token }
+        var params: [String: JSONValue] = ["op": .string("http.open"), "id": .string(id), "port": .number(43177), "path": .string(components.string!), "method": .string(method)]
+        if let body { requestHeaders["Content-Type"] = "application/json"; params["body"] = .string(try JSONEncoder().encode(body).base64EncodedString()) }
+        params["headers"] = .array(requestHeaders.sorted { $0.key < $1.key }.map { .array([.string($0.key), .string($0.value)]) })
+        let head = try await relay.rpc("loopback.call", .object(params), session: generation)
+        let status = try RemoteWire.integer(head["status"], minimum: 100, maximum: 599)
+        guard case .array = head["headers"] else { throw LinkError.invalidResponse }
+        var resultHeaders: [String: String] = [:]
+        for pair in head["headers"].array {
+            guard pair.array.count == 2, let name = pair.array[0].string?.lowercased(), let value = pair.array[1].string, !name.isEmpty, resultHeaders[name] == nil, !value.contains("\r"), !value.contains("\n") else { throw LinkError.invalidResponse }
+            resultHeaders[name] = value
+        }
+        // A redirect never leaves the approved virtual origin or consumes credentials.
+        guard !(300...399).contains(status) else { throw LinkError.invalidResponse }
+        return HTTPResult(status: status, headers: resultHeaders, data: Data())
+    }
+    private func remoteClose(_ relay: RelayTransport, id: String, generation: UUID) async {
+        // Stream cancellation must still release its exact old-session handle.
+        // An unstructured cleanup task does not inherit the cancelled consumer.
+        await Task { _ = try? await relay.rpc("loopback.call", .object(["op": .string("close"), "id": .string(id)]), timeout: 5, session: generation) }.value
+    }
+    private func makeRequest(_ path: String, query: [URLQueryItem] = [], method: String = "GET", body: JSONValue? = nil, headers: [String: String] = [:]) throws -> URLRequest {
         #if DEBUG
         let allowLoopback = ProcessInfo.processInfo.environment["OPL_LINK_ALLOW_LOOPBACK_HTTP"] == "1"
         #else
         let allowLoopback = false
         #endif
         let validated = try Endpoint(endpoint.url.absoluteString, allowLoopbackHTTP: allowLoopback)
-        var request = URLRequest(url: validated.route(path))
-        request.httpMethod = body == nil ? "GET" : "POST"
+        guard allowLoopback, ["localhost", "127.0.0.1", "::1", "[::1]"].contains(validated.url.host ?? "") else { throw LinkError.invalidPairingLink }
+        var components = URLComponents(url: validated.route(path), resolvingAgainstBaseURL: false)!; if !query.isEmpty { components.queryItems = query }
+        var request = URLRequest(url: components.url!); request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
-        if let body {
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try JSONEncoder().encode(body)
-        }
+        for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
+        if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+        if let body { request.setValue("application/json", forHTTPHeaderField: "Content-Type"); request.httpBody = try JSONEncoder().encode(body) }
         return request
     }
     private static func validate(_ response: URLResponse, data: Data) throws {
         guard let response = response as? HTTPURLResponse else { throw LinkError.invalidResponse }
-        guard (200...299).contains(response.statusCode) else {
-            let error = try? JSONValue.decode(data)
-            throw LinkError.server(response.statusCode, error?["error"]["code"].string ?? "http_error", error?["error"]["message"].string ?? "连接未完成，请稍后重试。")
+        try validate(status: response.statusCode, data: data)
+    }
+    private static func validate(status: Int, data: Data) throws {
+        guard (200...299).contains(status) else {
+            let error = try? RemoteWire.decode(data)
+            throw LinkError.server(status, error?["error"]["code"].string ?? "http_error", error?["error"]["message"].string ?? "连接未完成，请稍后重试。")
         }
     }
 }

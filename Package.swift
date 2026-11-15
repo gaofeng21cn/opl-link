@@ -4,5 +4,12 @@ let package = Package(
     name: "OPLLink",
     platforms: [.iOS(.v17), .macOS(.v13)],
     products: [.library(name: "LinkCore", targets: ["LinkCore"])],
-    targets: [.target(name: "LinkCore"), .testTarget(name: "LinkCoreTests", dependencies: ["LinkCore"])]
+    dependencies: [
+        .package(url: "https://github.com/swift-libp2p/swift-noise.git", revision: "0adfd28786322784860fb3c8f228591c6e8fd92f"),
+        .package(url: "https://github.com/apple/swift-crypto.git", exact: "4.0.0")
+    ],
+    targets: [
+        .target(name: "LinkCore", dependencies: [.product(name: "Noise", package: "swift-noise"), .product(name: "Crypto", package: "swift-crypto")]),
+        .testTarget(name: "LinkCoreTests", dependencies: ["LinkCore"], resources: [.copy("Fixtures")])
+    ]
 )

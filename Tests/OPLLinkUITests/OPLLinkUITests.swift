@@ -2,6 +2,16 @@ import XCTest
 
 final class OPLLinkUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false; XCUIDevice.shared.orientation = .portrait }
+    func testScannedComputerRequiresIdentityConfirmation() {
+        var url = URLComponents(); url.scheme = "opllink"; url.host = "pair"
+        url.queryItems = [URLQueryItem(name: "serverUrl", value: "https://link.medopl.com"), URLQueryItem(name: "accountScope", value: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"), URLQueryItem(name: "hostDeviceId", value: "26fe3c55-eedc-40b5-bf07-5688fe9d3547"), URLQueryItem(name: "hostIdentityKey", value: "NYBy1jZYgNGu6jKa35EhODhR7SGijjt16WXQ0s0WYlQ"), URLQueryItem(name: "enrollmentToken", value: "public-preview-token-only"), URLQueryItem(name: "code", value: "public-preview-claim-not-valid"), URLQueryItem(name: "expiresAt", value: String(Int(Date().timeIntervalSince1970 * 1000) + 120000))]
+        let app = XCUIApplication(); app.launchEnvironment["OPL_LINK_PAIRING_URL"] = url.string!
+        app.launch()
+        XCTAssertTrue(app.buttons["confirmComputer"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["hostFingerprint"].exists)
+        XCTAssertTrue(app.staticTexts["确认这台电脑"].exists)
+        capture(app, "scanned-computer-identity-confirmation")
+    }
     func testDemoShowsProjectsAndCanonicalStyleConversation() {
         let app = XCUIApplication(); app.launchArguments = ["--demo"]; app.launch()
         XCTAssertTrue(app.staticTexts["演示 MacBook Pro"].waitForExistence(timeout: 10))
@@ -74,6 +84,8 @@ final class OPLLinkUITests: XCTestCase {
         app.launchEnvironment["OPL_LINK_PAIRING_URL"] = pairing
         app.launchEnvironment["OPL_LINK_ALLOW_LOOPBACK_HTTP"] = "1"
         app.launch()
+        let confirmation = app.buttons["confirmComputer"]
+        if confirmation.waitForExistence(timeout: 5) { confirmation.tap() }
         app.swipeDown()
         let search = app.searchFields.firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 20)); search.tap(); search.typeText("OPL_LINK_SOURCE_OK")
@@ -105,5 +117,32 @@ final class OPLLinkUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["source-result.md"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["This file belongs to the task-owned workspace."].waitForExistence(timeout: 10))
         capture(app, "source-host-file-preview")
+    }
+    func testManagedRelayNativeKeychainAndResumeWhenConfigured() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let file = env["OPL_LINK_LIVE_PAIRING_FILE"], let thread = env["OPL_LINK_LIVE_THREAD"] else { throw XCTSkip("Requires a private managed Relay pairing file and task-owned thread") }
+        let app = XCUIApplication()
+        app.launchEnvironment["OPL_LINK_PAIRING_URL"] = try String(contentsOfFile: file, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        app.launchEnvironment["OPL_LINK_ALLOW_LOOPBACK_HTTP"] = env["OPL_LINK_ALLOW_LOOPBACK_HTTP"] ?? "0"
+        app.launch()
+        let confirm = app.buttons["confirmComputer"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10)); capture(app, "managed-relay-host-identity"); confirm.tap()
+        let row = app.descendants(matching: .any)["thread-\(thread)"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 25)); row.tap()
+        let composer = app.textFields["messageComposer"], send = app.buttons["sendMessage"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 10)); composer.tap(); composer.typeText("Native Relay draft.")
+        let writable = expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: send)
+        wait(for: [writable], timeout: 20); capture(app, "managed-relay-canonical-conversation")
+        XCUIDevice.shared.press(.home); app.activate()
+        XCTAssertTrue(composer.waitForExistence(timeout: 20))
+        XCTAssertTrue((composer.value as? String ?? "").contains("Native Relay draft."))
+        let restored = expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: send)
+        wait(for: [restored], timeout: 20); capture(app, "managed-relay-foreground-resume")
+        app.terminate(); app.launchEnvironment.removeValue(forKey: "OPL_LINK_PAIRING_URL"); app.launch()
+        XCTAssertTrue(row.waitForExistence(timeout: 25), "Relaunch must load the saved Keychain identity and local bearer without consuming the QR again")
+        row.tap(); XCTAssertTrue(composer.waitForExistence(timeout: 10))
+        XCTAssertTrue((composer.value as? String ?? "").contains("Native Relay draft."))
+        let persisted = expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: send)
+        wait(for: [persisted], timeout: 20); capture(app, "managed-relay-keychain-relaunch")
     }
 }

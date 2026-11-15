@@ -12,8 +12,8 @@
 | --- | --- |
 | 本仓源码 | `npm test` 验证确定性结构与 LinkCore 状态边界；CI 执行同一入口及未签名 iOS Simulator build |
 | 原生模拟器 | Xcode 构建和 UI tests 覆盖项目目录、正文、Markdown 与审批面板；原生截图用于 iPhone/iPad 视觉回读 |
-| source Host 联调 | 已在本地 Debug loopback 完成真实 Studio Host → ad-hoc 签名 iPhone 模拟器配对/Keychain、同一 canonical thread 续发、桌面 owner 回读、前后台重新同步、workspace 文件下载与 Markdown 正文预览；正常产品 HTTPS 的真机验证另列 |
-| 真实 iPhone | 需手机可达、系统信任 HTTPS endpoint，验证扫码、前后台恢复、文件分享和撤销；尚未完成 |
+| source Host 联调 | 已在本地 Debug loopback 完成真实 Studio Host → ad-hoc 签名 iPhone 模拟器配对/Keychain、同一 canonical thread 续发、桌面 owner 回读、前后台重新同步、workspace 文件下载与 Markdown 正文预览；此为历史直连证据，新的互联网路径另列 |
+| 真实 iPhone | 需内置服务与受信任 WSS 可用，验证扫码、前后台恢复、文件分享和撤销；尚未完成 |
 | 大陆网络 | 需在实际移动网络和切网恢复中验收；尚未完成 |
 | 已安装与分发 | 本轮不替换 `/Applications/One Person Lab.app`，未完成 Apple 签名、TestFlight 或 App Store 发布 |
 
@@ -30,3 +30,11 @@ Duo 的多显示器截图通过 `simctl io --display` 明确选择当前屏幕�
 Duo 原生运行验收使用 iOS 27.2 SDK。当前源码 CI 的 Xcode 16.4 使用兼容标题栏验证最低系统构建；新导航 API 同时按编译器和运行系统分支，Xcode 26 起使用系统副标题。旧 SDK 的构建结果只证明兼容路径，Duo 分发候选须沿用现代 SDK 并完成对应原生验收。
 
 模拟器演示明确标注示例数据，不用于证明真实连接、执行或文件可用。本版没有 APNs、Widget 和 Live Activity。产品源码可继续开发，release-ready 仍为 false。
+
+## 本次互联网接入
+
+已实现原生 Relay-only、每 host Keychain identity/refresh、固定 host 公钥的 Noise IK、loopback HTTP/SSE、受限上传与 ETag 范围下载。上游完整 IK fixture 的双方固定 static/ephemeral、两步握手与双向密文逐字节通过；真实 Node clatterjs 1.0.0 与 Swift swift-noise 双向随机握手及最大分片尺寸帧互通通过。未签名 iOS Simulator 构建通过。
+
+本轮任务专用 Duo 模拟器的扫码电脑身份确认、键盘输入与原生旋转草稿连续性 2 项 UI tests 通过，截图已回读。本地实际 Relay + DSH Host 与 Swift 客户端已完成 enrollment、固定公钥 Noise 内 claim、同一 canonical thread 读回、1 MiB + 117 bytes 分段 upload/inspect/delete、Range 下载全文比对、SSE ready、重新连接和双层撤销；执行器使用隔离的 canonical fakeCodex fixture，不冒充实际模型业务验收。公网 WSS、真实模型/真机及移动网络切换仍另列；既有视觉与 Debug 直连结果不替代这些验收。服务部署、远端 SSOT 吸收与 Apple 分发分别由当前任务 owner 收口。
+
+原生 App 的实际 Relay/Host UI lane 已通过：扫码后人工确认电脑指纹、真实 Keychain 保存、读取 `thread-source`、键入草稿、Home → active 后重新同步并保留草稿、terminate → launch 不消费 QR 而从 Keychain 恢复，再次打开同一 thread 保留草稿且可写。该用例全程没有发送业务 turn。与上面的 Swift Core 文件/撤销链路共同证明本地真实 transport 和原生持久化；公网服务部署与移动网络仍由相应验收另行证明。

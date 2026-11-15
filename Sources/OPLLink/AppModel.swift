@@ -17,7 +17,14 @@ final class AppModel {
     var sending = false
     var reconnecting = false
     var error: String?
-    var operationUncertain = false
+    var operationUncertain: Bool {
+        get { preferences.uncertainOperations?.contains(draftKey) == true }
+        set {
+            if newValue { markUncertain(draftKey) }
+            else { preferences.uncertainOperations?.remove(draftKey); verifiedUncertain.remove(draftKey); preferences.save() }
+        }
+    }
+    var canAcknowledgeUncertain: Bool { online && verifiedUncertain.contains(draftKey) }
     var capabilities: Set<String> = []
     var attachments: [Attachment] = []
     var models: [JSONValue] = []
@@ -27,6 +34,7 @@ final class AppModel {
     var preferences = LocalPreferences.load()
     var connectionSheet = false
     var pairingInput = ""
+    var pairingCandidate: PairingLink?
     private var api: LinkAPI?
     private var composerEpoch = UUID()
     private var activeSendID: UUID?
@@ -35,6 +43,11 @@ final class AppModel {
     private var snapshotRefreshTask: Task<Void, Never>?
     private var snapshotDirty = false
     private var suspended = false
+    private var ownerConnectionID: String?
+    private var verifiedUncertain: Set<String> = []
+    private var defaultWorkspace: String?
+    private var connectionAttempt = UUID()
+    private var inFlightMutations: [UUID: String] = [:]
     private let vault = DeviceVault()
     private let connectionLog = Logger(subsystem: "com.onepersonlab.link", category: "Connection")
     var connection: Connection? { connections.first { $0.id == selectedConnectionID } }
@@ -52,7 +65,8 @@ final class AppModel {
         }
     }
     var currentRequests: [PendingRequest] { projection.requests.filter { $0.threadID == selection } }
-    var draftKey: String { "\(selectedConnectionID ?? "demo"):\(selection ?? "new")" }
+    private var ownerPreferenceKey: String { connection?.remote?.accountKey ?? selectedConnectionID ?? "demo" }
+    var draftKey: String { "\(ownerPreferenceKey):\(selection ?? "new")" }
     var draft: String {
         get { preferences.drafts[draftKey] ?? "" }
         set { preferences.drafts[draftKey] = newValue; preferences.save() }
@@ -81,9 +95,11 @@ final class AppModel {
         #endif
         if selectedConnectionID != nil { await connectSelected() }
     }
-    func pair(_ raw: String) async {
+    func pair(_ raw: String, confirmed: Bool = false) async {
         guard !connecting else { return }
         connecting = true; error = nil
+        var claimStarted = false
+        var pairingClient: LinkAPI?
         do {
             #if DEBUG
             let allowLoopback = ProcessInfo.processInfo.environment["OPL_LINK_ALLOW_LOOPBACK_HTTP"] == "1"
@@ -91,36 +107,72 @@ final class AppModel {
             let allowLoopback = false
             #endif
             let pair = try PairingLink(raw, allowLoopbackHTTP: allowLoopback)
-            let client = LinkAPI(endpoint: pair.endpoint)
+            if pair.remote != nil && !confirmed {
+                pairingCandidate = pair; pairingInput = raw; connectionSheet = true; connecting = false; return
+            }
+            if let peer = pair.remote,
+               connections.contains(where: { $0.remote?.accountKey == peer.accountKey && $0.remote?.hostDeviceID == peer.hostDeviceID && $0.remote?.hostIdentityKey != peer.hostIdentityKey }) {
+                // The explicit identity confirmation is the only place a changed
+                // pin can replace a previous authorization.
+                guard confirmed else { throw LinkError.identityChanged }
+            }
+            let client = LinkAPI(pairing: pair, store: vault)
+            pairingClient = client
+            if let enrollment = pair.enrollmentToken { try await client.enroll(token: enrollment, deviceName: UIDevice.current.name) }
+            claimStarted = true
             let connection = try await client.claim(code: pair.code, deviceName: UIDevice.current.name)
-            var updated = connections.filter { $0.hostID != connection.hostID || $0.endpoint != connection.endpoint }
+            claimStarted = false
+            var updated = connections.filter { existing in
+                if let remote = connection.remote { return existing.remote?.accountKey != remote.accountKey }
+                return existing.hostID != connection.hostID || existing.endpoint != connection.endpoint
+            }
             updated.append(connection)
             do { try vault.save(updated) }
             catch {
                 let persistenceError = error
-                try? await LinkAPI(endpoint: pair.endpoint, token: connection.token).disconnect()
+                try? await client.disconnect()
                 throw persistenceError
             }
-            connections = updated; selectedConnectionID = connection.id; selection = nil; attachments = []; selectedModel = ""; reasoningEffort = ""; connectionSheet = false; pairingInput = ""
+            await client.close()
+            connections = updated; selectedConnectionID = connection.id; selection = nil; attachments = []; selectedModel = ""; reasoningEffort = ""; connectionSheet = false; pairingInput = ""; pairingCandidate = nil
             connecting = false
             await connectSelected()
-        } catch { self.error = error.localizedDescription; connecting = false }
+        } catch {
+            await pairingClient?.close()
+            if claimStarted {
+                pairingCandidate = nil; pairingInput = ""
+                if case LinkError.server(let status, _, _) = error, status < 500 { self.error = error.localizedDescription }
+                else { self.error = "电脑授权结果尚未确认，请在电脑上重新生成二维码再连接。" }
+            } else { self.error = error.localizedDescription }
+            connecting = false
+        }
     }
     func selectDevice(_ id: String) async {
         guard id != selectedConnectionID || demo else { return }
+        for key in inFlightMutations.values { markUncertain(key) }
+        if sending { markUncertain(draftKey); resetComposerOperation() }
         selectedConnectionID = id; selection = nil; attachments = []; selectedModel = ""; reasoningEffort = ""; await connectSelected()
     }
     func connectSelected() async {
+        let attempt = UUID(); connectionAttempt = attempt
+        for key in inFlightMutations.values { markUncertain(key) }
         streamTask?.cancel(); snapshotRefreshTask?.cancel(); snapshotRefreshTask = nil; snapshotDirty = false
-        demo = false; projection = SessionProjection(); pendingRequest = nil; resetComposerOperation(); let current = generation
-        operationUncertain = false; sending = false; error = nil; models = []; capabilities = []
+        if sending { markUncertain(draftKey) }
+        let oldClient = api; api = nil; await oldClient?.close()
+        guard connectionAttempt == attempt else { return }
+        let restoreReading = !demo && ownerConnectionID == selectedConnectionID
+        demo = false; projection = restoreReading ? SessionProjection(restoring: projection) : SessionProjection()
+        ownerConnectionID = selectedConnectionID
+        pendingRequest = nil; resetComposerOperation(); let current = generation
+        sending = false; error = operationUncertain ? LinkError.unknownOutcome.localizedDescription : nil; models = []; capabilities = []
         guard let connection else { return }
-        let client = LinkAPI(endpoint: connection.endpoint, token: connection.token); api = client
+        let client = LinkAPI(connection: connection, store: vault); api = client
         connecting = true
         do {
             let bootstrap = try await client.bootstrap()
             guard generation == current else { return }
             capabilities = Set(bootstrap["capabilities"].array.compactMap(\.string))
+            defaultWorkspace = bootstrap["cwd"].string ?? bootstrap["workspace"]["cwd"].string ?? bootstrap["host"]["cwd"].string
             try await refresh(using: client, generation: current)
             if capabilities.contains("readCodexModels") {
                 let result = try await client.invoke("readCodexModels")
@@ -130,20 +182,46 @@ final class AppModel {
             guard isCurrent(current, client) else { return }
             connecting = false
             beginStream(client, generation: current)
-        } catch { guard isCurrent(current, client) else { return }; logFailure("setup", error); connecting = false; self.error = error.localizedDescription }
+        } catch {
+            guard isCurrent(current, client) else { return }
+            logFailure("setup", error); connecting = false; self.error = error.localizedDescription
+            if !terminalConnectionError(error) { reconnecting = true; beginStream(client, generation: current, bootstrapRequired: true) }
+        }
     }
-    private func beginStream(_ client: LinkAPI, generation current: UUID) {
+    private func terminalConnectionError(_ error: Error) -> Bool {
+        if case LinkError.server(let status, _, _) = error, status == 401 || status == 403 { return true }
+        return [LinkError.identityChanged, .invalidPairingLink, .insecureEndpoint, .invalidEndpoint].contains(error as? LinkError ?? .disconnected)
+    }
+    private func beginStream(_ client: LinkAPI, generation current: UUID, bootstrapRequired: Bool = false) {
         streamTask = Task { [weak self] in
             var delay: UInt64 = 1
+            var needsBootstrap = bootstrapRequired
             while !Task.isCancelled {
                 guard let self, self.generation == current else { return }
                 do {
+                    if needsBootstrap {
+                        let bootstrap = try await client.bootstrap()
+                        guard self.isCurrent(current, client), !Task.isCancelled else { return }
+                        self.capabilities = Set(bootstrap["capabilities"].array.compactMap(\.string))
+                        self.defaultWorkspace = bootstrap["cwd"].string ?? bootstrap["workspace"]["cwd"].string ?? bootstrap["host"]["cwd"].string
+                        if self.capabilities.contains("readCodexModels") {
+                            let result = try await client.invoke("readCodexModels")
+                            guard self.isCurrent(current, client), !Task.isCancelled else { return }
+                            self.models = result["data"].array.isEmpty ? result["models"].array : result["data"].array
+                        }
+                        needsBootstrap = false
+                    }
+                    // EOF, foreground resume and a new Noise session always read
+                    // canonical state before accepting another event stream.
+                    try await self.refresh(using: client, generation: current)
+                    guard self.isCurrent(current, client), !Task.isCancelled else { return }
                     for try await event in await client.events() {
                         guard self.generation == current else { return }
                         if event.method == "host/ready" {
                             try await self.refresh(using: client, generation: current)
                             guard self.isCurrent(current, client), !Task.isCancelled else { return }
                             self.projection.isSynchronized = true; self.reconnecting = false; delay = 1
+                            if !self.operationUncertain { self.error = nil }
                             self.connectionLog.notice("SSE canonical ready")
                         } else {
                             self.projection.apply(event)
@@ -155,10 +233,12 @@ final class AppModel {
                 } catch {
                     if Task.isCancelled || !self.isCurrent(current, client) { return }
                     self.logFailure("stream", error)
-                    if case LinkError.server(401, _, _) = error { self.error = error.localizedDescription; self.projection.disconnected(); return }
+                    self.error = error.localizedDescription
+                    if self.terminalConnectionError(error) { self.projection.disconnected(); self.reconnecting = false; return }
                 }
                 guard self.generation == current else { return }
                 self.projection.disconnected(); self.reconnecting = true
+                needsBootstrap = true
                 try? await Task.sleep(for: .seconds(delay)); delay = min(delay * 2, 20)
             }
         }
@@ -191,6 +271,7 @@ final class AppModel {
             guard isCurrent(current, client), self.selection == selection else { return }
             try projection.replaceThread(value, epoch: current)
         }
+        if operationUncertain { verifiedUncertain.insert(draftKey) }
     }
     func refresh() async {
         if demo { return }
@@ -200,7 +281,8 @@ final class AppModel {
     }
     func open(_ id: String) async {
         guard selection != id else { return }
-        selection = id; pendingRequest = nil; resetComposerOperation(); attachments = []; operationUncertain = false; selectedModel = ""; reasoningEffort = ""
+        if sending { markUncertain(draftKey) }
+        selection = id; pendingRequest = nil; resetComposerOperation(); attachments = []; selectedModel = ""; reasoningEffort = ""
         if demo { projection.selected = projection.conversations.first { $0.id == id }; return }
         projection.selected = projection.conversations.first { $0.id == id }
         guard let api else { return }; let current = generation
@@ -210,7 +292,7 @@ final class AppModel {
         } catch { if isCurrent(current, api), selection == id { self.error = error.localizedDescription } }
     }
     private func resetComposerOperation() { composerEpoch = UUID(); activeSendID = nil; sending = false }
-    func newConversation() { selection = nil; pendingRequest = nil; resetComposerOperation(); projection.selected = nil; attachments = []; operationUncertain = false; selectedModel = ""; reasoningEffort = "" }
+    func newConversation() { if sending { markUncertain(draftKey) }; selection = nil; pendingRequest = nil; resetComposerOperation(); projection.selected = nil; attachments = []; selectedModel = ""; reasoningEffort = "" }
     func openRequest(_ request: PendingRequest, afterDismissal: Bool = false) async {
         let epoch = generation, deviceID = selectedConnectionID
         guard projection.owns(request), let thread = request.threadID else { return }
@@ -230,11 +312,20 @@ final class AppModel {
         if let selection { payload["threadId"] = .string(selection) }
         if !steer && !submittedModel.isEmpty { payload["model"] = .string(submittedModel) }
         if !steer && !submittedEffort.isEmpty { payload["reasoningEffort"] = .string(submittedEffort) }
-        if !attachments.isEmpty { payload["attachments"] = .array(attachments.map(\.wire)) }
         if steer, let turnID = selectedConversation?.activeTurnID { payload["expectedTurnId"] = .string(turnID) }
         sending = true; activeSendID = sendID; error = nil
+        var businessStarted = false
         do {
-            let result = try await api.invoke(steer ? "steerTurn" : "startTurn", .object(payload))
+            var uploaded: [JSONValue] = []
+            for attachment in attachments.filter({ submittedIDs.contains($0.id) }) {
+                let reference = try await api.upload(attachment, threadID: originSelection, cwd: selectedConversation?.workspace ?? defaultWorkspace, requestID: UUID().uuidString)
+                guard isCurrent(current, api), composerEpoch == composer, selection == originSelection else { return }
+                uploaded.append(reference)
+            }
+            if !uploaded.isEmpty { payload["attachments"] = .array(uploaded) }
+            businessStarted = true
+            let result = try await performMutation(api, method: steer ? "steerTurn" : "startTurn", payload: .object(payload), threadID: originSelection)
+            Task { for reference in uploaded { if let id = reference["uploadId"].string { try? await api.removeUpload(id) } } }
             guard isCurrent(current, api) else { return }
             // Clear only the accepted snapshot. The user may already be typing another message.
             if preferences.drafts[key] == submitted { preferences.drafts[key] = "" }
@@ -262,7 +353,9 @@ final class AppModel {
         } catch {
             guard isCurrent(current, api), composerEpoch == composer, selection == originSelection else { return }
             if activeSendID == sendID { activeSendID = nil; sending = false }
-            if let failure = error as? LinkError, case .server(let status, _, _) = failure, status < 500 {
+            if !businessStarted {
+                self.error = error.localizedDescription
+            } else if let failure = error as? LinkError, case .server(let status, _, _) = failure, status < 500 {
                 self.error = error.localizedDescription
             } else {
                 operationUncertain = true; self.error = LinkError.unknownOutcome.localizedDescription
@@ -270,30 +363,45 @@ final class AppModel {
             }
         }
     }
-    func acknowledgeUncertain() { operationUncertain = false; error = nil }
+    private func markUncertain(_ key: String) {
+        var values = preferences.uncertainOperations ?? []; values.insert(key); preferences.uncertainOperations = values
+        verifiedUncertain.remove(key); preferences.save()
+    }
+    private func performMutation(_ client: LinkAPI, method: String, payload: JSONValue, threadID: String? = nil) async throws -> JSONValue {
+        let operation = UUID(), key = "\(ownerPreferenceKey):\(threadID ?? payload["threadId"].string ?? selection ?? "new")"
+        inFlightMutations[operation] = key
+        defer { inFlightMutations.removeValue(forKey: operation) }
+        do { return try await client.invoke(method, payload) }
+        catch {
+            if case LinkError.server(let status, _, _) = error, status < 500 { }
+            else { markUncertain(key) }
+            throw error
+        }
+    }
+    func acknowledgeUncertain() { guard canAcknowledgeUncertain else { return }; operationUncertain = false; error = nil }
     func stopTurn() async {
-        guard online, let id = selection, let turnID = selectedConversation?.activeTurnID, let api else { return }
+        guard online, !operationUncertain, let id = selection, let turnID = selectedConversation?.activeTurnID, let api else { return }
         let current = generation
-        do { _ = try await api.invoke("interruptTurn", .object(["threadId": .string(id), "turnId": .string(turnID)])); if isCurrent(current, api) { await refresh() } }
-        catch { if isCurrent(current, api) { self.error = error.localizedDescription } }
+        do { _ = try await performMutation(api, method: "interruptTurn", payload: .object(["threadId": .string(id), "turnId": .string(turnID)])); if isCurrent(current, api) { await refresh() } }
+        catch { if isCurrent(current, api) { self.error = operationUncertain ? LinkError.unknownOutcome.localizedDescription : error.localizedDescription; await refresh() } }
     }
     func respond(_ request: PendingRequest, payload: JSONValue) async -> Bool {
-        guard online, let api, !demo else { error = demo ? "演示请求不会发给电脑。" : LinkError.disconnected.localizedDescription; return false }
+        guard online, !operationUncertain, let api, !demo else { error = demo ? "演示请求不会发给电脑。" : LinkError.disconnected.localizedDescription; return false }
         guard projection.owns(request), request.threadID == selection, payload["id"] == request.wireID else { error = "这条请求已变化，请重新读取后处理。"; pendingRequest = nil; return false }
         let current = generation
         do {
-            _ = try await api.invoke("respondToServerRequest", payload)
+            _ = try await performMutation(api, method: "respondToServerRequest", payload: payload, threadID: request.threadID)
             guard isCurrent(current, api) else { return false }
             projection.requests.removeAll { $0 == request }
             if pendingRequest == request { pendingRequest = nil }
             await refresh(); return true
-        } catch { if isCurrent(current, api), selection == request.threadID { self.error = error.localizedDescription }; return false }
+        } catch { if isCurrent(current, api), selection == request.threadID { pendingRequest = nil; self.error = operationUncertain ? LinkError.unknownOutcome.localizedDescription : error.localizedDescription; await refresh() }; return false }
     }
     func archive(_ conversation: Conversation) async {
         guard online, let api, !demo else { return }
         let current = generation
         do {
-            _ = try await api.invoke("setArchived", .object(["threadId": .string(conversation.id), "archived": .bool(!conversation.archived), "confirmed": .bool(true)]))
+            _ = try await performMutation(api, method: "setArchived", payload: .object(["threadId": .string(conversation.id), "archived": .bool(!conversation.archived), "confirmed": .bool(true)]))
             guard isCurrent(current, api) else { return }
             if selection == conversation.id { newConversation() }; await refresh()
         } catch { if isCurrent(current, api) { self.error = error.localizedDescription } }
@@ -301,12 +409,12 @@ final class AppModel {
     func rename(_ conversation: Conversation, to name: String) async {
         guard online, let api, !demo else { return }
         let current = generation
-        do { _ = try await api.invoke("renameThread", .object(["threadId": .string(conversation.id), "name": .string(name)])); if isCurrent(current, api) { await refresh() } }
+        do { _ = try await performMutation(api, method: "renameThread", payload: .object(["threadId": .string(conversation.id), "name": .string(name)])); if isCurrent(current, api) { await refresh() } }
         catch { if isCurrent(current, api) { self.error = error.localizedDescription } }
     }
-    func isPinned(_ id: String) -> Bool { preferences.pins.contains("\(selectedConnectionID ?? "demo"):\(id)") }
+    func isPinned(_ id: String) -> Bool { preferences.pins.contains("\(ownerPreferenceKey):\(id)") }
     func togglePin(_ id: String) {
-        let key = "\(selectedConnectionID ?? "demo"):\(id)"
+        let key = "\(ownerPreferenceKey):\(id)"
         if preferences.pins.contains(key) { preferences.pins.remove(key) } else { preferences.pins.insert(key) }; preferences.save()
     }
     func addAttachment(name: String, mimeType: String, data: Data) {
@@ -347,13 +455,15 @@ final class AppModel {
         if case let LinkError.server(status, code, _) = error { connectionLog.error("Connection \(phase, privacy: .public): HTTP \(status, privacy: .public) code \(code, privacy: .public)") }
         else { let failure = error as NSError; connectionLog.error("Connection \(phase, privacy: .public): \(failure.domain, privacy: .public) \(failure.code, privacy: .public)") }
     }
-    func suspend() { pendingRequest = nil; if !demo { suspended = true; connectionLog.notice("Scene suspended"); streamTask?.cancel(); snapshotRefreshTask?.cancel(); snapshotRefreshTask = nil; projection.disconnected() } }
+    func suspend() { pendingRequest = nil; if !demo { for key in inFlightMutations.values { markUncertain(key) }; if sending { markUncertain(draftKey) }; suspended = true; connectionLog.notice("Scene suspended"); streamTask?.cancel(); snapshotRefreshTask?.cancel(); snapshotRefreshTask = nil; projection.disconnected(); let old = api; Task { await old?.close() } } }
     func resume() async {
         guard suspended else { return }
         suspended = false
         if !demo, connection != nil { await connectSelected() }
     }
     func loadDemo() {
+        for key in inFlightMutations.values { markUncertain(key) }
+        let previous = api; api = nil; Task { await previous?.close() }
         streamTask?.cancel(); snapshotRefreshTask?.cancel(); snapshotRefreshTask = nil; snapshotDirty = false; demo = true; selection = nil; selectedConnectionID = nil
         projection = DemoContent.projection(); pendingRequest = nil; resetComposerOperation(); capabilities = Set(["startTurn", "listThreadWorkspace", "readCodexModels"]); models = []
         error = nil; connecting = false; attachments = []

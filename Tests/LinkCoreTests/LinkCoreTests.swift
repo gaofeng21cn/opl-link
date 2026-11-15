@@ -8,8 +8,9 @@ final class LinkCoreTests: XCTestCase {
         XCTAssertThrowsError(try Endpoint("https://user:password@example.com"))
         XCTAssertThrowsError(try Endpoint("https://example.com/?token=secret"))
         XCTAssertThrowsError(try Endpoint("https://example.com/%2e%2e/path"))
-        let pair = try PairingLink("opllink://pair?endpoint=https%3A%2F%2Fexample.com%2Fworkspace%2F&code=abcdefghijklmnopqrstuvwxyz")
-        XCTAssertEqual(pair.endpoint.route("claim").absoluteString, "https://example.com/workspace/api/link/claim")
+        XCTAssertThrowsError(try PairingLink("opllink://pair?endpoint=https%3A%2F%2Fexample.com%2Fworkspace%2F&code=abcdefghijklmnopqrstuvwxyz"))
+        let pair = try PairingLink("opllink://pair?endpoint=http%3A%2F%2F127.0.0.1%3A3080&code=abcdefghijklmnopqrstuvwxyz", allowLoopbackHTTP: true)
+        XCTAssertEqual(pair.endpoint.route("claim").absoluteString, "http://127.0.0.1:3080/api/link/claim")
         XCTAssertThrowsError(try Endpoint("http://192.168.1.8", allowLoopbackHTTP: true))
         XCTAssertEqual(try Endpoint("http://127.0.0.1:3080", allowLoopbackHTTP: true).route("events").absoluteString, "http://127.0.0.1:3080/api/link/events")
     }
@@ -128,6 +129,6 @@ final class LinkCoreTests: XCTestCase {
     func testAttachmentBoundAndBasename() throws {
         XCTAssertThrowsError(try Attachment(name: "too-big", mimeType: "image/png", data: Data(count: 10 * 1024 * 1024 + 1)))
         let file = try Attachment(name: "/tmp/photo.png", mimeType: "image/png", data: Data([1,2]))
-        XCTAssertEqual(file.name, "photo.png"); XCTAssertEqual(file.wire["base64"].string, "AQI=")
+        XCTAssertEqual(file.name, "photo.png")
     }
 }

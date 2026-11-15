@@ -4,9 +4,9 @@ OPL Link 是 OPL App 的原生 iPhone / iPad 伴侣：离开电脑后继续同�
 
 ## 连接
 
-在支持 OPL Link 的 OPL App 中打开「设置 → 资源 → OPL Link」，填入手机可访问、系统信任证书的 HTTPS 地址，生成一次性配对二维码。用手机扫描，或粘贴配对链接。配对链接 120 秒有效；电脑可随时撤销设备。电脑需开机、联网并运行 OPL App。
+在电脑 OPL App 中登录现有 OPL 账号，打开「手机访问」，生成一次性二维码。手机点击「扫码连接电脑」，扫描后核对电脑身份并确认。配对 120 秒有效；电脑可撤销这台手机。手机不需输入账号密码、域名或网络参数，也不需安装其他网络软件。电脑需开机、联网并运行 OPL App。
 
-本版直接连接选定的 Studio Host，使用 HTTPS JSON 与 SSE。公网访问需要用户已有的可达 HTTPS 入口；本版不自动穿透 NAT，也没有独立云服务、消息中继或远程推送。返回前台会重新同步。
+手机通过内置 OPL Link 服务建立 DSH Remote v1 Relay 连接，以二维码固定的电脑公钥完成 Noise IK 加密。传输 enrollment 与电脑本机的会话 claim 分别授权；本机 claim、会话和文件均在加密通道中发送。手机与桌面继续同一 Codex 会话。返回前台和断线恢复后重新同步。
 
 ## 原生界面
 
@@ -14,7 +14,7 @@ DSH Go 是主要视觉参考：中性底色、清晰正文、克制蓝色交互�
 
 ## 开发
 
-需要 macOS、Xcode（支持 iOS 17+）、XcodeGen 与 Node.js 20+。
+需要 macOS、Xcode 16+（Swift 6；最低部署 iOS 17）、XcodeGen 与 Node.js 20+。
 
 ```sh
 npm test
@@ -25,9 +25,13 @@ xcodebuild -project OPLLink.xcodeproj -scheme OPLLink -destination 'platform=iOS
 
 `npm test` 验证本仓 JSON、资源与本地文档链接，并运行 LinkCore 状态及安全边界测试。构建的 SwiftPM 依赖由项目锁文件固定。Debug 构建传入 `--demo` 可审看示例数据；示例请求不会发送给电脑。源码 CI 只运行测试与未签名模拟器构建，不上传或发布 App。实际连接的模拟器构建需保留 Xcode 的本地 ad-hoc 签名，使 Keychain 正常工作；不需要 Apple 设备分发签名。
 
-本次重构已在 iOS 26.5 模拟器完成原生构建、状态测试和对话/审批交互检查，并与真实 Studio source Host 完成同一对话续发与前后台恢复。真机 HTTPS、网络恢复与 Apple 分发的完成边界见[交付说明](docs/delivery-plan.md)。
+状态与原生 UI 的既有验证保留；新的互联网路径单独验证，不能用先前 Debug 直连结果证明公网接入。当前边界见[交付说明](docs/delivery-plan.md)。
 
-Source Host 联调用条件 UI test `testSourceHostCanonicalLoopWhenExplicitlyConfigured`：测试 runner 需显式配置 `OPL_LINK_LIVE_PAIRING_FILE`（权限 600 的一次性链接文件）和 `OPL_LINK_LIVE_THREAD`。普通测试自动跳过它。测试 fixture 是包含 `OPL_LINK_SOURCE_OK` 的任务专用对话及其 workspace 内的 `source-result.md`；`OPL_LINK_LIVE_READONLY=1` 只回读已有回答、恢复连接和预览文件。配对 secret 不放进源码、参数或日志。
+真实 Node Relay / Studio 联调用 `RemoteLiveTests/testManagedRelayRealHost`。设置 `OPL_LINK_PAIRING_FILE` 为权限 600 的新配对链接文件，可选 `OPL_LINK_TEST_THREAD_ID`、`OPL_LINK_TEST_FILE_PATH`（workspace 内相对路径）和 `OPL_LINK_TEST_FILE_SOURCE`（本机比对文件）。它执行 enrollment、Noise 内 claim、canonical 读回、1 MiB 多段上传/inspect/delete、SSE ready、重新连接和本机授权撤销，不发送 turn。Debug loopback 服务另需显式 `OPL_LINK_ALLOW_LOOPBACK_HTTP=1`。普通测试跳过外部联调。
+
+跨语言 Noise 检查使用临时安装的 `@lukeburns/clatterjs@1.0.0`：将安装目录传入 `OPL_NOISE_NODE_MODULE_ROOT`，运行 `RemoteLiveTests/testLiveNodeSwiftBidirectionalNoise`。固定上游向量、严格 wire 解码和分片边界始终包含在 `npm test` 中。配对 secret、token 和私钥不放进源码或日志。
+
+原生托管 Relay 的 Keychain/前后台/终止后恢复用例为 `testManagedRelayNativeKeychainAndResumeWhenConfigured`，不发送 turn；旧 source Host UI lane 为 `testSourceHostCanonicalLoopWhenExplicitlyConfigured`。两者均需显式配置 runner 的 `OPL_LINK_LIVE_PAIRING_FILE`、`OPL_LINK_LIVE_THREAD`，扫码身份页需确认后才连接。`OPL_LINK_LIVE_READONLY=1` 只读已有测试回答、恢复连接和预览文件。
 
 ## 文档与归属
 
@@ -37,4 +41,4 @@ Source Host 联调用条件 UI test `testSourceHostCanonicalLoopWhenExplicitlyCo
 - [交付边界](docs/delivery-plan.md)：源码、模拟器、真机与分发。
 - [第三方许可](THIRD_PARTY_NOTICES.md)。
 
-跨端产品与 wire 的唯一合同由 [one-person-lab-app](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json) 及其 [wire contract](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-wire.json) 持有。桌面接入由 `opl-studio` 持有。本仓不复制跨端协议真相，也不拥有第二套对话历史、执行器、模型或 Package 管理。
+跨端产品与 wire 的唯一合同由 [one-person-lab-app](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json) 、[wire contract](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-wire.json) 与[互联网接入合同](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-internet.json)持有。桌面接入由 `opl-studio` 持有。本仓不复制跨端协议真相，也不拥有第二套对话历史、执行器、模型或 Package 管理。

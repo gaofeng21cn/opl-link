@@ -61,7 +61,7 @@ struct ConversationScreen: View {
                         VStack(alignment: .leading, spacing: 10) {
                             Label(error, systemImage: "exclamationmark.circle").font(.subheadline).foregroundStyle(.red)
                             if model.operationUncertain {
-                                Button("我已核对桌面，继续编辑") { model.acknowledgeUncertain() }.font(.subheadline.weight(.medium))
+                                Button("我已核对桌面，继续编辑") { model.acknowledgeUncertain() }.font(.subheadline.weight(.medium)).disabled(!model.canAcknowledgeUncertain)
                             } else { Button("刷新状态") { Task { await model.refresh() } }.font(.subheadline) }
                         }.padding(14).frame(maxWidth: .infinity, alignment: .leading).background(Color.red.opacity(0.05), in: RoundedRectangle(cornerRadius: 14))
                     }

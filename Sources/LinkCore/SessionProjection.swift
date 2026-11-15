@@ -9,6 +9,10 @@ public struct SessionProjection: Sendable {
     public var isSynchronized = false
     public private(set) var needsThreadRefresh = false
     public init() {}
+    public init(restoring previous: SessionProjection) {
+        conversations = previous.conversations; selected = previous.selected
+        // Cached reading state survives; request handles and write readiness do not.
+    }
     @discardableResult public mutating func replaceDirectory(_ value: JSONValue, epoch responseEpoch: UUID? = nil) -> Bool {
         guard responseEpoch == nil || responseEpoch == epoch else { return false }
         conversations = Conversation.directory(value); return true

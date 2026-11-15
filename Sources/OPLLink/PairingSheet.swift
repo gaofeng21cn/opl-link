@@ -11,31 +11,40 @@ struct PairingSheet: View {
                 VStack(alignment: .leading, spacing: 24) {
                     Image(systemName: "qrcode.viewfinder").font(.system(size: 46, weight: .light)).padding(.top, 12)
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("把电脑连接到手机").font(.title.bold())
-                        Text("在电脑 OPL App 的设置中打开「连接手机」，生成配对二维码。")
+                        Text(model.pairingCandidate == nil ? "扫码连接电脑" : "确认这台电脑").font(.title.bold())
+                        Text(model.pairingCandidate == nil ? "在电脑 OPL App 的设置中打开「手机访问」，生成配对二维码。" : "请确认这正是你刚在 OPL App 中生成的二维码。两端显示的电脑身份应一致。")
                             .font(.body).foregroundStyle(LinkTheme.muted).fixedSize(horizontal: false, vertical: true)
                     }
+                    if let peer = model.pairingCandidate?.remote {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Label("电脑身份", systemImage: "desktopcomputer").font(.headline)
+                            Text(peer.fingerprint).font(.system(.title3, design: .monospaced).weight(.medium)).textSelection(.enabled).accessibilityIdentifier("hostFingerprint")
+                            Text("只有这台电脑可以解密你的对话和文件。")
+                                .font(.subheadline).foregroundStyle(LinkTheme.muted)
+                        }.padding(20).frame(maxWidth: .infinity, alignment: .leading).background(LinkTheme.surface, in: RoundedRectangle(cornerRadius: 18))
+                        Button { Task { await model.pair(model.pairingInput, confirmed: true) } } label: {
+                            HStack { if model.connecting { ProgressView() }; Text("确认并连接").frame(maxWidth: .infinity) }.padding(.vertical, 7)
+                        }.buttonStyle(.borderedProminent).foregroundStyle(LinkTheme.onAccent).controlSize(.large).disabled(model.connecting).accessibilityIdentifier("confirmComputer")
+                        Button("重新扫描") { model.pairingCandidate = nil; model.pairingInput = ""; camera = true }.disabled(model.connecting)
+                    } else {
                     Button { camera = true } label: { Label("扫描电脑上的二维码", systemImage: "camera").frame(maxWidth: .infinity).padding(.vertical, 7) }
                         .buttonStyle(.borderedProminent).foregroundStyle(LinkTheme.onAccent).controlSize(.large).buttonBorderShape(.capsule)
                     Divider().padding(.vertical, 4)
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("也可以粘贴配对链接").font(.headline)
-                        TextField("opllink://pair?…", text: $model.pairingInput, axis: .vertical)
-                            .textInputAutocapitalization(.never).autocorrectionDisabled().lineLimit(2...4)
-                            .padding(14).background(LinkTheme.surface, in: RoundedRectangle(cornerRadius: 14))
-                            .privacySensitive().accessibilityIdentifier("pairingLink")
-                        Button { Task { await model.pair(model.pairingInput) } } label: {
-                            HStack { if model.connecting { ProgressView() }; Text("连接电脑").frame(maxWidth: .infinity) }.padding(.vertical, 7)
-                        }.buttonStyle(.bordered).controlSize(.large).disabled(model.connecting || model.pairingInput.isEmpty)
+                        PasteButton(payloadType: String.self) { values in
+                            if let value = values.first { Task { await model.pair(value) } }
+                        }.labelStyle(.titleAndIcon).buttonStyle(.bordered).controlSize(.large).accessibilityLabel("粘贴配对内容")
                         Text("配对二维码两分钟内有效，只能使用一次。")
                             .font(.caption).foregroundStyle(LinkTheme.muted)
+                    }
                     }
                     if let error = model.error { Label(error, systemImage: "exclamationmark.circle").font(.subheadline).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
                 }.padding(24).frame(maxWidth: 560).frame(maxWidth: .infinity)
             }
             .background(LinkTheme.canvas)
             .navigationTitle("连接电脑").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { model.pairingCandidate = nil; model.pairingInput = ""; dismiss() }.disabled(model.connecting) } }
+            .interactiveDismissDisabled(model.connecting)
             .sheet(isPresented: $camera) {
                 NavigationStack {
                     QRScanner { value in camera = false; Task { await model.pair(value) } }

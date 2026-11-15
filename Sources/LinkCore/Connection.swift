@@ -1,8 +1,9 @@
 import Foundation
+import Crypto
 
 public enum LinkError: LocalizedError, Equatable {
     case invalidEndpoint, invalidPairingLink, insecureEndpoint, invalidResponse, oversizedFile
-    case server(Int, String, String), disconnected, unknownOutcome
+    case server(Int, String, String), disconnected, unknownOutcome, identityChanged, hostOffline, serviceUnavailable
     public var errorDescription: String? {
         switch self {
         case .invalidEndpoint: return "连接地址无效，请重新从电脑生成配对二维码。"
@@ -11,11 +12,14 @@ public enum LinkError: LocalizedError, Equatable {
         case .invalidResponse: return "电脑返回了无法识别的数据，请更新两端后重试。"
         case .oversizedFile: return "每个附件最多 10 MB，每条消息最多 5 个附件。"
         case .server(let status, let code, let message):
-            if status == 401 { return "连接已过期或被撤销，请重新扫码连接。" }
-            if code == "pairing_expired" || code == "pairing_invalid" { return "二维码已过期或已使用，请在电脑上重新生成。" }
+            if status == 401 || (status == 403 && ["DEVICE_REVOKED", "AUTH_INVALID", "AUTH_REQUIRED"].contains(code)) { return "连接已过期或被撤销，请重新扫码连接。" }
+            if ["pairing_expired", "pairing_invalid", "pairing_used", "pairing_not_found"].contains(code.lowercased()) { return "二维码已过期或已使用，请在电脑上重新生成。" }
             return message
         case .disconnected: return "电脑暂时无法连接。草稿已保留，连接恢复后可继续。"
         case .unknownOutcome: return "操作结果尚未确认。请先查看桌面最新状态，避免重复提交。"
+        case .identityChanged: return "这台电脑的身份已变化，请在电脑上重新生成二维码并确认连接。"
+        case .hostOffline: return "电脑尚未在线。请确认电脑已开机、联网，并打开 OPL App。"
+        case .serviceUnavailable: return "连接服务暂时不可用。草稿已保留，稍后会重新连接。"
         }
     }
 }
@@ -43,18 +47,46 @@ public struct Endpoint: Codable, Equatable, Sendable {
 public struct PairingLink: Equatable, Sendable {
     public let endpoint: Endpoint
     public let code: String
+    public let remote: RemotePeer?
+    public let enrollmentToken: String?
+    public let expiresAt: Date?
     public init(_ raw: String, allowLoopbackHTTP: Bool = false) throws {
         guard let parts = URLComponents(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)),
+              raw.utf8.count <= 16384,
               parts.scheme?.lowercased() == "opllink", parts.host == "pair",
               parts.user == nil, parts.password == nil, parts.fragment == nil,
               let fields = parts.queryItems,
-              fields.filter({ $0.name == "endpoint" }).count == 1,
               fields.filter({ $0.name == "code" }).count == 1,
-              let address = fields.first(where: { $0.name == "endpoint" })?.value,
               let code = fields.first(where: { $0.name == "code" })?.value,
               (20...256).contains(code.utf8.count), !code.contains(where: { $0.isWhitespace }) else { throw LinkError.invalidPairingLink }
-        endpoint = try Endpoint(address, allowLoopbackHTTP: allowLoopbackHTTP)
+        guard Set(fields.map(\.name)).count == fields.count else { throw LinkError.invalidPairingLink }
+        func field(_ name: String) -> String? { fields.first(where: { $0.name == name })?.value }
+        if let server = field("serverUrl") {
+            let allowed: Set<String> = ["serverUrl", "accountScope", "hostDeviceId", "hostIdentityKey", "enrollmentToken", "code", "expiresAt"]
+            guard Set(fields.map(\.name)).isSubset(of: allowed) else { throw LinkError.invalidPairingLink }
+            let origin = try RemoteServiceOrigin(server, allowLoopbackHTTP: allowLoopbackHTTP)
+            guard let scope = field("accountScope"), try RemoteWire.unbase64URL(scope).count == 32,
+                  let host = field("hostDeviceId"), !host.isEmpty, host.utf8.count <= 128, !host.contains("\0"),
+                  let key = field("hostIdentityKey"), try RemoteWire.unbase64URL(key).count == 32,
+                  let enrollment = field("enrollmentToken"), (16...4096).contains(enrollment.utf8.count),
+                  let expiry = field("expiresAt"), let date = Self.date(expiry), date > Date(), date.timeIntervalSinceNow <= 125 else { throw LinkError.invalidPairingLink }
+            endpoint = try Endpoint(origin.url.absoluteString, allowLoopbackHTTP: allowLoopbackHTTP)
+            remote = RemotePeer(origin: origin, accountScope: scope, hostDeviceID: host, hostIdentityKey: key)
+            enrollmentToken = enrollment; expiresAt = date
+        } else {
+            // Direct loopback is a development fixture only. The shipped app pairs
+            // through the managed service without user network configuration.
+            guard allowLoopbackHTTP, let address = field("endpoint") else { throw LinkError.invalidPairingLink }
+            endpoint = try Endpoint(address, allowLoopbackHTTP: true)
+            guard ["localhost", "127.0.0.1", "::1", "[::1]"].contains(endpoint.url.host?.lowercased() ?? "") else { throw LinkError.invalidPairingLink }
+            remote = nil; enrollmentToken = nil; expiresAt = nil
+        }
         self.code = code
+    }
+    private static func date(_ raw: String) -> Date? {
+        if let milliseconds = Double(raw), milliseconds.isFinite { return Date(timeIntervalSince1970: milliseconds / 1000) }
+        let fractional = ISO8601DateFormatter(); fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return fractional.date(from: raw) ?? ISO8601DateFormatter().date(from: raw)
     }
 }
 
@@ -66,15 +98,17 @@ public struct Connection: Codable, Identifiable, Equatable, Sendable {
     public let endpoint: Endpoint
     public let token: String
     public let expiresAt: String
-    public init(id: String, name: String, hostID: String, endpoint: Endpoint, token: String, expiresAt: String) {
+    public let remote: RemotePeer?
+    public init(id: String, name: String, hostID: String, endpoint: Endpoint, token: String, expiresAt: String, remote: RemotePeer? = nil) {
         self.id = id; self.name = name; self.hostID = hostID; self.endpoint = endpoint; self.token = token; self.expiresAt = expiresAt
+        self.remote = remote
     }
-    public init(claim: JSONValue, endpoint: Endpoint) throws {
+    public init(claim: JSONValue, endpoint: Endpoint, remote: RemotePeer? = nil) throws {
         guard claim["schema"].string == "opl_link_studio_wire.v2",
               let id = claim["device"]["id"].string, let token = claim["token"].string,
               !token.isEmpty, let hostID = claim["host"]["id"].string else { throw LinkError.invalidResponse }
         self.init(id: id, name: claim["host"]["name"].string ?? endpoint.display, hostID: hostID,
-                  endpoint: endpoint, token: token, expiresAt: claim["expiresAt"].string ?? "")
+                  endpoint: endpoint, token: token, expiresAt: claim["expiresAt"].string ?? "", remote: remote)
     }
 }
 
@@ -87,5 +121,5 @@ public struct Attachment: Identifiable, Sendable, Equatable {
         guard data.count <= 10 * 1024 * 1024 else { throw LinkError.oversizedFile }
         id = UUID(); self.name = URL(fileURLWithPath: name).lastPathComponent; self.mimeType = mimeType; self.data = data
     }
-    public var wire: JSONValue { .object(["name": .string(name), "mimeType": .string(mimeType), "base64": .string(data.base64EncodedString())]) }
+    public var sha256: String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
 }

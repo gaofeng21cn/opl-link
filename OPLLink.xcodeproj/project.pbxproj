@@ -8,15 +8,21 @@
 
 /* Begin PBXBuildFile section */
 		0C6CB84FACFA1CA4F4CC4697 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73FB7570BBA63DEC0F390405 /* AppModel.swift */; };
+		15BD847725D4226AE26F09D4 /* swift-asn1-NOTICE.txt in Resources */ = {isa = PBXBuildFile; fileRef = B5DA2CA227DD28C00B7E5E78 /* swift-asn1-NOTICE.txt */; };
 		1F376E72AABA0E534636AD05 /* ConversationScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1FA697F1664654087C7ACD0 /* ConversationScreen.swift */; };
 		4FAA263BE838FFB42ACA27AC /* MarkdownUI in Frameworks */ = {isa = PBXBuildFile; productRef = 9ECE8B7C34CC113A2457D07F /* MarkdownUI */; };
 		510ADDD94436AC6A5FB381CD /* WorkspaceSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 461EE0E73B3A52E51895895B /* WorkspaceSheet.swift */; };
 		5298989B0F07DD5CC00CC0DE /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BA56E81D924768BB4DF6A35 /* RootView.swift */; };
+		7F9455838014C38573569BDE /* swift-crypto-NOTICE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 106442DAE954DF0517DAD1E3 /* swift-crypto-NOTICE.txt */; };
+		86A5F2A98C6090D409955CC0 /* DSH-Remote.txt in Resources */ = {isa = PBXBuildFile; fileRef = 2361E5EABB896B706D48B5EF /* DSH-Remote.txt */; };
+		91B8C5B430C5B2997EF9AA3E /* swift-crypto.txt in Resources */ = {isa = PBXBuildFile; fileRef = C1D9E9E9C13EEF52C28B90E8 /* swift-crypto.txt */; };
 		9393C7A9DB757192819E7597 /* DemoContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7A63E0560E2FFA6E84F3734 /* DemoContent.swift */; };
 		A1054D942AC1F9CBCCCC1BE7 /* RequestSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B999F1673936C505620EDA7 /* RequestSheet.swift */; };
 		A8C797D040C51D7835E93669 /* LinkCore in Frameworks */ = {isa = PBXBuildFile; productRef = 11B59B67CFEAF77E65887746 /* LinkCore */; };
+		AAB0D0E339199A56DC36A3FF /* swift-asn1.txt in Resources */ = {isa = PBXBuildFile; fileRef = 7F6D11F681EF60DB1E1B7CFA /* swift-asn1.txt */; };
 		BDC9433EAA49385541409FF1 /* LinkTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = E26C8B6AC23AB0B4414D688C /* LinkTheme.swift */; };
 		C40540B20D1EA620A9077ADF /* cmark-gfm.txt in Resources */ = {isa = PBXBuildFile; fileRef = 2A60084E1B7E819975ECED43 /* cmark-gfm.txt */; };
+		C6DE786B52D6632CC539AB7C /* swift-noise.txt in Resources */ = {isa = PBXBuildFile; fileRef = 14E79B00796902D000A62E16 /* swift-noise.txt */; };
 		CB97CEBB94E62A1BAC980B28 /* Persistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F1138F3A3C822BD001BE73F /* Persistence.swift */; };
 		CC439D68587C6E1847DADCFD /* MarkdownUI.txt in Resources */ = {isa = PBXBuildFile; fileRef = 54D6188719CFC099FAD392AB /* MarkdownUI.txt */; };
 		D3A9F5674E96AEE33439C7A0 /* OPLLinkApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8AAACA4E9FCDB57D40A5F21 /* OPLLinkApp.swift */; };
@@ -40,6 +46,9 @@
 /* Begin PBXFileReference section */
 		03824564200ED492F45FE17D /* NetworkImage.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = NetworkImage.txt; sourceTree = "<group>"; };
 		0FBEEC6F8FFA66A6243200B8 /* OPLLinkUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OPLLinkUITests.swift; sourceTree = "<group>"; };
+		106442DAE954DF0517DAD1E3 /* swift-crypto-NOTICE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "swift-crypto-NOTICE.txt"; sourceTree = "<group>"; };
+		14E79B00796902D000A62E16 /* swift-noise.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "swift-noise.txt"; sourceTree = "<group>"; };
+		2361E5EABB896B706D48B5EF /* DSH-Remote.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "DSH-Remote.txt"; sourceTree = "<group>"; };
 		2A60084E1B7E819975ECED43 /* cmark-gfm.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "cmark-gfm.txt"; sourceTree = "<group>"; };
 		39E2A7FD1FF86513912B3C38 /* PairingSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingSheet.swift; sourceTree = "<group>"; };
 		3A408C919CA8C0B7C1C33613 /* OPLLink.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = OPLLink.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -51,10 +60,13 @@
 		5D0D4E7704E7469551BE9368 /* MarkdownText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownText.swift; sourceTree = "<group>"; };
 		5F1138F3A3C822BD001BE73F /* Persistence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Persistence.swift; sourceTree = "<group>"; };
 		73FB7570BBA63DEC0F390405 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
-		7589922F4AF4078CDEBAC926 /* opl-link */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "opl-link"; path = .; sourceTree = SOURCE_ROOT; };
 		759EF6F81EA0A6331F7B433C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		7B999F1673936C505620EDA7 /* RequestSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RequestSheet.swift; sourceTree = "<group>"; };
+		7F6D11F681EF60DB1E1B7CFA /* swift-asn1.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "swift-asn1.txt"; sourceTree = "<group>"; };
+		80036013065F76276D65A776 /* opl-link-native */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "opl-link-native"; path = .; sourceTree = SOURCE_ROOT; };
+		B5DA2CA227DD28C00B7E5E78 /* swift-asn1-NOTICE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "swift-asn1-NOTICE.txt"; sourceTree = "<group>"; };
 		B7A63E0560E2FFA6E84F3734 /* DemoContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoContent.swift; sourceTree = "<group>"; };
+		C1D9E9E9C13EEF52C28B90E8 /* swift-crypto.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "swift-crypto.txt"; sourceTree = "<group>"; };
 		C1FA697F1664654087C7ACD0 /* ConversationScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationScreen.swift; sourceTree = "<group>"; };
 		E26C8B6AC23AB0B4414D688C /* LinkTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkTheme.swift; sourceTree = "<group>"; };
 		F8AAACA4E9FCDB57D40A5F21 /* OPLLinkApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OPLLinkApp.swift; sourceTree = "<group>"; };
@@ -77,8 +89,14 @@
 			isa = PBXGroup;
 			children = (
 				2A60084E1B7E819975ECED43 /* cmark-gfm.txt */,
+				2361E5EABB896B706D48B5EF /* DSH-Remote.txt */,
 				54D6188719CFC099FAD392AB /* MarkdownUI.txt */,
 				03824564200ED492F45FE17D /* NetworkImage.txt */,
+				B5DA2CA227DD28C00B7E5E78 /* swift-asn1-NOTICE.txt */,
+				7F6D11F681EF60DB1E1B7CFA /* swift-asn1.txt */,
+				106442DAE954DF0517DAD1E3 /* swift-crypto-NOTICE.txt */,
+				C1D9E9E9C13EEF52C28B90E8 /* swift-crypto.txt */,
+				14E79B00796902D000A62E16 /* swift-noise.txt */,
 			);
 			path = ThirdPartyLicenses;
 			sourceTree = "<group>";
@@ -105,7 +123,7 @@
 		40942A646DA2DEB2A8E00CE7 /* Packages */ = {
 			isa = PBXGroup;
 			children = (
-				7589922F4AF4078CDEBAC926 /* opl-link */,
+				80036013065F76276D65A776 /* opl-link-native */,
 			);
 			name = Packages;
 			sourceTree = "<group>";
@@ -255,9 +273,15 @@
 			buildActionMask = 2147483647;
 			files = (
 				F8AC0A8985F03E19C8BCDDB5 /* Assets.xcassets in Resources */,
+				86A5F2A98C6090D409955CC0 /* DSH-Remote.txt in Resources */,
 				CC439D68587C6E1847DADCFD /* MarkdownUI.txt in Resources */,
 				DC6BA9E1A905BED0E16671D6 /* NetworkImage.txt in Resources */,
 				C40540B20D1EA620A9077ADF /* cmark-gfm.txt in Resources */,
+				15BD847725D4226AE26F09D4 /* swift-asn1-NOTICE.txt in Resources */,
+				AAB0D0E339199A56DC36A3FF /* swift-asn1.txt in Resources */,
+				7F9455838014C38573569BDE /* swift-crypto-NOTICE.txt in Resources */,
+				91B8C5B430C5B2997EF9AA3E /* swift-crypto.txt in Resources */,
+				C6DE786B52D6632CC539AB7C /* swift-noise.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

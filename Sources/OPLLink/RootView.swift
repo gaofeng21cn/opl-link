@@ -199,7 +199,7 @@ struct ConnectWelcome: View {
                     Label(error, systemImage: "exclamationmark.circle").font(.subheadline).foregroundStyle(.red)
                         .accessibilityIdentifier("connectionError")
                 }
-                Button { model.connectionSheet = true } label: { Label("连接我的 OPL App", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity).padding(.vertical, 9) }
+                Button { model.connectionSheet = true } label: { Label("扫码连接电脑", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity).padding(.vertical, 9) }
                     .buttonStyle(.borderedProminent).foregroundStyle(LinkTheme.onAccent).controlSize(.large).buttonBorderShape(.capsule)
                     .accessibilityIdentifier("connectComputer")
                 Button("先看看演示") { model.loadDemo() }.frame(maxWidth: .infinity).foregroundStyle(LinkTheme.muted)
@@ -227,7 +227,7 @@ struct SettingsSheet: View {
                 Section("当前连接") {
                     Label(model.deviceName, systemImage: "desktopcomputer")
                     if let connection = model.connection {
-                        LabeledContent("地址", value: connection.endpoint.display)
+                        if let peer = connection.remote { LabeledContent("电脑身份", value: peer.fingerprint).font(.subheadline.monospaced()) }
                         Button("撤销这台手机的连接", role: .destructive) { revoke = true }
                     }
                     Button("连接另一台电脑") { dismiss(); Task { try? await Task.sleep(for: .milliseconds(300)); model.connectionSheet = true } }

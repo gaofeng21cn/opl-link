@@ -1,27 +1,37 @@
 # OPL Link 架构
 
-OPL Link 是 SwiftUI 客户端。`LinkCore` 负责 wire、投影、配对链接校验和受限文件引用；App 层负责 Keychain、本机偏好与原生界面。手机经选定 Studio Host 的 `/api/link` 连接已有 `opl-codex-native` 实例，Host 转发到同一 Codex App Server，手机与桌面使用相同 thread、turn、item 与 pending request ID。
+OPL Link 是 SwiftUI 客户端。`LinkCore` 负责受限 wire、Relay/Noise 适配、文件分段和 canonical 投影；App 层负责 Keychain、本机偏好和原生界面。手机经已有 `loopback.call` 桥访问 Studio 的 `/api/link/`，继续同一个 `opl-codex-native` / Codex App Server 的 thread、turn、item 和 pending request，不启动第二个 runtime。
 
-App 产品合同位于 [one-person-lab-app](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json)，跨端字段位于其 [wire contract](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-wire.json)。Studio 持有路由、桌面配对设置、设备授权、方法白名单和 workspace 访问边界。本仓不另建独立 Connector、云服务、通用协议或 runtime。
+跨端 authority 由 App 的[产品合同](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json)、[业务 wire](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-wire.json)和[互联网接入合同](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-internet.json)持有。Studio 持有本机配对 claim、设备 bearer、方法白名单和 workspace 边界；Link 服务只持有账户隔离的传输身份与授权关系，不读取对话明文。
 
 ## 连接与信任
 
-配对链接仅包含显式 endpoint 和 120 秒单次 secret。claim 后的设备 bearer 只存于 `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` Keychain；Host 仅持有 token hash 与设备元数据。30 天凭据过期或撤销后重新配对。claim 成功但 Keychain 保存失败时，客户端会尽力撤销刚获得的自身授权，并显示连接错误。设备 bearer 只可访问 Link 路由，不能调用通用 App API。
+二维码携带内置服务 origin、公共 account scope、host device ID、公钥、一次性 enrollment token，以及 120 秒本机 claim code 和到期时间。客户端拒绝重复字段、混入 endpoint、未知参数、非规范密钥和过期链接；扫码直接解析，不打开网页。用户确认电脑身份后，手机先把该 `origin | scope | hostDeviceID` 对应的稳定 X25519 私钥/设备 ID 保存到 Keychain，再 enrollment。每台电脑使用独立的手机传输凭据，撤销一台不会影响其他电脑。scope header 只做路由提示，真正鉴权使用 scoped device token。
 
-正常构建仅接受系统信任的 HTTPS origin，拒绝用户信息、查询、fragment 和路径穿越，所有 HTTP redirect 都被拒绝。HTTPS 终止点属于用户信任边界；这是到选定 OPL endpoint 的 TLS，不声称应用层中继 E2EE。仅 Debug、显式环境开关且 loopback origin 时允许 HTTP，普通局域网 HTTP 不获例外。endpoint 改变必须重新配对。
+正常构建只接受内置 `https://link.medopl.com` 与系统信任证书；HTTP redirect 全部拒绝。Debug 显式环境开关只允许 loopback 服务，普通 LAN HTTP 不获例外。手机使用 `URLSessionWebSocketTask` 连接 `/ws/v1/connect`，仅协商 `transport.relay`；没有 P2P、外部 VPN 或运行时直连 fallback。
+
+加密固定为 `Noise_IK_25519_ChaChaPoly_SHA256`。客户端绑定 MIT `swift-libp2p/swift-noise` 的固定 revision；状态机、密钥推导和 UInt64 nonce 全由库持有。prologue 绑定 connection、host 和 client ID，host static key 固定为二维码公钥。业务 claim 只在 IK 完成后发送。新连接使用新的握手和独立双向计数；发送严格串行，发送失败即关闭该通道，不以相同 nonce 重试。
+
+strict wire decoder 在 Foundation 解析前拒绝重复 JSON 名称、无效 UTF-8 和过深嵌套；Base64URL/标准 Base64 都校验规范形式。Relay counter 必须为连续安全整数。Noise 帧不超过 65,535 bytes，分片采用上游 `DSHF` 17-byte header 与 48 KiB chunk，完整消息最多 4 MiB、最多 8 个并行重组；重复、乱序、长度或认证失败关闭通道。
+
+Keychain 使用 `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`。每 host transport context 保存私钥、设备 ID、access/refresh token 与 expiry；Connection 保存固定电脑公钥和本机业务 bearer。刷新后的凭据必须安全保存成功才能使用；只有用户确认新二维码且服务明确返回 `DEVICE_REVOKED` 时，才可生成新的手机身份，自动重连不更换身份。未知 claim 结果要求在电脑生成新二维码。手机移除连接先取得本机 owner 的撤销 ACK，再尽力 REST self-revoke 传输关系，并清理该 host 的 Keychain context；Relay 故障不阻止已确认的本机移除。
 
 ## 同步与写入
 
-JSON 承载 bootstrap、invoke 与文件操作，SSE 承载 canonical 事件。每次选定连接建立新 epoch，所有异步回调同时检查 epoch、客户端对象和需要时的 thread selection，避免旧电脑或旧会话响应覆盖当前界面。
+业务仍是 JSON + SSE。loopback 使用固定虚拟 origin `http://127.0.0.1:43177`，不创建 HTTP 监听端口，路径只允许 `/api/link/`。`http.open` 的 body 与 `http.read` 的 data 使用上游标准 Base64；每个请求句柄绑定确切 Noise session epoch。旧连接的迟到 RPC、分片、stream handle 和取消结果不能进入新连接。
 
-SSE 直接按 UTF-8 字节保留 LF/CRLF 空行帧边界，不使用会跳过空行的 `AsyncBytes.lines`。SSE 不提供可恢复 cursor，因此文本 delta 只触发 350 ms 合并后的 canonical reread，不在恢复快照后追加可能重复的文本。连接恢复先读 bootstrap、目录、活动对话和 pending requests，再允许发送。应用进入后台时记录 suspended 状态并断开实时读取，下一次 active 时重新同步，覆盖 background → inactive → active 的系统转换。取消的旧同步请求不会将恢复中的连接再次标为断开。
+SSE 复用原有 UTF-8 字节 parser，保留 LF/CRLF 空行边界。受限读取到 64 MiB、EOF 或断线后，先读 canonical 目录、当前 thread 和 pending requests，再开新流。无 cursor 的文本 delta 触发 350 ms 合并 reread，不在恢复快照上重复追加。新 epoch 保留最后阅读投影与选中 thread，但丢弃旧审批句柄；收到新 `host/ready` 且完成 owner 读回后才允许写入。
 
-每次写操作有唯一 requestId，Host 执行去重和冲突检查。请求结果未知时读取 canonical 状态并要求用户核对，不自动重放 mutation。手机没有离线命令队列。模型和权限来自 owner，不在手机保存凭据或创建平行策略。
+未知 turn/审批/停止结果不重放，不建立离线命令队列。未确认状态按稳定电脑/thread 保存在受保护偏好中，切会话、前后台或重建 transport 不会清除；完成当前 owner 读回后，用户可核对桌面并解除提示。回调检查 epoch、精确 client 和 thread；旧异步结果不清空其他会话草稿或替换当前请求。
 
 ## 文件与本机数据
 
-附件最多五个、每个 10 MiB。下载使用 URLSession 文件流，不将 256 MiB 文件整体载入内存。Host 校验 canonical workspace 的 realpath、symlink 和尺寸；手机只接受安全相对路径，下载后放在具文件保护的临时目录，Markdown 文件使用同一原生 Markdown 阅读器预览（最多 2 MiB；更大文件使用系统分享），其余文件由 QuickLook 预览，并可由系统分享。历史只保留本次运行的内存投影；草稿和置顶写入受文件保护的偏好文件，凭据独立放在 Keychain。
+每消息最多五个附件，每个 10 MiB。先创建绑定设备与精确 thread/workspace 的 upload，按 512 KiB 顺序追加，并检查 receipt offset、总尺寸及 ready 状态；turn 只携带 uploadId，接受后释放 upload receipt。未知 append 不推进本机 offset，也不发送引用它的 turn。
 
-## 已删除路线
+下载以 512 KiB 范围请求进行，首片记录 ETag 与总尺寸，后续发送 If-Match，并核对 offset/eof。数据直接写受保护 `.part` 文件；变化、越限、中断或失败删除 partial，最大 256 MiB。文件仍由 Host 的 canonical workspace/realpath/symlink 边界授权。Markdown 使用同一原生阅读器（最多 2 MiB），其余格式 QuickLook/系统分享。
 
-旧 Ably / 腾讯 IM adapters、Cloudflare Worker、Go 配对服务、桌面 Connector Package、独立加密 envelope 和 provider cohort 发布路径已由本次重构移除。历史保留于 Git。当前路径只使用 Studio HTTPS + SSE，不保留运行时 fallback。
+历史仅为当前运行内存投影；草稿、置顶和未知操作提示写受文件保护的本机偏好，按稳定电脑/thread 归属。没有第二套历史数据库、模型凭据或 Package 管理。
+
+## 复用来源
+
+网络和 loopback 使用 DSH Remote v1 协议；Noise 状态机使用固定版本的 Swift 开源库。DSH Go 用于界面研究，未复制其界面源码或素材。旧 Ably、腾讯 IM、Cloudflare Worker、独立 Connector、Go 配对服务和私有加密 envelope 不进入当前运行路径。
