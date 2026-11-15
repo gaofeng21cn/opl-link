@@ -37,7 +37,7 @@ final class NativeRTCConnection: NSObject, @unchecked Sendable {
                     self.opening = result
                     self.iceServerCount = servers.count
                     self.credentialServerCount = servers.filter { $0.username?.isEmpty == false && $0.credential?.isEmpty == false }.count
-                    let timer = DispatchWorkItem { self.finish() }
+                    let timer = DispatchWorkItem { self.finish("negotiation_timeout") }
                     self.deadline = timer; self.queue.asyncAfter(deadline: .now() + timeout, execute: timer)
                     let config = RTCConfiguration()
                     config.sdpSemantics = .unifiedPlan
@@ -151,13 +151,13 @@ final class NativeRTCConnection: NSObject, @unchecked Sendable {
         guard !closed else { return }
         if case .dropped = continuation.yield(event) { finish() }
     }
-    func close() { queue.async { self.finish() } }
-    private func finish() {
+    func close() { queue.async { self.finish("requested") } }
+    private func finish(_ reason: String = "failed") {
         guard !closed else { return }
         #if DEBUG
-        if opening != nil, ProcessInfo.processInfo.environment["OPL_LINK_TRACE_RTC"] == "1" {
-            let diagnostic: [String: Any] = ["iceServerCount": iceServerCount, "credentialServerCount": credentialServerCount, "localCandidateTypes": localCandidateTypes, "remoteCandidateTypes": remoteCandidateTypes, "iceState": peer?.iceConnectionState.rawValue ?? -1, "gatheringState": peer?.iceGatheringState.rawValue ?? -1, "channelState": channel?.readyState.rawValue ?? -1]
-            if let data = try? JSONSerialization.data(withJSONObject: diagnostic, options: [.sortedKeys]) { print("OPL_LINK_RTC_FAILURE " + String(decoding: data, as: UTF8.self)) }
+        if ProcessInfo.processInfo.environment["OPL_LINK_TRACE_RTC"] == "1" {
+            let diagnostic: [String: Any] = ["reason": reason, "negotiating": opening != nil, "iceServerCount": iceServerCount, "credentialServerCount": credentialServerCount, "localCandidateTypes": localCandidateTypes, "remoteCandidateTypes": remoteCandidateTypes, "iceState": peer?.iceConnectionState.rawValue ?? -1, "gatheringState": peer?.iceGatheringState.rawValue ?? -1, "channelState": channel?.readyState.rawValue ?? -1]
+            if let data = try? JSONSerialization.data(withJSONObject: diagnostic, options: [.sortedKeys]) { print("OPL_LINK_RTC_CLOSED " + String(decoding: data, as: UTF8.self)) }
         }
         #endif
         closed = true; deadline?.cancel(); deadline = nil
@@ -181,7 +181,10 @@ extension NativeRTCConnection: RTCPeerConnectionDelegate, RTCDataChannelDelegate
     func peerConnection(_ peerConnection: RTCPeerConnection, didRemove stream: RTCMediaStream) {}
     func peerConnectionShouldNegotiate(_ peerConnection: RTCPeerConnection) {}
     func peerConnection(_ peerConnection: RTCPeerConnection, didChange newState: RTCIceConnectionState) {
-        if newState == .failed || newState == .closed || newState == .disconnected { close() }
+        // ICE disconnected is a recoverable consent/network state. Like the
+        // upstream adapter, keep the established channel until failure/close;
+        // send and control deadlines still bound an unusable carrier.
+        if newState == .failed || newState == .closed { queue.async { self.finish("ice_" + String(newState.rawValue)) } }
     }
     func peerConnection(_ peerConnection: RTCPeerConnection, didChange newState: RTCIceGatheringState) {}
     func peerConnection(_ peerConnection: RTCPeerConnection, didGenerate candidate: RTCIceCandidate) {
@@ -199,7 +202,7 @@ extension NativeRTCConnection: RTCPeerConnectionDelegate, RTCDataChannelDelegate
         queue.async {
             guard !self.closed, dataChannel === self.channel else { return }
             if dataChannel.readyState == .open, !self.resolvingPath { self.resolvingPath = true; self.resolvePath() }
-            if dataChannel.readyState == .closed || dataChannel.readyState == .closing { self.finish() }
+            if dataChannel.readyState == .closed || dataChannel.readyState == .closing { self.finish("channel_" + String(dataChannel.readyState.rawValue)) }
         }
     }
     func dataChannel(_ dataChannel: RTCDataChannel, didReceiveMessageWith buffer: RTCDataBuffer) {

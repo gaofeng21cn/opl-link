@@ -14,10 +14,13 @@ final class RemoteLiveTests: XCTestCase {
         let pairing = try PairingLink(String(contentsOfFile: file, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines), allowLoopbackHTTP: ProcessInfo.processInfo.environment["OPL_LINK_ALLOW_LOOPBACK_HTTP"] == "1")
         let store = TestCredentialStore(), client = LinkAPI(pairing: pairing, store: store)
         try await client.enroll(token: XCTUnwrap(pairing.enrollmentToken), deviceName: "OPL Link Native Integration")
+        print("OPL_LINK_LIVE_STAGE enrolled")
         let connection = try await client.claim(code: pairing.code, deviceName: "OPL Link Native Integration")
+        print("OPL_LINK_LIVE_STAGE claimed")
         XCTAssertNotNil(connection.remote)
         let bootstrap = try await client.bootstrap()
         XCTAssertEqual(bootstrap["schema"].string, "opl_link_studio_wire.v2")
+        print("OPL_LINK_LIVE_STAGE bootstrap")
         let directory = try await client.invoke("listThreads")
         _ = try await client.invoke("listPendingServerRequests")
         if let thread = ProcessInfo.processInfo.environment["OPL_LINK_TEST_THREAD_ID"] ?? Conversation.directory(directory).first?.id {
@@ -26,12 +29,14 @@ final class RemoteLiveTests: XCTestCase {
             let source = Data((0..<(1024 * 1024 + 117)).map { UInt8($0 % 251) })
             let attachment = try Attachment(name: "opl-link-range-test.bin", mimeType: "application/octet-stream", data: source)
             let reference = try await client.upload(attachment, threadID: thread, cwd: nil, requestID: UUID().uuidString)
+            print("OPL_LINK_LIVE_STAGE uploaded")
             let uploadID = try XCTUnwrap(reference["uploadId"].string)
             let receipt = try await client.inspectUpload(uploadID)
             XCTAssertEqual(receipt["status"].string, "ready"); XCTAssertEqual(receipt["receivedBytes"].number, Double(source.count))
             try await client.removeUpload(uploadID)
             if let path = ProcessInfo.processInfo.environment["OPL_LINK_TEST_FILE_PATH"] {
                 let downloaded = try await client.download(threadID: thread, relativePath: path)
+                print("OPL_LINK_LIVE_STAGE downloaded")
                 defer { try? FileManager.default.removeItem(at: downloaded) }
                 if let sourcePath = ProcessInfo.processInfo.environment["OPL_LINK_TEST_FILE_SOURCE"] { XCTAssertEqual(try Data(contentsOf: downloaded), try Data(contentsOf: URL(fileURLWithPath: sourcePath))) }
             }
