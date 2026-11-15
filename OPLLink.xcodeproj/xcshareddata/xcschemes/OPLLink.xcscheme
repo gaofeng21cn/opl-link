@@ -50,6 +50,17 @@
                ReferencedContainer = "container:OPLLink.xcodeproj">
             </BuildableReference>
          </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "0027B0119C828CDF4DF5C442"
+               BuildableName = "OPLLinkCoreTests.xctest"
+               BlueprintName = "OPLLinkCoreTests"
+               ReferencedContainer = "container:OPLLink.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
       <CommandLineArguments>
       </CommandLineArguments>

@@ -60,6 +60,22 @@ targets:
     scheme:
       testTargets:
         - OPLLinkUITests
+        - OPLLinkCoreTests
+  OPLLinkCoreTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests/LinkCoreTests/RemoteLiveTests.swift
+    dependencies:
+      - package: LinkCore
+        product: LinkCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.onepersonlab.link.coretests
+        GENERATE_INFOPLIST_FILE: YES
+    scheme:
+      testTargets:
+        - OPLLinkCoreTests
   OPLLinkUITests:
     type: bundle.ui-testing
     platform: iOS

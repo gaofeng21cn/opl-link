@@ -20,7 +20,9 @@
 		A1054D942AC1F9CBCCCC1BE7 /* RequestSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B999F1673936C505620EDA7 /* RequestSheet.swift */; };
 		A8C797D040C51D7835E93669 /* LinkCore in Frameworks */ = {isa = PBXBuildFile; productRef = 11B59B67CFEAF77E65887746 /* LinkCore */; };
 		AAB0D0E339199A56DC36A3FF /* swift-asn1.txt in Resources */ = {isa = PBXBuildFile; fileRef = 7F6D11F681EF60DB1E1B7CFA /* swift-asn1.txt */; };
+		AC20A8FB2D53E0CBE1437AB7 /* LinkCore in Frameworks */ = {isa = PBXBuildFile; productRef = 313D96EB729BC60079D567B3 /* LinkCore */; };
 		BDC9433EAA49385541409FF1 /* LinkTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = E26C8B6AC23AB0B4414D688C /* LinkTheme.swift */; };
+		C3DD6451B830D22FFEA97268 /* RemoteLiveTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2529B067530F70102CA9AB3 /* RemoteLiveTests.swift */; };
 		C40540B20D1EA620A9077ADF /* cmark-gfm.txt in Resources */ = {isa = PBXBuildFile; fileRef = 2A60084E1B7E819975ECED43 /* cmark-gfm.txt */; };
 		C6DE786B52D6632CC539AB7C /* swift-noise.txt in Resources */ = {isa = PBXBuildFile; fileRef = 14E79B00796902D000A62E16 /* swift-noise.txt */; };
 		CB97CEBB94E62A1BAC980B28 /* Persistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F1138F3A3C822BD001BE73F /* Persistence.swift */; };
@@ -45,6 +47,7 @@
 
 /* Begin PBXFileReference section */
 		03824564200ED492F45FE17D /* NetworkImage.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = NetworkImage.txt; sourceTree = "<group>"; };
+		0C7BD4C5CAA5B1F1D491A172 /* OPLLinkCoreTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = OPLLinkCoreTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		0FBEEC6F8FFA66A6243200B8 /* OPLLinkUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OPLLinkUITests.swift; sourceTree = "<group>"; };
 		106442DAE954DF0517DAD1E3 /* swift-crypto-NOTICE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "swift-crypto-NOTICE.txt"; sourceTree = "<group>"; };
 		14E79B00796902D000A62E16 /* swift-noise.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "swift-noise.txt"; sourceTree = "<group>"; };
@@ -68,11 +71,20 @@
 		B7A63E0560E2FFA6E84F3734 /* DemoContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoContent.swift; sourceTree = "<group>"; };
 		C1D9E9E9C13EEF52C28B90E8 /* swift-crypto.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "swift-crypto.txt"; sourceTree = "<group>"; };
 		C1FA697F1664654087C7ACD0 /* ConversationScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationScreen.swift; sourceTree = "<group>"; };
+		E2529B067530F70102CA9AB3 /* RemoteLiveTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteLiveTests.swift; sourceTree = "<group>"; };
 		E26C8B6AC23AB0B4414D688C /* LinkTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkTheme.swift; sourceTree = "<group>"; };
 		F8AAACA4E9FCDB57D40A5F21 /* OPLLinkApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OPLLinkApp.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		A833A809A62D1E3DB89E789F /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AC20A8FB2D53E0CBE1437AB7 /* LinkCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		B64EC66D569F23B8B7018879 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -128,6 +140,14 @@
 			name = Packages;
 			sourceTree = "<group>";
 		};
+		70ABB283543C77F074CC259A /* LinkCoreTests */ = {
+			isa = PBXGroup;
+			children = (
+				E2529B067530F70102CA9AB3 /* RemoteLiveTests.swift */,
+			);
+			path = LinkCoreTests;
+			sourceTree = "<group>";
+		};
 		91692D25BA478C3B8E06B2A7 /* Resources */ = {
 			isa = PBXGroup;
 			children = (
@@ -140,6 +160,7 @@
 		9307F99F3DC773B5EB8BB3E7 /* Tests */ = {
 			isa = PBXGroup;
 			children = (
+				70ABB283543C77F074CC259A /* LinkCoreTests */,
 				EC6341A2CC0F7CAD9775C36E /* OPLLinkUITests */,
 			);
 			path = Tests;
@@ -149,6 +170,7 @@
 			isa = PBXGroup;
 			children = (
 				3A408C919CA8C0B7C1C33613 /* OPLLink.app */,
+				0C7BD4C5CAA5B1F1D491A172 /* OPLLinkCoreTests.xctest */,
 				59441092961778B49D1BFC52 /* OPLLinkUITests.xctest */,
 			);
 			name = Products;
@@ -184,6 +206,25 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		0027B0119C828CDF4DF5C442 /* OPLLinkCoreTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 66856DD67626F18A6E8EC003 /* Build configuration list for PBXNativeTarget "OPLLinkCoreTests" */;
+			buildPhases = (
+				1F896690761C170BA95EED55 /* Sources */,
+				A833A809A62D1E3DB89E789F /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = OPLLinkCoreTests;
+			packageProductDependencies = (
+				313D96EB729BC60079D567B3 /* LinkCore */,
+			);
+			productName = OPLLinkCoreTests;
+			productReference = 0C7BD4C5CAA5B1F1D491A172 /* OPLLinkCoreTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 		3FF0C0A0B02CCCFACF7EDFD3 /* OPLLinkUITests */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 21BE9EFD749E779C835260BE /* Build configuration list for PBXNativeTarget "OPLLinkUITests" */;
@@ -232,6 +273,10 @@
 				BuildIndependentTargetsInParallel = YES;
 				LastUpgradeCheck = 1430;
 				TargetAttributes = {
+					0027B0119C828CDF4DF5C442 = {
+						DevelopmentTeam = SVVC4TA784;
+						ProvisioningStyle = Automatic;
+					};
 					3FF0C0A0B02CCCFACF7EDFD3 = {
 						DevelopmentTeam = SVVC4TA784;
 						ProvisioningStyle = Automatic;
@@ -262,6 +307,7 @@
 			projectRoot = "";
 			targets = (
 				70A104C73080A24CD492EE07 /* OPLLink */,
+				0027B0119C828CDF4DF5C442 /* OPLLinkCoreTests */,
 				3FF0C0A0B02CCCFACF7EDFD3 /* OPLLinkUITests */,
 			);
 		};
@@ -288,6 +334,14 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		1F896690761C170BA95EED55 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C3DD6451B830D22FFEA97268 /* RemoteLiveTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		23735EC6A625C645516CD100 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -421,6 +475,22 @@
 			};
 			name = Release;
 		};
+		86A0B03037074E6C93D6FA25 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.onepersonlab.link.coretests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 		870F131D6C639488FCA94750 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -505,6 +575,22 @@
 			};
 			name = Debug;
 		};
+		EEB1F2CFAFA9B11055D39168 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.onepersonlab.link.coretests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
 		F27A94C32EFBD301D5CAD89C /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -543,6 +629,15 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
+		66856DD67626F18A6E8EC003 /* Build configuration list for PBXNativeTarget "OPLLinkCoreTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EEB1F2CFAFA9B11055D39168 /* Debug */,
+				86A0B03037074E6C93D6FA25 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
 		F27476B81F88A8DC2A8056F9 /* Build configuration list for PBXProject "OPLLink" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
@@ -574,6 +669,10 @@
 
 /* Begin XCSwiftPackageProductDependency section */
 		11B59B67CFEAF77E65887746 /* LinkCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = LinkCore;
+		};
+		313D96EB729BC60079D567B3 /* LinkCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = LinkCore;
 		};
