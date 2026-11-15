@@ -1,0 +1,89 @@
+name: Link service image
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'service/**'
+      - '.github/workflows/link-service.yml'
+  pull_request:
+    paths:
+      - 'service/**'
+      - '.github/workflows/link-service.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: link-service-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: service/package-lock.json
+      - run: npm ci --ignore-scripts
+        working-directory: service
+      - run: npm run check && npm test && npm run build
+        working-directory: service
+  image:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: service
+          push: true
+          platforms: linux/amd64
+          tags: ghcr.io/gaofeng21cn/opl-link-service:git-${{ github.sha }}
+          build-args: SOURCE_SHA=${{ github.sha }}
+          provenance: mode=max
+      - uses: actions/attest-build-provenance@v3
+        with:
+          subject-name: ghcr.io/gaofeng21cn/opl-link-service
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+      - name: Record immutable image
+        env:
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          SOURCE_SHA: ${{ github.sha }}
+          WORKFLOW_RUN_ID: ${{ github.run_id }}
+        run: |
+          node --input-type=module <<'JS'
+          import { writeFileSync } from 'node:fs';
+          import { execFileSync } from 'node:child_process';
+          const receipt = {
+            schema: 'opl_link_service_image.v1',
+            source_sha: process.env.SOURCE_SHA,
+            source_tree: execFileSync('git', ['rev-parse', 'HEAD^{tree}'], { encoding: 'utf8' }).trim(),
+            image_repository: 'ghcr.io/gaofeng21cn/opl-link-service',
+            image_digest: process.env.IMAGE_DIGEST,
+            platform: 'linux/amd64',
+            workflow_run_id: process.env.WORKFLOW_RUN_ID,
+          };
+          if (!/^sha256:[a-f0-9]{64}$/.test(receipt.image_digest)) throw new Error('Invalid image digest.');
+          writeFileSync('receipt.json', JSON.stringify(receipt, null, 2) + '\n');
+          JS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: link-service-image
+          path: receipt.json
+          if-no-files-found: error
+          retention-days: 90

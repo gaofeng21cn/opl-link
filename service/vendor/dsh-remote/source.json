@@ -1,0 +1,59 @@
+{
+  "upstream": "https://github.com/liguobao/ds-harness-remote",
+  "revision": "f214c5abb39434d0e8358956bfca8d4529981fee",
+  "license": "MIT",
+  "files": [
+    {
+      "path": "packages/protocol/src/binary-upload.ts",
+      "sha256": "f65fccc0bfef1635030af146a9f1206bec0caa483abb3c7fbc5b3895c68bde9f"
+    },
+    {
+      "path": "packages/protocol/src/close-semantics.ts",
+      "sha256": "e9733d7cedd3369b88942bbd50c4b6bed3e220615637ae18c5bcab065cd8c19a"
+    },
+    {
+      "path": "packages/protocol/src/index.ts",
+      "sha256": "16f5b2b9018598e6ac878cf68f70ddbe0d719938ed434d1c5b01c70109931907"
+    },
+    {
+      "path": "packages/protocol/src/lan-upload.ts",
+      "sha256": "b1efda8c3e7f5212167cff7f0a5d33abf67e2b466bba4082a30e66a788d1dc85"
+    },
+    {
+      "path": "packages/protocol/src/loopback.ts",
+      "sha256": "4a600abb00f2815a962186f9ffa6b678d2f5be79a2f817aac630062e0a3c0c8f"
+    },
+    {
+      "path": "packages/protocol/src/wire-json.ts",
+      "sha256": "f41255f95c2046579a66d3cb5bb991fcc751d9724f37f2edc61d988fe523f591"
+    },
+    {
+      "path": "packages/crypto/src/index.ts",
+      "sha256": "b995849e46beefd224d98076656ac8c2444188c150df0990365b873ade76fcf2"
+    },
+    {
+      "path": "packages/crypto/src/noise.ts",
+      "sha256": "f598b01826ee16af999d4219ede929c5fa58e85fd8b93c007aea89d2e586698b"
+    },
+    {
+      "path": "apps/server/src/gateway.ts",
+      "sha256": "b27b4ff2e6947c73c1e034e8cc664eb02d1bd698559cd6e13593dc2f8f5133d6"
+    },
+    {
+      "path": "apps/server/src/store.ts",
+      "sha256": "31c746275255df90893cc341ce44c0ac420768e662589ccf3e09f87b629e8924"
+    },
+    {
+      "path": "apps/server/src/config.ts",
+      "sha256": "b0f5f2650b991ebbabad43bdf9a732f1b6a6342634678bf6147f3123868d8e7d"
+    },
+    {
+      "path": "apps/server/src/logger.ts",
+      "sha256": "1c9aefe9cb6b917aeb8f5d850c06f4522740cd5b2b8d4f5078d83d257319f1d4"
+    },
+    {
+      "path": "LICENSE",
+      "sha256": "6e41a78bbbe0c3ed54d085b661eb5af5a7836f4d40460d54f1469f43b386285d"
+    }
+  ]
+}
