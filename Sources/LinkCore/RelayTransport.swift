@@ -19,6 +19,9 @@ actor RelayTransport {
     private var bytesReceived = 0
     private var earlyCiphertexts: [Data] = []
     private var earlyCiphertextBytes = 0
+    private var earlyBufferedCount = 0
+    private var earlyFlushedCount = 0
+    private var receiveFailure = "none"
     private var lastControlReceive = ContinuousClock.now
     private var controlWatchdog: Task<Void, Never>?
     private struct Pending {
@@ -218,7 +221,7 @@ actor RelayTransport {
             // WSS handshake and UDP DataChannel have independent delivery
             // order. Authenticate the bounded early ciphertexts only now.
             let buffered = earlyCiphertexts; earlyCiphertexts.removeAll(); earlyCiphertextBytes = 0
-            for bytes in buffered { try receiveEncrypted(bytes) }
+            for bytes in buffered { earlyFlushedCount += 1; try receiveEncrypted(bytes) }
             phase = "ready"
             readyTimeout?.cancel(); readyTimeout = nil; let completed = ready; ready = nil; completed?.resume()
         case "relay":
@@ -293,6 +296,7 @@ actor RelayTransport {
             else {
                 guard phase == "noise", bytes.count <= 65535, earlyCiphertexts.count < 8, earlyCiphertextBytes + bytes.count <= 512 * 1024 else { throw LinkError.invalidResponse }
                 earlyCiphertexts.append(bytes); earlyCiphertextBytes += bytes.count
+                earlyBufferedCount += 1
             }
         case .closed:
             failed(noise?.complete == true ? LinkError.disconnected : RTCUnavailable(), generation: generation)
@@ -300,8 +304,17 @@ actor RelayTransport {
     }
     private func receiveEncrypted(_ bytes: Data) throws {
         guard let noise, noise.complete else { throw LinkError.invalidResponse }
-        let plaintext = try noise.decrypt(bytes); bytesReceived += bytes.count
-        if let complete = try codec.decode(plaintext) { try receiveRPC(complete) }
+        let plaintext: Data
+        do { plaintext = try noise.decrypt(bytes) }
+        catch { receiveFailure = "noise_authentication"; throw error }
+        bytesReceived += bytes.count
+        let complete: Data?
+        do { complete = try codec.decode(plaintext) }
+        catch { receiveFailure = "secure_fragment"; throw error }
+        if let complete {
+            do { try receiveRPC(complete) }
+            catch { receiveFailure = "rpc_envelope"; throw error }
+        }
     }
     func transportEvidence() async -> RemoteTransportEvidence? {
         let generation = epoch
@@ -340,6 +353,12 @@ actor RelayTransport {
     }
     private func failed(_ error: Error, generation: UUID) {
         guard epoch == generation else { return }
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["OPL_LINK_TRACE_RTC"] == "1" {
+            let diagnostic: [String: Any] = ["phase": phase, "noiseComplete": noise?.complete == true, "encryptedBytesSent": bytesSent, "encryptedBytesReceived": bytesReceived, "earlyCiphertextBuffered": earlyBufferedCount, "earlyCiphertextFlushed": earlyFlushedCount, "receiveFailure": receiveFailure]
+            if let data = try? JSONSerialization.data(withJSONObject: diagnostic, options: [.sortedKeys]) { print("OPL_LINK_SECURE_CLOSED " + String(decoding: data, as: UTF8.self)) }
+        }
+        #endif
         let failure: Error
         if error is LinkError || error is CancellationError || error is RTCUnavailable { failure = error }
         else { failure = LinkError.server(503, "transport_" + phase + "_" + String((error as NSError).code), LinkError.serviceUnavailable.localizedDescription) }
@@ -350,6 +369,7 @@ actor RelayTransport {
         controlWatchdog?.cancel(); controlWatchdog = nil
         selectedTransport = nil; bytesSent = 0; bytesReceived = 0; negotiated = []; negotiateTimeout = 12
         earlyCiphertexts.removeAll(); earlyCiphertextBytes = 0
+        earlyBufferedCount = 0; earlyFlushedCount = 0; receiveFailure = "none"
         receiverTask?.cancel(); receiverTask = nil; writer?.cancel(); writer = nil
         socket?.cancel(with: .goingAway, reason: nil); socket = nil
         readyTimeout?.cancel(); readyTimeout = nil; let completion = ready; ready = nil; completion?.resume(throwing: reason)

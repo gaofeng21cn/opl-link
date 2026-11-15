@@ -45,4 +45,16 @@ Duo 原生运行验收使用 iOS 27.2 SDK。当前源码 CI 的 Xcode 16.4 使�
 
 原生实现已加入成熟 WebRTC DataChannel 和上游信令/RTCH 分片，按服务实际能力依次尝试 LAN/P2P、TURN 和 WSS Relay；失败路径使用 fresh connection/Noise，业务未知结果继续禁止自动重发。`RemoteLiveTests/testManagedRelayRealHost` 对实际选择路径校验候选 pair 与双向密文字节；可用 `OPL_LINK_EXPECT_TRANSPORT` 指定本次应证明的 lan/p2p/turn/relay，并输出不含地址或凭据的 `OPL_LINK_TRANSPORT_EVIDENCE`。Debug `OPL_LINK_TEST_TRANSPORT=turn|relay` 只用于隔离资格验证，Release 沿默认顺序。
 
-本次新增 RTCH 边界、真实 selected candidate 分类、TURN/Direct ICE 过滤及 scoped ICE 请求测试。`npm test` 29 项中 27 项通过、2 项外部联调按未配置跳过；未签名 iOS Simulator 构建通过。真实 Host Direct/TURN/Relay 与公网原生证据在实际完成后追加；既有 Relay 结果只证明对应路径。
+本次新增 RTCH 边界、真实 selected candidate 分类、TURN/Direct ICE 过滤及 scoped ICE 请求测试。`npm test` 29 项中 27 项通过、2 项外部联调按未配置跳过；未签名 iOS Simulator 构建通过。公网原生证据独立追加；既有 Relay 结果只证明对应路径。
+
+隔离 canonical fakeCodex Host 与任务专用 iPhone Duo / iOS 27.2 的实际原生验证：
+
+| 数据路径 | 真实证据 | 结果 |
+| --- | --- | --- |
+| LAN | selected host/host、succeeded；1,902,342 bytes 发送 / 724,911 bytes 接收 | 3.347 秒，1 pass / 0 skip |
+| Direct 故障后 Relay | Host 不提供 RTC backend，客户端真实 direct attempt 后 fresh Relay/Noise；candidate 字段均 null、relayFallback=true；1,901,902 / 724,915 bytes | 8.555 秒，1 pass / 0 skip |
+| TURN | 原生 coturn 4.19 + 官方 werift Host；selected relay/prflx、succeeded；1,902,344 bytes 发送 / 724,915 bytes 接收 | 3.211 秒，1 pass / 0 skip |
+
+已通过的三条 lane 均完成 enrollment、加密 claim、同一 thread 读回、1 MiB + 117 bytes 多段上传/inspect/delete、512 KiB + 31 bytes 范围下载全文比对、SSE、fresh reconnect 与双层撤销；没有发送真实业务 turn。该证据不代表物理 iPhone、真实模型或移动网络验收。
+
+TURN lane 通过 Debug TURN-only 选择隔离数据路径；真实候选和双向业务证明 TURN，不能用配置字段或通道打开替代。最初 Docker loopback 映射可分配候选但返回数据不持续；同一官方 Host/客户端切到同 namespace 的原生 coturn 后完整通过，未修改 RTC/Noise 协议或放过 ICE failed。公网服务、物理手机与跨移动网络另行验收。

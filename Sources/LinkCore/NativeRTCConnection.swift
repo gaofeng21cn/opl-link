@@ -23,6 +23,9 @@ final class NativeRTCConnection: NSObject, @unchecked Sendable {
     private var remoteCandidateTypes: [String: Int] = [:]
     private var iceServerCount = 0
     private var credentialServerCount = 0
+    private var dataChannelBytesSent = 0
+    private var dataChannelBytesReceived = 0
+    private var receivedFrameCount = 0
 
     override init() {
         let stream = AsyncStream<Event>.makeStream(bufferingPolicy: .bufferingOldest(256))
@@ -111,6 +114,7 @@ final class NativeRTCConnection: NSObject, @unchecked Sendable {
             return
         }
         guard channel.sendData(RTCDataBuffer(data: frames[index], isBinary: true)) else { throw LinkError.disconnected }
+        dataChannelBytesSent += frames[index].count
         try sendFrames(frames, index: index + 1, started: started, result: result)
     }
     func selectedPath() async -> RTCSelectedPath? {
@@ -156,7 +160,7 @@ final class NativeRTCConnection: NSObject, @unchecked Sendable {
         guard !closed else { return }
         #if DEBUG
         if ProcessInfo.processInfo.environment["OPL_LINK_TRACE_RTC"] == "1" {
-            let diagnostic: [String: Any] = ["reason": reason, "negotiating": opening != nil, "iceServerCount": iceServerCount, "credentialServerCount": credentialServerCount, "localCandidateTypes": localCandidateTypes, "remoteCandidateTypes": remoteCandidateTypes, "iceState": peer?.iceConnectionState.rawValue ?? -1, "gatheringState": peer?.iceGatheringState.rawValue ?? -1, "channelState": channel?.readyState.rawValue ?? -1]
+            let diagnostic: [String: Any] = ["reason": reason, "negotiating": opening != nil, "iceServerCount": iceServerCount, "credentialServerCount": credentialServerCount, "localCandidateTypes": localCandidateTypes, "remoteCandidateTypes": remoteCandidateTypes, "iceState": peer?.iceConnectionState.rawValue ?? -1, "gatheringState": peer?.iceGatheringState.rawValue ?? -1, "channelState": channel?.readyState.rawValue ?? -1, "dataChannelBytesSent": dataChannelBytesSent, "dataChannelBytesReceived": dataChannelBytesReceived, "receivedFrameCount": receivedFrameCount]
             if let data = try? JSONSerialization.data(withJSONObject: diagnostic, options: [.sortedKeys]) { print("OPL_LINK_RTC_CLOSED " + String(decoding: data, as: UTF8.self)) }
         }
         #endif
@@ -207,6 +211,7 @@ extension NativeRTCConnection: RTCPeerConnectionDelegate, RTCDataChannelDelegate
     }
     func dataChannel(_ dataChannel: RTCDataChannel, didReceiveMessageWith buffer: RTCDataBuffer) {
         queue.async {
+            if dataChannel === self.channel { self.dataChannelBytesReceived += buffer.data.count; self.receivedFrameCount += 1 }
             guard !self.closed, dataChannel === self.channel, buffer.isBinary, buffer.data.count <= RTCChunkCodec.chunkBytes + 12 else { self.finish(); return }
             do {
                 if let complete = try self.incoming.decode(buffer.data) {
