@@ -171,7 +171,7 @@ struct ConversationRow: View {
                     Text(conversation.title).font(.body.weight(.medium)).lineLimit(2)
                     if pinned { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(LinkTheme.muted) }
                 }
-                Text(conversation.preview.isEmpty ? conversation.state.label : conversation.preview).font(.caption).foregroundStyle(LinkTheme.muted).lineLimit(2)
+                Text(conversation.preview.isEmpty ? conversation.state.label : conversation.preview).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 if conversation.state != .idle { RunStatusLabel(state: conversation.state).font(.caption.weight(.medium)) }
             }
         }.padding(.vertical, 5)

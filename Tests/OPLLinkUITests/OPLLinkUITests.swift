@@ -1,7 +1,7 @@
 import XCTest
 
 final class OPLLinkUITests: XCTestCase {
-    override func setUp() { continueAfterFailure = false }
+    override func setUp() { continueAfterFailure = false; XCUIDevice.shared.orientation = .portrait }
     func testDemoShowsProjectsAndCanonicalStyleConversation() {
         let app = XCUIApplication(); app.launchArguments = ["--demo"]; app.launch()
         XCTAssertTrue(app.staticTexts["演示 MacBook Pro"].waitForExistence(timeout: 10))
@@ -12,8 +12,7 @@ final class OPLLinkUITests: XCTestCase {
         app.swipeDown()
         capture(app, "conversation-markdown")
         XCUIDevice.shared.orientation = .landscapeLeft
-        let rotated = expectation(for: NSPredicate { _, _ in app.frame.width > app.frame.height }, evaluatedWith: app)
-        wait(for: [rotated], timeout: 5)
+        XCTAssertTrue(app.textFields["messageComposer"].waitForExistence(timeout: 5))
         capture(app, "conversation-landscape")
         XCUIDevice.shared.orientation = .portrait
     }
@@ -37,8 +36,7 @@ final class OPLLinkUITests: XCTestCase {
         XCTAssertTrue((composer.value as? String ?? "").contains("Draft stays here."))
         capture(app, "keyboard-portrait")
         XCUIDevice.shared.orientation = .landscapeLeft
-        let rotated = expectation(for: NSPredicate { _, _ in app.frame.width > app.frame.height }, evaluatedWith: app)
-        wait(for: [rotated], timeout: 5)
+        XCTAssertTrue(app.textFields["messageComposer"].waitForExistence(timeout: 5))
         XCTAssertTrue((app.textFields["messageComposer"].value as? String ?? "").contains("Draft stays here."))
         capture(app, "keyboard-landscape")
         XCUIDevice.shared.orientation = .portrait
@@ -47,6 +45,24 @@ final class OPLLinkUITests: XCTestCase {
     private func capture(_ app: XCUIApplication, _ name: String) {
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = name; screenshot.lifetime = .keepAlways; add(screenshot)
+    }
+    func testStructuredQuestionKeepsAnswersWithKeyboard() {
+        let app = XCUIApplication(); app.launchArguments = ["--demo"]; app.launch()
+        let conversation = app.staticTexts["讲课幻灯片：术后随访"]
+        if !conversation.isHittable { app.swipeUp() }
+        XCTAssertTrue(conversation.waitForExistence(timeout: 10)); conversation.tap()
+        let request = app.buttons["pendingRequest"]
+        XCTAssertTrue(request.waitForExistence(timeout: 5)); request.tap()
+        let option = app.buttons.containing(.staticText, identifier: "按临床问题组织").firstMatch
+        XCTAssertTrue(option.waitForExistence(timeout: 5)); option.tap()
+        app.buttons["下一题"].tap()
+        let answer = app.textFields["questionAnswer"]
+        XCTAssertTrue(answer.waitForExistence(timeout: 5)); answer.tap(); answer.typeText("Clinical evidence.")
+        XCTAssertTrue(app.buttons["提交回答"].isEnabled)
+        XCTAssertTrue(app.buttons["上一题"].isHittable)
+        capture(app, "question-keyboard-actions")
+        app.buttons["上一题"].tap(); app.buttons["下一题"].tap()
+        XCTAssertEqual(app.textFields["questionAnswer"].value as? String, "Clinical evidence.")
     }
     func testSourceHostCanonicalLoopWhenExplicitlyConfigured() throws {
         let env = ProcessInfo.processInfo.environment

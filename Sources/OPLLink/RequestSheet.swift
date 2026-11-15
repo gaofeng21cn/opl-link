@@ -53,7 +53,7 @@ struct RequestSheet: View {
             .navigationTitle(request.title).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("稍后") { dismiss() } } }
         }
-        .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+        .presentationDetents(dynamicTypeSize.isAccessibilitySize ? [.large] : [.medium, .large]).presentationDragIndicator(.visible)
     }
     @ViewBuilder private var questionContent: some View {
         if questions.isEmpty {
@@ -78,10 +78,10 @@ struct RequestSheet: View {
                 }.buttonStyle(.plain)
             }
             if current["isSecret"].bool == true {
-                SecureField("输入你的回答", text: Binding(get: { custom[questionID] ?? "" }, set: { custom[questionID] = $0; answers[questionID] = [] })).textFieldStyle(.roundedBorder)
+                SecureField("输入你的回答", text: Binding(get: { custom[questionID] ?? "" }, set: { custom[questionID] = $0; answers[questionID] = [] })).textFieldStyle(.roundedBorder).accessibilityIdentifier("questionAnswer")
             } else {
                 TextField("或输入你的回答", text: Binding(get: { custom[questionID] ?? "" }, set: { custom[questionID] = $0; answers[questionID] = [] }), axis: .vertical)
-                    .lineLimit(2...6).padding(14).background(LinkTheme.surface, in: RoundedRectangle(cornerRadius: 14))
+                    .lineLimit(2...6).padding(14).background(LinkTheme.surface, in: RoundedRectangle(cornerRadius: 14)).accessibilityIdentifier("questionAnswer")
             }
         }
     }

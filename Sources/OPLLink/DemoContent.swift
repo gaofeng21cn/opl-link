@@ -13,7 +13,11 @@ enum DemoContent {
         var projection = SessionProjection()
         if let value = try? JSONValue.decode(Data(source.utf8)) { projection.replaceDirectory(value) }
         projection.isSynchronized = true
-        projection.requests = [PendingRequest(.object(["id": .string("demo-request"), "method": .string("item/commandExecution/requestApproval"), "params": .object(["threadId": .string("demo-approval"), "command": .string("mkdir -p results/references"), "reason": .string("在当前项目下创建参考资料目录，原始材料会保留。")])]), ownerEpoch: projection.epoch)]
+        projection.requests = [PendingRequest(.object(["id": .string("demo-request"), "method": .string("item/commandExecution/requestApproval"), "params": .object(["threadId": .string("demo-approval"), "command": .string("mkdir -p results/references"), "reason": .string("在当前项目下创建参考资料目录，原始材料会保留。")])]), ownerEpoch: projection.epoch),
+            PendingRequest(.object(["id": .string("demo-question"), "method": .string("item/tool/requestUserInput"), "params": .object(["threadId": .string("demo-review"), "reason": .string("确认汇报材料的呈现方式。"), "questions": .array([
+                .object(["id": .string("format"), "question": .string("这份汇报优先采用哪种呈现方式？"), "options": .array([.object(["label": .string("按临床问题组织"), "description": .string("先呈现问题，再用研究结果解释。")]), .object(["label": .string("按研究流程组织"), "description": .string("依次介绍队列、方法、结果与讨论。")])])]),
+                .object(["id": .string("note"), "question": .string("还有哪些内容需要重点说明？")])
+            ])])]), ownerEpoch: projection.epoch)]
         return projection
     }
 }

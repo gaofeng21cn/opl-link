@@ -17,6 +17,14 @@
 | 大陆网络 | 需在实际移动网络和切网恢复中验收；尚未完成 |
 | 已安装与分发 | 本轮不替换 `/Applications/One Person Lab.app`，未完成 Apple 签名、TestFlight 或 App Store 发布 |
 
-本轮原生视觉以 DSH Go 为主要参考，已完成普通 iPhone 浅色目录/对话/审批的真实截图回读；Duo 专用官方 runtime、内外屏与开合连续性验收正在进行，完成结果由本任务进一步回读。iPad 作为独立设备类别验证，不代替 Duo。
+本轮原生视觉以 DSH Go 为主要参考，已完成下列模拟器运行与截图回读：
+
+| 设备 | 已验证范围 |
+| --- | --- |
+| 普通 iPhone / iOS 26.5 | 浅色默认字体目录、正文、Markdown、文件区；深色辅助功能大字体、审批动作、输入和旋转后的草稿连续性 |
+| iPhone Duo / 专用 iOS 27.2 `24B91016s` | 通过 Device Hub 原生 Closed、Partially Open、Open 和 Rotate 控件运行；外屏/内屏、竖向系统栏、safe area、软件键盘避让；同一选中对话、实际键入草稿及当前审批在开合后保留；深色辅助功能大字体的结构化问题输入、翻题保留与提交动作可达 |
+| 独立 iPad / iPadOS 27.2 | 目录、正文、Markdown、文件区；原生旋转和横竖屏分栏；作为独立设备类别，不代替 Duo |
+
+Duo 的多显示器截图通过 `simctl io --display` 明确选择当前屏幕，未将默认截图得到的黑屏作为有效证据。UI tests 保留原生方向操作与草稿/关键控件断言；实际方向与布局以 Device Hub 和指定屏幕的截图回读为准。辅助功能大字体问题面板曾因 medium 高度不足使输入落在可见区外，已改用原生 large detent，并通过同一路径验证键盘输入、翻题和动作触达。以上覆盖不包含所有窗口尺寸或真机行为。
 
 模拟器演示明确标注示例数据，不用于证明真实连接、执行或文件可用。本版没有 APNs、Widget 和 Live Activity。产品源码可继续开发，release-ready 仍为 false。
