@@ -238,7 +238,8 @@ struct SettingsSheet: View {
                     Text("返回前台时会重新读取最新状态。离线时保留草稿，不会替你排队发送命令。")
                     Text("此版本没有远程推送。离开 App 后的进展，回到 App 即可同步查看。")
                 }.font(.subheadline).foregroundStyle(LinkTheme.muted)
-                Section("连接诊断") {
+                Section {
+                    Text("连接诊断").font(.headline).accessibilityIdentifier("transportDiagnosticsTitle")
                     LabeledContent("当前路径", value: model.online ? pathLabel(model.transportEvidence?.selectedTransport) : "尚未连接")
                         .accessibilityIdentifier("transportPath")
                     ForEach(["lan", "p2p", "turn", "relay"], id: \.self) { path in

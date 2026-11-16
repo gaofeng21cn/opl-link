@@ -40,7 +40,7 @@ final class OPLLinkUITests: XCTestCase {
         let app = XCUIApplication(); app.launchArguments = ["--demo"]; app.launch()
         XCTAssertTrue(app.buttons["settingsButton"].waitForExistence(timeout: 10)); app.buttons["settingsButton"].tap()
         for _ in 0..<3 { if app.otherElements["transportPath"].exists { break }; app.swipeUp() }
-        XCTAssertTrue(app.staticTexts["连接诊断"].exists)
+        XCTAssertTrue(app.staticTexts["transportDiagnosticsTitle"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["局域网直连"].exists)
         XCTAssertTrue(app.staticTexts["TURN 中继"].exists)
         XCTAssertTrue(app.staticTexts["尚未连接"].exists)
