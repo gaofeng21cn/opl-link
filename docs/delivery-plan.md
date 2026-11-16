@@ -62,8 +62,12 @@ TURN lane 通过 Debug TURN-only 选择隔离数据路径；真实候选和双�
 ## 一体化服务交付（2026-11-16）
 
 服务端交付改为同一镜像内运行 Relay 与固定官方 coturn，统一生命周期和健康检查。
-源码、真实容器测试、固定镜像发布、Instance 单容器切换及公网原生验收分别计数。
-下文公网 TURN 记录属于旧的分容器拓扑；不能用于证明新拓扑已上线。
+一体化镜像已由 Instance 部署 `43848193586` 上线，公网资格 `43848697943` 通过加密 WSS、双普通账号隔离和撤销。
+最终观测 `43858422487` 确认一个容器、完整 34 项 TURN 协议/端口映射、一个 Ready Pod、零重启和联合健康。
+固定镜像、回执及实例配置由 [Instance 服务文档](https://github.com/gaofeng21cn/opl-instance-medopl/blob/main/docs/runtime/link-service.md)持有。
+
+新拓扑的原生 TURN 用例因配对过期跳过（0 pass、1 skip），需要重新验收；下文公网 TURN 成功记录属于旧的
+分容器拓扑。实体 Duo 的业务验收已完成，但未采集手机实际 selected ICE pair，不能将其算作 P2P/TURN 路径证明。
 
 ## 公网 TURN 完整链路
 
