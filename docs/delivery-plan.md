@@ -59,6 +59,12 @@ Duo 原生运行验收使用 iOS 27.2 SDK。当前源码 CI 的 Xcode 16.4 使�
 
 TURN lane 通过 Debug TURN-only 选择隔离数据路径；真实候选和双向业务证明 TURN，不能用配置字段或通道打开替代。最初 Docker loopback 映射可分配候选但返回数据不持续；同一官方 Host/客户端切到同 namespace 的原生 coturn 后完整通过，未修改 RTC/Noise 协议或放过 ICE failed。
 
+## 一体化服务交付（2026-11-16）
+
+服务端交付改为同一镜像内运行 Relay 与固定官方 coturn，统一生命周期和健康检查。
+源码、真实容器测试、固定镜像发布、Instance 单容器切换及公网原生验收分别计数。
+下文公网 TURN 记录属于旧的分容器拓扑；不能用于证明新拓扑已上线。
+
 ## 公网 TURN 完整链路
 
 2026-11-16，任务专用 Duo / iOS 27.2 经生产 `https://link.medopl.com` 与生产 coturn，连接外网 Mac Host；客户端源码 `d4b9a450ad57e0faff39ddb985c96e64b24aab23`，Studio `be442af2a3bbf6300cab335395b3db178675f816`，Host 原生 WebRTC provider 为 `@roamhq/wrtc` 0.10.0。实际原生用例 `external-host-managed-upload-be442af-d4b9` 在 168.887 秒内完成 enrollment、固定公钥 Noise 内 claim/bootstrap、同一 thread 读回、1 MiB + 117 bytes 分片 upload/inspect/delete、下载全文比对、SSE、fresh reconnect 与双层撤销；xcresult 为 1 pass / 0 fail / 0 skip，进程正常退出。

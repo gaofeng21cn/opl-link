@@ -35,7 +35,7 @@ xcodebuild -project OPLLink.xcodeproj -scheme OPLLink -destination 'platform=iOS
 
 ## 托管 Relay
 
-`service/` 持有 Node Relay：复用固定 DSH Remote Gateway/Store，按 OPL Gateway 普通用户身份隔离账户，提供短时设备 enrollment、准确电脑授权、WSS 密文转发与撤销。对话和执行仍由桌面持有。服务开发、持久化和公网资格入口见[Relay 工程说明](service/README.md)。
+`service/` 以一个镜像、一个容器交付 Node Relay 与固定官方 coturn，统一启动、健康检查和停止。Relay 复用固定 DSH Remote Gateway/Store，按 OPL Gateway 普通用户身份隔离账户，提供短时设备 enrollment、准确电脑授权、WSS 密文转发与撤销。对话和执行仍由桌面持有。服务开发、持久化和公网资格入口见[Relay 工程说明](service/README.md)。
 
 ```sh
 npm ci --prefix service --ignore-scripts

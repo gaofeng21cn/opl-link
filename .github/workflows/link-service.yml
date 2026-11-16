@@ -29,6 +29,9 @@ jobs:
         working-directory: service
       - run: npm run check && npm test && npm run build
         working-directory: service
+      - name: Verify bundled Relay and coturn container
+        run: npm run test:container
+        working-directory: service
   image:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: verify
@@ -71,6 +74,7 @@ jobs:
             platform: 'linux/amd64',
             workflow_run_id: process.env.WORKFLOW_RUN_ID,
             provenance: 'buildkit_oci_v1',
+            runtime_layout: 'relay_coturn_v1',
           };
           if (!/^sha256:[a-f0-9]{64}$/.test(receipt.image_digest)) throw new Error('Invalid image digest.');
           writeFileSync('receipt.json', JSON.stringify(receipt, null, 2) + '\n');

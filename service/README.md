@@ -1,8 +1,34 @@
-# OPL Link Relay
+# OPL Link Service
 
 This service carries the existing OPL Link conversation bridge through an encrypted DSH Remote channel. Product authority remains in [the App internet contract](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-internet.json). The service holds device credentials, account-to-device mappings and short-lived enrollment grants; conversation history, execution and approval authority remain on the selected desktop Host.
 
 The pinned MIT Gateway, Store, ICE helper, crypto and protocol sources are unchanged. `vendor/dsh-remote/source.json` records their upstream revision and hashes. Each authenticated Gateway account receives a separate Gateway/Store and virtual Node HTTP server. `X-OPL-Account` selects that server; the upstream device-token hello authenticates the socket. REST peer discovery and new control connections additionally check the exact host/client enrollment grant.
+
+## Single-container packaging
+
+The service image contains the unchanged DSH Remote Relay and the official coturn 4.19.0 runtime pinned by digest in `Dockerfile`. One entrypoint manages both foreground processes as UID/GID 1000 with all capabilities dropped. The coturn executable is copied during the build to remove upstream file capabilities; runtime needs no privileged init container.
+
+Set `OPL_LINK_TURN_CONFIG_FILE` to the mounted coturn configuration together with the existing TURN URLs and REST-secret file. Without TURN configuration the same image runs LAN/P2P and Relay only. With configured TURN, either child exiting unexpectedly fails the container and stops the sibling. SIGTERM/SIGINT stop both, with a bounded grace period. The container health command checks Relay readiness and the configured TURN listener. Store, Relay key and TURN REST key survive updates in their existing private volumes.
+
+TURN ports and the selected public/private address remain operator configuration. Instance uses its existing node/NAT route and host networking, so HTTP binding must remain on the node private address; Kubernetes NetworkPolicy is not treated as a host-network firewall. The single-container packaging accepts a shared restart boundary and does not reduce relayed byte costs. Production adoption requires a new exact-image deployment and public qualification; prior split-container evidence does not qualify it.
+
+For an existing Linux host with HTTPS terminated by its reverse proxy, mount a private configuration directory containing `relay-secret`, `rest-secret` and `turnserver.conf`, and a persistent UID-1000-writable data directory. Run one immutable image:
+
+```sh
+docker run -d --name opl-link --restart unless-stopped \
+  --network host --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --tmpfs /tmp:rw,nosuid,nodev,uid=1000,gid=1000,mode=700 \
+  --mount "type=bind,source=$OPL_LINK_CONFIG,target=/run/link,readonly" \
+  --mount "type=bind,source=$OPL_LINK_DATA,target=/data" \
+  -e OPL_LINK_LISTEN_HOST=127.0.0.1 \
+  -e OPL_LINK_SERVER_SECRET_FILE=/run/link/relay-secret \
+  -e OPL_LINK_TURN_CONFIG_FILE=/run/link/turnserver.conf \
+  -e OPL_LINK_TURN_SECRET_FILE=/run/link/rest-secret \
+  -e OPL_LINK_TURN_URLS="$OPL_LINK_TURN_URLS" \
+  "$OPL_LINK_IMAGE"
+```
+
+`OPL_LINK_IMAGE` must use the published `@sha256:` digest. The HTTP proxy targets loopback port 8788; TURN uses the address/ports declared in the mounted configuration. Set the public origins explicitly when using a different installation. This command does not create DNS, TLS, firewall or NAT resources.
 
 ## Run and verify
 

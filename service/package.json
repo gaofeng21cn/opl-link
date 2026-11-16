@@ -9,7 +9,8 @@
     "build": "node scripts/build.mjs",
     "check": "tsc --noEmit && node scripts/check-vendor.mjs",
     "test": "node --import tsx --test --test-concurrency=1 tests/*.test.ts",
-    "start": "node dist/main.mjs"
+    "start": "node dist/container.mjs",
+    "test:container": "python3 scripts/verify-container.py"
   },
   "dependencies": {
     "@lukeburns/clatterjs": "1.0.0",
