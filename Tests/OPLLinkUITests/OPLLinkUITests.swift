@@ -36,6 +36,27 @@ final class OPLLinkUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["mkdir -p results/references"].exists)
         capture(app, "approval-sheet")
     }
+    func testDirectorySeparatesTemporaryChatsAndExposesFiles() {
+        let app = XCUIApplication(); app.launchArguments = ["--demo"]; app.launch()
+        let research = app.staticTexts["结直肠癌多组学研究汇报"]
+        XCTAssertTrue(research.waitForExistence(timeout: 10))
+        XCTAssertEqual(app.staticTexts.matching(identifier: "结直肠癌多组学研究汇报").count, 1)
+        XCTAssertFalse(app.staticTexts["过时研究标题"].exists)
+        for _ in 0..<3 { if app.staticTexts["临时旅行查询"].isHittable { break }; app.swipeUp() }
+        XCTAssertTrue(app.staticTexts["临时对话"].exists)
+        XCTAssertTrue(app.staticTexts["临时旅行查询"].exists)
+        XCTAssertTrue(app.staticTexts["临时资料查询"].exists)
+        XCTAssertFalse(app.staticTexts["travel"].exists)
+        capture(app, "temporary-conversations-group")
+        for _ in 0..<3 { if research.isHittable { break }; app.swipeDown() }
+        research.tap()
+        let files = app.buttons["workspaceFiles"]
+        XCTAssertTrue(files.waitForExistence(timeout: 5)); XCTAssertTrue(files.isHittable)
+        capture(app, "visible-files-toolbar")
+        files.tap()
+        XCTAssertTrue(app.staticTexts["连接电脑后可浏览项目文件。"].waitForExistence(timeout: 5))
+        capture(app, "workspace-files-entry")
+    }
     func testDraftSurvivesNativeOrientationChange() {
         let app = XCUIApplication(); app.launchArguments = ["--demo"]; app.launch()
         let research = app.staticTexts["结直肠癌多组学研究汇报"]

@@ -15,8 +15,8 @@
 | 公网部署 | Instance 消费准确镜像 digest，持有证书与持久卷；两组独立普通账号运行 `service/scripts/qualify-public.mjs` 验证公网 WSS、Noise、隔离与撤销，再由原生/Studio 回读同一 canonical 对话 |
 | 原生模拟器 | Xcode 构建和 UI tests 覆盖项目目录、正文、Markdown 与审批面板；原生截图用于 iPhone/iPad 视觉回读 |
 | source Host 联调 | 已在本地 Debug loopback 完成真实 Studio Host → ad-hoc 签名 iPhone 模拟器配对/Keychain、同一 canonical thread 续发、桌面 owner 回读、前后台重新同步、workspace 文件下载与 Markdown 正文预览；此为历史直连证据，新的互联网路径另列 |
-| 真实 iPhone | iPhone Duo 已覆盖安装开发签名版 2.0.0 (build 3)，已完成启动和请求面板真机回归；用户已完成桌面 Gateway 登录，真实公网配对与业务续话仍未通过；build 3 的相机方向已由用户在实体 Duo 上确认 |
-| 大陆网络 | 需在实际移动网络和切网恢复中验收；尚未完成 |
+| 真实 iPhone | iPhone Duo 已覆盖安装开发签名版 2.0.0 (build 4)，真实扫码配对、同一 canonical 对话续话、前后台恢复、重开后的蜂窝收发已通过；build 4 的目录、文件和前台切网修复正在真机回读 |
+| 大陆网络 | 真实蜂窝网络收发已通过；前台关闭 Wi-Fi 后自动恢复由 build 4 继续验证 |
 | 已安装与分发 | 本机 `/Applications/One Person Lab.app` 已更新为 26.11.16 本地开发版；iPhone Duo 已覆盖安装开发签名版；未进行 TestFlight 或 App Store 发布 |
 
 本轮原生视觉以 DSH Go 为主要参考，已完成下列模拟器运行与截图回读：
@@ -94,3 +94,11 @@ TURN lane 通过 Debug TURN-only 选择隔离数据路径；真实候选和双�
 本次使用 iOS 17 起提供的 `AVCaptureDevice.RotationCoordinator` 观察实际相机及预览 layer 的角度，在方向回调、布局及界面旋转完成后应用支持的 preview rotation。构建号升至 3，同一应用标识开发签名覆盖安装，保留原有数据。`npm test` 为 29 passed、2 外部联调环境 skip、0 failed；未签名模拟器构建、真机签名构建及签名校验均通过，CoreDevice 安装回执成功。
 
 用户在退出远控的实体 Duo 上确认：展开竖屏、横放、再竖回时取景均正向。模拟器编译和既有演示 UI 回归不代替这一验收；本次结果来自用户直接操作，没有启动远程控制、手机截图或自动 UI 操作。真实配对与模型续话继续单独计数。
+
+## 真实配对、目录与网络切换（2026-11-16）
+
+公网入口恢复有效健康 JSON 后，用户在退出远控的实体 Duo 扫码并核对电脑，桌面 owner readback 出现新 iPhone 授权。手机于同一 canonical thread `01a1e307-aee6-7832-bc1d-5778ab1a64bd` 续发并收到 `OPL_LINK_IPHONE_OK_20261116`；canonical 记录已回读。用户确认前后台恢复正常；重开 App 后真实蜂窝发送得到 `CELLULAR_OK`，同一记录再次读回。上述结果证明真实配对和业务续话，未测量本次实际 selected ICE pair，不借此声称手机已走 TURN 或 P2P。
+
+实机目录反馈对应 Host 的真实 65 行、37 个唯一 ID；iOS 原实现没有去重并直接按 cwd 分组。build 4 按 thread ID 保留最新快照，以 canonical project identity 优先分组；显式临时标记和 Studio 既有 scratch 路径统一进入临时对话，同名不同 ID 不合并，历史数据不删除。文件入口直接进入对话顶栏，NWPathMonitor 在前台路由变化后调用现有带 epoch 的连接恢复，禁止重放未知 mutation。
+
+31 项核心测试通过、2 项外部环境跳过；未签名模拟器构建、开发签名真机构建和严格签名校验通过。独立 iPhone 17 Pro / iOS 26.5 的目录和文件入口 UI 回归 1 pass、0 fail，3 张截图已查看。真实 Duo 安装回执与应用读取确认 2.0.0 build 4；未使用同名 Duo 模拟器冒充安装，未清除手机数据和配对。文件正文、修复后前台切网和真实目录视觉结果由用户继续确认。

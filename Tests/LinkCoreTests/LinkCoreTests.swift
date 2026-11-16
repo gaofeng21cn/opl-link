@@ -94,6 +94,24 @@ final class LinkCoreTests: XCTestCase {
         XCTAssertEqual(first.title, second.title)
         XCTAssertNotEqual(first.id, second.id)
     }
+    func testDirectoryKeepsFreshestCanonicalIdentityWithoutMergingEqualTitles() throws {
+        let value = try JSONValue.decode(Data(#"{"data":[{"id":"same","name":"Current title","updatedAt":300},{"id":"another","name":"Current title","updatedAt":250},{"id":"same","name":"Old title","updatedAt":100},{"id":"another","name":"Older title","updatedAt":200}]}"#.utf8))
+        let directory = Conversation.directory(value)
+        XCTAssertEqual(directory.map(\.id), ["same", "another"])
+        XCTAssertEqual(directory.map(\.title), ["Current title", "Current title"])
+        XCTAssertEqual(directory[0].updatedAt, Date(timeIntervalSince1970: 300))
+    }
+    func testTemporaryDirectoriesStayTogetherAndCanonicalProjectWins() throws {
+        let value = try JSONValue.decode(Data(#"{"data":[{"id":"mac","cwd":"/Users/test/Documents/Codex/2026-11-16/first"},{"id":"windows","cwd":"C:\\Users\\test\\Documents\\Codex\\second"},{"id":"wsl","cwd":"/mnt/c/Users/test/Documents/Codex/third"},{"id":"explicit","cwd":"/ordinary/location","isTemporaryWorkspace":true},{"id":"app","cwd":"/Users/test/.opl-app-data/conversations/date/codex-temp-abcd"},{"id":"none","cwd":""},{"id":"project","cwd":"/Users/test/Documents/Codex/project","canonicalProjectId":"project-123","projectLabel":"Real project","isTemporaryWorkspace":true},{"id":"regular","cwd":"/work/research"}]}"#.utf8))
+        let groups = WorkspaceGroup.grouped(Conversation.directory(value))
+        XCTAssertEqual(groups.count, 3)
+        let recent = try XCTUnwrap(groups.first { $0.isProjectless })
+        XCTAssertEqual(recent.title, "临时对话")
+        XCTAssertEqual(Set(recent.conversations.map(\.id)), Set(["mac", "windows", "wsl", "explicit", "app", "none"]))
+        let project = try XCTUnwrap(groups.first { $0.id == "project:project-123" })
+        XCTAssertEqual(project.title, "Real project")
+        XCTAssertEqual(groups.last?.id, "projectless")
+    }
     func testApprovalDecisionsRespectOwnerAvailability() {
         func request(_ decisions: [String]) -> PendingRequest {
             PendingRequest(.object(["id": .string("request"), "method": .string("item/commandExecution/requestApproval"), "params": .object(["availableDecisions": .array(decisions.map(JSONValue.string))])]))

@@ -38,7 +38,7 @@ struct WorkspaceSheet: View {
                 }
                 if !loading, entries.isEmpty, error == nil { ContentUnavailableView(model.demo ? "演示模式" : "文件夹为空", systemImage: "folder", description: Text(model.demo ? "连接电脑后可浏览项目文件。" : "当前目录中没有可显示的文件。")) }
             }
-            .navigationTitle(path.isEmpty ? "项目文件" : URL(fileURLWithPath: path).lastPathComponent).navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(path.isEmpty ? "文件" : URL(fileURLWithPath: path).lastPathComponent).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
             .task(id: path) { await load() }
             .refreshable { await load() }

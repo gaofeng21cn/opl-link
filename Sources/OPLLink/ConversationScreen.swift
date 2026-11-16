@@ -85,8 +85,11 @@ struct ConversationScreen: View {
         .modifier(LinkNavigationContext(title: conversation?.title ?? "新对话", subtitle: "\(model.deviceName) · \(model.online ? conversation?.state.label ?? "已连接" : "连接已断开")"))
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
+                Button { files = true } label: { Label("文件", systemImage: "folder") }
+                    .disabled(conversation == nil || !model.online).accessibilityIdentifier("workspaceFiles")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Button { files = true } label: { Label("项目文件", systemImage: "folder") }.disabled(conversation == nil || !model.online)
                     Button { Task { await model.refresh() } } label: { Label("刷新对话", systemImage: "arrow.clockwise") }
                     Button { model.newConversation() } label: { Label("新对话", systemImage: "square.and.pencil") }
                 } label: { Image(systemName: "ellipsis.circle") }.accessibilityLabel("对话操作")

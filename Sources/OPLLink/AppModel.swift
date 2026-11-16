@@ -3,6 +3,7 @@ import Observation
 import LinkCore
 import UniformTypeIdentifiers
 import os
+import Network
 
 @MainActor @Observable
 final class AppModel {
@@ -48,6 +49,10 @@ final class AppModel {
     private var defaultWorkspace: String?
     private var connectionAttempt = UUID()
     private var inFlightMutations: [UUID: String] = [:]
+    private let pathMonitor = NWPathMonitor()
+    private var pathMonitorStarted = false
+    private var networkPath: String?
+    private var networkRecoveryTask: Task<Void, Never>?
     private let vault = DeviceVault()
     private let connectionLog = Logger(subsystem: "com.onepersonlab.link", category: "Connection")
     var connection: Connection? { connections.first { $0.id == selectedConnectionID } }
@@ -75,25 +80,44 @@ final class AppModel {
         let visible = projection.conversations.filter {
             $0.archived == showArchived && (search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) || $0.preview.localizedCaseInsensitiveContains(search))
         }
-        let grouped = Dictionary(grouping: visible, by: \.workspace)
-        return grouped.keys.sorted().map { key in
-            WorkspaceGroup(workspace: key, conversations: grouped[key]!.sorted { a, b in
-                 let ap = isPinned(a.id), bp = isPinned(b.id)
-                 return ap == bp ? a.updatedAt > b.updatedAt : ap
-             })
-        }
+        return WorkspaceGroup.grouped(visible, pinned: Set(visible.filter { isPinned($0.id) }.map(\.id)))
     }
     init() {
         do { connections = try vault.load(); selectedConnectionID = connections.first?.id }
         catch { self.error = error.localizedDescription }
     }
     func start() async {
+        monitorNetwork()
         #if DEBUG
         let env = ProcessInfo.processInfo.environment
         if ProcessInfo.processInfo.arguments.contains("--demo") || env["OPL_LINK_DEMO"] == "1" { loadDemo(); return }
         if let raw = env["OPL_LINK_PAIRING_URL"], !raw.isEmpty { await pair(raw); return }
         #endif
         if selectedConnectionID != nil { await connectSelected() }
+    }
+    private func monitorNetwork() {
+        guard !pathMonitorStarted else { return }
+        pathMonitorStarted = true
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            let interfaces: [NWInterface.InterfaceType] = [.wifi, .cellular, .wiredEthernet, .loopback, .other]
+            let signature = "\(path.status)-\(interfaces.filter { path.usesInterfaceType($0) })-\(path.supportsIPv4)-\(path.supportsIPv6)"
+            let available = path.status == .satisfied
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let previous = self.networkPath; self.networkPath = signature
+                guard previous != nil, previous != signature, !self.demo, !self.suspended, self.connection != nil else { return }
+                self.networkRecoveryTask?.cancel()
+                self.projection.disconnected(); self.reconnecting = true
+                guard available else { return }
+                self.networkRecoveryTask = Task { [weak self] in
+                    do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+                    guard let self, !self.suspended, !self.demo else { return }
+                    self.connectionLog.notice("Network path changed; reconnecting")
+                    await self.connectSelected()
+                }
+            }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "com.onepersonlab.link.network"))
     }
     func pair(_ raw: String, confirmed: Bool = false) async {
         guard !connecting else { return }
@@ -455,7 +479,7 @@ final class AppModel {
         if case let LinkError.server(status, code, _) = error { connectionLog.error("Connection \(phase, privacy: .public): HTTP \(status, privacy: .public) code \(code, privacy: .public)") }
         else { let failure = error as NSError; connectionLog.error("Connection \(phase, privacy: .public): \(failure.domain, privacy: .public) \(failure.code, privacy: .public)") }
     }
-    func suspend() { pendingRequest = nil; if !demo { for key in inFlightMutations.values { markUncertain(key) }; if sending { markUncertain(draftKey) }; suspended = true; connectionLog.notice("Scene suspended"); streamTask?.cancel(); snapshotRefreshTask?.cancel(); snapshotRefreshTask = nil; projection.disconnected(); let old = api; Task { await old?.close() } } }
+    func suspend() { networkRecoveryTask?.cancel(); pendingRequest = nil; if !demo { for key in inFlightMutations.values { markUncertain(key) }; if sending { markUncertain(draftKey) }; suspended = true; connectionLog.notice("Scene suspended"); streamTask?.cancel(); snapshotRefreshTask?.cancel(); snapshotRefreshTask = nil; projection.disconnected(); let old = api; Task { await old?.close() } } }
     func resume() async {
         guard suspended else { return }
         suspended = false

@@ -12,12 +12,17 @@ public struct Conversation: Identifiable, Equatable, Sendable {
     public var title: String
     public var preview: String
     public var workspace: String
+    public var canonicalProjectID: String?
+    public var projectLabel: String?
+    public var isTemporaryWorkspace: Bool
     public var updatedAt: Date
     public var archived: Bool
     public var state: RunState
     public var turns: [ConversationTurn]
     public var activeTurnID: String?
-    public var projectName: String { workspace.isEmpty ? "未分组" : URL(fileURLWithPath: workspace).lastPathComponent }
+    public var isProjectless: Bool { canonicalProjectID == nil && (isTemporaryWorkspace || workspace.isEmpty || Self.isManagedScratch(workspace)) }
+    public var projectKey: String { canonicalProjectID.map { "project:\($0)" } ?? (isProjectless ? "projectless" : "workspace:\(workspace)") }
+    public var projectName: String { isProjectless ? "临时对话" : projectLabel ?? URL(fileURLWithPath: canonicalProjectID ?? workspace).lastPathComponent }
     public init(_ value: JSONValue) throws {
         guard let id = value["id"].string ?? value["threadId"].string else { throw LinkError.invalidResponse }
         self.id = id
@@ -25,6 +30,9 @@ public struct Conversation: Identifiable, Equatable, Sendable {
         if title.isEmpty { title = "新对话" }
         preview = value["preview"].string ?? value["summary"].string ?? ""
         workspace = value["workspace"].string ?? value["cwd"].string ?? ""
+        canonicalProjectID = [value["canonicalProjectId"].string, value["canonical_project_id"].string, value["extra"]["canonicalProjectId"].string, value["extra"]["canonical_project_id"].string, value["projectId"].string].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
+        projectLabel = value["projectLabel"].string ?? value["projectName"].string
+        isTemporaryWorkspace = [value["isTemporaryWorkspace"].bool, value["is_temporary_workspace"].bool, value["extra"]["isTemporaryWorkspace"].bool, value["extra"]["is_temporary_workspace"].bool].contains(true)
         let timestamp = value["updatedAt"].number ?? 0
         updatedAt = Date(timeIntervalSince1970: timestamp > 10_000_000_000 ? timestamp / 1000 : timestamp)
         archived = value["archived"].bool ?? false
@@ -40,7 +48,21 @@ public struct Conversation: Identifiable, Equatable, Sendable {
     }
     public static func directory(_ value: JSONValue) -> [Conversation] {
         let rows = value.array.isEmpty ? value["data"].array : value.array
-        return rows.compactMap { try? Conversation($0) }
+        var unique: [String: Conversation] = [:]
+        var order: [String] = []
+        for row in rows {
+            guard let thread = try? Conversation(row) else { continue }
+            if let previous = unique[thread.id] {
+                if thread.updatedAt > previous.updatedAt { unique[thread.id] = thread }
+            } else { order.append(thread.id); unique[thread.id] = thread }
+        }
+        return order.compactMap { unique[$0] }
+    }
+    private static func isManagedScratch(_ workspace: String) -> Bool {
+        // Same legacy scratch locations recognized by Studio's thread directory.
+        let normalized = workspace.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\\", with: "/").replacingOccurrences(of: #"/{2,}"#, with: "/", options: .regularExpression)
+        let patterns = [#"^/Users/[^/]+/Documents/Codex(?:/|$)"#, #"^/home/[^/]+/Documents/Codex(?:/|$)"#, #"^[a-z]:/Users/[^/]+/Documents/Codex(?:/|$)"#, #"^/mnt/[a-z]/Users/[^/]+/Documents/Codex(?:/|$)"#, #"/(?:Library/Application Support/One Person Lab/opl-data|\.opl-app-data)/conversations(?:/[^/]+)*/codex-temp-[^/]+$"#]
+        return patterns.contains { normalized.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil }
     }
     public mutating func apply(_ event: OwnerEvent) {
         let p = event.params
@@ -249,9 +271,26 @@ public struct ArtifactReference: Identifiable, Equatable, Sendable {
 
 /// Identity uses the complete owner workspace, independently of its short display title.
 public struct WorkspaceGroup: Identifiable, Sendable {
+    public let id: String
     public let workspace: String
     public let conversations: [Conversation]
-    public var id: String { workspace }
-    public var title: String { workspace.isEmpty ? "未分组" : URL(fileURLWithPath: workspace).lastPathComponent }
-    public init(workspace: String, conversations: [Conversation]) { self.workspace = workspace; self.conversations = conversations }
+    public let title: String
+    public let isProjectless: Bool
+    public init(workspace: String, conversations: [Conversation], id: String? = nil, title: String? = nil, isProjectless: Bool = false) {
+        self.workspace = workspace; self.conversations = conversations; self.id = id ?? workspace
+        self.title = title ?? (workspace.isEmpty ? "临时对话" : URL(fileURLWithPath: workspace).lastPathComponent); self.isProjectless = isProjectless
+    }
+    public static func grouped(_ conversations: [Conversation], pinned: Set<String> = []) -> [WorkspaceGroup] {
+        Dictionary(grouping: conversations, by: \.projectKey).map { key, rows in
+            let first = rows[0]
+            return WorkspaceGroup(workspace: first.isProjectless ? "" : first.workspace, conversations: rows.sorted { a, b in
+                let ap = pinned.contains(a.id), bp = pinned.contains(b.id)
+                return ap == bp ? (a.updatedAt == b.updatedAt ? a.id < b.id : a.updatedAt > b.updatedAt) : ap
+            }, id: key, title: first.projectName, isProjectless: first.isProjectless)
+        }.sorted { a, b in
+            if a.isProjectless != b.isProjectless { return !a.isProjectless }
+            let ad = a.conversations.map(\.updatedAt).max() ?? .distantPast, bd = b.conversations.map(\.updatedAt).max() ?? .distantPast
+            return ad == bd ? a.id < b.id : ad > bd
+        }
+    }
 }

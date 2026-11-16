@@ -52,3 +52,5 @@ SSE 复用原有 UTF-8 字节 parser，保留 LF/CRLF 空行边界。受限读�
 ## 复用来源
 
 网络、RTC 分片和 loopback 使用 DSH Remote v1 协议；Noise 状态机使用固定版本的 Swift 开源库，ICE/NAT 使用持续维护的 BSD WebRTC 运行时。DSH Go 用于界面研究，未复制其界面源码或素材。旧 Ably、腾讯 IM、Cloudflare Worker、独立 Connector、Go 配对服务和私有加密 envelope 不进入当前运行路径。
+
+原生目录使用 canonical project identity，显式 temporary 标记和 Studio 同源的旧 scratch 目录规则将无项目会话投影到单独的临时对话分组；同一 thread ID 的重叠列表记录仅保留最新 owner 快照。NWPathMonitor 监听前台路由变化，通过原有 connectSelected epoch／Noise 重建路径恢复；不重放业务 mutation。
