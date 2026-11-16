@@ -15,8 +15,8 @@
 | 公网部署 | Instance 消费准确镜像 digest，持有证书与持久卷；两组独立普通账号运行 `service/scripts/qualify-public.mjs` 验证公网 WSS、Noise、隔离与撤销，再由原生/Studio 回读同一 canonical 对话 |
 | 原生模拟器 | Xcode 构建和 UI tests 覆盖项目目录、正文、Markdown 与审批面板；原生截图用于 iPhone/iPad 视觉回读 |
 | source Host 联调 | 已在本地 Debug loopback 完成真实 Studio Host → ad-hoc 签名 iPhone 模拟器配对/Keychain、同一 canonical thread 续发、桌面 owner 回读、前后台重新同步、workspace 文件下载与 Markdown 正文预览；此为历史直连证据，新的互联网路径另列 |
-| 真实 iPhone | iPhone Duo 已覆盖安装开发签名版 2.0.0 (build 4)，真实扫码配对、同一 canonical 对话续话、前后台恢复、重开后的蜂窝收发已通过；build 4 的目录、文件和前台切网修复正在真机回读 |
-| 大陆网络 | 真实蜂窝网络收发已通过；前台关闭 Wi-Fi 后自动恢复由 build 4 继续验证 |
+| 真实 iPhone | iPhone Duo 已覆盖安装开发签名版 2.0.0 (build 4)，真实扫码配对、同一 canonical 对话续话、前后台恢复、重开后的蜂窝收发已通过；build 4 的目录、文件预览和前台切网均已由用户实测通过 |
+| 大陆网络 | 真实蜂窝网络收发、build 4 前台关闭 Wi-Fi 后自动恢复均已通过 |
 | 已安装与分发 | 本机 `/Applications/One Person Lab.app` 已更新为 26.11.16 本地开发版；iPhone Duo 已覆盖安装开发签名版；未进行 TestFlight 或 App Store 发布 |
 
 本轮原生视觉以 DSH Go 为主要参考，已完成下列模拟器运行与截图回读：
@@ -101,4 +101,4 @@ TURN lane 通过 Debug TURN-only 选择隔离数据路径；真实候选和双�
 
 实机目录反馈对应 Host 的真实 65 行、37 个唯一 ID；iOS 原实现没有去重并直接按 cwd 分组。build 4 按 thread ID 保留最新快照，以 canonical project identity 优先分组；显式临时标记和 Studio 既有 scratch 路径统一进入临时对话，同名不同 ID 不合并，历史数据不删除。文件入口直接进入对话顶栏，NWPathMonitor 在前台路由变化后调用现有带 epoch 的连接恢复，禁止重放未知 mutation。
 
-31 项核心测试通过、2 项外部环境跳过；未签名模拟器构建、开发签名真机构建和严格签名校验通过。独立 iPhone 17 Pro / iOS 26.5 的目录和文件入口 UI 回归 1 pass、0 fail，3 张截图已查看。真实 Duo 安装回执与应用读取确认 2.0.0 build 4；未使用同名 Duo 模拟器冒充安装，未清除手机数据和配对。文件正文、修复后前台切网和真实目录视觉结果由用户继续确认。
+31 项核心测试通过、2 项外部环境跳过；未签名模拟器构建、开发签名真机构建和严格签名校验通过。独立 iPhone 17 Pro / iOS 26.5 的目录和文件入口 UI 回归 1 pass、0 fail，3 张截图已查看。真实 Duo 安装回执与应用读取确认 2.0.0 build 4；未使用同名 Duo 模拟器冒充安装，未清除手机数据和配对。用户已确认 build 4 的真实临时分组、重复项消除、device-check.md 正文预览和前台关闭 Wi-Fi 后自动恢复均正常。同一 canonical thread 于 19:37:03 收到切网消息，19:37:15 完成 HANDOVER_OK，已回读。文件分享与手机本次 selected ICE 路径仍不作通过声明。
