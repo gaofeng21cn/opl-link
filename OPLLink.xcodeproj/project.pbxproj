@@ -53,7 +53,6 @@
 		106442DAE954DF0517DAD1E3 /* swift-crypto-NOTICE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "swift-crypto-NOTICE.txt"; sourceTree = "<group>"; };
 		14E79B00796902D000A62E16 /* swift-noise.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "swift-noise.txt"; sourceTree = "<group>"; };
 		2361E5EABB896B706D48B5EF /* DSH-Remote.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "DSH-Remote.txt"; sourceTree = "<group>"; };
-		24336BA02DAFE127FD5673A7 /* opl-link-ios */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "opl-link-ios"; path = .; sourceTree = SOURCE_ROOT; };
 		2A60084E1B7E819975ECED43 /* cmark-gfm.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "cmark-gfm.txt"; sourceTree = "<group>"; };
 		39E2A7FD1FF86513912B3C38 /* PairingSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingSheet.swift; sourceTree = "<group>"; };
 		3A408C919CA8C0B7C1C33613 /* OPLLink.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = OPLLink.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -66,6 +65,7 @@
 		5F1138F3A3C822BD001BE73F /* Persistence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Persistence.swift; sourceTree = "<group>"; };
 		71CE8C01E836EDF225432A15 /* WebRTC.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = WebRTC.txt; sourceTree = "<group>"; };
 		73FB7570BBA63DEC0F390405 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
+		7589922F4AF4078CDEBAC926 /* opl-link */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "opl-link"; path = .; sourceTree = SOURCE_ROOT; };
 		759EF6F81EA0A6331F7B433C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		7B999F1673936C505620EDA7 /* RequestSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RequestSheet.swift; sourceTree = "<group>"; };
 		7F6D11F681EF60DB1E1B7CFA /* swift-asn1.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "swift-asn1.txt"; sourceTree = "<group>"; };
@@ -138,7 +138,7 @@
 		40942A646DA2DEB2A8E00CE7 /* Packages */ = {
 			isa = PBXGroup;
 			children = (
-				24336BA02DAFE127FD5673A7 /* opl-link-ios */,
+				7589922F4AF4078CDEBAC926 /* opl-link */,
 			);
 			name = Packages;
 			sourceTree = "<group>";
@@ -454,7 +454,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = SVVC4TA784;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -530,7 +530,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = SVVC4TA784;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;

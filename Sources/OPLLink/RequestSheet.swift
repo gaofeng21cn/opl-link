@@ -48,12 +48,13 @@ struct RequestSheet: View {
                     if let failure { Text(failure).font(.footnote).foregroundStyle(.red) }
                 }.padding(24).frame(maxWidth: 640).frame(maxWidth: .infinity)
             }
+            .scrollDismissesKeyboard(.interactively)
             .safeAreaInset(edge: .bottom) { actions.padding(20).frame(maxWidth: 680).frame(maxWidth: .infinity).background(.regularMaterial) }
             .background(LinkTheme.canvas)
             .navigationTitle(request.title).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("稍后") { dismiss() } } }
         }
-        .presentationDetents(dynamicTypeSize.isAccessibilitySize ? [.large] : [.medium, .large]).presentationDragIndicator(.visible)
+        .presentationDetents([.large]).presentationDragIndicator(.visible)
     }
     @ViewBuilder private var questionContent: some View {
         if questions.isEmpty {
@@ -61,7 +62,7 @@ struct RequestSheet: View {
             Text("请刷新桌面对话后重试。").foregroundStyle(LinkTheme.muted)
         } else {
             if questions.count > 1 { Text("问题 \(page + 1) / \(questions.count)").font(.subheadline).foregroundStyle(LinkTheme.muted) }
-            Text(current["question"].string ?? current["header"].string ?? "需要你的意见").font(.title2.bold())
+            Text(current["question"].string ?? current["header"].string ?? "需要你的意见").font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
             ForEach(Array(current["options"].array.enumerated()), id: \.offset) { _, option in
                 let label = option["label"].string ?? ""
                 Button {
@@ -70,8 +71,8 @@ struct RequestSheet: View {
                     HStack(alignment: .top, spacing: 12) {
                         Image(systemName: (answers[questionID] ?? []).contains(label) ? "checkmark.circle.fill" : "circle").padding(.top, 2)
                         VStack(alignment: .leading, spacing: 5) {
-                            Text(label).font(.body.weight(.medium)).foregroundStyle(LinkTheme.ink)
-                            if let description = option["description"].string { Text(description).font(.subheadline).foregroundStyle(LinkTheme.muted) }
+                            Text(label).font(.body.weight(.medium)).foregroundStyle(LinkTheme.ink).fixedSize(horizontal: false, vertical: true)
+                            if let description = option["description"].string { Text(description).font(.subheadline).foregroundStyle(LinkTheme.muted).fixedSize(horizontal: false, vertical: true) }
                         }; Spacer(minLength: 0)
                     }.padding(15).frame(maxWidth: .infinity, alignment: .leading)
                         .background((answers[questionID] ?? []).contains(label) ? LinkTheme.userMessage : LinkTheme.surface, in: RoundedRectangle(cornerRadius: 14))

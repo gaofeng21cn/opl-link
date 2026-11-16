@@ -63,6 +63,14 @@ final class OPLLinkUITests: XCTestCase {
         XCTAssertTrue(conversation.waitForExistence(timeout: 10)); conversation.tap()
         let request = app.buttons["pendingRequest"]
         XCTAssertTrue(request.waitForExistence(timeout: 5)); request.tap()
+        let finalOption = app.staticTexts["依次介绍队列、方法、结果与讨论。"]
+        XCTAssertTrue(finalOption.waitForExistence(timeout: 5))
+        let next = app.buttons["下一题"]
+        let actionsVisible = expectation(for: NSPredicate(format: "hittable == true"), evaluatedWith: next)
+        wait(for: [actionsVisible], timeout: 8)
+        XCTAssertGreaterThan(finalOption.frame.minY, app.navigationBars.firstMatch.frame.maxY)
+        XCTAssertLessThanOrEqual(finalOption.frame.maxY, next.frame.minY - 4, "The last option must be fully readable above the sheet actions without expanding the sheet")
+        capture(app, "question-options-fully-visible")
         let option = app.buttons.containing(.staticText, identifier: "按临床问题组织").firstMatch
         XCTAssertTrue(option.waitForExistence(timeout: 5)); option.tap()
         app.buttons["下一题"].tap()

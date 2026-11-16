@@ -15,9 +15,9 @@
 | 公网部署 | Instance 消费准确镜像 digest，持有证书与持久卷；两组独立普通账号运行 `service/scripts/qualify-public.mjs` 验证公网 WSS、Noise、隔离与撤销，再由原生/Studio 回读同一 canonical 对话 |
 | 原生模拟器 | Xcode 构建和 UI tests 覆盖项目目录、正文、Markdown 与审批面板；原生截图用于 iPhone/iPad 视觉回读 |
 | source Host 联调 | 已在本地 Debug loopback 完成真实 Studio Host → ad-hoc 签名 iPhone 模拟器配对/Keychain、同一 canonical thread 续发、桌面 owner 回读、前后台重新同步、workspace 文件下载与 Markdown 正文预览；此为历史直连证据，新的互联网路径另列 |
-| 真实 iPhone | 需内置服务与受信任 WSS 可用，验证扫码、前后台恢复、文件分享和撤销；尚未完成 |
+| 真实 iPhone | iPhone Duo 已安装开发签名版 2.0.0 (build 2)，已完成启动和请求面板真机回归；真实公网配对与业务续话等待桌面 OPL Gateway 重新认证后继续 |
 | 大陆网络 | 需在实际移动网络和切网恢复中验收；尚未完成 |
-| 已安装与分发 | 本轮不替换 `/Applications/One Person Lab.app`，未完成 Apple 签名、TestFlight 或 App Store 发布 |
+| 已安装与分发 | 本机 `/Applications/One Person Lab.app` 已更新为 26.11.16 本地开发版；iPhone Duo 已覆盖安装开发签名版；未进行 TestFlight 或 App Store 发布 |
 
 本轮原生视觉以 DSH Go 为主要参考，已完成下列模拟器运行与截图回读：
 
@@ -68,3 +68,15 @@ TURN lane 通过 Debug TURN-only 选择隔离数据路径；真实候选和双�
 托管上传使用 128 KiB 顺序追加，既有 30 秒 RPC 与 15 秒单 Noise 帧发送期限保持不变。新增回归对普通数据和全 `0xff` 数据分别验证 1 MiB + 117 bytes 的 9 片完整性：真实双层 base64、DSHF、Noise、RTCH 往返后 offset、全文和 SHA-256 一致；含 1024 bytes 测试 Authorization 值时，每次追加的 DataChannel 总字节最多 235,066，低于 256 KiB。服务端 512 KiB 上限与直接 HTTP 的 512 KiB 分片保持不变。
 
 公网证据使用隔离 canonical fakeCodex fixture；物理 iPhone、真实模型业务、移动网络切换与 Apple 分发仍有各自验收入口。
+
+## 真机请求面板修正
+
+真实 iPhone Duo 已完成开发签名安装与首次启动。身份确认、原生旋转后的草稿保留、结构化问题翻题及键盘输入共 3 项 UI 测试通过；这些用例使用演示内容，桌面实际连接另行验证。
+
+用户在真机上指出选项下半截显示不全。请求面板统一默认展开为大高度，长选项标题与说明按自然高度换行，正文可以滚动，键盘可随滚动收起；底部回答与审批动作保留在安全区域内。新增真机回归检查末个选项说明完整位于底部动作上方。
+
+修复版在同一真实 iPhone Duo / iOS 27.2.1（24B91034）通过 `testStructuredQuestionKeepsAnswersWithKeyboard`，1 passed、0 failed、0 skipped，18.188 秒；末个选项完整可读、动作可点击，输入和翻题保留均通过。原始 xcresult summary 与两张原生截图保存在本次真机证据中。首次回归遇到手机切换应用及方向变化，未据此判定产品通过；独占测试窗口下的上述运行作为本次结果。
+
+本次 Touch ID 请求来自 Xcode UI 测试初始化；Link 源码没有接入生物认证。用户指出英文标题但未记住原文，当前未取得该弹窗的有效截图，故不声明已修复系统认证文案。
+
+手机图标恢复为 Git `bd37760` 中既有的“手机、电脑与连接环”设计，保留原始 PNG 字节（SHA-256 `fdd99fa097ba161a752dda17fc81dd0299ab0dfe13bcbe529797df09ff9201fe`），替换临时链条图标。开发安装构建号递增为 2，应用标识保持不变，通过覆盖安装保留设备数据。
