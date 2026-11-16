@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { isIP } from 'node:net';
 import { createRelayService } from './relay.js';
 import { parseIceConfig } from '../vendor/dsh-remote/apps/server/src/ice.js';
 
@@ -23,7 +24,9 @@ const app = createRelayService({
   maxConnectionsPerAccount: number('OPL_LINK_MAX_CONNECTIONS_PER_ACCOUNT'),
 });
 secret.fill(0);
-app.server.listen(port, '0.0.0.0', () => console.log(JSON.stringify({ event: 'listening', port })));
+const host = process.env.OPL_LINK_LISTEN_HOST ?? '0.0.0.0';
+if (!isIP(host)) throw new Error('Invalid listen address.');
+app.server.listen(port, host, () => console.log(JSON.stringify({ event: 'listening', port })));
 let stopping = false;
 async function stop(): Promise<void> { if (stopping) return; stopping = true; await app.close(); }
 process.on('SIGTERM', () => { void stop(); });

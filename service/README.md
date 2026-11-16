@@ -12,6 +12,24 @@ Set `OPL_LINK_TURN_CONFIG_FILE` to the mounted coturn configuration together wit
 
 TURN ports and the selected public/private address remain operator configuration. Instance uses its existing node/NAT route and host networking, so HTTP binding must remain on the node private address; Kubernetes NetworkPolicy is not treated as a host-network firewall. The single-container packaging accepts a shared restart boundary and does not reduce relayed byte costs. Production adoption requires a new exact-image deployment and public qualification; prior split-container evidence does not qualify it.
 
+For an existing Linux host with HTTPS terminated by its reverse proxy, mount a private configuration directory containing `relay-secret`, `rest-secret` and `turnserver.conf`, and a persistent UID-1000-writable data directory. Run one immutable image:
+
+```sh
+docker run -d --name opl-link --restart unless-stopped \
+  --network host --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --tmpfs /tmp:rw,nosuid,nodev,uid=1000,gid=1000,mode=700 \
+  --mount "type=bind,source=$OPL_LINK_CONFIG,target=/run/link,readonly" \
+  --mount "type=bind,source=$OPL_LINK_DATA,target=/data" \
+  -e OPL_LINK_LISTEN_HOST=127.0.0.1 \
+  -e OPL_LINK_SERVER_SECRET_FILE=/run/link/relay-secret \
+  -e OPL_LINK_TURN_CONFIG_FILE=/run/link/turnserver.conf \
+  -e OPL_LINK_TURN_SECRET_FILE=/run/link/rest-secret \
+  -e OPL_LINK_TURN_URLS="$OPL_LINK_TURN_URLS" \
+  "$OPL_LINK_IMAGE"
+```
+
+`OPL_LINK_IMAGE` must use the published `@sha256:` digest. The HTTP proxy targets loopback port 8788; TURN uses the address/ports declared in the mounted configuration. Set the public origins explicitly when using a different installation. This command does not create DNS, TLS, firewall or NAT resources.
+
 ## Run and verify
 
 ```sh
