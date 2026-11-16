@@ -4,7 +4,7 @@ OPL Link 是 SwiftUI 客户端。`LinkCore` 负责受限 wire、WebRTC/Relay/Noi
 
 跨端 authority 由 App 的[产品合同](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json)、[业务 wire](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-wire.json)和[互联网接入合同](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-internet.json)持有。Studio 持有本机配对 claim、设备 bearer、方法白名单和 workspace 边界；Link 服务只持有账户隔离的传输身份与授权关系，不读取对话明文。
 
-本仓 `service/` 实现托管 Node Relay，固定复用 MIT DSH Remote Gateway/Store/crypto/protocol 原字节。每个经 Gateway 验证的普通账户使用独立 Gateway/Store 和虚拟 HTTP server；公共 upgrade 路径按 scope 分发后，仍由上游设备 token 完成 hello 鉴权。设备目录与连接再按准确 Host grant 过滤。持久文件保存 token hash、账户设备和授权关系，短时 enrollment 响应只保存在内存；不保存 Gateway token、密码或本机业务 claim。
+本仓 `service/` 实现托管 Node Relay，固定复用 MIT DSH Remote Gateway/Store/crypto/protocol 原字节。每个经 Gateway 验证的有效普通或管理员账户使用独立 Gateway/Store 和虚拟 HTTP server；两种角色取得相同伴侣设备权限，不传递 Gateway 管理权限。公共 upgrade 路径按 scope 分发后，仍由上游设备 token 完成 hello 鉴权。设备目录与连接再按准确 Host grant 过滤。持久文件保存 token hash、账户设备和授权关系，短时 enrollment 响应只保存在内存；不保存 Gateway token、密码或本机业务 claim。
 
 服务构建由本仓镜像 workflow 持有，输出 immutable digest、provenance 与 receipt；`opl-instance-medopl` 持有域名/证书、持久 secret/volume、单副本单 writer 部署及公网资格。更新沿用持久 secret，保持账户 scope 与 Store verifier 稳定。详细环境与验收入口见[Relay 工程说明](../service/README.md)。
 

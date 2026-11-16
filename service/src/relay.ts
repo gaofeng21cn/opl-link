@@ -240,7 +240,7 @@ export function createRelayService(config: RelayConfig) {
       if (response.status !== 200) throw apiError('IDENTITY_UNAVAILABLE', 503);
       const value = await boundedResponse(response);
       if (closed) throw apiError('SERVICE_UNAVAILABLE', 503);
-      const envelope = z.object({ code: z.literal(0), data: z.object({ id: z.number().int().positive().safe(), email: z.string().email().max(320), status: z.literal('active'), role: z.literal('user') }) }).safeParse(value);
+      const envelope = z.object({ code: z.literal(0), data: z.object({ id: z.number().int().positive().safe(), email: z.string().email().max(320), status: z.literal('active'), role: z.enum(['user', 'admin']) }) }).safeParse(value);
       if (!envelope.success) throw apiError('AUTH_INVALID', 401);
       return createHmac('sha256', secret).update(`opl-link-account\0${gatewayOrigin}\0${envelope.data.data.id}`).digest('base64url');
     } catch (error) {

@@ -31,7 +31,7 @@ The pinned `f214c5a` Gateway has no Host-grant authorization callback. `src/gran
 
 ## Account and enrollment API
 
-- `POST /api/v1/devices/register`: existing Gateway account Bearer plus strict upstream `{v:1,device}` with host role. The service validates active ordinary identity through Gateway `/api/v1/auth/me`. It returns the four upstream token fields plus `serverUrl` and opaque `accountScope`.
+- `POST /api/v1/devices/register`: existing Gateway account Bearer plus strict upstream `{v:1,device}` with host role. The service validates active `user` or `admin` identity through Gateway `/api/v1/auth/me`. Both receive the same companion device grants; Gateway administrative authority is not forwarded. It returns the four upstream token fields plus `serverUrl` and opaque `accountScope`.
 - Scoped device REST calls and WSS use `X-OPL-Account`. Device-token Bearers remain independent of the Gateway account token.
 - An online Host creates `{ttlSeconds:120}` at `POST /api/v1/link/invitations`. The returned `enrollmentToken` admits one exact client descriptor at `POST /api/v1/link/enroll`. A client's identity and credentials belong to exactly one Host. Enrollment does not grant conversation access; the desktop's separate claim code travels only inside the pinned Noise channel.
 - Token expiry fields are integer Unix milliseconds. Enrollment additionally returns `hostDeviceId`. Refresh accepts `{deviceId,refreshToken}` and returns only the four token fields, preserving upstream refresh recovery.

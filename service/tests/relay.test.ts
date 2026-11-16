@@ -60,7 +60,7 @@ test('real scoped WebSockets relay a pinned Noise round trip and reject another 
   assert.ok(!stored.includes('OPL_LINK_RELAY_REQUEST')); assert.ok(!stored.includes('OPL_LINK_RELAY_RESPONSE'));
 });
 
-test('Gateway validation is the only host registration authority and rejects inactive/admin/client/extra or duplicate input', async () => {
+test('Gateway validation accepts active user/admin with identical grants and rejects inactive/unknown/client/extra or duplicate input', async () => {
   const host = makeDevice('host');
   assert.equal((await api(base, '/api/v1/devices/register', { method: 'POST', body: { v: 1, device: descriptor(host) }, token: 'unrecognized-token-value' })).status, 401);
   assert.equal((await api(base, '/api/v1/devices/register', { method: 'POST', body: { v: 1, device: descriptor(makeDevice('client')) }, token: accountA })).status, 403);
@@ -69,6 +69,13 @@ test('Gateway validation is the only host registration authority and rejects ina
   assert.equal(duplicate.status, 400);
   await app.close();
   await start({ gatewayFetch: async () => new Response(JSON.stringify({ code: 0, data: { id: 101, email: '101@example.com', status: 'active', role: 'admin' } })) });
+  const admin = await registerHost(base, accountA);
+  const adminDirectory = await api(base, '/api/v1/me', { token: admin.credentials!.accessToken, scope: admin.credentials!.accountScope });
+  assert.equal(adminDirectory.status, 200);
+  assert.equal(adminDirectory.data.role, 'host');
+  assert.equal((await api(base, '/api/v1/admin/users', { token: admin.credentials!.accessToken, scope: admin.credentials!.accountScope })).status, 404);
+  await app.close();
+  await start({ gatewayFetch: async () => new Response(JSON.stringify({ code: 0, data: { id: 101, email: '101@example.com', status: 'active', role: 'unknown' } })) });
   assert.equal((await api(base, '/api/v1/devices/register', { method: 'POST', body: { v: 1, device: descriptor(host) }, token: accountA })).status, 401);
   await app.close();
   await start({ gatewayFetch: async () => new Response(JSON.stringify({ code: 0, data: { id: 101, email: '101@example.com', status: 'disabled', role: 'user' } })) });
