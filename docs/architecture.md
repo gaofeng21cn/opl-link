@@ -21,6 +21,8 @@ Instance 持有公网端口与地址、挂载配置、密钥和持久卷；容�
 
 WebRTC 使用固定 `stasel/WebRTC` 157.0.0 的 Apple XCFramework，来源为 WebRTC M157 commit `95554e4a0c5c343fdc989387d9d0ce18e2a2294b`，二进制 SHA-256 `ffb1221be2138ecc6bc92300ae4f0157e18694d652db9921e4251992ea91a328`。SwiftPM 两个锁文件同时固定包 revision。libwebrtc 持有 ICE/DTLS/SCTP；原生适配只创建可靠、有序的 `dsh` DataChannel，不创建音视频轨道或申请麦克风/摄像头权限。扫码相机权限沿用原有用途。
 
+扫码预览由 `AVCaptureDevice.RotationCoordinator` 根据实际相机和预览 layer 提供旋转角度，通过 KVO 更新 `AVCaptureConnection.videoRotationAngle`，并在布局及界面旋转完成后重新应用。使用 preview 专属角度，不把屏幕宽高、机型或固定横屏角度作为相机方向来源；观察器随 scanner controller 释放。
+
 `signal.offer`、`signal.answer`、`signal.ice` 与 `transport.selected` 复用固定 DSH Remote v1；ICE 配置从 scoped bearer 鉴权的 `GET /api/v1/turn/credentials?connection_id=...` 获取，短期 TURN 凭据只留在当前连接内存。协商时限按上游服务器提示限在 6–12 秒，无 STUN/TURN 时最多 4 秒尝试同 LAN。DataChannel 密文沿用上游 `RTCH` 12-byte header、8 KiB chunk、4 MiB/8 inflight/30 秒重组上限，并设发送积压与 15 秒发送时限。
 
 控制 WSS 在 DataChannel 使用期间保持活跃。当前客户端不宣告 control-resume/lease 能力；WSS 关闭、超过 75 秒无控制帧、ICE/DataChannel 失败时立即关闭当前会话，后续恢复从新连接重新同步。路径证据仅取实际 succeeded selected/nominated ICE candidate pair；host/private 路径识别 LAN，公网直连为 P2P，至少一端 relay candidate 为 TURN，WSS 密文为 Relay。对外证据仅包含路径、候选类型、状态、实际密文字节计数和 fallback 标志，不含地址、SDP、candidate ID 或凭据。

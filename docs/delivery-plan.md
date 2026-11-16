@@ -15,7 +15,7 @@
 | 公网部署 | Instance 消费准确镜像 digest，持有证书与持久卷；两组独立普通账号运行 `service/scripts/qualify-public.mjs` 验证公网 WSS、Noise、隔离与撤销，再由原生/Studio 回读同一 canonical 对话 |
 | 原生模拟器 | Xcode 构建和 UI tests 覆盖项目目录、正文、Markdown 与审批面板；原生截图用于 iPhone/iPad 视觉回读 |
 | source Host 联调 | 已在本地 Debug loopback 完成真实 Studio Host → ad-hoc 签名 iPhone 模拟器配对/Keychain、同一 canonical thread 续发、桌面 owner 回读、前后台重新同步、workspace 文件下载与 Markdown 正文预览；此为历史直连证据，新的互联网路径另列 |
-| 真实 iPhone | iPhone Duo 已安装开发签名版 2.0.0 (build 2)，已完成启动和请求面板真机回归；真实公网配对与业务续话等待桌面 OPL Gateway 重新认证后继续 |
+| 真实 iPhone | iPhone Duo 已覆盖安装开发签名版 2.0.0 (build 3)，已完成启动和请求面板真机回归；用户已完成桌面 Gateway 登录，真实公网配对与业务续话仍未通过；build 3 的相机方向待用户直接确认 |
 | 大陆网络 | 需在实际移动网络和切网恢复中验收；尚未完成 |
 | 已安装与分发 | 本机 `/Applications/One Person Lab.app` 已更新为 26.11.16 本地开发版；iPhone Duo 已覆盖安装开发签名版；未进行 TestFlight 或 App Store 发布 |
 
@@ -86,3 +86,11 @@ TURN lane 通过 Debug TURN-only 选择隔离数据路径；真实候选和双�
 本次 Touch ID 请求来自 Xcode UI 测试初始化；Link 源码没有接入生物认证。用户指出英文标题但未记住原文，当前未取得该弹窗的有效截图，故不声明已修复系统认证文案。
 
 手机图标恢复为 Git `bd37760` 中既有的“手机、电脑与连接环”设计，保留原始 PNG 字节（SHA-256 `fdd99fa097ba161a752dda17fc81dd0299ab0dfe13bcbe529797df09ff9201fe`），替换临时链条图标。开发安装构建号递增为 2，应用标识保持不变，通过覆盖安装保留设备数据。
+
+## 真机扫码取景方向修正（2026-11-16）
+
+用户确认退出 Device Hub 远程控制后，系统相机与 OPL Link 取景均恢复正常；同时指出 Duo 展开后竖屏使用时，扫码画面仍横向显示。源码断点是预览只更新 frame，未设置 capture connection 的旋转角度。
+
+本次使用 iOS 17 起提供的 `AVCaptureDevice.RotationCoordinator` 观察实际相机及预览 layer 的角度，在方向回调、布局及界面旋转完成后应用支持的 preview rotation。构建号升至 3，同一应用标识开发签名覆盖安装，保留原有数据。`npm test` 为 29 passed、2 外部联调环境 skip、0 failed；未签名模拟器构建、真机签名构建及签名校验均通过，CoreDevice 安装回执成功。
+
+相机的实际方向由用户在退出远控的实体手机上确认；模拟器编译和既有演示 UI 回归不代替这一验收。不再为相机检查启动远程控制、手机截图或自动 UI 操作。真实配对与模型续话继续单独计数。

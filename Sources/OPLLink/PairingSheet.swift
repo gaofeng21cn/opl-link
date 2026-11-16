@@ -64,6 +64,8 @@ struct QRScanner: UIViewControllerRepresentable {
 final class ScannerController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
     private let session = AVCaptureSession()
     private var layer: AVCaptureVideoPreviewLayer?
+    private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
+    private var rotationObservation: NSKeyValueObservation?
     private var scanned = false
     private var onValue: (String) -> Void
     init(onValue: @escaping (String) -> Void) { self.onValue = onValue; super.init(nibName: nil, bundle: nil) }
@@ -82,14 +84,30 @@ final class ScannerController: UIViewController, AVCaptureMetadataOutputObjectsD
         session.addOutput(output); output.setMetadataObjectsDelegate(self, queue: .main); output.metadataObjectTypes = [.qr]
         let preview = AVCaptureVideoPreviewLayer(session: session); preview.videoGravity = .resizeAspectFill
         view.layer.addSublayer(preview); layer = preview; preview.frame = view.bounds
+        let coordinator = AVCaptureDevice.RotationCoordinator(device: camera, previewLayer: preview)
+        rotationCoordinator = coordinator
+        rotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.initial, .new]) { [weak self] _, _ in
+            // AVFoundation delivers rotation-coordinator updates on the main queue.
+            self?.updatePreviewRotation()
+        }
         DispatchQueue.global(qos: .userInitiated).async { [session] in session.startRunning() }
+    }
+    private func updatePreviewRotation() {
+        guard let coordinator = rotationCoordinator, let connection = layer?.connection else { return }
+        let angle = coordinator.videoRotationAngleForHorizonLevelPreview
+        guard connection.isVideoRotationAngleSupported(angle) else { return }
+        connection.videoRotationAngle = angle
     }
     private func showPermission() {
         let label = UILabel(); label.text = "未开启相机。\n返回后也可以粘贴配对链接。"; label.numberOfLines = 0
         label.textColor = .white; label.textAlignment = .center; label.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(label); NSLayoutConstraint.activate([label.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24), label.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24), label.centerYAnchor.constraint(equalTo: view.centerYAnchor)])
     }
-    override func viewDidLayoutSubviews() { super.viewDidLayoutSubviews(); layer?.frame = view.bounds }
+    override func viewDidLayoutSubviews() { super.viewDidLayoutSubviews(); layer?.frame = view.bounds; updatePreviewRotation() }
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        coordinator.animate(alongsideTransition: nil) { [weak self] _ in self?.updatePreviewRotation() }
+    }
     override func viewDidDisappear(_ animated: Bool) { super.viewDidDisappear(animated); DispatchQueue.global(qos: .userInitiated).async { [session] in session.stopRunning() } }
     func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput metadataObjects: [AVMetadataObject], from connection: AVCaptureConnection) {
         guard !scanned, let value = (metadataObjects.first as? AVMetadataMachineReadableCodeObject)?.stringValue, value.hasPrefix("opllink://pair?") else { return }
