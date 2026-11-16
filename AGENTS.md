@@ -4,7 +4,7 @@
 
 ## Owner 边界
 
-- `one-person-lab-app/contracts/app-remote-companion.json`、`app-remote-companion-wire.json` 与 `app-remote-companion-internet.json` 持有跨端产品、业务 wire 与互联网接入 authority。本仓持有原生 iOS / iPadOS 客户端、`service/` 托管 Relay 及各自体验和工程文档。
+- `one-person-lab-app/contracts/app-remote-companion.json`、`app-remote-companion-wire.json` 与 `app-remote-companion-internet.json` 持有跨端产品、业务 wire 与互联网接入 authority。本仓持有原生 iOS / iPadOS 客户端、`service/` 一体化 Relay/coturn 服务 及各自体验和工程文档。
 - `opl-studio` 持有 `/api/link`、桌面配对设置与设备授权，并复用同一 `opl-codex-native` / Codex App Server。手机不启动 runtime、不另存历史真相、不管理模型凭据或 Package 生命周期。
 - 当前路线复用固定 DSH Remote v1 WebRTC/Relay、Noise IK 与 loopback HTTP/SSE。`service/` 只持有账户隔离的传输身份、设备授权关系和密文中继；公网域名、证书、持久卷与部署由 `opl-instance-medopl` 持有。用户在 OPL App 登录并开启手机访问，Link 扫码核对电脑，无需配置外部网络服务。原生客户端依服务器能力使用 LAN/P2P → TURN → WSS Relay，每次失败重建 connection/Noise；未知业务 mutation 禁止重播。旧 Connector、Ably、腾讯 IM、Worker 和 Go 服务只从 Git 历史追溯。
 
@@ -25,4 +25,4 @@
 
 原生改动运行 `npm test` 与相应未签名模拟器构建，改变交互时运行受影响 UI test 并查看实际截图。Relay 改动运行 `npm run check --prefix service`、`npm test --prefix service` 与 `npm run build --prefix service`；容器变化验证真实运行入口。临时构建与结果放 `/tmp` 或机器缓存，不写入 Git。
 
-原生 CI 只做源码测试和模拟器构建，不发布 Apple App。独立 `link-service.yml` 在 main 发布 Node Relay 的 immutable 镜像、provenance 与 receipt；Instance 仅消费准确 digest 并负责部署和公网资格验证。服务镜像发布不构成 iOS、TestFlight、App Store 或桌面安装发布授权。对外 commit / PR / Issue 新文本使用英文。
+原生 CI 只做源码测试和模拟器构建，不发布 Apple App。独立 `link-service.yml` 在 main 发布 Relay/coturn 单容器的 immutable 镜像、provenance 与 receipt；Instance 仅消费准确 digest 并负责部署和公网资格验证。服务镜像发布不构成 iOS、TestFlight、App Store 或桌面安装发布授权。对外 commit / PR / Issue 新文本使用英文。

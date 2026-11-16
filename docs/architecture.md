@@ -6,7 +6,12 @@ OPL Link 是 SwiftUI 客户端。`LinkCore` 负责受限 wire、WebRTC/Relay/Noi
 
 本仓 `service/` 实现托管 Node Relay，固定复用 MIT DSH Remote Gateway/Store/crypto/protocol 原字节。每个经 Gateway 验证的普通账户使用独立 Gateway/Store 和虚拟 HTTP server；公共 upgrade 路径按 scope 分发后，仍由上游设备 token 完成 hello 鉴权。设备目录与连接再按准确 Host grant 过滤。持久文件保存 token hash、账户设备和授权关系，短时 enrollment 响应只保存在内存；不保存 Gateway token、密码或本机业务 claim。
 
-服务构建由本仓镜像 workflow 持有，输出 immutable digest、provenance 与 receipt；`opl-instance-medopl` 持有域名/证书、持久 secret/volume、单副本单 writer 部署及公网资格。更新沿用持久 secret，保持账户 scope 与 Store verifier 稳定。详细环境与验收入口见[Relay 工程说明](../service/README.md)。
+服务构建由本仓镜像 workflow 持有，输出 immutable digest、provenance 与 receipt；`opl-instance-medopl` 持有域名/证书、持久 secret/volume、单副本单 writer 部署及公网资格。更新沿用持久 secret，保持账户 scope 与 Store verifier 稳定。详细环境与验收入口见[服务工程说明](../service/README.md)。
+
+服务端默认交付为一个镜像、一个容器：固定上游 Relay 与官方 coturn 保持独立程序，在同一入口下启动和停止。
+配置 TURN 后，任一子进程意外退出都会终止整体；健康检查覆盖两条服务路径。未配置 TURN 时仍可运行 Relay。
+Instance 持有公网端口与地址、挂载配置、密钥和持久卷；容器内以 UID/GID 1000、无额外 capabilities 运行。
+本地容器验证不替代固定镜像上线与公网原生验收。
 
 ## 连接与信任
 
