@@ -90,6 +90,7 @@ struct RootView: View {
                 }
                 ToolbarItem(placement: .bottomBar) {
                     Button { settings = true } label: { Label("设置", systemImage: "gearshape") }
+                        .accessibilityIdentifier("settingsButton")
                 }
                 ToolbarItem(placement: .bottomBar) {
                     Button { model.showArchived.toggle(); Task { await model.refresh() } } label: { Label(model.showArchived ? "最近对话" : "已归档", systemImage: model.showArchived ? "bubble.left" : "archivebox") }
@@ -237,6 +238,21 @@ struct SettingsSheet: View {
                     Text("返回前台时会重新读取最新状态。离线时保留草稿，不会替你排队发送命令。")
                     Text("此版本没有远程推送。离开 App 后的进展，回到 App 即可同步查看。")
                 }.font(.subheadline).foregroundStyle(LinkTheme.muted)
+                Section("连接诊断") {
+                    LabeledContent("当前路径", value: model.online ? pathLabel(model.transportEvidence?.selectedTransport) : "尚未连接")
+                        .accessibilityIdentifier("transportPath")
+                    ForEach(["lan", "p2p", "turn", "relay"], id: \.self) { path in
+                        LabeledContent(pathLabel(path), value: ByteCountFormatter.string(fromByteCount: Int64(model.transportUsage.paths[path]?.total ?? 0), countStyle: .file))
+                    }
+                    if model.transportUsage.unclassifiedBytes > 0 {
+                        LabeledContent("切换间隔未分类", value: ByteCountFormatter.string(fromByteCount: Int64(model.transportUsage.unclassifiedBytes), countStyle: .file))
+                    }
+                    if let share = model.transportUsage.relayShare { LabeledContent("已分类流量中继占比", value: share.formatted(.percent.precision(.fractionLength(1)))) }
+                    Text("本机已观测的加密业务流量，包含发送与接收；不含信令和网络开销，不代表服务器账单。断线前未采样的流量可能缺失。")
+                        .font(.caption).foregroundStyle(LinkTheme.muted)
+                    ShareLink(item: model.transportUsage.report()) { Label("分享流量统计", systemImage: "square.and.arrow.up") }
+                    Button("清除流量统计") { model.resetTransportUsage() }
+                }
                 Section {
                     if model.demo { Button("退出演示") { model.demo = false; model.projection = SessionProjection(); dismiss() } }
                     else { Button("查看演示") { model.loadDemo(); dismiss() } }
@@ -244,10 +260,20 @@ struct SettingsSheet: View {
                 Section { LabeledContent("OPL Link", value: "2.0 · 原生 iOS 伴侣") }
             }
             .navigationTitle("设置").navigationBarTitleDisplayMode(.inline)
+            .task { await model.sampleTransport() }
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
             .confirmationDialog("撤销这台手机的连接？", isPresented: $revoke, titleVisibility: .visible) {
                 Button("撤销连接", role: .destructive) { Task { await model.disconnectSelected(); if model.connection == nil { dismiss() } } }
             } message: { Text("撤销后需要重新扫码。电脑上的对话和文件会保留。") }
+        }
+    }
+    private func pathLabel(_ path: String?) -> String {
+        switch path {
+        case "lan": "局域网直连"
+        case "p2p": "互联网直连"
+        case "turn": "TURN 中继"
+        case "relay": "兼容中继"
+        default: "正在确认"
         }
     }
 }

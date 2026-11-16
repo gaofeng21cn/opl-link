@@ -36,6 +36,16 @@ final class OPLLinkUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["mkdir -p results/references"].exists)
         capture(app, "approval-sheet")
     }
+    func testSettingsExposeObservedTransportWithoutClaimingDemoConnection() {
+        let app = XCUIApplication(); app.launchArguments = ["--demo"]; app.launch()
+        XCTAssertTrue(app.buttons["settingsButton"].waitForExistence(timeout: 10)); app.buttons["settingsButton"].tap()
+        for _ in 0..<3 { if app.otherElements["transportPath"].exists { break }; app.swipeUp() }
+        XCTAssertTrue(app.staticTexts["连接诊断"].exists)
+        XCTAssertTrue(app.staticTexts["局域网直连"].exists)
+        XCTAssertTrue(app.staticTexts["TURN 中继"].exists)
+        XCTAssertTrue(app.staticTexts["尚未连接"].exists)
+        capture(app, "connection-diagnostics")
+    }
     func testDirectorySeparatesTemporaryChatsAndExposesFiles() {
         let app = XCUIApplication(); app.launchArguments = ["--demo"]; app.launch()
         let research = app.staticTexts["结直肠癌多组学研究汇报"]

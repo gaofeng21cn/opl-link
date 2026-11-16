@@ -36,6 +36,9 @@ final class AppModel {
     var connectionSheet = false
     var pairingInput = ""
     var pairingCandidate: PairingLink?
+    var transportEvidence: RemoteTransportEvidence?
+    var transportUsage: TransportUsage { preferences.transportUsage ?? TransportUsage() }
+    private var samplingTransport = false
     private var api: LinkAPI?
     private var composerEpoch = UUID()
     private var activeSendID: UUID?
@@ -182,7 +185,10 @@ final class AppModel {
         for key in inFlightMutations.values { markUncertain(key) }
         streamTask?.cancel(); snapshotRefreshTask?.cancel(); snapshotRefreshTask = nil; snapshotDirty = false
         if sending { markUncertain(draftKey) }
-        let oldClient = api; api = nil; await oldClient?.close()
+        let oldClient = api
+        await sampleTransport()
+        guard connectionAttempt == attempt else { return }
+        api = nil; transportEvidence = nil; await oldClient?.close()
         guard connectionAttempt == attempt else { return }
         let restoreReading = !demo && ownerConnectionID == selectedConnectionID
         demo = false; projection = restoreReading ? SessionProjection(restoring: projection) : SessionProjection()
@@ -268,6 +274,17 @@ final class AppModel {
         }
     }
     private func isCurrent(_ epoch: UUID, _ client: LinkAPI) -> Bool { generation == epoch && api === client && !demo }
+    func sampleTransport() async {
+        guard !samplingTransport, !demo, let client = api else { return }
+        samplingTransport = true; defer { samplingTransport = false }
+        let current = generation
+        guard let sample = await client.transportUsageSample(), isCurrent(current, client) else { return }
+        transportEvidence = sample.evidence
+        var usage = transportUsage; usage.record(sample); preferences.transportUsage = usage; preferences.save()
+    }
+    func resetTransportUsage() {
+        var usage = transportUsage; usage.reset(); preferences.transportUsage = usage; preferences.save()
+    }
     private func scheduleCanonicalRefresh(_ client: LinkAPI, generation current: UUID) {
         snapshotDirty = true
         guard snapshotRefreshTask == nil else { return }

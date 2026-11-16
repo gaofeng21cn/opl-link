@@ -57,11 +57,12 @@ struct VaultError: LocalizedError {
     var errorDescription: String? { "无法安全保存设备连接，请解锁 iPhone 后重试。" }
 }
 
-/// Only drafts and display preferences live here. Credentials remain in DeviceVault.
+/// Drafts, display preferences and payload-free traffic totals. Credentials remain in DeviceVault.
 struct LocalPreferences: Codable {
     var pins: Set<String> = []
     var drafts: [String: String] = [:]
     var uncertainOperations: Set<String>?
+    var transportUsage: TransportUsage?
     static var fileURL: URL {
         let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         return root.appendingPathComponent("LinkPreferences.json")

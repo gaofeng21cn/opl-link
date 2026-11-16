@@ -10,6 +10,12 @@ struct OPLLinkApp: App {
             RootView(model: model)
                 .tint(LinkTheme.accent)
                 .task { await model.start() }
+                .task {
+                    while !Task.isCancelled {
+                        if scenePhase == .active { await model.sampleTransport() }
+                        do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                    }
+                }
                 .onOpenURL { url in
                     if url.scheme == "opllink", url.host == "pair" { Task { await model.pair(url.absoluteString) } }
                 }

@@ -324,6 +324,11 @@ actor RelayTransport {
         if selectedTransport != "relay", selected == nil { return nil }
         return RemoteTransportEvidence(selectedTransport: selected?.transport ?? "relay", localCandidateType: selected?.localType, remoteCandidateType: selected?.remoteType, candidatePairState: selected?.state, bytesSent: bytesSent, bytesReceived: bytesReceived, directAttempted: directAttempted, relayFallback: relayFallback)
     }
+    func transportUsageSample() async -> TransportUsageSample? {
+        let current = epoch
+        guard let evidence = await transportEvidence(), current == epoch else { return nil }
+        return TransportUsageSample(session: current, evidence: evidence)
+    }
     private func validatePeer(_ payload: JSONValue) throws {
         guard let connectionID, let identity, payload["connectionId"].string == connectionID, payload["targetDeviceId"].string == identity.deviceID else { throw LinkError.invalidResponse }
     }

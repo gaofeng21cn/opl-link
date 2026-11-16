@@ -92,6 +92,7 @@ public actor LinkAPI {
         return URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
     }
     public func transportEvidence() async -> RemoteTransportEvidence? { await relay?.transportEvidence() }
+    public func transportUsageSample() async -> TransportUsageSample? { await relay?.transportUsageSample() }
     public func enroll(token: String, deviceName: String) async throws {
         guard let accounts else { throw LinkError.invalidPairingLink }
         try await accounts.enroll(token: token, name: deviceName)
