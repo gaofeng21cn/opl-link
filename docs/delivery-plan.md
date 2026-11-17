@@ -15,7 +15,7 @@
 | 公网部署 | Instance 消费准确镜像 digest，持有证书与持久卷；两组独立普通账号运行 `service/scripts/qualify-public.mjs` 验证公网 WSS、Noise、隔离与撤销，再由原生/Studio 回读同一 canonical 对话 |
 | 原生模拟器 | Xcode 构建和 UI tests 覆盖项目目录、正文、Markdown 与审批面板；原生截图用于 iPhone/iPad 视觉回读 |
 | source Host 联调 | 已在本地 Debug loopback 完成真实 Studio Host → ad-hoc 签名 iPhone 模拟器配对/Keychain、同一 canonical thread 续发、桌面 owner 回读、前后台重新同步、workspace 文件下载与 Markdown 正文预览；此为历史直连证据，新的互联网路径另列 |
-| 真实 iPhone | iPhone Duo 已覆盖安装开发签名版 2.0.0 (build 4)，真实扫码配对、同一 canonical 对话续话、前后台恢复、重开后的蜂窝收发已通过；build 4 的目录、文件预览和前台切网均已由用户实测通过 |
+| 真实 iPhone | 2026-11-17 从真实 Duo 回读为开发签名版 2.0.0 (build 5)；真实扫码配对、同一 canonical 对话续话、目录、文件预览、前后台恢复与蜂窝切网的既有业务验收来自 build 4，build 5 的安装回读不替代这些业务验收 |
 | 大陆网络 | 真实蜂窝网络收发、build 4 前台关闭 Wi-Fi 后自动恢复均已通过 |
 | 已安装与分发 | 本机 `/Applications/One Person Lab.app` 已更新为 26.11.16 本地开发版；iPhone Duo 已覆盖安装开发签名版；未进行 TestFlight 或 App Store 发布 |
 
@@ -87,7 +87,7 @@ TURN lane 通过 Debug TURN-only 选择隔离数据路径；真实候选和双�
 
 修复版在同一真实 iPhone Duo / iOS 27.2.1（24B91034）通过 `testStructuredQuestionKeepsAnswersWithKeyboard`，1 passed、0 failed、0 skipped，18.188 秒；末个选项完整可读、动作可点击，输入和翻题保留均通过。原始 xcresult summary 与两张原生截图保存在本次真机证据中。首次回归遇到手机切换应用及方向变化，未据此判定产品通过；独占测试窗口下的上述运行作为本次结果。
 
-本次 Touch ID 请求来自 Xcode UI 测试初始化；Link 源码没有接入生物认证。用户指出英文标题但未记住原文，当前未取得该弹窗的有效截图，故不声明已修复系统认证文案。
+本次 Touch ID 请求来自 Xcode UI 测试初始化；用户随后明确标题为 “Enable UI Automation”，与 Apple 的 Xcode/XCTest 自动化授权一致。Link 源码没有接入生物认证，普通启动和配对不触发这项测试授权。
 
 手机图标恢复为 Git `bd37760` 中既有的“手机、电脑与连接环”设计，保留原始 PNG 字节（SHA-256 `fdd99fa097ba161a752dda17fc81dd0299ab0dfe13bcbe529797df09ff9201fe`），替换临时链条图标。开发安装构建号递增为 2，应用标识保持不变，通过覆盖安装保留设备数据。
 
