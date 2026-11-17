@@ -104,7 +104,7 @@ actor RelayTransport {
                     guard let self else { return }
                     try await self.receive(message, generation: generation)
                 }
-            } catch { await self?.failed(error, generation: generation) }
+        } catch { await self?.failed(LinkError.normalizeTransportError(error), generation: generation) }
         }
         do {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -364,9 +364,10 @@ actor RelayTransport {
             if let data = try? JSONSerialization.data(withJSONObject: diagnostic, options: [.sortedKeys]) { print("OPL_LINK_SECURE_CLOSED " + String(decoding: data, as: UTF8.self)) }
         }
         #endif
+        let normalized = LinkError.normalizeTransportError(error)
         let failure: Error
-        if error is LinkError || error is CancellationError || error is RTCUnavailable { failure = error }
-        else { failure = LinkError.server(503, "transport_" + phase + "_" + String((error as NSError).code), LinkError.serviceUnavailable.localizedDescription) }
+        if normalized is LinkError || normalized is CancellationError || normalized is RTCUnavailable { failure = normalized }
+        else { failure = LinkError.server(503, "transport_" + phase + "_" + String((normalized as NSError).code), LinkError.serviceUnavailable.localizedDescription) }
         close(reason: failure)
     }
     func close(reason: Error = LinkError.disconnected) {

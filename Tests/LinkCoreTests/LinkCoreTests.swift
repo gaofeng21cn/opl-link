@@ -2,6 +2,22 @@ import XCTest
 @testable import LinkCore
 
 final class LinkCoreTests: XCTestCase {
+    func testTransportFailuresExposeStableChineseDiagnosticsWithoutRelaxingTLS() {
+        let tls = LinkError.normalizeTransportError(NSError(domain: NSURLErrorDomain, code: -1200))
+        XCTAssertEqual(tls as? LinkError, .network(-1200))
+        XCTAssertTrue(tls.localizedDescription.contains("TLS"))
+        XCTAssertTrue(tls.localizedDescription.contains("-1200"))
+        XCTAssertTrue(tls.localizedDescription.contains("VPN"))
+
+        let timeout = LinkError.normalizeTransportError(NSError(domain: NSURLErrorDomain, code: URLError.timedOut.rawValue))
+        XCTAssertEqual(timeout as? LinkError, .network(URLError.timedOut.rawValue))
+        XCTAssertTrue(timeout.localizedDescription.contains("超时"))
+
+        let wrapped = NSError(domain: "NSURLErrorDomain", code: -1001, userInfo: [NSUnderlyingErrorKey: NSError(domain: NSURLErrorDomain, code: -1201)])
+        XCTAssertEqual(LinkError.normalizeTransportError(wrapped) as? LinkError, .network(-1201))
+        XCTAssertThrowsError(try Endpoint("http://example.com")) { XCTAssertEqual($0 as? LinkError, .insecureEndpoint) }
+    }
+
     func testPairingRequiresSecureOriginAndUniqueSecret() throws {
         XCTAssertThrowsError(try PairingLink("opllink://pair?endpoint=http%3A%2F%2Fexample.com&code=abcdefghijklmnopqrstuvwxyz"))
         XCTAssertThrowsError(try PairingLink("opllink://pair?endpoint=https%3A%2F%2Fa.test&code=abcdefghijklmnopqrstuvwxyz&code=anotherlongsecretvalue"))

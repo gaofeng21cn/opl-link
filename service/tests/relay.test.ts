@@ -7,6 +7,8 @@ import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { WebSocket } from 'ws';
 import { createRelayService, type RelayConfig } from '../src/relay.js';
+import { PassThrough } from 'node:stream';
+import type { IncomingMessage } from 'node:http';
 import { api, registerHost, enroll, connectDevice, descriptor, makeDevice, qualifyPublic, Wire, type TestDevice } from '../src/qualification.js';
 
 const accountA = 'gateway-account-a-credentials';
@@ -165,6 +167,15 @@ test('configured account capacity refuses only a new authenticated account', asy
   const rejected = await api(base, '/api/v1/devices/register', { method: 'POST', token: accountB, body: { v: 1, device: descriptor(makeDevice('host')) } });
   assert.equal(rejected.status, 429); assert.equal(rejected.data.error.code, 'CAPACITY_REACHED');
   assert.equal((await api(base, '/api/v1/me', { token: host.credentials!.accessToken, scope: host.credentials!.accountScope })).status, 200);
+});
+
+test('a reset while rejecting a raw upgrade closes only that socket and keeps the Relay available', async () => {
+  const socket = new PassThrough();
+  const request = { url: '/invalid', headers: {}, rawHeaders: [], socket } as unknown as IncomingMessage;
+  app.server.emit('upgrade', request, socket, Buffer.alloc(0));
+  assert.doesNotThrow(() => socket.emit('error', Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })));
+  assert.equal(socket.destroyed, true);
+  assert.equal((await fetch(base + '/healthz')).status, 200);
 });
 
 test('control upgrade requires an existing scope and the exact protocol route without credential query strings', async () => {

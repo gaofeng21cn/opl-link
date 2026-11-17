@@ -358,6 +358,10 @@ export function createRelayService(config: RelayConfig) {
     throw apiError('METHOD_NOT_FOUND', 404);
   }
   server.on('upgrade', (req, socket, head) => {
+    // HTTP stops owning an upgraded socket before account admission. Rejected
+    // upgrades never reach ws's error listener, so a peer reset must be handled
+    // for the entire raw socket lifetime, including while sending a rejection.
+    socket.on('error', () => { logger.warn('upgrade_socket_error'); socket.destroy(); });
     try {
       common(req); rate(req, 'upgrade', 60);
       if (req.url !== '/ws/v1/connect') throw apiError('INVALID_MESSAGE', 403);

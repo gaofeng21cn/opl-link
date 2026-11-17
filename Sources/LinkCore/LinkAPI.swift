@@ -203,14 +203,16 @@ public actor LinkAPI {
                         try Self.validate(response, data: Data())
                         guard (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type")?.contains("text/event-stream") == true else { throw LinkError.invalidResponse }
                         var parser = SSEByteParser(), length = 0
-                        for try await byte in bytes {
-                            try Task.checkCancellation(); length += 1
-                            guard length <= 64 * 1024 * 1024 else { throw LinkError.invalidResponse }
-                            if let value = try parser.byte(byte) { continuation.yield(try OwnerEvent(value)) }
-                        }
+                        do {
+                            for try await byte in bytes {
+                                try Task.checkCancellation(); length += 1
+                                guard length <= 64 * 1024 * 1024 else { throw LinkError.invalidResponse }
+                                if let value = try parser.byte(byte) { continuation.yield(try OwnerEvent(value)) }
+                            }
+                        } catch { throw LinkError.normalizeTransportError(error) }
                     }
                     continuation.finish()
-                } catch { continuation.finish(throwing: error) }
+                } catch { continuation.finish(throwing: LinkError.normalizeTransportError(error)) }
             }
             continuation.onTermination = { _ in task.cancel() }
         }
@@ -240,7 +242,9 @@ public actor LinkAPI {
             } catch { await remoteClose(relay, id: id, generation: generation); throw error }
         }
         let request = try makeRequest(path, query: query, method: method, body: body, headers: headers)
-        let (data, response) = try await session.data(for: request)
+        let data: Data, response: URLResponse
+        do { (data, response) = try await session.data(for: request) }
+        catch { throw LinkError.normalizeTransportError(error) }
         guard data.count <= maximum, let http = response as? HTTPURLResponse else { throw LinkError.invalidResponse }
         return HTTPResult(status: http.statusCode, headers: Dictionary(uniqueKeysWithValues: http.allHeaderFields.map { (String(describing: $0.key).lowercased(), String(describing: $0.value)) }), data: data)
     }

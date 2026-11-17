@@ -494,6 +494,7 @@ final class AppModel {
     }
     private func logFailure(_ phase: String, _ error: Error) {
         if case let LinkError.server(status, code, _) = error { connectionLog.error("Connection \(phase, privacy: .public): HTTP \(status, privacy: .public) code \(code, privacy: .public)") }
+        else if case let LinkError.network(code) = error { connectionLog.error("Connection \(phase, privacy: .public): network \(code, privacy: .public)") }
         else { let failure = error as NSError; connectionLog.error("Connection \(phase, privacy: .public): \(failure.domain, privacy: .public) \(failure.code, privacy: .public)") }
     }
     func suspend() { networkRecoveryTask?.cancel(); pendingRequest = nil; if !demo { for key in inFlightMutations.values { markUncertain(key) }; if sending { markUncertain(draftKey) }; suspended = true; connectionLog.notice("Scene suspended"); streamTask?.cancel(); snapshotRefreshTask?.cancel(); snapshotRefreshTask = nil; projection.disconnected(); let old = api; Task { await old?.close() } } }

@@ -128,7 +128,9 @@ actor RemoteAccountSession {
         request.setValue(peer.accountScope, forHTTPHeaderField: "X-OPL-Account")
         if let bearer { request.setValue("Bearer " + bearer, forHTTPHeaderField: "Authorization") }
         if let body { request.setValue("application/json", forHTTPHeaderField: "Content-Type"); request.httpBody = try JSONEncoder().encode(body) }
-        let (data, response) = try await session.data(for: request)
+        let data: Data, response: URLResponse
+        do { (data, response) = try await session.data(for: request) }
+        catch { throw LinkError.normalizeTransportError(error) }
         guard data.count <= 64 * 1024, let http = response as? HTTPURLResponse else { throw LinkError.invalidResponse }
         let value = data.isEmpty && http.statusCode == 204 ? JSONValue.object([:]) : try RemoteWire.decode(data, maximum: 64 * 1024)
         guard (200...299).contains(http.statusCode) else { throw LinkError.server(http.statusCode, value["error"]["code"].string ?? "service_error", value["error"]["message"].string ?? "连接服务暂时不可用。") }

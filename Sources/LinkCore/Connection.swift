@@ -3,7 +3,22 @@ import Crypto
 
 public enum LinkError: LocalizedError, Equatable {
     case invalidEndpoint, invalidPairingLink, insecureEndpoint, invalidResponse, oversizedFile
-    case server(Int, String, String), disconnected, unknownOutcome, identityChanged, hostOffline, serviceUnavailable
+    case server(Int, String, String), network(Int), disconnected, unknownOutcome, identityChanged, hostOffline, serviceUnavailable
+    public static func normalizeTransportError(_ error: Error) -> Error {
+        guard !(error is LinkError), !(error is CancellationError) else { return error }
+        var current = error as NSError
+        var networkCode: Int?
+        for _ in 0..<4 {
+            if current.domain == NSURLErrorDomain {
+                if current.code == URLError.cancelled.rawValue { return CancellationError() }
+                if (-1299 ... -1200).contains(current.code) { return LinkError.network(current.code) }
+                if networkCode == nil { networkCode = current.code }
+            }
+            guard let underlying = current.userInfo[NSUnderlyingErrorKey] as? NSError else { break }
+            current = underlying
+        }
+        return networkCode.map(LinkError.network) ?? error
+    }
     public var errorDescription: String? {
         switch self {
         case .invalidEndpoint: return "连接地址无效，请重新从电脑生成配对二维码。"
@@ -15,6 +30,14 @@ public enum LinkError: LocalizedError, Equatable {
             if status == 401 || (status == 403 && ["DEVICE_REVOKED", "AUTH_INVALID", "AUTH_REQUIRED"].contains(code)) { return "连接已过期或被撤销，请重新扫码连接。" }
             if ["pairing_expired", "pairing_invalid", "pairing_used", "pairing_not_found"].contains(code.lowercased()) { return "二维码已过期或已使用，请在电脑上重新生成。" }
             return message
+        case .network(let code) where (-1299 ... -1200).contains(code):
+            return "与连接服务建立 TLS 安全连接失败（错误码 \(code)）。如果启用了 VPN 或代理，请暂时关闭后重试；仍失败时请查看「设置 → 连接诊断」。"
+        case .network(let code) where code == URLError.notConnectedToInternet.rawValue:
+            return "当前网络不可用，草稿已保留；网络恢复后 OPL Link 会自动重试。"
+        case .network(let code) where code == URLError.timedOut.rawValue:
+            return "连接服务响应超时（错误码 \(code)）。OPL Link 会自动重试，请确认电脑保持联网。"
+        case .network(let code):
+            return "连接服务暂时无法访问（网络错误 \(code)）。草稿已保留，OPL Link 会自动重试。"
         case .disconnected: return "电脑暂时无法连接。草稿已保留，连接恢复后可继续。"
         case .unknownOutcome: return "操作结果尚未确认。请先查看桌面最新状态，避免重复提交。"
         case .identityChanged: return "这台电脑的身份已变化，请在电脑上重新生成二维码并确认连接。"

@@ -4,6 +4,7 @@
 覆盖安装保留设备数据与配对；卸载可能丢失草稿等本机偏好。
 
 后续测试安装和更新采用 TestFlight。2026-11-16 用户已授权推进该渠道；App Store 正式上架仍单独决定。
+build 6 将底层 TLS、断网和超时故障转换为稳定的中文诊断，并继续使用系统 HTTPS 证书验证及自动重连。
 Apple Developer 持有签名和 provisioning，App Store Connect 持有应用记录、构建处理与测试人员资格；
 仓库只保留非秘密配置，不保存 Apple 密码、API 私钥或开发者会话。
 
