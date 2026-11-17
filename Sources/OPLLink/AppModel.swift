@@ -28,6 +28,8 @@ final class AppModel {
     var canAcknowledgeUncertain: Bool { online && verifiedUncertain.contains(draftKey) }
     var capabilities: Set<String> = []
     var attachments: [Attachment] = []
+    var phoneContext: PhoneCapabilityContext?
+    var phoneCapabilityRunning = false
     var models: [JSONValue] = []
     var selectedModel = ""
     var reasoningEffort = ""
@@ -57,6 +59,7 @@ final class AppModel {
     private var networkPath: String?
     private var networkRecoveryTask: Task<Void, Never>?
     private let vault = DeviceVault()
+    private let phoneCapabilities = PhoneCapabilityBroker()
     private let connectionLog = Logger(subsystem: "com.onepersonlab.link", category: "Connection")
     var connection: Connection? { connections.first { $0.id == selectedConnectionID } }
     var deviceName: String { demo ? "演示 MacBook Pro" : connection?.name ?? "尚未连接" }
@@ -161,7 +164,7 @@ final class AppModel {
                 throw persistenceError
             }
             await client.close()
-            connections = updated; selectedConnectionID = connection.id; selection = nil; attachments = []; selectedModel = ""; reasoningEffort = ""; connectionSheet = false; pairingInput = ""; pairingCandidate = nil
+            connections = updated; selectedConnectionID = connection.id; selection = nil; attachments = []; phoneContext = nil; selectedModel = ""; reasoningEffort = ""; connectionSheet = false; pairingInput = ""; pairingCandidate = nil
             connecting = false
             await connectSelected()
         } catch {
@@ -178,7 +181,7 @@ final class AppModel {
         guard id != selectedConnectionID || demo else { return }
         for key in inFlightMutations.values { markUncertain(key) }
         if sending { markUncertain(draftKey); resetComposerOperation() }
-        selectedConnectionID = id; selection = nil; attachments = []; selectedModel = ""; reasoningEffort = ""; await connectSelected()
+        selectedConnectionID = id; selection = nil; attachments = []; phoneContext = nil; selectedModel = ""; reasoningEffort = ""; await connectSelected()
     }
     func connectSelected() async {
         let attempt = UUID(); connectionAttempt = attempt
@@ -323,7 +326,7 @@ final class AppModel {
     func open(_ id: String) async {
         guard selection != id else { return }
         if sending { markUncertain(draftKey) }
-        selection = id; pendingRequest = nil; resetComposerOperation(); attachments = []; selectedModel = ""; reasoningEffort = ""
+        selection = id; pendingRequest = nil; resetComposerOperation(); attachments = []; phoneContext = nil; selectedModel = ""; reasoningEffort = ""
         if demo { projection.selected = projection.conversations.first { $0.id == id }; return }
         projection.selected = projection.conversations.first { $0.id == id }
         guard let api else { return }; let current = generation
@@ -333,7 +336,7 @@ final class AppModel {
         } catch { if isCurrent(current, api), selection == id { self.error = error.localizedDescription } }
     }
     private func resetComposerOperation() { composerEpoch = UUID(); activeSendID = nil; sending = false }
-    func newConversation() { if sending { markUncertain(draftKey) }; selection = nil; pendingRequest = nil; resetComposerOperation(); projection.selected = nil; attachments = []; selectedModel = ""; reasoningEffort = "" }
+    func newConversation() { if sending { markUncertain(draftKey) }; selection = nil; pendingRequest = nil; resetComposerOperation(); projection.selected = nil; attachments = []; phoneContext = nil; selectedModel = ""; reasoningEffort = "" }
     func openRequest(_ request: PendingRequest, afterDismissal: Bool = false) async {
         let epoch = generation, deviceID = selectedConnectionID
         guard projection.owns(request), let thread = request.threadID else { return }
@@ -349,7 +352,8 @@ final class AppModel {
         let submitted = draft, key = draftKey, originSelection = selection, current = generation
         let composer = composerEpoch, sendID = UUID(), submittedIDs = Set(attachments.map(\.id))
         let submittedModel = selectedModel, submittedEffort = reasoningEffort
-        var payload: [String: JSONValue] = ["prompt": .string(submitted)]
+        let contextText = phoneContext.map { "\n\n[OPL Link 手机能力，仅本次请求使用]\n\($0.text)\n[/OPL Link 手机能力]" } ?? ""
+        var payload: [String: JSONValue] = ["prompt": .string(submitted + contextText)]
         if let selection { payload["threadId"] = .string(selection) }
         if !steer && !submittedModel.isEmpty { payload["model"] = .string(submittedModel) }
         if !steer && !submittedEffort.isEmpty { payload["reasoningEffort"] = .string(submittedEffort) }
@@ -373,6 +377,7 @@ final class AppModel {
             let stillEditingOrigin = composerEpoch == composer && selection == originSelection
             if stillEditingOrigin {
                 attachments.removeAll { submittedIDs.contains($0.id) }
+                phoneContext = nil
                 if let threadID = result["threadId"].string {
                     if originSelection == nil {
                         let remaining = preferences.drafts[key] ?? ""
@@ -462,6 +467,13 @@ final class AppModel {
         do { guard attachments.count < 5 else { throw LinkError.oversizedFile }; attachments.append(try Attachment(name: name, mimeType: mimeType, data: data)) }
         catch { self.error = error.localizedDescription }
     }
+    func preparePhoneCapability(_ module: PhoneCapabilityModule, action: PhoneCapabilityAction = .read) async {
+        guard online, !demo, !phoneCapabilityRunning else { return }
+        phoneCapabilityRunning = true; defer { phoneCapabilityRunning = false }
+        do { phoneContext = try await phoneCapabilities.perform(module, action: action); error = nil }
+        catch let failure { error = failure.localizedDescription }
+    }
+    func clearPhoneCapability() { phoneContext = nil }
     func files(threadID: String, path: String) async throws -> [WorkspaceEntry] {
         guard let api, !demo else { return [] }
         let current = generation
@@ -506,7 +518,7 @@ final class AppModel {
     func loadDemo() {
         for key in inFlightMutations.values { markUncertain(key) }
         let previous = api; api = nil; Task { await previous?.close() }
-        streamTask?.cancel(); snapshotRefreshTask?.cancel(); snapshotRefreshTask = nil; snapshotDirty = false; demo = true; selection = nil; selectedConnectionID = nil
+        streamTask?.cancel(); snapshotRefreshTask?.cancel(); snapshotRefreshTask = nil; snapshotDirty = false; demo = true; selection = nil; selectedConnectionID = nil; phoneContext = nil
         projection = DemoContent.projection(); pendingRequest = nil; resetComposerOperation(); capabilities = Set(["startTurn", "listThreadWorkspace", "readCodexModels"]); models = []
         error = nil; connecting = false; attachments = []
     }

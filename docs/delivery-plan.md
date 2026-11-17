@@ -6,9 +6,11 @@
 
 原生 iPhone / iPad 客户端包含扫码/粘贴配对、Keychain 设备连接、项目/对话目录、历史和实时同步、文字/照片/文件输入、补充与停止、单次审批及结构化问题、workspace 文件下载/QuickLook/系统分享，以及断网草稿和未知结果处理。Studio 端同一 owner 的接入由 `opl-studio` 实现。
 
+本次新增手机能力面板和一次性上下文路径：用户明确选择日历、提醒事项、位置/地图、用户选图、音乐、健康摘要或 AlarmKit 闹钟后，Link 在前台执行对应 Apple API，把受限结果附加到当前消息，发送后清除。此路径不改变 Codex 工具目录，也不要求 Studio 全局注册 DSH 手机工具。源码已通过 iOS Simulator 编译；真实权限提示、健康数据返回、音乐资料库和 AlarmKit 呈现仍需物理 Duo 验收。
+
 ## 可选能力的交付顺序
 
-手机连接器的产品 SSOT 位于 App 的[扩展合同](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-extensions.json)。当前状态为合同已锁定、能力未启用，主功能仍按上述范围验收。
+手机连接器的产品 SSOT 位于 App 的[扩展合同](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-extensions.json)。当前状态为原生显式上下文已实现、动态模型工具未启用，主功能仍按上述范围验收。
 
 第一步验证 Codex 的可信请求来源和按请求工具目录隔离，覆盖普通电脑对话、手机普通远程对话、显式开启、下一请求恢复关闭、并发会话与撤权；无法证明时不接入全局工具注册。随后按日历/提醒事项/位置与地图/用户选图，音乐，最后健康摘要与 iOS 26+ 本 App 一次性闹钟的顺序做原生适配。每批独立核对 Apple API、用途说明、权限、前台限制和真机行为；不把合同、编译或模拟器结果写成实机能力已交付。
 

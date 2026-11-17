@@ -13,6 +13,7 @@ struct ConversationScreen: View {
     @State private var files = false
     @State private var preview: PreviewFile?
     @State private var downloading: String?
+    @State private var phoneCapabilities = false
     private var conversation: Conversation? { model.selectedConversation }
     private var signature: String { conversation?.turns.flatMap(\.items).map { "\($0.id):\($0.text.utf8.count):\($0.status)" }.joined(separator: "|") ?? "" }
     var body: some View {
@@ -119,6 +120,7 @@ struct ConversationScreen: View {
             }
         }
         .sheet(isPresented: $files) { if let conversation { WorkspaceSheet(model: model, threadID: conversation.id) } }
+        .sheet(isPresented: $phoneCapabilities) { PhoneCapabilitiesSheet(model: model) }
         .sheet(item: $preview) { item in FilePreview(file: item) }
     }
     private var newConversationContent: some View {
@@ -154,6 +156,7 @@ struct ConversationScreen: View {
                 Menu {
                     PhotosPicker(selection: $photoItems, maxSelectionCount: max(1, 5 - model.attachments.count), matching: .images) { Label("照片", systemImage: "photo") }
                     Button { fileImporter = true } label: { Label("文件", systemImage: "doc") }
+                    Button { phoneCapabilities = true } label: { Label("手机能力", systemImage: "iphone.gen3") }
                     if !model.models.isEmpty {
                         Menu("模型") {
                             Button("沿用电脑设置") { model.selectedModel = ""; model.reasoningEffort = "" }
@@ -185,6 +188,7 @@ struct ConversationScreen: View {
             }.padding(.horizontal, 8).padding(.vertical, 6).background(LinkTheme.surface, in: RoundedRectangle(cornerRadius: 20))
             if !model.selectedModel.isEmpty { Text("本次使用 \(model.selectedModel)").font(.caption2).foregroundStyle(LinkTheme.muted) }
             if !model.reasoningEffort.isEmpty { Text("思考深度：\(model.reasoningEffort)").font(.caption2).foregroundStyle(LinkTheme.muted) }
+            if let context = model.phoneContext { Label("本次消息将附带：\(context.module.title)", systemImage: "iphone.gen3").font(.caption2).foregroundStyle(LinkTheme.accent) }
         }.padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 8).frame(maxWidth: 760).frame(maxWidth: .infinity).background(.bar)
     }
     private func open(_ artifact: ArtifactReference, thread: String) {

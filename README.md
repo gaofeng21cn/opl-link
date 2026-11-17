@@ -2,7 +2,7 @@
 
 OPL Link 是 OPL App 的原生 iPhone / iPad 伴侣：离开电脑后继续同一段对话，查看运行进展、回复审批与问题、补充材料，并预览和分享工作成果。工作仍由电脑上既有的 OPL Codex 环境执行。
 
-手机日历、位置等连接器属于默认关闭的可选扩展；当前尚未启用。它们必须按请求明确选择，并证明不改变普通电脑或手机远程对话的工具与提示词，详见[产品定位](docs/product.md#定位与可选手机能力)及 App 的[扩展合同](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-extensions.json)。
+手机日历、位置等连接器属于默认关闭的可选扩展。当前已提供“手机能力”面板：用户明确选择后，Link 将一次性原生结果附加到当前消息，发送后清除；普通电脑或手机远程对话不增加工具和提示词。详见[产品定位](docs/product.md#定位与可选手机能力)及 App 的[扩展合同](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-extensions.json)。
 
 ## 连接
 

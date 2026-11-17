@@ -34,6 +34,12 @@ targets:
       properties:
         NSCameraUsageDescription: 用于扫描电脑 OPL App 生成的一次性配对二维码。
         NSLocalNetworkUsageDescription: 在你明确连接电脑时访问本地 OPL App。
+        NSCalendarsUsageDescription: 仅在你明确选择手机能力时读取或创建日历日程。
+        NSRemindersUsageDescription: 仅在你明确选择手机能力时读取或创建提醒事项。
+        NSLocationWhenInUseUsageDescription: 仅在你明确选择手机能力时读取当前位置或搜索地图。
+        NSAppleMusicUsageDescription: 仅在你明确选择手机能力时读取音乐曲库和播放状态。
+        NSHealthShareUsageDescription: 仅在你明确选择手机能力时读取最近的健康摘要。
+        NSHealthUpdateUsageDescription: OPL Link 不写入健康数据。
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleURLTypes:
@@ -57,6 +63,7 @@ targets:
         PRODUCT_NAME: OPL Link
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_ENTITLEMENTS: Sources/OPLLink/OPLLink.entitlements
     scheme:
       testTargets:
         - OPLLinkUITests

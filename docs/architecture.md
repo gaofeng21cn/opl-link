@@ -8,7 +8,7 @@ OPL Link 是 SwiftUI 客户端。`LinkCore` 负责受限 wire、WebRTC/Relay/Noi
 
 App 的[手机扩展合同](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-extensions.json)是唯一权威。主链路不依赖连接器；普通请求不注册手机工具、不追加手机能力提示、不因手机权限失败改变远程执行。模块授权与当前请求选择分开，按精确电脑、手机、thread、请求和活动租约约束；断线、后台、撤权和超时使扩展作用域失效，不能换另一台手机代办或自动重放写入。
 
-复用方向是固定 DSH mobile 原生 Apple API 与 Gateway 的参数/结果校验，保留 OPL 的薄 Swift/Studio 适配；不引入 KMP、第二执行器或全局手机工具目录。上游连接器不是任意 iOS App 的界面自动化。当前 Codex 的 turn start/steer 缺少已验证的按请求动态工具入口，扩展保持禁用；补齐可信入口及并发会话隔离实测后才接入。照片附件的现有用户主动上传路径继续属于主功能。
+复用方向是固定 DSH mobile 原生 Apple API 与 Gateway 的参数/结果校验，保留 OPL 的薄 Swift/Studio 适配；不引入 KMP、第二执行器或全局手机工具目录。上游连接器不是任意 iOS App 的界面自动化。当前 Codex 的 turn start/steer 缺少已验证的按请求动态工具入口，因此 Link 采用安全的显式上下文路径：手机前台执行用户选择的能力，把有界结果附加到一条 outgoing message，发送后清除。照片附件的现有用户主动上传路径继续属于主功能。
 
 本仓 `service/` 实现托管 Node Relay，固定复用 MIT DSH Remote Gateway/Store/crypto/protocol 原字节。每个经 Gateway 验证的有效普通或管理员账户使用独立 Gateway/Store 和虚拟 HTTP server；两种角色取得相同伴侣设备权限，不传递 Gateway 管理权限。公共 upgrade 路径按 scope 分发后，仍由上游设备 token 完成 hello 鉴权。设备目录与连接再按准确 Host grant 过滤。持久文件保存 token hash、账户设备和授权关系，短时 enrollment 响应只保存在内存；不保存 Gateway token、密码或本机业务 claim。
 
