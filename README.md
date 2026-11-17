@@ -2,6 +2,8 @@
 
 OPL Link 是 OPL App 的原生 iPhone / iPad 伴侣：离开电脑后继续同一段对话，查看运行进展、回复审批与问题、补充材料，并预览和分享工作成果。工作仍由电脑上既有的 OPL Codex 环境执行。
 
+手机日历、位置等连接器属于默认关闭的可选扩展；当前尚未启用。它们必须按请求明确选择，并证明不改变普通电脑或手机远程对话的工具与提示词，详见[产品定位](docs/product.md#定位与可选手机能力)及 App 的[扩展合同](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-extensions.json)。
+
 ## 连接
 
 在电脑 OPL App 中登录现有 OPL 账号，打开「手机访问」，生成一次性二维码。手机点击「扫码连接电脑」，扫描后核对电脑身份并确认。配对 120 秒有效；电脑可撤销这台手机。手机不需输入账号密码、域名或网络参数，也不需安装其他网络软件。电脑需开机、联网并运行 OPL App。

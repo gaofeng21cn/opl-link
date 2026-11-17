@@ -10,6 +10,7 @@
 
 ## 实现
 
+- 主功能是远程操作电脑上的 OPL App。新增能力先明确用途、主功能影响、owner 和验收；可选扩展不得改变主链路默认行为。App 的 `contracts/app-remote-companion-extensions.json` 持有手机扩展 SSOT：模块默认关闭、当前请求显式选择、下一请求恢复关闭；配对、系统权限和来源均不单独授予使用权。没有可信按请求工具隔离时保持禁用，不向普通对话全局注册手机工具。
 - 最低 iOS 17，SwiftUI 原生交互。`project.yml` 是 XcodeGen 工程来源；更改后生成工程并提交锁定的 SwiftPM 版本。
 - 每个异步回调绑定连接 epoch 和确切客户端，涉及会话时检查 thread selection。SSE 无 cursor 的 delta 触发 canonical reread，不能和恢复快照重复追加。
 - 正常构建只接受系统信任 HTTPS，拒绝全部 redirect。Debug loopback HTTP 必须显式开关，不能扩展到普通 LAN。
