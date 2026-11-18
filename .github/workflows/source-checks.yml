@@ -19,10 +19,45 @@ concurrency:
   group: native-source-checks-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
+  runner:
+    name: Select available CI runner
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner && vars.OPL_CI_LOCAL_RUNNER == 'opl-link-ci-macos' }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 2
+    continue-on-error: true
+    permissions: {}
+    outputs:
+      labels: ${{ steps.select.outputs.labels }}
+    steps:
+      - id: select
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.OPL_CI_RUNNER_INVENTORY_TOKEN }}
+          LOCAL_LABELS: '["self-hosted","macOS","ARM64","opl-link-ci-macos"]'
+        run: |
+          set -eo pipefail
+          if [[ -z "$GH_TOKEN" ]] || ! inventory=$(timeout 20s gh api --paginate --slurp \
+            "repos/$GITHUB_REPOSITORY/actions/runners?per_page=100" 2>/dev/null); then
+            echo "::notice::Runner inventory unavailable. Using GitHub-hosted CI."
+            exit 0
+          fi
+          if jq -e --argjson labels "$LOCAL_LABELS" '
+            any(.[].runners[]; .status == "online" and .busy == false
+              and ([.labels[].name | ascii_downcase] as $available
+                | all($labels[] | ascii_downcase; . as $label | $available | index($label) != null)))
+          ' <<< "$inventory" >/dev/null; then
+            echo "labels=$LOCAL_LABELS" >> "$GITHUB_OUTPUT"
+          else
+            echo "No online, idle runner matches the dedicated CI labels."
+          fi
   native:
-    runs-on: macos-15
+    needs: runner
+    if: ${{ !cancelled() }}
+    runs-on: ${{ fromJSON(needs.runner.outputs.labels || '["macos-15"]') }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
