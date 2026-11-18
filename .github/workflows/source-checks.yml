@@ -2,9 +2,22 @@ name: Native source checks
 on:
   push:
     branches: [main]
+    paths: &native-paths
+      - 'Sources/**'
+      - 'Tests/**'
+      - 'Resources/**'
+      - 'OPLLink.xcodeproj/**'
+      - 'Package.swift'
+      - 'Package.resolved'
+      - 'project.yml'
+      - '.github/workflows/source-checks.yml'
   pull_request:
+    paths: *native-paths
 permissions:
   contents: read
+concurrency:
+  group: native-source-checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 jobs:
   native:
     runs-on: macos-15
@@ -13,8 +26,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Validate source and LinkCore behavior
-        run: npm test
+      - name: Test LinkCore behavior
+        run: swift test --scratch-path "$RUNNER_TEMP/opl-link-swift-tests"
       - name: Verify Release endpoint policy
         run: swift test --configuration release --scratch-path "$RUNNER_TEMP/opl-link-release-tests" --filter testDecodedEndpointIsRevalidatedBeforeRequest
       - name: Build unsigned iOS Simulator app
