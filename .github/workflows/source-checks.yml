@@ -29,6 +29,6 @@ jobs:
       - name: Test LinkCore behavior
         run: swift test --scratch-path "$RUNNER_TEMP/opl-link-swift-tests"
       - name: Verify Release endpoint policy
-        run: swift test --configuration release --scratch-path "$RUNNER_TEMP/opl-link-release-tests" --filter testDecodedEndpointIsRevalidatedBeforeRequest
+        run: swift test --configuration release --scratch-path "$RUNNER_TEMP/opl-link-swift-tests" --filter testDecodedEndpointIsRevalidatedBeforeRequest
       - name: Build unsigned iOS Simulator app
         run: xcodebuild -project OPLLink.xcodeproj -scheme OPLLink -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/opl-link-derived" CODE_SIGNING_ALLOWED=NO build
