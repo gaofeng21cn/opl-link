@@ -33,7 +33,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.OPL_CI_RUNNER_INVENTORY_TOKEN }}
-          LOCAL_LABELS: '["self-hosted","macOS","ARM64","opl-link-ci-macos"]'
+          LOCAL_LABELS: '["self-hosted","macOS","ARM64","opl-family-ci-macos"]'
         run: |
           set -eo pipefail
           if [[ -z "$GH_TOKEN" ]] || ! inventory=$(timeout 20s gh api --paginate --slurp \
@@ -58,6 +58,21 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Serialize the shared family runner
+        if: ${{ runner.environment == 'self-hosted' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          lock_dir=/tmp/opl-family-ci.lock
+          deadline=$((SECONDS + 1800))
+          while ! mkdir "$lock_dir" 2>/dev/null; do
+            if (( SECONDS >= deadline )); then
+              echo "The shared family runner stayed occupied for 30 minutes." >&2
+              exit 1
+            fi
+            sleep 5
+          done
+          printf '%s\n' "$GITHUB_RUN_ID" > "$lock_dir/owner"
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -67,3 +82,13 @@ jobs:
         run: swift test --configuration release --scratch-path "$RUNNER_TEMP/opl-link-swift-tests" --filter testDecodedEndpointIsRevalidatedBeforeRequest
       - name: Build unsigned iOS Simulator app
         run: xcodebuild -project OPLLink.xcodeproj -scheme OPLLink -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/opl-link-derived" CODE_SIGNING_ALLOWED=NO build
+      - name: Release the shared family runner
+        if: ${{ always() && runner.environment == 'self-hosted' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          lock_dir=/tmp/opl-family-ci.lock
+          if [[ -f "$lock_dir/owner" ]] && [[ "$(cat "$lock_dir/owner")" == "$GITHUB_RUN_ID" ]]; then
+            rm -f "$lock_dir/owner"
+            rmdir "$lock_dir"
+          fi
