@@ -2,7 +2,10 @@ name: Repository source validation
 on:
   push:
     branches: [main]
+    paths-ignore: &publisher-only
+      - '.github/workflows/publish-package.yml'
   pull_request:
+    paths-ignore: *publisher-only
 permissions:
   contents: read
 concurrency:

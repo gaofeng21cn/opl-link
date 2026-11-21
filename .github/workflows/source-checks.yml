@@ -58,9 +58,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
       - name: Test LinkCore behavior
         run: swift test --scratch-path "$RUNNER_TEMP/opl-link-swift-tests"
       - name: Verify Release endpoint policy
