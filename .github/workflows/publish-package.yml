@@ -30,10 +30,10 @@ permissions:
 jobs:
   publish-package:
     if: github.ref == 'refs/heads/main'
-    uses: gaofeng21cn/one-person-lab/.github/workflows/publish-package.yml@2c78931bf650f811d404bf51586cac00394cca95
+    uses: gaofeng21cn/one-person-lab/.github/workflows/publish-package.yml@79085b9bfc7843daec1490c4125e8d6d2d82dca3
     with:
       package_id: opl-link-desktop-connector
-      expected_framework_source_commit: 2c78931bf650f811d404bf51586cac00394cca95
+      expected_framework_source_commit: 79085b9bfc7843daec1490c4125e8d6d2d82dca3
       expected_package_version: ${{ inputs.expected_package_version }}
       expected_owner_source_commit: ${{ inputs.expected_owner_source_commit }}
       expected_latest_stable_predecessor: ${{ inputs.expected_latest_stable_predecessor }}
