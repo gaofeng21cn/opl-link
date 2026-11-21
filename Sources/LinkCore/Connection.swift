@@ -133,6 +133,17 @@ public struct Connection: Codable, Identifiable, Equatable, Sendable {
         self.init(id: id, name: claim["host"]["name"].string ?? endpoint.display, hostID: hostID,
                   endpoint: endpoint, token: token, expiresAt: claim["expiresAt"].string ?? "", remote: remote)
     }
+    public var displayName: String {
+        let suffix = ".localdomain"
+        if name.count > suffix.count, name.lowercased().hasSuffix(suffix) { return String(name.dropLast(suffix.count)) }
+        return name
+    }
+    public func updatingHostName(from bootstrap: JSONValue) -> Connection {
+        let host = bootstrap["host"]
+        guard host["id"].string == hostID, let name = host["name"].string?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !name.isEmpty, name != self.name else { return self }
+        return Connection(id: id, name: name, hostID: hostID, endpoint: endpoint, token: token, expiresAt: expiresAt, remote: remote)
+    }
 }
 
 public struct Attachment: Identifiable, Sendable, Equatable {

@@ -45,6 +45,7 @@ final class AppModel {
     private var composerEpoch = UUID()
     private var activeSendID: UUID?
     private var streamTask: Task<Void, Never>?
+    private var modelRefreshTask: Task<Void, Never>?
     private var generation: UUID { projection.epoch }
     private var snapshotRefreshTask: Task<Void, Never>?
     private var snapshotDirty = false
@@ -62,7 +63,14 @@ final class AppModel {
     private let phoneCapabilities = PhoneCapabilityBroker()
     private let connectionLog = Logger(subsystem: "com.onepersonlab.link", category: "Connection")
     var connection: Connection? { connections.first { $0.id == selectedConnectionID } }
-    var deviceName: String { demo ? "演示 MacBook Pro" : connection?.name ?? "尚未连接" }
+    var deviceName: String { demo ? "演示 MacBook Pro" : connection?.displayName ?? "尚未连接" }
+    var connectionStatus: String {
+        if demo { return "示例数据，未连接电脑" }
+        if online { return "已连接" }
+        if connecting { return "正在连接…" }
+        if reconnecting { return "正在重新连接…" }
+        return "尚未连接"
+    }
     var online: Bool { demo || projection.isSynchronized }
     var canSend: Bool { online && !sending && !operationUncertain && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty) }
     var selectedConversation: Conversation? { projection.selected }
@@ -184,41 +192,59 @@ final class AppModel {
         selectedConnectionID = id; selection = nil; attachments = []; phoneContext = nil; selectedModel = ""; reasoningEffort = ""; await connectSelected()
     }
     func connectSelected() async {
+        guard !suspended else { return }
         let attempt = UUID(); connectionAttempt = attempt
         for key in inFlightMutations.values { markUncertain(key) }
-        streamTask?.cancel(); snapshotRefreshTask?.cancel(); snapshotRefreshTask = nil; snapshotDirty = false
+        streamTask?.cancel(); modelRefreshTask?.cancel(); snapshotRefreshTask?.cancel(); snapshotRefreshTask = nil; snapshotDirty = false
+        projection.disconnected()
+        connecting = connection != nil
         if sending { markUncertain(draftKey) }
         let oldClient = api
-        await sampleTransport()
-        guard connectionAttempt == attempt else { return }
-        api = nil; transportEvidence = nil; await oldClient?.close()
-        guard connectionAttempt == attempt else { return }
+        api = nil; transportEvidence = nil
+        pendingRequest = nil
+        await oldClient?.close()
+        guard connectionAttempt == attempt, !suspended else { return }
         let restoreReading = !demo && ownerConnectionID == selectedConnectionID
         demo = false; projection = restoreReading ? SessionProjection(restoring: projection) : SessionProjection()
         ownerConnectionID = selectedConnectionID
-        pendingRequest = nil; resetComposerOperation(); let current = generation
+        resetComposerOperation(); let current = generation
         sending = false; error = operationUncertain ? LinkError.unknownOutcome.localizedDescription : nil; models = []; capabilities = []
         guard let connection else { return }
         let client = LinkAPI(connection: connection, store: vault); api = client
         connecting = true
         do {
             let bootstrap = try await client.bootstrap()
-            guard generation == current else { return }
-            capabilities = Set(bootstrap["capabilities"].array.compactMap(\.string))
-            defaultWorkspace = bootstrap["cwd"].string ?? bootstrap["workspace"]["cwd"].string ?? bootstrap["host"]["cwd"].string
-            try await refresh(using: client, generation: current)
-            if capabilities.contains("readCodexModels") {
-                let result = try await client.invoke("readCodexModels")
-                guard isCurrent(current, client) else { return }
-                models = result["data"].array.isEmpty ? result["models"].array : result["data"].array
-            }
-            guard isCurrent(current, client) else { return }
-            connecting = false
+            guard isCurrent(current, client), !Task.isCancelled else { return }
+            applyBootstrap(bootstrap)
             beginStream(client, generation: current)
         } catch {
             guard isCurrent(current, client) else { return }
             logFailure("setup", error); connecting = false; self.error = error.localizedDescription
-            if !terminalConnectionError(error) { reconnecting = true; beginStream(client, generation: current, bootstrapRequired: true) }
+            reconnecting = !terminalConnectionError(error)
+            if reconnecting { beginStream(client, generation: current, bootstrapRequired: true) }
+        }
+    }
+    private func applyBootstrap(_ bootstrap: JSONValue) {
+        capabilities = Set(bootstrap["capabilities"].array.compactMap(\.string))
+        defaultWorkspace = bootstrap["cwd"].string ?? bootstrap["workspace"]["cwd"].string ?? bootstrap["host"]["cwd"].string
+        guard let index = connections.firstIndex(where: { $0.id == selectedConnectionID }) else { return }
+        let updated = connections[index].updatingHostName(from: bootstrap)
+        guard updated != connections[index] else { return }
+        connections[index] = updated
+        do { try vault.save(connections) }
+        catch { logFailure("host-name persistence", error) }
+    }
+    private func refreshModels(_ client: LinkAPI, generation current: UUID) {
+        modelRefreshTask?.cancel()
+        guard capabilities.contains("readCodexModels") else { return }
+        modelRefreshTask = Task { [weak self] in
+            do {
+                let result = try await client.invoke("readCodexModels")
+                guard let self, self.isCurrent(current, client), !Task.isCancelled else { return }
+                self.models = result["data"].array.isEmpty ? result["models"].array : result["data"].array
+            } catch {
+                if !Task.isCancelled { self?.logFailure("model catalog", error) }
+            }
         }
     }
     private func terminalConnectionError(_ error: Error) -> Bool {
@@ -235,27 +261,18 @@ final class AppModel {
                     if needsBootstrap {
                         let bootstrap = try await client.bootstrap()
                         guard self.isCurrent(current, client), !Task.isCancelled else { return }
-                        self.capabilities = Set(bootstrap["capabilities"].array.compactMap(\.string))
-                        self.defaultWorkspace = bootstrap["cwd"].string ?? bootstrap["workspace"]["cwd"].string ?? bootstrap["host"]["cwd"].string
-                        if self.capabilities.contains("readCodexModels") {
-                            let result = try await client.invoke("readCodexModels")
-                            guard self.isCurrent(current, client), !Task.isCancelled else { return }
-                            self.models = result["data"].array.isEmpty ? result["models"].array : result["data"].array
-                        }
-                        needsBootstrap = false
+                        self.applyBootstrap(bootstrap)
                     }
-                    // EOF, foreground resume and a new Noise session always read
-                    // canonical state before accepting another event stream.
-                    try await self.refresh(using: client, generation: current)
                     guard self.isCurrent(current, client), !Task.isCancelled else { return }
                     for try await event in await client.events() {
-                        guard self.generation == current else { return }
+                        guard self.isCurrent(current, client), !Task.isCancelled else { return }
                         if event.method == "host/ready" {
                             try await self.refresh(using: client, generation: current)
                             guard self.isCurrent(current, client), !Task.isCancelled else { return }
-                            self.projection.isSynchronized = true; self.reconnecting = false; delay = 1
+                            self.projection.isSynchronized = true; self.connecting = false; self.reconnecting = false; delay = 1
                             if !self.operationUncertain { self.error = nil }
                             self.connectionLog.notice("SSE canonical ready")
+                            self.refreshModels(client, generation: current)
                         } else {
                             self.projection.apply(event)
                             if self.projection.needsThreadRefresh || ["thread/started", "thread/archived", "thread/unarchived", "codex/server-requests-cleared"].contains(event.method) {
@@ -267,16 +284,17 @@ final class AppModel {
                     if Task.isCancelled || !self.isCurrent(current, client) { return }
                     self.logFailure("stream", error)
                     self.error = error.localizedDescription
-                    if self.terminalConnectionError(error) { self.projection.disconnected(); self.reconnecting = false; return }
+                    if self.terminalConnectionError(error) { self.projection.disconnected(); self.connecting = false; self.reconnecting = false; return }
                 }
-                guard self.generation == current else { return }
-                self.projection.disconnected(); self.reconnecting = true
+                guard self.isCurrent(current, client), !Task.isCancelled else { return }
+                self.modelRefreshTask?.cancel()
+                self.projection.disconnected(); self.connecting = false; self.reconnecting = true
                 needsBootstrap = true
                 try? await Task.sleep(for: .seconds(delay)); delay = min(delay * 2, 20)
             }
         }
     }
-    private func isCurrent(_ epoch: UUID, _ client: LinkAPI) -> Bool { generation == epoch && api === client && !demo }
+    private func isCurrent(_ epoch: UUID, _ client: LinkAPI) -> Bool { generation == epoch && api === client && !demo && !suspended }
     func sampleTransport() async {
         guard !samplingTransport, !demo, let client = api else { return }
         samplingTransport = true; defer { samplingTransport = false }
@@ -298,7 +316,18 @@ final class AppModel {
                 try? await Task.sleep(for: .milliseconds(350))
                 guard !Task.isCancelled, self.isCurrent(current, client) else { return }
                 do { try await self.refresh(using: client, generation: current) }
-                catch { if !Task.isCancelled, self.isCurrent(current, client) { self.logFailure("snapshot", error); self.projection.disconnected() } }
+                catch {
+                    guard !Task.isCancelled, self.isCurrent(current, client) else { return }
+                    self.logFailure("snapshot", error)
+                    if self.terminalConnectionError(error) {
+                        self.projection.disconnected(); self.reconnecting = false
+                        self.error = error.localizedDescription
+                        self.streamTask?.cancel()
+                        break
+                    }
+                    self.snapshotDirty = true
+                    do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                }
             }
             if self.isCurrent(current, client) { self.snapshotRefreshTask = nil }
         }
@@ -509,7 +538,22 @@ final class AppModel {
         else if case let LinkError.network(code) = error { connectionLog.error("Connection \(phase, privacy: .public): network \(code, privacy: .public)") }
         else { let failure = error as NSError; connectionLog.error("Connection \(phase, privacy: .public): \(failure.domain, privacy: .public) \(failure.code, privacy: .public)") }
     }
-    func suspend() { networkRecoveryTask?.cancel(); pendingRequest = nil; if !demo { for key in inFlightMutations.values { markUncertain(key) }; if sending { markUncertain(draftKey) }; suspended = true; connectionLog.notice("Scene suspended"); streamTask?.cancel(); snapshotRefreshTask?.cancel(); snapshotRefreshTask = nil; projection.disconnected(); let old = api; Task { await old?.close() } } }
+    func suspend() {
+        networkRecoveryTask?.cancel()
+        pendingRequest = nil
+        guard !demo else { return }
+        for key in inFlightMutations.values { markUncertain(key) }
+        if sending { markUncertain(draftKey) }
+        suspended = true
+        connectionAttempt = UUID()
+        connecting = false; reconnecting = false
+        connectionLog.notice("Scene suspended")
+        streamTask?.cancel(); modelRefreshTask?.cancel(); snapshotRefreshTask?.cancel(); snapshotRefreshTask = nil
+        projection.disconnected()
+        let old = api
+        api = nil
+        Task { await old?.close() }
+    }
     func resume() async {
         guard suspended else { return }
         suspended = false

@@ -16,7 +16,7 @@ settings:
     DEVELOPMENT_TEAM: SVVC4TA784
     CODE_SIGN_STYLE: Automatic
     MARKETING_VERSION: "2.0.0"
-    CURRENT_PROJECT_VERSION: "6"
+    CURRENT_PROJECT_VERSION: "7"
 targets:
   OPLLink:
     type: application
@@ -34,12 +34,13 @@ targets:
       properties:
         NSCameraUsageDescription: 用于扫描电脑 OPL App 生成的一次性配对二维码。
         NSLocalNetworkUsageDescription: 在你明确连接电脑时访问本地 OPL App。
-        NSCalendarsUsageDescription: 仅在你明确选择手机能力时读取或创建日历日程。
-        NSRemindersUsageDescription: 仅在你明确选择手机能力时读取或创建提醒事项。
+        NSCalendarsFullAccessUsageDescription: 仅在你明确选择手机能力时读取或创建日历日程。
+        NSRemindersFullAccessUsageDescription: 仅在你明确选择手机能力时读取或创建提醒事项。
         NSLocationWhenInUseUsageDescription: 仅在你明确选择手机能力时读取当前位置或搜索地图。
         NSAppleMusicUsageDescription: 仅在你明确选择手机能力时读取音乐曲库和播放状态。
         NSHealthShareUsageDescription: 仅在你明确选择手机能力时读取最近的健康摘要。
         NSHealthUpdateUsageDescription: OPL Link 不写入健康数据。
+        NSAlarmKitUsageDescription: 仅在你明确选择手机能力时创建 OPL Link 闹钟。
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleURLTypes:

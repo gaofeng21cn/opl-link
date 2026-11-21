@@ -39,11 +39,15 @@ final class OPLLinkUITests: XCTestCase {
     func testSettingsExposeObservedTransportWithoutClaimingDemoConnection() {
         let app = XCUIApplication(); app.launchArguments = ["--demo"]; app.launch()
         XCTAssertTrue(app.buttons["settingsButton"].waitForExistence(timeout: 10)); app.buttons["settingsButton"].tap()
-        for _ in 0..<3 { if app.otherElements["transportPath"].exists { break }; app.swipeUp() }
-        XCTAssertTrue(app.otherElements["transportDiagnosticsTitle"].waitForExistence(timeout: 5))
+        let title = app.staticTexts["transportDiagnosticsTitle"]
+        for _ in 0..<3 {
+            if title.isHittable { break }
+            app.collectionViews.firstMatch.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(title.exists)
+        XCTAssertTrue(app.staticTexts["transportPath"].label.contains("示例数据，未连接电脑"))
         XCTAssertTrue(app.staticTexts["局域网直连"].exists)
         XCTAssertTrue(app.staticTexts["TURN 中继"].exists)
-        XCTAssertTrue(app.staticTexts["尚未连接"].exists)
         capture(app, "connection-diagnostics")
     }
     func testDirectorySeparatesTemporaryChatsAndExposesFiles() {

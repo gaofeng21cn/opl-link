@@ -73,7 +73,9 @@ actor RemoteAccountSession {
     let store: any RemoteCredentialStore
     let session: URLSession
     var account: RemoteAccount?
+    private var closed = false
     init(peer: RemotePeer, store: any RemoteCredentialStore, session: URLSession) { self.peer = peer; self.store = store; self.session = session }
+    func close() { closed = true }
     func identity() async throws -> RemoteAccount {
         if let account { return account }
         if let stored = try await store.loadAccount(key: peer.accountKey) { account = stored; return stored }
@@ -121,6 +123,8 @@ actor RemoteAccountSession {
         return try entries.map(RTCIceServer.init)
     }
     private func request(_ path: String, method: String = "POST", body: JSONValue? = nil, bearer: String? = nil, query: [URLQueryItem] = [], timeout: Double = 30) async throws -> JSONValue {
+        guard !closed else { throw LinkError.disconnected }
+        try Task.checkCancellation()
         let origin = try peer.origin.validated()
         var components = URLComponents(url: origin.url.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
         if !query.isEmpty { components.queryItems = query }

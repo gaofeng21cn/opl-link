@@ -34,6 +34,7 @@ actor RelayTransport {
     private var socket: URLSessionWebSocketTask?
     private var receiverTask: Task<Void, Never>?
     private var connectTask: Task<Void, Error>?
+    private var isShutDown = false
     private var writer: Task<Void, Error>?
     private var ready: CheckedContinuation<Void, Error>?
     private var readyTimeout: Task<Void, Never>?
@@ -54,6 +55,7 @@ actor RelayTransport {
         self.peer = peer; self.accounts = accounts; self.session = session
     }
     func connect() async throws {
+        guard !isShutDown else { throw LinkError.disconnected }
         if noise?.complete == true, socket != nil { return }
         if let connectTask { return try await connectTask.value }
         let task = Task { try await self.open() }; connectTask = task
@@ -77,12 +79,14 @@ actor RelayTransport {
         throw LinkError.serviceUnavailable
     }
     private func openAttempt() async throws {
-        close(reason: LinkError.disconnected)
+        guard !isShutDown else { throw LinkError.disconnected }
+        resetAttempt(reason: LinkError.disconnected)
         let generation = epoch
         let origin = try peer.origin.validated()
         guard try RemoteWire.unbase64URL(peer.accountScope).count == 32, try RemoteWire.unbase64URL(peer.hostIdentityKey).count == 32 else { throw LinkError.invalidResponse }
         let account = try await accounts.authorizedIdentity()
-        guard generation == epoch, let credentials = account.credentials else { throw CancellationError() }
+        try Task.checkCancellation()
+        guard !isShutDown, generation == epoch, let credentials = account.credentials else { throw CancellationError() }
         identity = account
         var url = URLComponents(url: origin.url.appendingPathComponent("ws/v1/connect"), resolvingAgainstBaseURL: false)!
         url.scheme = url.scheme == "https" ? "wss" : "ws"
@@ -368,9 +372,14 @@ actor RelayTransport {
         let failure: Error
         if normalized is LinkError || normalized is CancellationError || normalized is RTCUnavailable { failure = normalized }
         else { failure = LinkError.server(503, "transport_" + phase + "_" + String((normalized as NSError).code), LinkError.serviceUnavailable.localizedDescription) }
-        close(reason: failure)
+        resetAttempt(reason: failure)
     }
-    func close(reason: Error = LinkError.disconnected) {
+    func close() {
+        isShutDown = true
+        connectTask?.cancel()
+        resetAttempt(reason: LinkError.disconnected)
+    }
+    private func resetAttempt(reason: Error) {
         epoch = UUID(); negotiation?.cancel(); negotiation = nil; rtcEvents?.cancel(); rtcEvents = nil; rtc?.close(); rtc = nil
         controlWatchdog?.cancel(); controlWatchdog = nil
         selectedTransport = nil; bytesSent = 0; bytesReceived = 0; negotiated = []; negotiateTimeout = 12

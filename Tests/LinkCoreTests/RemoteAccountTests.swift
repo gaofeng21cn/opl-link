@@ -38,6 +38,22 @@ final class RemoteAccountTests: XCTestCase {
         return .object(["accessToken": .string("access-token-public-test-value"), "refreshToken": .string("refresh-token-public-test-value"), "accessTokenExpiresAt": .number((now + (expired ? -1 : 3600000)).rounded()), "refreshTokenExpiresAt": .number((now + 7200000).rounded())])
     }
     override func tearDown() { AccountURLProtocol.handler = nil }
+    func testClosedRelayCannotCreateAWebSocketOnInvalidatedSession() async throws {
+        var initial = RemoteAccount()
+        initial.credentials = try RemoteCredentials(pair())
+        let target = try peer, store = CredentialMemory(initial)
+        let session = session()
+        let accounts = RemoteAccountSession(peer: target, store: store, session: session)
+        let relay = RelayTransport(peer: target, accounts: accounts, session: session)
+        await relay.close()
+        session.invalidateAndCancel()
+        do {
+            _ = try await relay.sessionEpoch()
+            XCTFail("A permanently closed transport must reject late work")
+        } catch {
+            XCTAssertEqual(error as? LinkError, .disconnected)
+        }
+    }
     func testIdentityMustPersistBeforeEnrollmentCanReachNetwork() async throws {
         let store = CredentialMemory(rejectSave: true)
         AccountURLProtocol.handler = { _ in XCTFail("A locked Keychain must prevent enrollment"); throw LinkError.invalidResponse }

@@ -143,7 +143,7 @@ struct RootView: View {
             Menu {
                 ForEach(model.connections) { device in
                     Button { Task { await model.selectDevice(device.id) } } label: {
-                        if device.id == model.selectedConnectionID { Label(device.name, systemImage: "checkmark") } else { Text(device.name) }
+                        if device.id == model.selectedConnectionID { Label(device.displayName, systemImage: "checkmark") } else { Text(device.displayName) }
                     }
                 }
                 Button { model.connectionSheet = true } label: { Label("连接另一台电脑", systemImage: "qrcode.viewfinder") }
@@ -152,7 +152,7 @@ struct RootView: View {
                     Image(systemName: "desktopcomputer").font(.title3)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(model.deviceName).font(.headline).foregroundStyle(LinkTheme.ink)
-                        Label(model.demo ? "示例数据，未连接电脑" : model.online ? "已连接" : model.reconnecting ? "正在重新连接…" : "尚未连接", systemImage: model.demo ? "play.circle" : model.online ? "link" : "wifi.slash")
+                        Label(model.connectionStatus, systemImage: model.demo ? "play.circle" : model.online ? "link" : "wifi.slash")
                             .font(.caption).foregroundStyle(LinkTheme.muted)
                     }
                     Spacer(); Image(systemName: "chevron.down").font(.caption).foregroundStyle(LinkTheme.muted)
@@ -240,7 +240,7 @@ struct SettingsSheet: View {
                 }.font(.subheadline).foregroundStyle(LinkTheme.muted)
                 Section {
                     Text("连接诊断").font(.headline).accessibilityIdentifier("transportDiagnosticsTitle")
-                    LabeledContent("当前路径", value: model.online ? pathLabel(model.transportEvidence?.selectedTransport) : "尚未连接")
+                    LabeledContent("当前路径", value: model.online && !model.demo ? pathLabel(model.transportEvidence?.selectedTransport) : model.connectionStatus)
                         .accessibilityIdentifier("transportPath")
                     ForEach(["lan", "p2p", "turn", "relay"], id: \.self) { path in
                         LabeledContent(pathLabel(path), value: ByteCountFormatter.string(fromByteCount: Int64(model.transportUsage.paths[path]?.total ?? 0), countStyle: .file))

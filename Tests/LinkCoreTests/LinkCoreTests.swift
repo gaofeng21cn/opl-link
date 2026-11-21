@@ -2,6 +2,18 @@ import XCTest
 @testable import LinkCore
 
 final class LinkCoreTests: XCTestCase {
+    func testHostDisplayNameRefreshPreservesThePairedIdentity() throws {
+        let endpoint = try Endpoint("https://example.test")
+        let saved = Connection(id: "device", name: "Former Mac.localdomain", hostID: "verified-host",
+                               endpoint: endpoint, token: "existing-token", expiresAt: "")
+        XCTAssertEqual(saved.displayName, "Former Mac")
+        let unrelated: JSONValue = .object(["host": .object(["id": .string("wrong-host"), "name": .string("Other Mac")])])
+        XCTAssertEqual(saved.updatingHostName(from: unrelated), saved)
+        let bootstrap: JSONValue = .object(["host": .object(["id": .string(saved.hostID), "name": .string("Current Mac")])])
+        XCTAssertEqual(saved.updatingHostName(from: bootstrap),
+                       Connection(id: saved.id, name: "Current Mac", hostID: saved.hostID,
+                                  endpoint: saved.endpoint, token: saved.token, expiresAt: saved.expiresAt))
+    }
     func testTransportFailuresExposeStableChineseDiagnosticsWithoutRelaxingTLS() {
         let tls = LinkError.normalizeTransportError(NSError(domain: NSURLErrorDomain, code: -1200))
         XCTAssertEqual(tls as? LinkError, .network(-1200))

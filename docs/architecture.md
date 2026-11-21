@@ -43,7 +43,9 @@ Keychain 使用 `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`。每 host transp
 
 业务仍是 JSON + SSE。loopback 使用固定虚拟 origin `http://127.0.0.1:43177`，不创建 HTTP 监听端口，路径只允许 `/api/link/`。`http.open` 的 body 与 `http.read` 的 data 使用上游标准 Base64；每个请求句柄绑定确切 Noise session epoch。旧连接的迟到 RPC、分片、stream handle 和取消结果不能进入新连接。
 
-SSE 复用原有 UTF-8 字节 parser，保留 LF/CRLF 空行边界。受限读取到 64 MiB、EOF 或断线后，先读 canonical 目录、当前 thread 和 pending requests，再开新流。无 cursor 的文本 delta 触发 350 ms 合并 reread，不在恢复快照上重复追加。新 epoch 保留最后阅读投影与选中 thread，但丢弃旧审批句柄；收到新 `host/ready` 且完成 owner 读回后才允许写入。
+SSE 复用原有 UTF-8 字节 parser，保留 LF/CRLF 空行边界。达到 64 MiB、收到 EOF 或断线后重新建立流。新连接收到 `host/ready` 并读回目录、当前对话和待处理请求后才允许写入，模型列表随后独立读取。重连时保留上次的阅读内容，旧审批句柄失效。没有游标的文本增量触发 350 ms 合并重读，避免在恢复快照上重复追加。
+
+永久关闭客户端前先停止其重连和凭据请求，再关闭系统网络会话。重新连接时，手机从已配对电脑的认证启动响应刷新显示名称，保留现有授权。旧名称的 `.localdomain` 后缀在显示时省略。
 
 未知 turn/审批/停止结果不重放，不建立离线命令队列。未确认状态按稳定电脑/thread 保存在受保护偏好中，切会话、前后台或重建 transport 不会清除；完成当前 owner 读回后，用户可核对桌面并解除提示。回调检查 epoch、精确 client 和 thread；旧异步结果不清空其他会话草稿或替换当前请求。
 

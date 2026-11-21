@@ -62,6 +62,7 @@ public actor LinkAPI {
     private let peer: RemotePeer?
     private let accounts: RemoteAccountSession?
     private let relay: RelayTransport?
+    private var closed = false
     deinit { session.invalidateAndCancel() }
     public init(endpoint: Endpoint, token: String? = nil) {
         self.endpoint = endpoint; self.token = token; peer = nil; accounts = nil; relay = nil
@@ -94,6 +95,7 @@ public actor LinkAPI {
     public func transportEvidence() async -> RemoteTransportEvidence? { await relay?.transportEvidence() }
     public func transportUsageSample() async -> TransportUsageSample? { await relay?.transportUsageSample() }
     public func enroll(token: String, deviceName: String) async throws {
+        guard !closed else { throw LinkError.disconnected }
         guard let accounts else { throw LinkError.invalidPairingLink }
         try await accounts.enroll(token: token, name: deviceName)
     }
@@ -115,7 +117,13 @@ public actor LinkAPI {
         await accounts?.removeGrantAfterLocalConfirmation()
         await close()
     }
-    public func close() async { await relay?.close(); session.invalidateAndCancel() }
+    public func close() async {
+        guard !closed else { return }
+        closed = true
+        await relay?.close()
+        await accounts?.close()
+        session.invalidateAndCancel()
+    }
     public func inspectUpload(_ id: String) async throws -> JSONValue { try await json("uploads/" + id) }
     public func removeUpload(_ id: String) async throws { _ = try await json("uploads/" + id, method: "DELETE") }
 
@@ -179,6 +187,7 @@ public actor LinkAPI {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
+                    guard !closed else { throw LinkError.disconnected }
                     if let relay {
                         let generation = try await relay.sessionEpoch(), id = UUID().uuidString
                         do {
@@ -224,6 +233,7 @@ public actor LinkAPI {
         return try RemoteWire.decode(response.data, maximum: 16 * 1024 * 1024)
     }
     private func http(_ path: String, query: [URLQueryItem] = [], method: String = "GET", body: JSONValue? = nil, headers: [String: String] = [:], maximum: Int = 16 * 1024 * 1024) async throws -> HTTPResult {
+        guard !closed else { throw LinkError.disconnected }
         if let relay {
             let generation = try await relay.sessionEpoch(), id = UUID().uuidString
             do {
