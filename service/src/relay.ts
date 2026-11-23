@@ -20,13 +20,24 @@ const metaSchema = z.object({
   grants: z.record(z.string(), z.string()),
   invitations: z.record(z.string(), z.object({ id: z.string().uuid(), hostDeviceId: z.string(), expiresAt: z.number().int().positive(), usedBy: z.string().optional() })),
 }).strict();
+const accountAccessSchema = z.object({
+  version: z.literal(1),
+  hosts: z.record(z.string(), z.literal(true)),
+  grants: z.record(z.string(), z.object({ hostDeviceId: z.string(), active: z.boolean() }).strict()),
+}).strict();
+const accountEnrollmentSchema = z.object({
+  hostDeviceId: z.string().min(1).max(36).regex(/^[0-9A-Za-z-]+$/),
+  device: clientDeviceDescriptorSchema,
+}).strict();
 type Meta = z.infer<typeof metaSchema>;
+type AccountAccess = z.infer<typeof accountAccessSchema>;
 type Credentials = ReturnType<Store['register']>;
 type EnrollmentResponse = Credentials & { serverUrl: string; accountScope: string; hostDeviceId: string };
 interface CachedEnrollment { signature: string; expiresAt: number; response: EnrollmentResponse }
 interface Hub {
   scope: string; store: Store; gateway: Gateway; transport: Server;
   meta: Meta; metaFile: string; sockets: Set<Duplex>; lastUsed: number;
+  accountAccess: AccountAccess; accountAccessFile: string;
   enrollmentResponses: Map<string, CachedEnrollment>;
 }
 
@@ -171,6 +182,10 @@ export function createRelayService(config: RelayConfig) {
     if (req.headers['sec-fetch-site'] === 'cross-site') throw apiError('AUTH_INVALID', 403);
   }
   function writeMeta(hub: Hub): void { atomicJson(hub.metaFile, hub.meta); }
+  function saveAccountAccess(hub: Hub, next: AccountAccess): void {
+    atomicJson(hub.accountAccessFile, next);
+    hub.accountAccess = next;
+  }
   function cleanInvitations(hub: Hub): void {
     const now = Date.now(); let changed = false;
     for (const [key, item] of Object.entries(hub.meta.invitations)) if (item.expiresAt <= now) { delete hub.meta.invitations[key]; changed = true; }
@@ -190,8 +205,10 @@ export function createRelayService(config: RelayConfig) {
     if (!lstatSync(directory).isDirectory() || lstatSync(directory).isSymbolicLink()) throw apiError('STORE_UNAVAILABLE', 503);
     const stateFile = path.join(directory, 'state.json');
     const metaFile = path.join(directory, 'grants.json');
-    for (const file of [stateFile, metaFile]) if (existsSync(file) && (lstatSync(file).isSymbolicLink() || !lstatSync(file).isFile())) throw apiError('STORE_UNAVAILABLE', 503);
+    const accountAccessFile = path.join(directory, 'account-access.json');
+    for (const file of [stateFile, metaFile, accountAccessFile]) if (existsSync(file) && (lstatSync(file).isSymbolicLink() || !lstatSync(file).isFile())) throw apiError('STORE_UNAVAILABLE', 503);
     const meta = existsSync(metaFile) ? metaSchema.parse(JSON.parse(readFileSync(metaFile, 'utf8'))) : { version: 1 as const, grants: {}, invitations: {} };
+    const accountAccess = existsSync(accountAccessFile) ? accountAccessSchema.parse(JSON.parse(readFileSync(accountAccessFile, 'utf8'))) : { version: 1 as const, hosts: {}, grants: {} };
     const password = createHmac('sha256', secret).update(`opl-link-store\0${scope}`).digest('base64url');
     const store = new Store(stateFile, scope, password);
     const transport = createServer(); // Mounted through public HTTP upgrade events; never listens on a port.
@@ -203,8 +220,9 @@ export function createRelayService(config: RelayConfig) {
       else console.info(line);
     });
     const gateway = new Gateway(transport, store, currentOrigin(), { logger: gatewayLogger, turnEnabled: ice.turnUrls.length > 0 });
-    hub = { scope, store, gateway, transport, meta, metaFile, sockets: new Set(), lastUsed: Date.now(), enrollmentResponses: new Map() };
-    requireHostGrant(gateway, (clientId, hostId) => hub!.meta.grants[clientId] === hostId);
+    hub = { scope, store, gateway, transport, meta, metaFile, accountAccess, accountAccessFile, sockets: new Set(), lastUsed: Date.now(), enrollmentResponses: new Map() };
+    const accountHub = hub;
+    requireHostGrant(gateway, (clientId, hostId) => grantedHost(accountHub, clientId) === hostId);
     writeMeta(hub);
     knownScopes.add(scope); hubs.set(scope, hub);
     return hub;
@@ -217,17 +235,51 @@ export function createRelayService(config: RelayConfig) {
   function authenticated(req: IncomingMessage): { hub: Hub; device: ReturnType<Store['get']> } {
     const hub = loadHub(scopeFrom(req));
     const device = hub.store.authenticate(bearer(req));
-    if (device.descriptor.role === 'client' && !Object.hasOwn(hub.meta.grants, device.descriptor.deviceId)) throw apiError('AUTH_INVALID', 401);
+    if (device.descriptor.role === 'client' && !grantedHost(hub, device.descriptor.deviceId)) throw apiError('AUTH_INVALID', 401);
     return { hub, device };
   }
   function describe(hub: Hub, value: ReturnType<Store['get']>) {
     return { ...value.descriptor, membershipId: `account:${hub.scope}`, online: hub.gateway.peers.has(value.descriptor.deviceId), lastSeenAt: value.lastSeenAt };
   }
+  function grantedHost(hub: Hub, clientId: string): string | undefined {
+    const accountGrant = hub.accountAccess.grants[clientId];
+    if (!accountGrant) return hub.meta.grants[clientId];
+    if (accountGrant.active && Object.hasOwn(hub.accountAccess.hosts, accountGrant.hostDeviceId)) return accountGrant.hostDeviceId;
+    return undefined;
+  }
   function peerAllowed(hub: Hub, source: AccountDeviceDescriptor, target: AccountDeviceDescriptor): boolean {
     if (source.role === target.role) return false;
     const host = source.role === 'host' ? source : target;
     const client = source.role === 'client' ? source : target;
-    return hub.meta.grants[client.deviceId] === host.deviceId;
+    return grantedHost(hub, client.deviceId) === host.deviceId;
+  }
+  function setAccountHost(hub: Hub, hostId: string, enabled: boolean): void {
+    if (Object.hasOwn(hub.accountAccess.hosts, hostId) === enabled) return;
+    const hosts = { ...hub.accountAccess.hosts };
+    if (enabled) {
+      hosts[hostId] = true;
+      saveAccountAccess(hub, { ...hub.accountAccess, hosts });
+      return;
+    }
+    delete hosts[hostId];
+    const grants = { ...hub.accountAccess.grants };
+    const clients = Object.entries(grants).filter(([, grant]) => grant.hostDeviceId === hostId && grant.active);
+    for (const [clientId, grant] of clients) grants[clientId] = { ...grant, active: false };
+    saveAccountAccess(hub, { ...hub.accountAccess, hosts, grants });
+    // Close every logical connection before an individual token-store write can fail.
+    for (const [clientId] of clients) hub.gateway.disconnect(clientId, 'AUTH_INVALID');
+    for (const [clientId] of clients) hub.store.invalidate(clientId);
+  }
+  function revokeClient(hub: Hub, clientId: string): void {
+    hub.store.revoke(clientId);
+    if (Object.hasOwn(hub.accountAccess.grants, clientId)) {
+      const grants = { ...hub.accountAccess.grants };
+      delete grants[clientId];
+      saveAccountAccess(hub, { ...hub.accountAccess, grants });
+    } else {
+      delete hub.meta.grants[clientId];
+      writeMeta(hub);
+    }
   }
   async function verifyGateway(req: IncomingMessage): Promise<string> {
     rate(req, 'identity', 60);
@@ -248,6 +300,32 @@ export function createRelayService(config: RelayConfig) {
       throw apiError('IDENTITY_UNAVAILABLE', 503);
     } finally { activeGatewayRequests--; }
   }
+  async function verifiedAccountScope(req: IncomingMessage): Promise<string> {
+    const scope = await verifyGateway(req);
+    if (req.headers['x-opl-account'] !== undefined && req.headers['x-opl-account'] !== scope) throw apiError('AUTH_INVALID', 403);
+    return scope;
+  }
+  function enrollAccountClient(hub: Hub, enrollment: z.infer<typeof accountEnrollmentSchema>): EnrollmentResponse {
+    const { hostDeviceId, device } = enrollment;
+    if (!Object.hasOwn(hub.accountAccess.hosts, hostDeviceId)) throw apiError('DEVICE_NOT_FOUND', 404);
+    if (!hub.gateway.peers.has(hostDeviceId)) throw apiError('HOST_OFFLINE', 409);
+    const host = hub.store.get(hostDeviceId);
+    if (host.descriptor.role !== 'host') throw apiError('DEVICE_NOT_FOUND', 404);
+    const oldGrant = hub.accountAccess.grants[device.deviceId];
+    if (Object.hasOwn(hub.meta.grants, device.deviceId) || (oldGrant && oldGrant.hostDeviceId !== hostDeviceId)) throw apiError('DEVICE_SCOPE_REQUIRED', 409);
+    const before = hub.accountAccess;
+    if (!oldGrant?.active) {
+      const grant = { hostDeviceId, active: true };
+      saveAccountAccess(hub, { ...before, grants: { ...before.grants, [device.deviceId]: grant } });
+    }
+    let tokens: Credentials;
+    try { tokens = hub.store.register(device); }
+    catch (error) {
+      if (!oldGrant?.active) saveAccountAccess(hub, before);
+      throw error;
+    }
+    return { ...tokens, serverUrl: currentOrigin(), accountScope: hub.scope, hostDeviceId };
+  }
   async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     common(req);
     const url = new URL(req.url ?? '/', 'http://relay.invalid');
@@ -257,16 +335,32 @@ export function createRelayService(config: RelayConfig) {
     if (method === 'POST' && url.pathname === '/api/v1/devices/register' && !url.search) {
       const body = deviceRegistrationRequestSchema.parse(await readBody(req));
       if (body.device.role !== 'host') throw apiError('DEVICE_SCOPE_REQUIRED', 403);
-      const scope = await verifyGateway(req);
-      if (req.headers['x-opl-account'] !== undefined && req.headers['x-opl-account'] !== scope) throw apiError('AUTH_INVALID', 403);
+      const scope = await verifiedAccountScope(req);
       const hub = loadHub(scope, true);
       json(res, 200, { ...hub.store.register(hostDeviceDescriptorSchema.parse(body.device)), serverUrl: currentOrigin(), accountScope: scope }); return;
+    }
+    if (method === 'GET' && url.pathname === '/api/v1/link/account/hosts' && !url.search) {
+      const accountScope = await verifiedAccountScope(req);
+      const hub = knownScopes.has(accountScope) ? loadHub(accountScope) : undefined;
+      const offlineSince = Date.now() - 24 * 60 * 60_000;
+      const items = hub?.store.list().filter(({ descriptor, lastSeenAt }) => descriptor.role === 'host' && Object.hasOwn(hub.accountAccess.hosts, descriptor.deviceId)
+        && (lastSeenAt >= offlineSince || hub.gateway.peers.has(descriptor.deviceId))).map(host => {
+        const { deviceId, name, identityKey, lastSeenAt, online } = describe(hub, host);
+        return { deviceId, name, identityKey, lastSeenAt, online };
+      }) ?? [];
+      json(res, 200, { accountScope, items }); return;
+    }
+    if (method === 'POST' && url.pathname === '/api/v1/link/account/enroll' && !url.search) {
+      const enrollment = accountEnrollmentSchema.parse(await readBody(req));
+      const scope = await verifiedAccountScope(req);
+      if (!knownScopes.has(scope)) throw apiError('DEVICE_NOT_FOUND', 404);
+      json(res, 200, enrollAccountClient(loadHub(scope), enrollment)); return;
     }
     if (method === 'POST' && url.pathname === '/api/v1/auth/refresh' && !url.search) {
       const hub = loadHub(scopeFrom(req));
       const body = deviceRefreshRequestSchema.parse(await readBody(req));
       const device = hub.store.get(body.deviceId);
-      if (device.descriptor.role === 'client' && !Object.hasOwn(hub.meta.grants, body.deviceId)) throw apiError('AUTH_INVALID', 401);
+      if (device.descriptor.role === 'client' && !grantedHost(hub, body.deviceId)) throw apiError('AUTH_INVALID', 401);
       json(res, 200, hub.store.refresh(body.deviceId, body.refreshToken)); return;
     }
     if (method === 'POST' && url.pathname === '/api/v1/link/enroll' && !url.search) {
@@ -283,7 +377,7 @@ export function createRelayService(config: RelayConfig) {
         json(res, 200, cached.response); return;
       }
       const oldGrant = hub.meta.grants[body.device.deviceId];
-      if (oldGrant && oldGrant !== invite.hostDeviceId) throw apiError('DEVICE_SCOPE_REQUIRED', 409);
+      if (Object.hasOwn(hub.accountAccess.grants, body.device.deviceId) || (oldGrant && oldGrant !== invite.hostDeviceId)) throw apiError('DEVICE_SCOPE_REQUIRED', 409);
       try { const old = hub.store.get(body.device.deviceId); if (old.descriptor.identityKey !== body.device.identityKey || old.descriptor.role !== 'client') throw apiError('PEER_IDENTITY_MISMATCH', 409); }
       catch (error) { if (!(error instanceof ApiError) || error.code !== 'DEVICE_NOT_FOUND') throw error; }
       hub.store.get(invite.hostDeviceId);
@@ -298,14 +392,38 @@ export function createRelayService(config: RelayConfig) {
       json(res, 200, response); return;
     }
     const { hub, device } = authenticated(req);
+    if (method === 'PUT' && url.pathname === '/api/v1/link/account/host' && !url.search) {
+      if (device.descriptor.role !== 'host') throw apiError('DEVICE_SCOPE_REQUIRED', 403);
+      const { enabled } = z.object({ enabled: z.boolean() }).strict().parse(await readBody(req));
+      // Reading the body can outlive credential revocation or replacement.
+      const current = authenticated(req);
+      setAccountHost(current.hub, current.device.descriptor.deviceId, enabled);
+      json(res, 200, { enabled }); return;
+    }
+    const accountGrant = /^\/api\/v1\/link\/account\/grants\/([0-9A-Za-z-]{1,36})$/.exec(url.pathname);
+    if (method === 'GET' && accountGrant && !url.search) {
+      const clientId = accountGrant[1]!;
+      if (device.descriptor.role !== 'host' || !Object.hasOwn(hub.accountAccess.grants, clientId) || grantedHost(hub, clientId) !== device.descriptor.deviceId) throw apiError('MEMBERSHIP_REQUIRED', 403);
+      const client = hub.store.get(clientId);
+      json(res, 200, { authorized: true, identityKey: client.descriptor.identityKey }); return;
+    }
+    const accountSession = /^\/api\/v1\/link\/account\/session\/([0-9A-Za-z-]{1,36})$/.exec(url.pathname);
+    if (method === 'DELETE' && accountSession && !url.search) {
+      const clientId = accountSession[1]!;
+      const grant = hub.accountAccess.grants[clientId];
+      if (device.descriptor.role !== 'client' || device.descriptor.deviceId !== clientId || !grant) throw apiError('MEMBERSHIP_REQUIRED', 403);
+      saveAccountAccess(hub, { ...hub.accountAccess, grants: { ...hub.accountAccess.grants, [clientId]: { ...grant, active: false } } });
+      hub.store.invalidate(clientId);
+      json(res, 200, { status: 'disconnected' }); return;
+    }
     if (method === 'GET' && url.pathname === '/api/v1/turn/credentials') {
       const entries = [...url.searchParams];
       const connectionId = url.searchParams.get('connection_id') ?? '';
       if (entries.length !== 1 || entries[0]![0] !== 'connection_id' || !connectionId || connectionId.length > 128) throw apiError('INVALID_MESSAGE');
       if (!hub.gateway.authorizeIce(device.descriptor.deviceId, connectionId)) throw apiError('CONNECTION_NOT_FOUND', 404);
       const participants = device.descriptor.role === 'client'
-        ? [hub.meta.grants[device.descriptor.deviceId]].filter((id): id is string => id !== undefined)
-        : Object.entries(hub.meta.grants).filter(([, hostId]) => hostId === device.descriptor.deviceId).map(([clientId]) => clientId);
+        ? [grantedHost(hub, device.descriptor.deviceId)].filter((id): id is string => id !== undefined)
+        : Object.keys({ ...hub.meta.grants, ...hub.accountAccess.grants }).filter(clientId => grantedHost(hub, clientId) === device.descriptor.deviceId);
       const granted = participants.some(id => {
         if (!hub.gateway.authorizeIce(id, connectionId)) return false;
         try { return peerAllowed(hub, device.descriptor, hub.store.get(id).descriptor); } catch { return false; }
@@ -345,14 +463,16 @@ export function createRelayService(config: RelayConfig) {
     if (method === 'DELETE' && revoke && !url.search) {
       const id = revoke[1]!;
       const clientSelf = device.descriptor.role === 'client' && device.descriptor.deviceId === id;
-      const ownClient = device.descriptor.role === 'host' && hub.meta.grants[id] === device.descriptor.deviceId;
+      const ownClient = device.descriptor.role === 'host' && (hub.accountAccess.grants[id]?.hostDeviceId ?? hub.meta.grants[id]) === device.descriptor.deviceId;
       if (!clientSelf && !ownClient) throw apiError('MEMBERSHIP_REQUIRED', 403);
-      hub.store.revoke(id); delete hub.meta.grants[id]; writeMeta(hub);
+      revokeClient(hub, id);
       json(res, 200, { status: 'revoked' }); return;
     }
     if (method === 'DELETE' && url.pathname === '/api/v1/devices/self' && !url.search) {
-      if (device.descriptor.role === 'host') hub.store.invalidate(device.descriptor.deviceId);
-      else { hub.store.revoke(device.descriptor.deviceId); delete hub.meta.grants[device.descriptor.deviceId]; writeMeta(hub); }
+      if (device.descriptor.role === 'host') {
+        setAccountHost(hub, device.descriptor.deviceId, false);
+        hub.store.invalidate(device.descriptor.deviceId);
+      } else revokeClient(hub, device.descriptor.deviceId);
       json(res, 200, { status: 'disconnected' }); return;
     }
     throw apiError('METHOD_NOT_FOUND', 404);

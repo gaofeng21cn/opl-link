@@ -2,6 +2,18 @@ import XCTest
 
 final class OPLLinkUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false; XCUIDevice.shared.orientation = .portrait }
+    func testFirstRunOffersGatewaySignInAndPreservesScan() {
+        let app = XCUIApplication()
+        app.launch()
+        let signIn = app.buttons["gatewaySignIn"]
+        XCTAssertTrue(signIn.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["connectComputer"].exists)
+        signIn.tap()
+        XCTAssertTrue(app.textFields["gatewayEmail"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.secureTextFields["gatewayPassword"].exists)
+        XCTAssertFalse(app.buttons["gatewaySubmitSignIn"].isEnabled)
+        capture(app, "gateway-sign-in")
+    }
     func testScannedComputerRequiresIdentityConfirmation() {
         var url = URLComponents(); url.scheme = "opllink"; url.host = "pair"
         url.queryItems = [URLQueryItem(name: "serverUrl", value: "https://link.medopl.com"), URLQueryItem(name: "accountScope", value: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"), URLQueryItem(name: "hostDeviceId", value: "26fe3c55-eedc-40b5-bf07-5688fe9d3547"), URLQueryItem(name: "hostIdentityKey", value: "NYBy1jZYgNGu6jKa35EhODhR7SGijjt16WXQ0s0WYlQ"), URLQueryItem(name: "enrollmentToken", value: "public-preview-token-only"), URLQueryItem(name: "code", value: "public-preview-claim-not-valid"), URLQueryItem(name: "expiresAt", value: String(Int(Date().timeIntervalSince1970 * 1000) + 120000))]

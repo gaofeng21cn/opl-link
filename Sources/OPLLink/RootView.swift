@@ -105,8 +105,15 @@ struct RootView: View {
         .onChange(of: model.selection) { _, selected in if selected != nil { compactColumn = .detail } }
         .onChange(of: model.demo) { _, demo in compactColumn = demo || model.connection != nil ? .sidebar : .detail }
         .onChange(of: model.selectedConnectionID) { _, id in compactColumn = id != nil || model.demo ? .sidebar : .detail }
+        .onChange(of: model.gatewayProfile?.id) {
+            requests = false
+            renamed = nil
+            renameText = ""
+            archived = nil
+        }
         .onAppear { compactColumn = model.connection != nil || model.demo ? .sidebar : .detail }
         .sheet(isPresented: $model.connectionSheet) { PairingSheet(model: model) }
+        .sheet(isPresented: $model.gatewaySheet) { GatewaySheet(model: model) }
         .sheet(isPresented: $settings) { SettingsSheet(model: model) }
         .sheet(isPresented: $requests) {
             NavigationStack {
@@ -141,12 +148,15 @@ struct RootView: View {
     private var deviceSection: some View {
         Section {
             Menu {
-                ForEach(model.connections) { device in
+                ForEach(model.availablePairings) { device in
                     Button { Task { await model.selectDevice(device.id) } } label: {
                         if device.id == model.selectedConnectionID { Label(device.displayName, systemImage: "checkmark") } else { Text(device.displayName) }
                     }
                 }
-                Button { model.connectionSheet = true } label: { Label("连接另一台电脑", systemImage: "qrcode.viewfinder") }
+                Button { model.openGateway() } label: {
+                    Label(model.gatewayProfile == nil ? "登录 OPL Gateway" : "选择电脑", systemImage: "desktopcomputer")
+                }
+                Button { model.connectionSheet = true } label: { Label("扫码连接电脑", systemImage: "qrcode.viewfinder") }
             } label: {
                 HStack(spacing: 12) {
                     Image(systemName: "desktopcomputer").font(.title3)
@@ -185,36 +195,145 @@ struct ConnectWelcome: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                Image(systemName: "link").font(.largeTitle.weight(.semibold)).foregroundStyle(LinkTheme.accent).frame(width: 64, height: 64).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("离开电脑，\n工作接着来。").font(.system(.largeTitle, design: .rounded, weight: .bold))
-                    Text("查看进展、回复请求，\n把电脑上的成果带在身边。")
-                        .font(.title3).foregroundStyle(LinkTheme.muted).lineSpacing(5)
+                if let profile = model.gatewayProfile {
+                    Text("你的电脑").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                    Text(profile.email).font(.subheadline).foregroundStyle(LinkTheme.muted).textSelection(.enabled)
+                    GatewayComputers(model: model)
+                    Button("管理 OPL Gateway 账号", systemImage: "person.crop.circle") { model.openGateway() }
+                } else {
+                    Image(systemName: "link").font(.largeTitle.weight(.semibold)).foregroundStyle(LinkTheme.accent).frame(width: 64, height: 64).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("离开电脑，\n工作接着来。").font(.system(.largeTitle, design: .rounded, weight: .bold))
+                        Text("登录电脑上使用的 OPL Gateway 账号，继续对话、处理请求和查看文件。")
+                            .font(.title3).foregroundStyle(LinkTheme.muted).lineSpacing(5)
+                    }
+                    Button { model.openGateway() } label: {
+                        Label("登录 OPL Gateway", systemImage: "person.crop.circle")
+                            .frame(maxWidth: .infinity).padding(.vertical, 9)
+                    }
+                    .buttonStyle(.borderedProminent).foregroundStyle(LinkTheme.onAccent)
+                    .controlSize(.large).buttonBorderShape(.capsule)
+                    .accessibilityIdentifier("gatewaySignIn")
                 }
-                VStack(alignment: .leading, spacing: 20) {
-                    WelcomeFeature(symbol: "bubble.left.and.bubble.right", title: "继续同一段对话", detail: "电脑上的上下文、文件和工作环境都在。")
-                    WelcomeFeature(symbol: "hand.raised", title: "需要你时，及时回应", detail: "阅读操作说明，确认或回答后继续工作。")
-                    WelcomeFeature(symbol: "doc.richtext", title: "随手查看工作成果", detail: "预览报告、演示稿和表格，再用系统分享。")
-                }.padding(.vertical, 10)
-                if let error = model.error {
+                if let error = model.error ?? (model.gatewayProfile == nil && !model.gatewaySheet ? model.gatewayError : nil) {
                     Label(error, systemImage: "exclamationmark.circle").font(.subheadline).foregroundStyle(.red)
                         .accessibilityIdentifier("connectionError")
                 }
-                Button { model.connectionSheet = true } label: { Label("扫码连接电脑", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity).padding(.vertical, 9) }
-                    .buttonStyle(.borderedProminent).foregroundStyle(LinkTheme.onAccent).controlSize(.large).buttonBorderShape(.capsule)
-                    .accessibilityIdentifier("connectComputer")
+                Button { model.connectionSheet = true } label: {
+                    Label("扫码连接电脑", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity)
+                }.accessibilityIdentifier("connectComputer")
                 Button("先看看演示") { model.loadDemo() }.frame(maxWidth: .infinity).foregroundStyle(LinkTheme.muted)
             }.padding(28).frame(maxWidth: 560).frame(maxWidth: .infinity)
-        }.navigationTitle("OPL Link").navigationBarTitleDisplayMode(.inline)
+        }
+        .refreshable { await model.refreshGatewayHosts() }
+        .navigationTitle("OPL Link").navigationBarTitleDisplayMode(.inline)
     }
 }
-private struct WelcomeFeature: View {
-    let symbol: String; let title: String; let detail: String
+private struct GatewayComputers: View {
+    let model: AppModel
+
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
-            Image(systemName: symbol).font(.title3).frame(width: 26).padding(.top, 2)
-            VStack(alignment: .leading, spacing: 5) { Text(title).font(.headline); Text(detail).font(.subheadline).foregroundStyle(LinkTheme.muted) }
+        if let error = model.gatewayError ?? model.gatewayDirectoryError {
+            Label(error, systemImage: "exclamationmark.circle")
+                .font(.subheadline).foregroundStyle(.red)
+                .accessibilityIdentifier("gatewayError")
         }
+        if model.gatewayHosts.isEmpty {
+            if model.gatewayRefreshing {
+                ProgressView("正在查找电脑…")
+            } else {
+                Text("在电脑上打开 OPL App，登录同一账号并确认手机访问已开启。")
+                    .font(.subheadline).foregroundStyle(LinkTheme.muted)
+            }
+        }
+        ForEach(model.gatewayHosts) { host in
+            Button { Task { await model.connectGatewayHost(host) } } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "desktopcomputer").accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(host.name).font(.headline).foregroundStyle(LinkTheme.ink)
+                        Text(host.online ? "在线" : "离线").font(.caption).foregroundStyle(LinkTheme.muted)
+                    }
+                    Spacer()
+                    if model.gatewayConnectingHostID == host.id { ProgressView().accessibilityLabel("正在连接") }
+                    else if model.connection?.remote == host.peer { Image(systemName: "checkmark").accessibilityLabel("当前电脑") }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
+            }
+            .disabled(!host.online || model.gatewayConnectingHostID != nil || model.gatewaySigningOut)
+            .accessibilityIdentifier("gatewayHost-\(host.id)")
+        }
+        Button("刷新电脑", systemImage: "arrow.clockwise") { Task { await model.refreshGatewayHosts() } }
+            .disabled(model.gatewayRefreshing || model.gatewaySigningOut)
+    }
+}
+
+private struct GatewaySheet: View {
+    let model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var email = ""
+    @State private var password = ""
+    @State private var code = ""
+    @State private var confirmSignOut = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let profile = model.gatewayProfile {
+                    Section("当前账号") { Text(profile.email).textSelection(.enabled) }
+                    Section("电脑") { GatewayComputers(model: model) }
+                    Button("退出 OPL Gateway", role: .destructive) { confirmSignOut = true }
+                        .disabled(model.gatewaySigningOut)
+                } else {
+                    signInFields
+                }
+            }
+            .navigationTitle(model.gatewayProfile == nil ? "登录 OPL Gateway" : "OPL Gateway")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }.disabled(model.gatewaySigningIn || model.gatewaySigningOut)
+                }
+            }
+            .task { await model.refreshGatewayHosts() }
+            .interactiveDismissDisabled(model.gatewaySigningIn || model.gatewaySigningOut)
+            .onChange(of: model.gatewayVerificationRequired) { _, requested in if requested { password = "" } }
+            .confirmationDialog("退出 OPL Gateway？", isPresented: $confirmSignOut, titleVisibility: .visible) {
+                Button("退出登录", role: .destructive) { Task { await model.signOutGateway() } }
+            }
+        }
+    }
+
+    @ViewBuilder private var signInFields: some View {
+        Section {
+            if model.gatewayVerificationRequired {
+                TextField("动态验证码", text: $code)
+                    .textContentType(.oneTimeCode).keyboardType(.numberPad)
+                    .accessibilityIdentifier("gatewayVerificationCode")
+            } else {
+                TextField("邮箱", text: $email)
+                    .textContentType(.username).keyboardType(.emailAddress)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .accessibilityIdentifier("gatewayEmail")
+                SecureField("密码", text: $password).textContentType(.password)
+                    .accessibilityIdentifier("gatewayPassword")
+            }
+        }
+        if let error = model.gatewayError {
+            Label(error, systemImage: "exclamationmark.circle").font(.subheadline).foregroundStyle(.red)
+        }
+        Button {
+            let submittedPassword = password
+            password = ""
+            Task { await model.signInGateway(email: email, password: submittedPassword, code: code) }
+        } label: {
+            if model.gatewaySigningIn { ProgressView("正在登录…") }
+            else { Text(model.gatewayVerificationRequired ? "验证并登录" : "登录") }
+        }
+        .disabled(model.gatewaySigningIn || (model.gatewayVerificationRequired ? code.isEmpty : email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || password.isEmpty))
+        .accessibilityIdentifier("gatewaySubmitSignIn")
     }
 }
 
@@ -231,7 +350,11 @@ struct SettingsSheet: View {
                         if let peer = connection.remote { LabeledContent("电脑身份", value: peer.fingerprint).font(.subheadline.monospaced()) }
                         Button("撤销这台手机的连接", role: .destructive) { revoke = true }
                     }
-                    Button("连接另一台电脑") { dismiss(); Task { try? await Task.sleep(for: .milliseconds(300)); model.connectionSheet = true } }
+                    Button(model.gatewayProfile == nil ? "登录 OPL Gateway" : "账号和电脑") {
+                        dismiss()
+                        Task { try? await Task.sleep(for: .milliseconds(300)); model.openGateway() }
+                    }
+                    Button("扫码连接电脑") { dismiss(); Task { try? await Task.sleep(for: .milliseconds(300)); model.connectionSheet = true } }
                 }
                 Section("使用说明") {
                     Text("工作在电脑上执行。电脑需要开机、联网，并运行 OPL App。")
@@ -265,7 +388,7 @@ struct SettingsSheet: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
             .confirmationDialog("撤销这台手机的连接？", isPresented: $revoke, titleVisibility: .visible) {
                 Button("撤销连接", role: .destructive) { Task { await model.disconnectSelected(); if model.connection == nil { dismiss() } } }
-            } message: { Text("撤销后需要重新扫码。电脑上的对话和文件会保留。") }
+            } message: { Text("电脑上的对话和文件会保留。") }
         }
     }
     private func pathLabel(_ path: String?) -> String {

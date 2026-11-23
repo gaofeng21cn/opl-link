@@ -38,6 +38,16 @@ final class AppModel {
     var connectionSheet = false
     var pairingInput = ""
     var pairingCandidate: PairingLink?
+    var gatewaySheet = false
+    private(set) var gatewayProfile: GatewayAccountProfile?
+    private(set) var gatewayHosts: [GatewayHost] = []
+    private(set) var gatewayError: String?
+    private(set) var gatewayDirectoryError: String?
+    private(set) var gatewaySigningIn = false
+    private(set) var gatewaySigningOut = false
+    private(set) var gatewayVerificationRequired = false
+    private(set) var gatewayRefreshing = false
+    private(set) var gatewayConnectingHostID: String?
     var transportEvidence: RemoteTransportEvidence?
     var transportUsage: TransportUsage { preferences.transportUsage ?? TransportUsage() }
     private var samplingTransport = false
@@ -60,9 +70,18 @@ final class AppModel {
     private var networkPath: String?
     private var networkRecoveryTask: Task<Void, Never>?
     private let vault = DeviceVault()
+    @ObservationIgnored private lazy var gateway = GatewayAccountClient(store: vault)
+    private var gatewayEpoch = UUID()
+    private var autoConnectedHostID: String?
+    private var lastGatewayRefresh: ContinuousClock.Instant?
+    private var started = false
     private let phoneCapabilities = PhoneCapabilityBroker()
     private let connectionLog = Logger(subsystem: "com.onepersonlab.link", category: "Connection")
     var connection: Connection? { connections.first { $0.id == selectedConnectionID } }
+    var availablePairings: [Connection] {
+        if gatewayProfile != nil { return connections.filter { $0.gatewayAccountID == nil && $0.id == selectedConnectionID } }
+        return connections.filter { $0.gatewayAccountID == nil }
+    }
     var deviceName: String { demo ? "演示 MacBook Pro" : connection?.displayName ?? "尚未连接" }
     var connectionStatus: String {
         if demo { return "示例数据，未连接电脑" }
@@ -97,17 +116,206 @@ final class AppModel {
         return WorkspaceGroup.grouped(visible, pinned: Set(visible.filter { isPinned($0.id) }.map(\.id)))
     }
     init() {
-        do { connections = try vault.load(); selectedConnectionID = connections.first?.id }
+        do { connections = try vault.load() }
         catch { self.error = error.localizedDescription }
     }
     func start() async {
+        guard !started else { return }
+        started = true
         monitorNetwork()
         #if DEBUG
         let env = ProcessInfo.processInfo.environment
         if ProcessInfo.processInfo.arguments.contains("--demo") || env["OPL_LINK_DEMO"] == "1" { loadDemo(); return }
         if let raw = env["OPL_LINK_PAIRING_URL"], !raw.isEmpty { await pair(raw); return }
         #endif
-        if selectedConnectionID != nil { await connectSelected() }
+        let epoch = gatewayEpoch
+        do {
+            let profile = try await gateway.restore()
+            guard epoch == gatewayEpoch else { return }
+            gatewayProfile = profile
+        } catch {
+            guard epoch == gatewayEpoch else { return }
+            gatewayError = error.localizedDescription
+        }
+        if preferences.gatewayLogoutPending == true, gatewayProfile != nil {
+            await signOutGateway()
+            return
+        }
+        if gatewayProfile != nil {
+            await refreshGatewayHosts()
+        } else if selectedConnectionID == nil, let existing = availablePairings.first {
+            await selectDevice(existing.id)
+        }
+    }
+    func openGateway() {
+        gatewayError = nil
+        gatewayVerificationRequired = false
+        gatewaySheet = true
+    }
+    func signInGateway(email: String, password: String, code: String) async {
+        guard !gatewaySigningIn, !gatewaySigningOut, gatewayProfile == nil else { return }
+        gatewaySigningIn = true
+        gatewayError = nil
+        let epoch = UUID()
+        gatewayEpoch = epoch
+        defer { gatewaySigningIn = false }
+        do {
+            let profile: GatewayAccountProfile
+            if gatewayVerificationRequired {
+                profile = try await gateway.verify(code: code)
+            } else {
+                switch try await gateway.login(email: email.trimmingCharacters(in: .whitespacesAndNewlines), password: password) {
+                case .verificationRequired:
+                    guard epoch == gatewayEpoch else { return }
+                    gatewayVerificationRequired = true
+                    return
+                case .signedIn(let signedIn): profile = signedIn
+                }
+            }
+            guard epoch == gatewayEpoch else { return }
+            let previous = clearActiveConnection()
+            gatewayProfile = profile
+            gatewayVerificationRequired = false
+            gatewayHosts = []
+            gatewayDirectoryError = nil
+            autoConnectedHostID = nil
+            await previous?.close()
+            await refreshGatewayHosts()
+        } catch {
+            guard epoch == gatewayEpoch else { return }
+            gatewayError = error.localizedDescription
+        }
+    }
+    func refreshGatewayHosts() async {
+        guard gatewayProfile != nil, !demo, !suspended, !gatewaySigningOut,
+              preferences.gatewayLogoutPending != true, !gatewayRefreshing else { return }
+        gatewayRefreshing = true
+        lastGatewayRefresh = .now
+        let epoch = gatewayEpoch
+        defer { if epoch == gatewayEpoch { gatewayRefreshing = false } }
+        do {
+            let hosts = try await gateway.hosts()
+            guard epoch == gatewayEpoch, !demo, !suspended, !Task.isCancelled else { return }
+            gatewayHosts = hosts
+            gatewayDirectoryError = nil
+            let onlineHosts = hosts.filter(\.online)
+            if selectedConnectionID == nil, onlineHosts.count == 1, let host = onlineHosts.first,
+               autoConnectedHostID != host.id, !connectionSheet {
+                await connectGatewayHost(host)
+            }
+        } catch {
+            guard epoch == gatewayEpoch, !Task.isCancelled else { return }
+            if await processExpiredGatewaySession(error) { return }
+            gatewayDirectoryError = error.localizedDescription
+        }
+    }
+    func refreshGatewayPresence() async {
+        if let lastGatewayRefresh, lastGatewayRefresh.duration(to: .now) < .seconds(15) { return }
+        await refreshGatewayHosts()
+    }
+    func connectGatewayHost(_ host: GatewayHost) async {
+        guard let profile = gatewayProfile, !gatewaySigningOut, !suspended,
+              preferences.gatewayLogoutPending != true,
+              gatewayConnectingHostID == nil,
+              let currentHost = gatewayHosts.first(where: { $0.id == host.id && $0.peer == host.peer && $0.online }) else { return }
+        if online, connection?.gatewayAccountID == profile.id, connection?.remote == host.peer {
+            gatewaySheet = false
+            return
+        }
+        let epoch = gatewayEpoch
+        gatewayConnectingHostID = host.id
+        autoConnectedHostID = host.id
+        gatewayError = nil
+        defer { if epoch == gatewayEpoch { gatewayConnectingHostID = nil } }
+        let previous = connections.first {
+            $0.gatewayAccountID == profile.id && $0.remote?.hostDeviceID == host.id
+        }
+        do {
+            if let previous, previous.remote != host.peer { throw LinkError.identityChanged }
+            let established = try await gateway.connect(to: currentHost, deviceName: UIDevice.current.name, store: vault, previous: previous)
+            guard epoch == gatewayEpoch, !Task.isCancelled else { return }
+            let updated = connections.filter { $0.id != previous?.id } + [established]
+            try vault.save(updated)
+            connections = updated
+            let old = clearActiveConnection()
+            selectedConnectionID = established.id
+            gatewaySheet = false
+            await old?.close()
+            guard epoch == gatewayEpoch else { return }
+            await connectSelected()
+        } catch {
+            guard epoch == gatewayEpoch, !Task.isCancelled else { return }
+            if await processExpiredGatewaySession(error) { return }
+            gatewayError = error.localizedDescription
+        }
+    }
+    private func processExpiredGatewaySession(_ failure: Error) async -> Bool {
+        guard case let LinkError.server(_, code, _) = failure, code == "gateway_session_expired" else { return false }
+        await signOutGateway()
+        if gatewayProfile == nil { gatewayError = "登录已过期，请重新登录 OPL Gateway。" }
+        return true
+    }
+    func signOutGateway() async {
+        guard let profile = gatewayProfile, !gatewaySigningOut else { return }
+        gatewaySigningOut = true
+        preferences.gatewayLogoutPending = true
+        preferences.save()
+        gatewayEpoch = UUID()
+        gatewayRefreshing = false
+        gatewayConnectingHostID = nil
+        gatewayError = nil
+        gatewayDirectoryError = nil
+        let old = clearActiveConnection()
+        gatewayHosts = []
+        autoConnectedHostID = nil
+        let managed = connections.filter { $0.gatewayAccountID == profile.id }
+        defer { gatewaySigningOut = false }
+        await old?.close()
+        do {
+            try await gateway.signOut(connections: managed, store: vault)
+            gatewayProfile = nil
+            gatewaySheet = false
+            connections.removeAll { $0.gatewayAccountID == profile.id }
+            preferences.gatewayLogoutPending = nil
+            preferences.save()
+            try vault.save(connections)
+        } catch {
+            gatewayError = error.localizedDescription
+        }
+    }
+    private func clearActiveConnection() -> LinkAPI? {
+        for key in inFlightMutations.values { markUncertain(key) }
+        if sending { markUncertain(draftKey) }
+        connectionAttempt = UUID()
+        networkRecoveryTask?.cancel()
+        streamTask?.cancel()
+        modelRefreshTask?.cancel()
+        snapshotRefreshTask?.cancel()
+        snapshotRefreshTask = nil
+        snapshotDirty = false
+        let old = api
+        api = nil
+        demo = false
+        selectedConnectionID = nil
+        ownerConnectionID = nil
+        selection = nil
+        projection = SessionProjection()
+        search = ""
+        showArchived = false
+        pendingRequest = nil
+        resetComposerOperation()
+        attachments = []
+        phoneContext = nil
+        models = []
+        selectedModel = ""
+        reasoningEffort = ""
+        capabilities = []
+        defaultWorkspace = nil
+        transportEvidence = nil
+        connecting = false
+        reconnecting = false
+        error = nil
+        return old
     }
     private func monitorNetwork() {
         guard !pathMonitorStarted else { return }
@@ -134,8 +342,9 @@ final class AppModel {
         pathMonitor.start(queue: DispatchQueue(label: "com.onepersonlab.link.network"))
     }
     func pair(_ raw: String, confirmed: Bool = false) async {
-        guard !connecting else { return }
+        guard !connecting, gatewayConnectingHostID == nil, !gatewaySigningOut else { return }
         connecting = true; error = nil
+        let accountEpoch = gatewayEpoch
         var claimStarted = false
         var pairingClient: LinkAPI?
         do {
@@ -157,10 +366,13 @@ final class AppModel {
             let client = LinkAPI(pairing: pair, store: vault)
             pairingClient = client
             if let enrollment = pair.enrollmentToken { try await client.enroll(token: enrollment, deviceName: UIDevice.current.name) }
+            guard accountEpoch == gatewayEpoch else { await client.close(); return }
             claimStarted = true
             let connection = try await client.claim(code: pair.code, deviceName: UIDevice.current.name)
+            guard accountEpoch == gatewayEpoch else { await client.close(); return }
             claimStarted = false
             var updated = connections.filter { existing in
+                if existing.gatewayAccountID != nil { return true }
                 if let remote = connection.remote { return existing.remote?.accountKey != remote.accountKey }
                 return existing.hostID != connection.hostID || existing.endpoint != connection.endpoint
             }
@@ -172,11 +384,13 @@ final class AppModel {
                 throw persistenceError
             }
             await client.close()
+            guard accountEpoch == gatewayEpoch else { return }
             connections = updated; selectedConnectionID = connection.id; selection = nil; attachments = []; phoneContext = nil; selectedModel = ""; reasoningEffort = ""; connectionSheet = false; pairingInput = ""; pairingCandidate = nil
             connecting = false
             await connectSelected()
         } catch {
             await pairingClient?.close()
+            guard accountEpoch == gatewayEpoch else { return }
             if claimStarted {
                 pairingCandidate = nil; pairingInput = ""
                 if case LinkError.server(let status, _, _) = error, status < 500 { self.error = error.localizedDescription }
@@ -186,13 +400,15 @@ final class AppModel {
         }
     }
     func selectDevice(_ id: String) async {
-        guard id != selectedConnectionID || demo else { return }
+        guard availablePairings.contains(where: { $0.id == id }), id != selectedConnectionID || demo else { return }
         for key in inFlightMutations.values { markUncertain(key) }
         if sending { markUncertain(draftKey); resetComposerOperation() }
         selectedConnectionID = id; selection = nil; attachments = []; phoneContext = nil; selectedModel = ""; reasoningEffort = ""; await connectSelected()
     }
     func connectSelected() async {
         guard !suspended else { return }
+        if let account = connection?.gatewayAccountID,
+           account != gatewayProfile?.id || gatewaySigningOut || preferences.gatewayLogoutPending == true { return }
         let attempt = UUID(); connectionAttempt = attempt
         for key in inFlightMutations.values { markUncertain(key) }
         streamTask?.cancel(); modelRefreshTask?.cancel(); snapshotRefreshTask?.cancel(); snapshotRefreshTask = nil; snapshotDirty = false
@@ -219,6 +435,7 @@ final class AppModel {
             beginStream(client, generation: current)
         } catch {
             guard isCurrent(current, client) else { return }
+            if await detachRejectedGatewayConnection(error) { return }
             logFailure("setup", error); connecting = false; self.error = error.localizedDescription
             reconnecting = !terminalConnectionError(error)
             if reconnecting { beginStream(client, generation: current, bootstrapRequired: true) }
@@ -251,6 +468,13 @@ final class AppModel {
         if case LinkError.server(let status, _, _) = error, status == 401 || status == 403 { return true }
         return [LinkError.identityChanged, .invalidPairingLink, .insecureEndpoint, .invalidEndpoint].contains(error as? LinkError ?? .disconnected)
     }
+    private func detachRejectedGatewayConnection(_ failure: Error) async -> Bool {
+        guard connection?.gatewayAccountID != nil, terminalConnectionError(failure) else { return false }
+        let previous = clearActiveConnection()
+        gatewayError = failure.localizedDescription
+        await previous?.close()
+        return true
+    }
     private func beginStream(_ client: LinkAPI, generation current: UUID, bootstrapRequired: Bool = false) {
         streamTask = Task { [weak self] in
             var delay: UInt64 = 1
@@ -282,6 +506,7 @@ final class AppModel {
                     }
                 } catch {
                     if Task.isCancelled || !self.isCurrent(current, client) { return }
+                    if await self.detachRejectedGatewayConnection(error) { return }
                     self.logFailure("stream", error)
                     self.error = error.localizedDescription
                     if self.terminalConnectionError(error) { self.projection.disconnected(); self.connecting = false; self.reconnecting = false; return }
@@ -320,6 +545,7 @@ final class AppModel {
                     guard !Task.isCancelled, self.isCurrent(current, client) else { return }
                     self.logFailure("snapshot", error)
                     if self.terminalConnectionError(error) {
+                        if await self.detachRejectedGatewayConnection(error) { return }
                         self.projection.disconnected(); self.reconnecting = false
                         self.error = error.localizedDescription
                         self.streamTask?.cancel()
@@ -498,9 +724,15 @@ final class AppModel {
     }
     func preparePhoneCapability(_ module: PhoneCapabilityModule, action: PhoneCapabilityAction = .read) async {
         guard online, !demo, !phoneCapabilityRunning else { return }
+        let current = generation
         phoneCapabilityRunning = true; defer { phoneCapabilityRunning = false }
-        do { phoneContext = try await phoneCapabilities.perform(module, action: action); error = nil }
-        catch let failure { error = failure.localizedDescription }
+        do {
+            let result = try await phoneCapabilities.perform(module, action: action)
+            guard generation == current else { return }
+            phoneContext = result; error = nil
+        } catch let failure {
+            if generation == current { error = failure.localizedDescription }
+        }
     }
     func clearPhoneCapability() { phoneContext = nil }
     func files(threadID: String, path: String) async throws -> [WorkspaceEntry] {
@@ -529,8 +761,9 @@ final class AppModel {
             try await api.disconnect()
             guard isCurrent(current, api) else { return }
             let remaining = connections.filter { $0.id != connection.id }; try vault.save(remaining); connections = remaining
-            streamTask?.cancel(); selectedConnectionID = remaining.first?.id; selection = nil; projection = SessionProjection()
+            streamTask?.cancel(); selectedConnectionID = availablePairings.first?.id; selection = nil; projection = SessionProjection()
             await connectSelected()
+            await refreshGatewayHosts()
         } catch { if isCurrent(current, api) { self.error = "未能在电脑上撤销连接。\(error.localizedDescription)" } }
     }
     private func logFailure(_ phase: String, _ error: Error) {
@@ -558,6 +791,7 @@ final class AppModel {
         guard suspended else { return }
         suspended = false
         if !demo, connection != nil { await connectSelected() }
+        await refreshGatewayHosts()
     }
     func loadDemo() {
         for key in inFlightMutations.values { markUncertain(key) }

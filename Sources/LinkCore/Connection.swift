@@ -27,6 +27,8 @@ public enum LinkError: LocalizedError, Equatable {
         case .invalidResponse: return "电脑返回了无法识别的数据，请更新两端后重试。"
         case .oversizedFile: return "每个附件最多 10 MB，每条消息最多 5 个附件。"
         case .server(let status, let code, let message):
+            if code.hasPrefix("gateway_") { return message }
+            if code == "DEVICE_REVOKED" { return "这台手机的授权已被撤销。" }
             if status == 401 || (status == 403 && ["DEVICE_REVOKED", "AUTH_INVALID", "AUTH_REQUIRED"].contains(code)) { return "连接已过期或被撤销，请重新扫码连接。" }
             if ["pairing_expired", "pairing_invalid", "pairing_used", "pairing_not_found"].contains(code.lowercased()) { return "二维码已过期或已使用，请在电脑上重新生成。" }
             return message
@@ -122,16 +124,18 @@ public struct Connection: Codable, Identifiable, Equatable, Sendable {
     public let token: String
     public let expiresAt: String
     public let remote: RemotePeer?
-    public init(id: String, name: String, hostID: String, endpoint: Endpoint, token: String, expiresAt: String, remote: RemotePeer? = nil) {
+    public let gatewayAccountID: String?
+    public init(id: String, name: String, hostID: String, endpoint: Endpoint, token: String, expiresAt: String, remote: RemotePeer? = nil, gatewayAccountID: String? = nil) {
         self.id = id; self.name = name; self.hostID = hostID; self.endpoint = endpoint; self.token = token; self.expiresAt = expiresAt
         self.remote = remote
+        self.gatewayAccountID = gatewayAccountID
     }
-    public init(claim: JSONValue, endpoint: Endpoint, remote: RemotePeer? = nil) throws {
+    public init(claim: JSONValue, endpoint: Endpoint, remote: RemotePeer? = nil, gatewayAccountID: String? = nil) throws {
         guard claim["schema"].string == "opl_link_studio_wire.v2",
               let id = claim["device"]["id"].string, let token = claim["token"].string,
               !token.isEmpty, let hostID = claim["host"]["id"].string else { throw LinkError.invalidResponse }
         self.init(id: id, name: claim["host"]["name"].string ?? endpoint.display, hostID: hostID,
-                  endpoint: endpoint, token: token, expiresAt: claim["expiresAt"].string ?? "", remote: remote)
+                  endpoint: endpoint, token: token, expiresAt: claim["expiresAt"].string ?? "", remote: remote, gatewayAccountID: gatewayAccountID)
     }
     public var displayName: String {
         let suffix = ".localdomain"
@@ -142,7 +146,7 @@ public struct Connection: Codable, Identifiable, Equatable, Sendable {
         let host = bootstrap["host"]
         guard host["id"].string == hostID, let name = host["name"].string?.trimmingCharacters(in: .whitespacesAndNewlines),
               !name.isEmpty, name != self.name else { return self }
-        return Connection(id: id, name: name, hostID: hostID, endpoint: endpoint, token: token, expiresAt: expiresAt, remote: remote)
+        return Connection(id: id, name: name, hostID: hostID, endpoint: endpoint, token: token, expiresAt: expiresAt, remote: remote, gatewayAccountID: gatewayAccountID)
     }
 }
 

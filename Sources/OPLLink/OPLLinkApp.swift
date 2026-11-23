@@ -12,7 +12,10 @@ struct OPLLinkApp: App {
                 .task { await model.start() }
                 .task {
                     while !Task.isCancelled {
-                        if scenePhase == .active { await model.sampleTransport() }
+                        if scenePhase == .active {
+                            await model.sampleTransport()
+                            await model.refreshGatewayPresence()
+                        }
                         do { try await Task.sleep(for: .seconds(5)) } catch { return }
                     }
                 }

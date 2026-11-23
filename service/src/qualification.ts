@@ -116,6 +116,33 @@ export async function qualifyPublic(input: { gatewayAccessToken: string; otherAc
     assert.ok([401, 403, 404].includes(forbidden.status));
     other.send('connect.request', { hostDeviceId: host.deviceId, preferredTransports: ['relay'] });
     assert.equal((await other.next('error')).code, 'HOST_OFFLINE');
+    const hostAuth = { token: host.credentials!.accessToken, scope: host.credentials!.accountScope };
+    const discovery = '/api/v1/link/account/hosts';
+    const accountPhone = makeDevice('client');
+    const accountEnroll = (token: string) => api(origin, '/api/v1/link/account/enroll', {
+      method: 'POST', token, body: { hostDeviceId: host.deviceId, device: descriptor(accountPhone) },
+    });
+    const publish = (enabled: boolean) => api(origin, '/api/v1/link/account/host', { method: 'PUT', body: { enabled }, ...hostAuth });
+    assert.deepEqual((await publish(true)).data, { enabled: true });
+    const discovered = await api(origin, discovery, { token: input.gatewayAccessToken });
+    assert.equal(discovered.status, 200);
+    assert.ok(discovered.data.items.some((item: AccountDeviceDescriptor & { online: boolean }) =>
+      item.deviceId === host.deviceId && item.identityKey === host.identityKey && item.online));
+    const isolated = await api(origin, discovery, { token: input.otherAccountAccessToken });
+    assert.equal(isolated.status, 200);
+    assert.ok(!isolated.data.items.some((item: AccountDeviceDescriptor) => item.deviceId === host.deviceId));
+    assert.equal((await accountEnroll(input.otherAccountAccessToken)).status, 404);
+    const accountEnrollment = await accountEnroll(input.gatewayAccessToken);
+    assert.equal(accountEnrollment.status, 200);
+    accountPhone.credentials = accountEnrollment.data;
+    clients.push({ host, client: accountPhone });
+    const accountWire = await connectDevice(origin, accountPhone); wires.push(accountWire);
+    await encryptedRoundTrip(host, accountPhone, h, accountWire);
+    assert.deepEqual((await api(origin, `/api/v1/link/account/grants/${accountPhone.deviceId}`, hostAuth)).data,
+      { authorized: true, identityKey: accountPhone.identityKey });
+    assert.deepEqual((await publish(false)).data, { enabled: false });
+    await accountWire.closed();
+    assert.equal((await accountEnroll(input.gatewayAccessToken)).status, 404);
     const revoked = await api(origin, `/api/v1/link/devices/${client.deviceId}`, { method: 'DELETE', token: host.credentials!.accessToken, scope: host.credentials!.accountScope });
     assert.equal(revoked.status, 200); await c.closed();
     const after = await api(origin, '/api/v1/me', { token: client.credentials!.accessToken, scope: client.credentials!.accountScope });
@@ -123,7 +150,11 @@ export async function qualifyPublic(input: { gatewayAccessToken: string; otherAc
     return { schema: 'opl_link_public_qualification.v1', ok: true, origin, health: true, wssRelay: true, encryptedRoundTrip: true, accountIsolation: true, revocationClosesConnection: true };
   } finally {
     for (const { host, client } of clients) await api(origin, `/api/v1/link/devices/${client.deviceId}`, { method: 'DELETE', token: host.credentials!.accessToken, scope: host.credentials!.accountScope }).catch(() => {});
-    for (const host of hosts) await api(origin, '/api/v1/devices/self', { method: 'DELETE', token: host.credentials!.accessToken, scope: host.credentials!.accountScope }).catch(() => {});
+    for (const host of hosts) {
+      const auth = { token: host.credentials!.accessToken, scope: host.credentials!.accountScope };
+      await api(origin, '/api/v1/link/account/host', { method: 'PUT', body: { enabled: false }, ...auth }).catch(() => {});
+      await api(origin, '/api/v1/devices/self', { method: 'DELETE', ...auth }).catch(() => {});
+    }
     for (const wire of wires) wire.socket.terminate();
   }
 }

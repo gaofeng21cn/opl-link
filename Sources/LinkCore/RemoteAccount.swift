@@ -25,14 +25,19 @@ public struct RemotePeer: Codable, Equatable, Sendable {
     public let accountScope: String
     public let hostDeviceID: String
     public let hostIdentityKey: String
-    public var accountKey: String { origin.url.absoluteString + "|" + accountScope + "|" + hostDeviceID }
+    let gatewayEnrollment: Bool?
+    public var accountKey: String { origin.url.absoluteString + "|" + accountScope + "|" + hostDeviceID + (gatewayEnrollment == true ? "|gateway" : "") }
     public var fingerprint: String {
         guard let bytes = try? RemoteWire.unbase64URL(hostIdentityKey) else { return "" }
         let hex = SHA256.hash(data: bytes).prefix(8).map { String(format: "%02X", $0) }.joined()
         return stride(from: 0, to: hex.count, by: 4).map { index in String(hex.dropFirst(index).prefix(4)) }.joined(separator: " ")
     }
     public init(origin: RemoteServiceOrigin, accountScope: String, hostDeviceID: String, hostIdentityKey: String) {
+        self.init(origin: origin, accountScope: accountScope, hostDeviceID: hostDeviceID, hostIdentityKey: hostIdentityKey, gatewayEnrollment: nil)
+    }
+    init(origin: RemoteServiceOrigin, accountScope: String, hostDeviceID: String, hostIdentityKey: String, gatewayEnrollment: Bool?) {
         self.origin = origin; self.accountScope = accountScope; self.hostDeviceID = hostDeviceID; self.hostIdentityKey = hostIdentityKey
+        self.gatewayEnrollment = gatewayEnrollment
     }
 }
 /// One stable phone transport identity per origin, account scope and host grant.
@@ -41,6 +46,7 @@ public struct RemoteAccount: Codable, Equatable, Sendable {
     public let deviceID: String
     public let privateKey: Data
     public var credentials: RemoteCredentials?
+    var pinnedHostKey: String?
     public init() {
         deviceID = UUID().uuidString.lowercased()
         privateKey = Curve25519.KeyAgreement.PrivateKey().rawRepresentation
@@ -113,7 +119,13 @@ actor RemoteAccountSession {
             let current = try await authorizedIdentity()
             if let credentials = current.credentials { _ = try await request("api/v1/link/devices/" + current.deviceID, method: "DELETE", bearer: credentials.accessToken) }
         } catch { }
-        try? await store.removeAccount(key: peer.accountKey); account = nil
+        if peer.gatewayEnrollment == true, var retained = account {
+            retained.credentials = nil
+            try? await store.saveAccount(retained, key: peer.accountKey)
+        } else {
+            try? await store.removeAccount(key: peer.accountKey)
+        }
+        account = nil
     }
     func iceServers(connectionID: String) async throws -> [RTCIceServer] {
         let current = try await authorizedIdentity()

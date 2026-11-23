@@ -9,7 +9,7 @@ import { WebSocket } from 'ws';
 import { createRelayService, type RelayConfig } from '../src/relay.js';
 import { PassThrough } from 'node:stream';
 import type { IncomingMessage } from 'node:http';
-import { api, registerHost, enroll, connectDevice, descriptor, makeDevice, qualifyPublic, Wire, type TestDevice } from '../src/qualification.js';
+import { api, registerHost, enroll, connectDevice, descriptor, makeDevice, qualifyPublic, encryptedRoundTrip, Wire, type TestDevice } from '../src/qualification.js';
 
 const accountA = 'gateway-account-a-credentials';
 const accountB = 'gateway-account-b-credentials';
@@ -29,6 +29,17 @@ async function invitation(host: TestDevice) {
 }
 async function enrollBody(host: TestDevice, token: string, client = makeDevice('client')) {
   return api(base, '/api/v1/link/enroll', { method: 'POST', body: { enrollmentToken: token, device: descriptor(client) }, scope: host.credentials!.accountScope });
+}
+function advertise(host: TestDevice, enabled: boolean) {
+  const { accountScope: scope, accessToken: token } = host.credentials!;
+  return api(base, '/api/v1/link/account/host', { method: 'PUT', body: { enabled }, scope, token });
+}
+function accountEnroll(host: TestDevice, client: TestDevice, token = accountA) {
+  return api(base, '/api/v1/link/account/enroll', { method: 'POST', body: { hostDeviceId: host.deviceId, device: descriptor(client) }, token });
+}
+function accountGrant(host: TestDevice, client: TestDevice) {
+  const { accountScope: scope, accessToken: token } = host.credentials!;
+  return api(base, `/api/v1/link/account/grants/${client.deviceId}`, { scope, token });
 }
 function diskContents(directory: string): string {
   return readdirSync(directory, { withFileTypes: true }).map(entry => entry.isDirectory() ? diskContents(path.join(directory, entry.name)) : readFileSync(path.join(directory, entry.name), 'utf8')).join('\n');
@@ -125,6 +136,79 @@ test('a client is bound to one host and no other host or client can inspect, mov
   const invite = await invitation(second);
   const moved = await enrollBody(second, invite.data.enrollmentToken, client); assert.equal(moved.status, 409);
   assert.equal((await api(base, `/api/v1/devices/${client.deviceId}`, { scope: second.credentials!.accountScope, token: second.credentials!.accessToken })).status, 403);
+});
+
+test('Gateway account discovery and enrollment authorize one compatible host and preserve end-to-end Noise', async () => {
+  const host = await onlineHost(); const hostWire = wires.at(-1)!;
+  const legacyHost = await onlineHost(); const anotherAccount = await onlineHost(accountB);
+  const directory = () => api(base, '/api/v1/link/account/hosts', { token: accountA });
+  const phone = makeDevice('client');
+  assert.equal((await directory()).data.items.length, 0);
+  assert.equal((await accountEnroll(host, phone)).status, 404);
+  assert.equal((await advertise(host, true)).status, 200);
+  assert.equal((await advertise(anotherAccount, true)).status, 200);
+  const discovered = await directory();
+  assert.deepEqual(discovered.data.accountScope, host.credentials!.accountScope);
+  assert.equal(discovered.data.items.length, 1);
+  assert.deepEqual(discovered.data.items[0], { deviceId: host.deviceId, name: host.name, identityKey: host.identityKey, online: true, lastSeenAt: discovered.data.items[0].lastSeenAt });
+  assert.ok(discovered.data.items[0].lastSeenAt > 0);
+  assert.equal((await api(base, '/api/v1/link/account/hosts', { token: accountA, scope: anotherAccount.credentials!.accountScope })).status, 403);
+  assert.equal((await accountEnroll(anotherAccount, phone)).status, 404);
+  const admitted = await accountEnroll(host, phone);
+  assert.equal(admitted.status, 200); phone.credentials = admitted.data;
+  assert.equal(admitted.data.hostDeviceId, host.deviceId);
+  assert.deepEqual((await accountGrant(host, phone)).data, { authorized: true, identityKey: phone.identityKey });
+  assert.equal((await accountGrant(legacyHost, phone)).status, 403);
+  assert.equal((await accountGrant(anotherAccount, phone)).status, 403);
+  const phoneWire = await connectDevice(base, phone); wires.push(phoneWire);
+  await encryptedRoundTrip(host, phone, hostWire, phoneWire);
+  const conflictingKey = makeDevice('client'); conflictingKey.deviceId = phone.deviceId;
+  const reset = await accountEnroll(host, conflictingKey);
+  assert.equal(reset.status, 409); assert.equal(reset.data.error.code, 'PEER_IDENTITY_MISMATCH');
+  assert.deepEqual((await accountGrant(host, phone)).data, { authorized: true, identityKey: phone.identityKey });
+  const qrClient = await enroll(base, host);
+  assert.equal((await accountGrant(host, qrClient)).status, 403);
+  assert.equal((await accountEnroll(host, qrClient)).status, 409);
+  const signout = `/api/v1/link/account/session/${phone.deviceId}`;
+  assert.equal((await api(base, signout, { method: 'DELETE', token: host.credentials!.accessToken, scope: phone.credentials!.accountScope })).status, 403);
+  assert.deepEqual((await api(base, signout, { method: 'DELETE', token: phone.credentials!.accessToken, scope: phone.credentials!.accountScope })).data, { status: 'disconnected' });
+  await phoneWire.closed();
+  assert.equal((await api(base, '/api/v1/me', { token: phone.credentials!.accessToken, scope: phone.credentials!.accountScope })).status, 401);
+  assert.equal((await accountGrant(host, phone)).status, 403);
+  assert.equal((await accountEnroll(host, phone)).status, 200);
+  assert.ok(!diskContents(temporary).includes(accountA));
+});
+
+test('account host opt-out terminates account sessions and revocation survives restart', async () => {
+  const host = await onlineHost(); const firstWire = wires.at(-1)!;
+  const phone = makeDevice('client');
+  assert.equal((await advertise(host, true)).status, 200);
+  assert.equal((await accountGrant(host, phone)).status, 403);
+  const result = await accountEnroll(host, phone);
+  assert.equal(result.status, 200); phone.credentials = result.data;
+  const phoneWire = await connectDevice(base, phone); wires.push(phoneWire);
+  await encryptedRoundTrip(host, phone, firstWire, phoneWire);
+  const qr = await enroll(base, host);
+  const qrWire = await connectDevice(base, qr); wires.push(qrWire);
+  assert.equal((await advertise(host, false)).status, 200);
+  await phoneWire.closed();
+  assert.equal(qrWire.socket.readyState, WebSocket.OPEN);
+  assert.equal((await accountGrant(host, phone)).status, 403);
+  assert.equal((await accountEnroll(host, phone)).status, 404);
+  const refresh = () => api(base, '/api/v1/auth/refresh', { method: 'POST', scope: phone.credentials!.accountScope, body: { deviceId: phone.deviceId, refreshToken: phone.credentials!.refreshToken } });
+  assert.equal((await refresh()).status, 401);
+  for (const wire of wires.splice(0)) wire.socket.terminate(); await app.close(); await start();
+  assert.deepEqual((await api(base, '/api/v1/link/account/hosts', { token: accountA })).data.items, []);
+  assert.equal((await advertise(host, true)).status, 200);
+  const offline = await accountEnroll(host, phone);
+  assert.equal(offline.status, 409); assert.equal(offline.data.error.code, 'HOST_OFFLINE');
+  wires.push(await connectDevice(base, host));
+  assert.equal((await accountEnroll(host, phone)).status, 200);
+  const { accountScope: scope, accessToken: token } = host.credentials!;
+  assert.equal((await api(base, `/api/v1/link/devices/${phone.deviceId}`, { method: 'DELETE', scope, token })).status, 200);
+  assert.equal((await accountGrant(host, phone)).status, 403);
+  const blocked = await accountEnroll(host, phone);
+  assert.equal(blocked.status, 403); assert.equal(blocked.data.error.code, 'DEVICE_REVOKED');
 });
 
 test('explicit client revocation closes the socket and rejects refresh but does not consume a fresh invitation for a new identity', async () => {

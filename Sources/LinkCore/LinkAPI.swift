@@ -85,7 +85,17 @@ public actor LinkAPI {
             accounts = account; relay = RelayTransport(peer: remote, accounts: account, session: session)
         } else { accounts = nil; relay = nil }
     }
-    private static func makeSession(_ delegate: NoRedirectDelegate) -> URLSession {
+    init(accountPeer: RemotePeer, store: any RemoteCredentialStore) throws {
+        endpoint = try Endpoint(accountPeer.origin.url.absoluteString)
+        token = nil
+        peer = accountPeer
+        delegate = NoRedirectDelegate()
+        session = Self.makeSession(delegate)
+        let account = RemoteAccountSession(peer: accountPeer, store: store, session: session)
+        accounts = account
+        relay = RelayTransport(peer: accountPeer, accounts: account, session: session)
+    }
+    static func makeSession(_ delegate: NoRedirectDelegate) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil; configuration.urlCredentialStorage = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
@@ -103,6 +113,12 @@ public actor LinkAPI {
         let response = try await json("claim", body: .object(["code": .string(code), "deviceName": .string(deviceName)]))
         let connection = try Connection(claim: response, endpoint: endpoint, remote: peer)
         token = connection.token; return connection
+    }
+    func claimAccount(_ accountID: String, deviceName: String) async throws -> Connection {
+        let response = try await json("account/claim", body: .object(["deviceName": .string(String(deviceName.prefix(80)))]))
+        let connection = try Connection(claim: response, endpoint: endpoint, remote: peer, gatewayAccountID: accountID)
+        token = connection.token
+        return connection
     }
     public func bootstrap() async throws -> JSONValue {
         let response = try await json("bootstrap")
