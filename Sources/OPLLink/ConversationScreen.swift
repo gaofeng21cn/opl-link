@@ -5,7 +5,7 @@ import QuickLook
 import LinkCore
 
 struct ConversationScreen: View {
-    @Bindable var model: AppModel
+    @Bindable var model: HostSession
     @State private var following = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var photoItems: [PhotosPickerItem] = []
@@ -38,25 +38,7 @@ struct ConversationScreen: View {
                                 }.buttonStyle(.plain).accessibilityIdentifier("pendingRequest")
                             }
                         }
-                        let artifacts = ArtifactReference.collect(conversation)
-                        if !artifacts.isEmpty {
-                            VStack(alignment: .leading, spacing: 14) {
-                                Text("文件与成果").font(.headline)
-                                ForEach(artifacts) { artifact in
-                                    Button { open(artifact, thread: conversation.id) } label: {
-                                        HStack(spacing: 12) {
-                                            Image(systemName: artifact.symbol).font(.title3).frame(width: 24)
-                                            VStack(alignment: .leading, spacing: 3) {
-                                                Text(artifact.name).font(.subheadline.weight(.medium)).lineLimit(2)
-                                                Text(artifact.kind == .changed ? "改动的文件" : "对话中引用的文件").font(.caption).foregroundStyle(LinkTheme.muted)
-                                            }
-                                            Spacer()
-                                            if downloading == artifact.id { ProgressView() } else { Image(systemName: "arrow.down.circle").foregroundStyle(LinkTheme.muted) }
-                                        }.foregroundStyle(LinkTheme.ink)
-                                    }.buttonStyle(.plain).disabled(!model.online || downloading != nil || model.demo)
-                                }
-                            }.padding(18).background(LinkTheme.surface, in: RoundedRectangle(cornerRadius: 16))
-                        }
+                        artifactList(for: conversation)
                     } else { newConversationContent }
                     if let error = model.error {
                         VStack(alignment: .leading, spacing: 10) {
@@ -108,10 +90,10 @@ struct ConversationScreen: View {
             }
         }
         .onChange(of: photoItems) { _, items in
-            let scope = model.selectedConnectionID, thread = model.selection, epoch = model.projection.epoch
+            let scope = model.connection?.id, thread = model.selection, epoch = model.projection.epoch
             Task {
                 for item in items {
-                    if let data = try? await item.loadTransferable(type: Data.self), scope == model.selectedConnectionID, thread == model.selection, epoch == model.projection.epoch {
+                    if let data = try? await item.loadTransferable(type: Data.self), scope == model.connection?.id, thread == model.selection, epoch == model.projection.epoch {
                         let type = item.supportedContentTypes.first ?? .jpeg
                         model.addAttachment(name: "图片-\(UUID().uuidString.prefix(6)).\(type.preferredFilenameExtension ?? "jpg")", mimeType: type.preferredMIMEType ?? "image/jpeg", data: data)
                     }
@@ -190,6 +172,27 @@ struct ConversationScreen: View {
             if !model.reasoningEffort.isEmpty { Text("思考深度：\(model.reasoningEffort)").font(.caption2).foregroundStyle(LinkTheme.muted) }
             if let context = model.phoneContext { Label("本次消息将附带：\(context.module.title)", systemImage: "iphone.gen3").font(.caption2).foregroundStyle(LinkTheme.accent) }
         }.padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 8).frame(maxWidth: 760).frame(maxWidth: .infinity).background(.bar)
+    }
+    @ViewBuilder private func artifactList(for conversation: Conversation) -> some View {
+        let artifacts = ArtifactReference.collect(conversation)
+        if !artifacts.isEmpty {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("文件与成果").font(.headline)
+                ForEach(artifacts) { artifact in
+                    Button { open(artifact, thread: conversation.id) } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: artifact.symbol).font(.title3).frame(width: 24)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(artifact.name).font(.subheadline.weight(.medium)).lineLimit(2)
+                                Text(artifact.kind == .changed ? "改动的文件" : "对话中引用的文件").font(.caption).foregroundStyle(LinkTheme.muted)
+                            }
+                            Spacer()
+                            if downloading == artifact.id { ProgressView() } else { Image(systemName: "arrow.down.circle").foregroundStyle(LinkTheme.muted) }
+                        }.foregroundStyle(LinkTheme.ink)
+                    }.buttonStyle(.plain).disabled(!model.online || downloading != nil || model.demo)
+                }
+            }.padding(18).background(LinkTheme.surface, in: RoundedRectangle(cornerRadius: 16))
+        }
     }
     private func open(_ artifact: ArtifactReference, thread: String) {
         downloading = artifact.id

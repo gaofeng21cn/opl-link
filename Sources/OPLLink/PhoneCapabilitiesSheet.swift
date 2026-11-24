@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 import UIKit
 
 struct PhoneCapabilitiesSheet: View {
-    @Bindable var model: AppModel
+    @Bindable var model: HostSession
     @Environment(\.dismiss) private var dismiss
     @State private var module: PhoneCapabilityModule = .calendar
     @State private var action: Action = .read

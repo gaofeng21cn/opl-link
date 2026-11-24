@@ -21,6 +21,8 @@ Instance 持有公网端口与地址、挂载配置、密钥和持久卷；容�
 
 ## 连接与信任
 
+手机端的 AppModel 管理 Gateway 登录、电脑目录和视图范围。每台电脑各有一个 HostSession，持有独立的 LinkAPI、连接周期、SSE、目录、审批与编辑器状态。聚合视图按电脑和项目呈现，用户打开对话或请求时使用其所属 HostSession。查看范围的变化不重连，网络变化及前后台生命周期分别恢复仍在线的电脑。Keychain 中的传输标识按电脑隔离，桌面仍是会话历史与执行的权威。
+
 二维码携带内置服务 origin、公共 account scope、host device ID、公钥、一次性 enrollment token，以及 120 秒本机 claim code 和到期时间。客户端拒绝重复字段、混入 endpoint、未知参数、非规范密钥和过期链接；扫码直接解析，不打开网页。用户确认电脑身份后，手机先把该 `origin | scope | hostDeviceID` 对应的稳定 X25519 私钥/设备 ID 保存到 Keychain，再 enrollment。每台电脑使用独立的手机传输凭据，撤销一台不会影响其他电脑。scope header 只做路由提示，真正鉴权使用 scoped device token。
 
 正常构建只接受内置 `https://link.medopl.com` 与系统信任证书；HTTP redirect 全部拒绝。Debug 显式环境开关只允许 loopback 服务，普通 LAN HTTP 不获例外。手机使用 `URLSessionWebSocketTask` 连接 `/ws/v1/connect`，按服务器实际能力协商 LAN/P2P → TURN → WSS Relay。首次 Direct 尝试仅使用 STUN 与主机候选；失败后关闭整条旧连接，另建 TURN-only 连接（仅在服务配置和能力存在时），再失败则另建 Relay-only 连接。每次都使用新的 connection ID、Noise 会话和 epoch，在任何业务请求发送前完成选择。无需用户配置外部 VPN、TURN 或网络参数。

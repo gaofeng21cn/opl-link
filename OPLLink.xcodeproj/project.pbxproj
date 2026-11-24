@@ -24,6 +24,7 @@
 		AAB0D0E339199A56DC36A3FF /* swift-asn1.txt in Resources */ = {isa = PBXBuildFile; fileRef = 7F6D11F681EF60DB1E1B7CFA /* swift-asn1.txt */; };
 		AC20A8FB2D53E0CBE1437AB7 /* LinkCore in Frameworks */ = {isa = PBXBuildFile; productRef = 313D96EB729BC60079D567B3 /* LinkCore */; };
 		BDC9433EAA49385541409FF1 /* LinkTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = E26C8B6AC23AB0B4414D688C /* LinkTheme.swift */; };
+		C2B8C83F020142658EEC57A8 /* HostSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = A82965B8789332E6200BBDC4 /* HostSession.swift */; };
 		C3DD6451B830D22FFEA97268 /* RemoteLiveTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2529B067530F70102CA9AB3 /* RemoteLiveTests.swift */; };
 		C40540B20D1EA620A9077ADF /* cmark-gfm.txt in Resources */ = {isa = PBXBuildFile; fileRef = 2A60084E1B7E819975ECED43 /* cmark-gfm.txt */; };
 		C6DE786B52D6632CC539AB7C /* swift-noise.txt in Resources */ = {isa = PBXBuildFile; fileRef = 14E79B00796902D000A62E16 /* swift-noise.txt */; };
@@ -69,11 +70,12 @@
 		5F1138F3A3C822BD001BE73F /* Persistence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Persistence.swift; sourceTree = "<group>"; };
 		71CE8C01E836EDF225432A15 /* WebRTC.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = WebRTC.txt; sourceTree = "<group>"; };
 		73FB7570BBA63DEC0F390405 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
-		7589922F4AF4078CDEBAC926 /* opl-link */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "opl-link"; path = .; sourceTree = SOURCE_ROOT; };
 		759EF6F81EA0A6331F7B433C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		7B999F1673936C505620EDA7 /* RequestSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RequestSheet.swift; sourceTree = "<group>"; };
 		7F6D11F681EF60DB1E1B7CFA /* swift-asn1.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "swift-asn1.txt"; sourceTree = "<group>"; };
+		7589922F4AF4078CDEBAC926 /* opl-link */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "opl-link"; path = .; sourceTree = SOURCE_ROOT; };
 		92787B56B9FC35149C4730E3 /* OPLLink.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = OPLLink.entitlements; sourceTree = "<group>"; };
+		A82965B8789332E6200BBDC4 /* HostSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostSession.swift; sourceTree = "<group>"; };
 		B5DA2CA227DD28C00B7E5E78 /* swift-asn1-NOTICE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "swift-asn1-NOTICE.txt"; sourceTree = "<group>"; };
 		B7A63E0560E2FFA6E84F3734 /* DemoContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoContent.swift; sourceTree = "<group>"; };
 		C1D9E9E9C13EEF52C28B90E8 /* swift-crypto.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "swift-crypto.txt"; sourceTree = "<group>"; };
@@ -127,6 +129,7 @@
 				73FB7570BBA63DEC0F390405 /* AppModel.swift */,
 				C1FA697F1664654087C7ACD0 /* ConversationScreen.swift */,
 				B7A63E0560E2FFA6E84F3734 /* DemoContent.swift */,
+				A82965B8789332E6200BBDC4 /* HostSession.swift */,
 				759EF6F81EA0A6331F7B433C /* Info.plist */,
 				E26C8B6AC23AB0B4414D688C /* LinkTheme.swift */,
 				5D0D4E7704E7469551BE9368 /* MarkdownText.swift */,
@@ -369,6 +372,7 @@
 				0C6CB84FACFA1CA4F4CC4697 /* AppModel.swift in Sources */,
 				1F376E72AABA0E534636AD05 /* ConversationScreen.swift in Sources */,
 				9393C7A9DB757192819E7597 /* DemoContent.swift in Sources */,
+				C2B8C83F020142658EEC57A8 /* HostSession.swift in Sources */,
 				BDC9433EAA49385541409FF1 /* LinkTheme.swift in Sources */,
 				E9DCADF5B15B52CB17DE07E2 /* MarkdownText.swift in Sources */,
 				D3A9F5674E96AEE33439C7A0 /* OPLLinkApp.swift in Sources */,
@@ -466,7 +470,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 8;
+				CURRENT_PROJECT_VERSION = 9;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = SVVC4TA784;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -542,7 +546,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 8;
+				CURRENT_PROJECT_VERSION = 9;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = SVVC4TA784;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;

@@ -6,7 +6,7 @@
 
 - `one-person-lab-app/contracts/app-remote-companion.json`、`app-remote-companion-wire.json` 与 `app-remote-companion-internet.json` 持有跨端产品、业务 wire 与互联网接入 authority。本仓持有原生 iOS / iPadOS 客户端、`service/` 一体化 Relay/coturn 服务 及各自体验和工程文档。
 - `opl-studio` 持有 `/api/link`、桌面配对设置与设备授权，并复用同一 `opl-codex-native` / Codex App Server。手机不启动 runtime、不另存历史真相、不管理模型凭据或 Package 生命周期。
-- 当前路线复用固定 DSH Remote v1 WebRTC/Relay、Noise IK 与 loopback HTTP/SSE。`service/` 只持有账户隔离的传输身份、设备授权关系和密文中继；公网域名、证书、持久卷与部署由 `opl-instance-medopl` 持有。用户在 OPL App 登录并开启手机访问，Link 扫码核对电脑，无需配置外部网络服务。原生客户端依服务器能力使用 LAN/P2P → TURN → WSS Relay，每次失败重建 connection/Noise；未知业务 mutation 禁止重播。旧 Connector、Ably、腾讯 IM、Worker 和 Go 服务只从 Git 历史追溯。
+- 当前路线复用固定 DSH Remote v1 WebRTC/Relay、Noise IK 与 loopback HTTP/SSE。`service/` 只持有账户隔离的传输身份、设备授权关系和密文中继；公网域名、证书、持久卷与部署由 `opl-instance-medopl` 持有。用户在 OPL App 与 Link 登录同一 OPL Gateway 账号后，Link 分别连接在线电脑，并支持查看全部或筛选单台。扫码核对电脑是备用入口。原生客户端依服务器能力使用 LAN/P2P → TURN → WSS Relay，每次失败重建 connection/Noise；未知业务 mutation 禁止重播。旧 Connector、Ably、腾讯 IM、Worker 和 Go 服务只从 Git 历史追溯。
 
 ## 实现
 

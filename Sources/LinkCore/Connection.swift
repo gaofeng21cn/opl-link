@@ -137,7 +137,8 @@ public struct Connection: Codable, Identifiable, Equatable, Sendable {
         self.init(id: id, name: claim["host"]["name"].string ?? endpoint.display, hostID: hostID,
                   endpoint: endpoint, token: token, expiresAt: claim["expiresAt"].string ?? "", remote: remote, gatewayAccountID: gatewayAccountID)
     }
-    public var displayName: String {
+    public var displayName: String { Self.displayName(for: name) }
+    static func displayName(for name: String) -> String {
         let suffix = ".localdomain"
         if name.count > suffix.count, name.lowercased().hasSuffix(suffix) { return String(name.dropLast(suffix.count)) }
         return name

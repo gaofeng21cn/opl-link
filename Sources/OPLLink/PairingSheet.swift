@@ -23,9 +23,9 @@ struct PairingSheet: View {
                                 .font(.subheadline).foregroundStyle(LinkTheme.muted)
                         }.padding(20).frame(maxWidth: .infinity, alignment: .leading).background(LinkTheme.surface, in: RoundedRectangle(cornerRadius: 18))
                         Button { Task { await model.pair(model.pairingInput, confirmed: true) } } label: {
-                            HStack { if model.connecting { ProgressView() }; Text("确认并连接").frame(maxWidth: .infinity) }.padding(.vertical, 7)
-                        }.buttonStyle(.borderedProminent).foregroundStyle(LinkTheme.onAccent).controlSize(.large).disabled(model.connecting).accessibilityIdentifier("confirmComputer")
-                        Button("重新扫描") { model.pairingCandidate = nil; model.pairingInput = ""; camera = true }.disabled(model.connecting)
+                            HStack { if model.pairing { ProgressView() }; Text("确认并连接").frame(maxWidth: .infinity) }.padding(.vertical, 7)
+                        }.buttonStyle(.borderedProminent).foregroundStyle(LinkTheme.onAccent).controlSize(.large).disabled(model.pairing).accessibilityIdentifier("confirmComputer")
+                        Button("重新扫描") { model.pairingCandidate = nil; model.pairingInput = ""; camera = true }.disabled(model.pairing)
                     } else {
                     Button { camera = true } label: { Label("扫描电脑上的二维码", systemImage: "camera").frame(maxWidth: .infinity).padding(.vertical, 7) }
                         .buttonStyle(.borderedProminent).foregroundStyle(LinkTheme.onAccent).controlSize(.large).buttonBorderShape(.capsule)
@@ -43,8 +43,8 @@ struct PairingSheet: View {
             }
             .background(LinkTheme.canvas)
             .navigationTitle("连接电脑").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { model.pairingCandidate = nil; model.pairingInput = ""; dismiss() }.disabled(model.connecting) } }
-            .interactiveDismissDisabled(model.connecting)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { model.pairingCandidate = nil; model.pairingInput = ""; dismiss() }.disabled(model.pairing) } }
+            .interactiveDismissDisabled(model.pairing)
             .sheet(isPresented: $camera) {
                 NavigationStack {
                     QRScanner { value in camera = false; Task { await model.pair(value) } }

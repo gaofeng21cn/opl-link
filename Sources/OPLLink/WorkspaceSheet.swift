@@ -4,7 +4,7 @@ import LinkCore
 
 struct PreviewFile: Identifiable { let url: URL; var id: String { url.absoluteString } }
 struct WorkspaceSheet: View {
-    let model: AppModel
+    let model: HostSession
     let threadID: String
     @Environment(\.dismiss) private var dismiss
     @State private var path = ""

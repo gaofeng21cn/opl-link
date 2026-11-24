@@ -14,6 +14,31 @@ final class OPLLinkUITests: XCTestCase {
         XCTAssertFalse(app.buttons["gatewaySubmitSignIn"].isEnabled)
         capture(app, "gateway-sign-in")
     }
+    func testAllComputersAndOneComputerKeepSameThreadIDsSeparate() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--demo-computers"]
+        app.launch()
+        let filter = app.buttons["computerFilter"]
+        XCTAssertTrue(filter.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["2 台已连接"].exists)
+        XCTAssertTrue(app.staticTexts["研究对话"].exists)
+        capture(app, "all-computers")
+        reveal(app.staticTexts["旅行对话"], in: app)
+        XCTAssertTrue(app.staticTexts["旅行对话"].exists)
+        for _ in 0..<4 where !filter.isHittable { app.swipeDown() }
+
+        filter.tap()
+        let travel = app.buttons["filter-computer-f8db4175-eb02-4a97-9fea-000000000002"]
+        XCTAssertTrue(travel.waitForExistence(timeout: 5))
+        travel.tap()
+        XCTAssertTrue(app.staticTexts["旅行对话"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["研究对话"].exists)
+        capture(app, "one-computer")
+        app.staticTexts["旅行对话"].tap()
+        XCTAssertTrue(app.textFields["messageComposer"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars.descendants(matching: .staticText).matching(NSPredicate(format: "label CONTAINS %@", "旅行对话")).firstMatch.exists)
+        capture(app, "conversation-on-selected-computer")
+    }
     func testScannedComputerRequiresIdentityConfirmation() {
         var url = URLComponents(); url.scheme = "opllink"; url.host = "pair"
         url.queryItems = [URLQueryItem(name: "serverUrl", value: "https://link.medopl.com"), URLQueryItem(name: "accountScope", value: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"), URLQueryItem(name: "hostDeviceId", value: "26fe3c55-eedc-40b5-bf07-5688fe9d3547"), URLQueryItem(name: "hostIdentityKey", value: "NYBy1jZYgNGu6jKa35EhODhR7SGijjt16WXQ0s0WYlQ"), URLQueryItem(name: "enrollmentToken", value: "public-preview-token-only"), URLQueryItem(name: "code", value: "public-preview-claim-not-valid"), URLQueryItem(name: "expiresAt", value: String(Int(Date().timeIntervalSince1970 * 1000) + 120000))]
@@ -41,7 +66,8 @@ final class OPLLinkUITests: XCTestCase {
     func testFirstRunAndNativeApprovalSheet() {
         let app = XCUIApplication(); app.launchArguments = ["--demo"]; app.launch()
         let approval = app.staticTexts["整理项目参考材料"]
-        XCTAssertTrue(approval.waitForExistence(timeout: 5)); approval.tap()
+        reveal(approval, in: app)
+        XCTAssertTrue(approval.isHittable); approval.tap()
         let request = app.buttons["pendingRequest"]
         XCTAssertTrue(request.waitForExistence(timeout: 5)); request.tap()
         XCTAssertTrue(app.buttons["approveOnce"].waitForExistence(timeout: 5))
@@ -59,6 +85,7 @@ final class OPLLinkUITests: XCTestCase {
         XCTAssertTrue(title.exists)
         XCTAssertTrue(app.staticTexts["transportPath"].label.contains("示例数据，未连接电脑"))
         XCTAssertTrue(app.staticTexts["局域网直连"].exists)
+        reveal(app.staticTexts["TURN 中继"], in: app)
         XCTAssertTrue(app.staticTexts["TURN 中继"].exists)
         capture(app, "connection-diagnostics")
     }
@@ -98,6 +125,13 @@ final class OPLLinkUITests: XCTestCase {
         capture(app, "keyboard-landscape")
         XCUIDevice.shared.orientation = .portrait
         XCTAssertTrue((app.textFields["messageComposer"].value as? String ?? "").contains("Draft stays here."))
+    }
+    private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
+        let list = app.collectionViews.firstMatch
+        for _ in 0..<4 where !element.isHittable {
+            if list.exists { list.swipeUp(velocity: .slow) }
+            else { app.swipeUp(velocity: .slow) }
+        }
     }
     private func capture(_ app: XCUIApplication, _ name: String) {
         let screenshot = XCTAttachment(screenshot: app.screenshot())

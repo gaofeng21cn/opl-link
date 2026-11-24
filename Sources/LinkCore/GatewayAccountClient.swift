@@ -3,6 +3,10 @@ import Foundation
 public struct GatewayAccountProfile: Codable, Equatable, Sendable {
     public let id: String
     public let email: String
+    public init(id: String, email: String) {
+        self.id = id
+        self.email = email
+    }
 }
 
 public enum GatewayLoginResult: Equatable, Sendable {
@@ -29,6 +33,13 @@ public struct GatewayHost: Identifiable, Equatable, Sendable {
     public let online: Bool
     public let lastSeenAt: Double?
     public let peer: RemotePeer
+    public var displayName: String { Connection.displayName(for: name) }
+    public init(name: String, online: Bool, lastSeenAt: Double?, peer: RemotePeer) {
+        self.name = name
+        self.online = online
+        self.lastSeenAt = lastSeenAt
+        self.peer = peer
+    }
 }
 
 /// Gateway account tokens go only to the fixed Gateway and the managed Link exchange.

@@ -179,6 +179,30 @@ test('Gateway account discovery and enrollment authorize one compatible host and
   assert.ok(!diskContents(temporary).includes(accountA));
 });
 
+test('two same-account hosts carry simultaneous independent encrypted sessions', async () => {
+  const first = await onlineHost(); const firstWire = wires.at(-1)!;
+  const second = await onlineHost(); const secondWire = wires.at(-1)!;
+  const phoneFirst = makeDevice('client'); const phoneSecond = makeDevice('client');
+  await Promise.all([advertise(first, true), advertise(second, true)]);
+  const { data } = await api(base, '/api/v1/link/account/hosts', { token: accountA });
+  assert.deepEqual(new Set(data.items.map((item: { deviceId: string }) => item.deviceId)), new Set([first.deviceId, second.deviceId]));
+  const enrolled = await Promise.all([accountEnroll(first, phoneFirst), accountEnroll(second, phoneSecond)]);
+  assert.deepEqual(enrolled.map(item => item.status), [200, 200]);
+  phoneFirst.credentials = enrolled[0]!.data; phoneSecond.credentials = enrolled[1]!.data;
+  assert.equal((await accountGrant(second, phoneFirst)).status, 403);
+  const [phoneFirstWire, phoneSecondWire] = await Promise.all([connectDevice(base, phoneFirst), connectDevice(base, phoneSecond)]);
+  wires.push(phoneFirstWire, phoneSecondWire);
+  await Promise.all([
+    encryptedRoundTrip(first, phoneFirst, firstWire, phoneFirstWire),
+    encryptedRoundTrip(second, phoneSecond, secondWire, phoneSecondWire),
+  ]);
+  await advertise(first, false);
+  await phoneFirstWire.closed();
+  assert.equal(phoneSecondWire.socket.readyState, WebSocket.OPEN);
+  assert.equal((await accountGrant(second, phoneSecond)).status, 200);
+  await encryptedRoundTrip(second, phoneSecond, secondWire, phoneSecondWire);
+});
+
 test('account host opt-out terminates account sessions and revocation survives restart', async () => {
   const host = await onlineHost(); const firstWire = wires.at(-1)!;
   const phone = makeDevice('client');

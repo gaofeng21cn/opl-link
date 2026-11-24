@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import Security
 import LinkCore
 import os
@@ -57,6 +58,7 @@ struct LocalPreferences: Codable {
     var uncertainOperations: Set<String>?
     var transportUsage: TransportUsage?
     var gatewayLogoutPending: Bool?
+    var pausedComputers: Set<String>?
     static var fileURL: URL {
         let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         return root.appendingPathComponent("LinkPreferences.json")
@@ -71,4 +73,9 @@ struct LocalPreferences: Codable {
             try JSONEncoder().encode(self).write(to: Self.fileURL, options: [.atomic, .completeFileProtection])
         } catch { /* The current in-memory draft remains available. No credential is written here. */ }
     }
+}
+
+@MainActor @Observable
+final class LinkPreferences {
+    var value = LocalPreferences.load()
 }

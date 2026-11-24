@@ -2,10 +2,11 @@ import SwiftUI
 import LinkCore
 
 struct RequestSheet: View {
-    @Bindable var model: AppModel
+    @Bindable var model: HostSession
     let request: PendingRequest
     @Environment(\.dismiss) private var dismiss
     @State private var page = 0
+    @FocusState private var editingAnswer: Bool
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var answers: [String: [String]] = [:]
     @State private var custom: [String: String] = [:]
@@ -78,20 +79,27 @@ struct RequestSheet: View {
                         .background((answers[questionID] ?? []).contains(label) ? LinkTheme.userMessage : LinkTheme.surface, in: RoundedRectangle(cornerRadius: 14))
                 }.buttonStyle(.plain)
             }
-            if current["isSecret"].bool == true {
-                SecureField("输入你的回答", text: Binding(get: { custom[questionID] ?? "" }, set: { custom[questionID] = $0; answers[questionID] = [] })).textFieldStyle(.roundedBorder).accessibilityIdentifier("questionAnswer")
-            } else {
-                TextField("或输入你的回答", text: Binding(get: { custom[questionID] ?? "" }, set: { custom[questionID] = $0; answers[questionID] = [] }), axis: .vertical)
-                    .lineLimit(2...6).padding(14).background(LinkTheme.surface, in: RoundedRectangle(cornerRadius: 14)).accessibilityIdentifier("questionAnswer")
+            let key = questionID
+            let answer = Binding(get: { custom[key] ?? "" }, set: { custom[key] = $0; answers[key] = [] })
+            Group {
+                if current["isSecret"].bool == true {
+                    SecureField("输入你的回答", text: answer).textFieldStyle(.roundedBorder)
+                } else {
+                    TextField("或输入你的回答", text: answer, axis: .vertical)
+                        .lineLimit(2...6).padding(14).background(LinkTheme.surface, in: RoundedRectangle(cornerRadius: 14))
+                }
             }
+            .id(key)
+            .focused($editingAnswer)
+            .accessibilityIdentifier("questionAnswer")
         }
     }
     @ViewBuilder private var actions: some View {
         if request.isQuestion {
             HStack(spacing: 12) {
-                if page > 0 { Button("上一题") { page -= 1 }.buttonStyle(.bordered).controlSize(.large) }
+                if page > 0 { Button("上一题") { editingAnswer = false; page -= 1 }.buttonStyle(.bordered).controlSize(.large) }
                 Button(page < questions.count - 1 ? "下一题" : "提交回答") {
-                    if page < questions.count - 1 { page += 1 }
+                    if page < questions.count - 1 { editingAnswer = false; page += 1 }
                     else {
                         var submitted = answers
                         for (key, text) in custom where !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { submitted[key] = [text] }
