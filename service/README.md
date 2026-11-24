@@ -57,13 +57,18 @@ The pinned `f214c5a` Gateway has no Host-grant authorization callback. `src/gran
 
 ## Account and enrollment API
 
-- `POST /api/v1/devices/register`: existing Gateway account Bearer plus strict upstream `{v:1,device}` with host role. The service validates active `user` or `admin` identity through Gateway `/api/v1/auth/me`. Both receive the same companion device grants; Gateway administrative authority is not forwarded. It returns the four upstream token fields plus `serverUrl` and opaque `accountScope`.
-- Scoped device REST calls and WSS use `X-OPL-Account`. Device-token Bearers remain independent of the Gateway account token.
-- An online Host creates `{ttlSeconds:120}` at `POST /api/v1/link/invitations`. The returned `enrollmentToken` admits one exact client descriptor at `POST /api/v1/link/enroll`. A client's identity and credentials belong to exactly one Host. Enrollment does not grant conversation access; the desktop's separate claim code travels only inside the pinned Noise channel.
-- Token expiry fields are integer Unix milliseconds. Enrollment additionally returns `hostDeviceId`. Refresh accepts `{deviceId,refreshToken}` and returns only the four token fields, preserving upstream refresh recovery.
-- An identical enrollment request can recover its original response within the invite lifetime in the same process. After a restart, an already-used invitation requires a fresh desktop QR; the service never persists plaintext credentials for recovery.
-- `DELETE /api/v1/link/devices/:id` permits the exact granting Host or client self and revokes that client's credentials/connections. A revoked client receives `403 DEVICE_REVOKED` before a fresh invitation is consumed, allowing an explicit new QR flow to create a new client identity. Automatic reconnect must preserve identity.
-- `DELETE /api/v1/devices/self` disconnects Host credentials or revokes client self; it never invokes model, billing or cloud resource operations.
+- **Same-Account Gateway Mode**:
+  - `PUT /api/v1/link/account/host`: Online Host publishes or disables its availability under the verified Gateway user (`enabled`).
+  - `GET /api/v1/link/account/hosts`: Authenticated Gateway client discovers online hosts owned by the same user.
+  - `POST /api/v1/link/account/enroll`: Authenticated Gateway client enrolls directly against an authorized same-account Host.
+  - `GET /api/v1/link/account/grants/:clientDeviceId`: Verifies an active account-scoped companion grant between Host and client.
+- **QR / Invitation Fallback Mode**:
+  - `POST /api/v1/link/invitations`: Online Host issues short-lived `{ttlSeconds:120}` enrollment tokens.
+  - `POST /api/v1/link/enroll`: Client redeems a one-time invitation token (`enrollmentToken`) against an exact Host (`hostDeviceId` + claim code arrives inside Noise).
+- **Device Registration & Revocation**:
+  - `POST /api/v1/devices/register`: Registers Host with Gateway `/api/v1/auth/me` verification (`user` or `admin` grants identical companion access without forwarding Gateway admin authority).
+  - Scoped device REST & WSS calls require `X-OPL-Account` + scoped device token; `refresh` rotates scoped tokens within policy.
+  - `DELETE /api/v1/link/devices/:id` & `DELETE /api/v1/devices/self`: Revoke client/Host credentials (`403 DEVICE_REVOKED`) without touching model, billing or Cloud state.
 
 ## Public qualification and image
 
