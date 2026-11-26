@@ -20,6 +20,10 @@ on:
         required: false
         default: ''
         type: string
+      expected_catalog_source_commit:
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -30,13 +34,14 @@ permissions:
 jobs:
   publish-package:
     if: github.ref == 'refs/heads/main'
-    uses: gaofeng21cn/one-person-lab/.github/workflows/publish-package.yml@4af7b9f45074a2361a7c1fe722dfac5dc968362c
+    uses: gaofeng21cn/one-person-lab/.github/workflows/publish-package.yml@e73718a2a2ef760cb1fddd57d8b922960f9d9762
     with:
       package_id: opl-link-desktop-connector
-      expected_framework_source_commit: 4af7b9f45074a2361a7c1fe722dfac5dc968362c
+      expected_framework_source_commit: e73718a2a2ef760cb1fddd57d8b922960f9d9762
       expected_package_version: ${{ inputs.expected_package_version }}
       expected_owner_source_commit: ${{ inputs.expected_owner_source_commit }}
       expected_latest_stable_predecessor: ${{ inputs.expected_latest_stable_predecessor }}
       publication_request_id: ${{ inputs.publication_request_id }}
       automation_source_run_id: ${{ inputs.automation_source_run_id }}
+      expected_catalog_source_commit: ${{ inputs.expected_catalog_source_commit }}
     secrets: inherit
