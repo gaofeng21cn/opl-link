@@ -63,15 +63,26 @@ jobs:
     needs: runner
     if: ${{ !cancelled() }}
     runs-on: ${{ fromJSON(needs.runner.outputs.labels || '["macos-15"]') }}
-    env:
-      OPL_LINK_SWIFT_SCRATCH: ${{ runner.environment == 'self-hosted' && format('{0}/opl-link-ci/swift-tests', runner.tool_cache) || format('{0}/opl-link-swift-tests', runner.temp) }}
-      OPL_LINK_DERIVED_DATA: ${{ runner.environment == 'self-hosted' && format('{0}/opl-link-ci/derived', runner.tool_cache) || format('{0}/opl-link-derived', runner.temp) }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Prepare build cache directories
-        run: mkdir -p "$OPL_LINK_SWIFT_SCRATCH" "$OPL_LINK_DERIVED_DATA"
+        env:
+          RUNNER_ENV: ${{ runner.environment }}
+          RUNNER_TOOL_CACHE: ${{ runner.tool_cache }}
+          RUNNER_TMP_DIR: ${{ runner.temp }}
+        run: |
+          if [ "$RUNNER_ENV" = "self-hosted" ]; then
+            swift_scratch="$RUNNER_TOOL_CACHE/opl-link-ci/swift-tests"
+            derived_data="$RUNNER_TOOL_CACHE/opl-link-ci/derived"
+          else
+            swift_scratch="$RUNNER_TMP_DIR/opl-link-swift-tests"
+            derived_data="$RUNNER_TMP_DIR/opl-link-derived"
+          fi
+          mkdir -p "$swift_scratch" "$derived_data"
+          echo "OPL_LINK_SWIFT_SCRATCH=$swift_scratch" >> "$GITHUB_ENV"
+          echo "OPL_LINK_DERIVED_DATA=$derived_data" >> "$GITHUB_ENV"
       - name: Test LinkCore behavior
         run: swift test --scratch-path "$OPL_LINK_SWIFT_SCRATCH"
       - name: Verify Release endpoint policy
