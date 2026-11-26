@@ -63,13 +63,18 @@ jobs:
     needs: runner
     if: ${{ !cancelled() }}
     runs-on: ${{ fromJSON(needs.runner.outputs.labels || '["macos-15"]') }}
+    env:
+      OPL_LINK_SWIFT_SCRATCH: ${{ runner.environment == 'self-hosted' && format('{0}/opl-link-ci/swift-tests', runner.tool_cache) || format('{0}/opl-link-swift-tests', runner.temp) }}
+      OPL_LINK_DERIVED_DATA: ${{ runner.environment == 'self-hosted' && format('{0}/opl-link-ci/derived', runner.tool_cache) || format('{0}/opl-link-derived', runner.temp) }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Prepare build cache directories
+        run: mkdir -p "$OPL_LINK_SWIFT_SCRATCH" "$OPL_LINK_DERIVED_DATA"
       - name: Test LinkCore behavior
-        run: swift test --scratch-path "$RUNNER_TEMP/opl-link-swift-tests"
+        run: swift test --scratch-path "$OPL_LINK_SWIFT_SCRATCH"
       - name: Verify Release endpoint policy
-        run: swift test --configuration release --scratch-path "$RUNNER_TEMP/opl-link-swift-tests" --filter testDecodedEndpointIsRevalidatedBeforeRequest
+        run: swift test --configuration release --scratch-path "$OPL_LINK_SWIFT_SCRATCH" --filter testDecodedEndpointIsRevalidatedBeforeRequest
       - name: Build unsigned iOS Simulator app
-        run: xcodebuild -project OPLLink.xcodeproj -scheme OPLLink -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/opl-link-derived" CODE_SIGNING_ALLOWED=NO build
+        run: xcodebuild -project OPLLink.xcodeproj -scheme OPLLink -destination 'generic/platform=iOS Simulator' -derivedDataPath "$OPL_LINK_DERIVED_DATA" CODE_SIGNING_ALLOWED=NO build
