@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http';
 import { createHmac, createHash, randomBytes, randomUUID } from 'node:crypto';
-import { mkdirSync, chmodSync, readFileSync, readdirSync, writeFileSync, renameSync, lstatSync, existsSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync, renameSync, lstatSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import type { Duplex } from 'node:stream';
 import { z } from 'zod';
@@ -139,11 +139,9 @@ export function createRelayService(config: RelayConfig) {
   const dataDir = path.resolve(config.dataDir);
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   if (!lstatSync(dataDir).isDirectory() || lstatSync(dataDir).isSymbolicLink()) throw new Error('Invalid data directory.');
-  chmodSync(dataDir, 0o700);
   const accountDir = path.join(dataDir, 'accounts');
   mkdirSync(accountDir, { recursive: true, mode: 0o700 });
   if (lstatSync(accountDir).isSymbolicLink()) throw new Error('Invalid account directory.');
-  chmodSync(accountDir, 0o700);
   const knownScopes = new Set(readdirSync(accountDir, { withFileTypes: true }).filter(x => x.isDirectory() && SCOPE.test(x.name)).map(x => x.name));
   if (knownScopes.size > maxAccounts) throw new Error('Stored account count exceeds service capacity.');
   const hubs = new Map<string, Hub>();
@@ -205,7 +203,6 @@ export function createRelayService(config: RelayConfig) {
     const directory = path.join(accountDir, scope);
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     if (!lstatSync(directory).isDirectory() || lstatSync(directory).isSymbolicLink()) throw apiError('STORE_UNAVAILABLE', 503);
-    chmodSync(directory, 0o700);
     const stateFile = path.join(directory, 'state.json');
     const metaFile = path.join(directory, 'grants.json');
     const accountAccessFile = path.join(directory, 'account-access.json');
