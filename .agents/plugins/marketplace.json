@@ -3,18 +3,5 @@
   "interface": {
     "displayName": "OPL Link"
   },
-  "plugins": [
-    {
-      "name": "opl-link-desktop-connector",
-      "source": {
-        "source": "local",
-        "path": "./packages/opl-link-desktop-connector"
-      },
-      "policy": {
-        "installation": "AVAILABLE",
-        "authentication": "ON_INSTALL"
-      },
-      "category": "Developer Tools"
-    }
-  ]
+  "plugins": []
 }
