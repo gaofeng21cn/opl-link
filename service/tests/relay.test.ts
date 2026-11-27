@@ -66,11 +66,24 @@ afterEach(async () => {
 });
 
 test('real scoped WebSockets relay a pinned Noise round trip and reject another account before revocation closes the channel', async () => {
+  const requests: string[] = [];
+  app.server.on('request', req => { requests.push(req.url!); });
   const result = await qualifyPublic({ gatewayAccessToken: accountA, otherAccountAccessToken: accountB }, base);
   assert.deepEqual(result, { schema: 'opl_link_public_qualification.v1', ok: true, origin: base, health: true, wssRelay: true, encryptedRoundTrip: true, accountIsolation: true, revocationClosesConnection: true });
+  assert.equal(requests[0], '/healthz');
   const stored = diskContents(temporary);
   assert.ok(!stored.includes(accountA)); assert.ok(!stored.includes(accountB));
   assert.ok(!stored.includes('OPL_LINK_RELAY_REQUEST')); assert.ok(!stored.includes('OPL_LINK_RELAY_RESPONSE'));
+});
+
+test('public qualification uses the explicit readiness path and rejects invalid paths before sending requests', async () => {
+  const requests: string[] = [];
+  app.server.on('request', req => { requests.push(req.url!); });
+  const input = { gatewayAccessToken: accountA, otherAccountAccessToken: accountB };
+  await assert.rejects(() => qualifyPublic(input, base, { healthPath: '/readyz?probe=1' as '/readyz' }), /Invalid health path/);
+  assert.deepEqual(requests, []);
+  assert.equal((await qualifyPublic(input, base, { healthPath: '/readyz' })).health, true);
+  assert.equal(requests[0], '/readyz');
 });
 
 test('Gateway validation accepts active user/admin with identical grants and rejects inactive/unknown/client/extra or duplicate input', async () => {
