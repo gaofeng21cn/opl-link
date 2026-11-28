@@ -15,11 +15,33 @@ const ice = parseIceConfig({
   DSH_SERVER_TURN_SECRET: process.env.OPL_LINK_TURN_SECRET_FILE ? readFileSync(process.env.OPL_LINK_TURN_SECRET_FILE, 'utf8').trim() : undefined,
   DSH_SERVER_TURN_TTL_SECONDS: process.env.OPL_LINK_TURN_TTL_SECONDS,
 });
+const cloudOrigin = process.env.OPL_CLOUD_ORIGIN?.trim().replace(/\/+$/, '');
+const grantPublicKeyRaw = process.env.OPL_CLOUD_GRANT_PUBLIC_KEY?.trim();
+const grantPublicKeyFile = process.env.OPL_CLOUD_GRANT_PUBLIC_KEY_FILE?.trim();
+const jwksUrl = process.env.OPL_CLOUD_JWKS_URL?.trim() || (cloudOrigin ? `${cloudOrigin}/.well-known/opl-grant-jwks.json` : undefined);
+const grantIssuer = process.env.OPL_CLOUD_ISSUER?.trim() || cloudOrigin;
+const requireCloudGrant = process.env.OPL_LINK_REQUIRE_CLOUD_GRANT === '1' || process.env.OPL_LINK_REQUIRE_CLOUD_GRANT === 'true';
+if (requireCloudGrant && !grantIssuer && !grantPublicKeyRaw && !grantPublicKeyFile && !jwksUrl) {
+  throw new Error('OPL_LINK_REQUIRE_CLOUD_GRANT requires Cloud issuer/JWKS or static public key configuration.');
+}
+const cloudGrant = (cloudOrigin || grantPublicKeyRaw || grantPublicKeyFile || jwksUrl)
+  ? {
+      issuer: grantIssuer,
+      audience: process.env.OPL_CLOUD_AUDIENCE?.trim() || 'opl-link-relay',
+      service: process.env.OPL_CLOUD_SERVICE_ID?.trim() || 'link_relay',
+      publicKeyRaw: grantPublicKeyRaw,
+      publicKeyFile: grantPublicKeyFile,
+      jwksUrl,
+      scopeOrigin: process.env.OPL_CLOUD_SCOPE_ORIGIN?.trim() || undefined,
+      allowGatewayFallback: !requireCloudGrant,
+    }
+  : undefined;
 const app = createRelayService({
   publicOrigin: process.env.OPL_LINK_PUBLIC_ORIGIN ?? 'https://link.medopl.com',
   gatewayOrigin: process.env.OPL_LINK_GATEWAY_ORIGIN ?? 'https://gateway.medopl.com',
   dataDir: process.env.OPL_LINK_DATA_DIR ?? '/data', serverSecret: secret,
   ice,
+  cloudGrant,
   maxAccounts: number('OPL_LINK_MAX_ACCOUNTS'), maxConnections: number('OPL_LINK_MAX_CONNECTIONS'),
   maxConnectionsPerAccount: number('OPL_LINK_MAX_CONNECTIONS_PER_ACCOUNT'),
 });
