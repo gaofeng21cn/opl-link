@@ -9,6 +9,7 @@ import { Store, ApiError, hash } from '../vendor/dsh-remote/apps/server/src/stor
 import { Logger } from '../vendor/dsh-remote/apps/server/src/logger.js';
 import { buildIceServers, parseIceConfig, type IceConfig } from '../vendor/dsh-remote/apps/server/src/ice.js';
 import { requireHostGrant } from './grant-control.js';
+import { CloudGrantVerifier, type CloudGrantConfig } from './cloud-grant.js';
 import { hostDeviceDescriptorSchema, clientDeviceDescriptorSchema, deviceRegistrationRequestSchema, deviceRefreshRequestSchema, parseWireJson, type AccountDeviceDescriptor } from '../vendor/dsh-remote/packages/protocol/src/index.js';
 
 const SCOPE = /^[A-Za-z0-9_-]{43}$/;
@@ -47,6 +48,7 @@ export interface RelayConfig {
   serverSecret: Uint8Array;
   gatewayOrigin?: string;
   gatewayFetch?: (url: string, init: RequestInit) => Promise<Response>;
+  cloudGrant?: CloudGrantConfig;
   maxAccounts?: number;
   maxConnections?: number;
   maxConnectionsPerAccount?: number;
@@ -123,6 +125,15 @@ async function boundedResponse(response: Response): Promise<unknown> {
 export function createRelayService(config: RelayConfig) {
   const publicOrigin = origin(config.publicOrigin, config.allowInsecureLoopbackForTests);
   const gatewayOrigin = origin(config.gatewayOrigin ?? 'https://gateway.medopl.com', config.allowInsecureLoopbackForTests);
+  const cloudGrantVerifier = config.cloudGrant
+    ? new CloudGrantVerifier({
+        ...config.cloudGrant,
+        allowInsecureLoopbackForTests: config.allowInsecureLoopbackForTests,
+      })
+    : null;
+  const cloudGrantScopeOrigin = cloudGrantVerifier
+    ? origin(config.cloudGrant?.scopeOrigin ?? gatewayOrigin, config.allowInsecureLoopbackForTests)
+    : undefined;
   if (config.ice?.turnUsername !== undefined || config.ice?.turnPassword !== undefined) throw new Error('Static TURN credentials are not supported.');
   const ice = parseIceConfig({
     DSH_SERVER_STUN_URLS: (config.ice?.stunUrls ?? ['stun:stun.cloudflare.com:3478']).join(','),
@@ -284,6 +295,19 @@ export function createRelayService(config: RelayConfig) {
   async function verifyGateway(req: IncomingMessage): Promise<string> {
     rate(req, 'identity', 60);
     const token = bearer(req);
+    if (cloudGrantVerifier) {
+      if (token.split('.').length === 3) {
+        const verified = await cloudGrantVerifier.verify(token);
+        if (verified) {
+          return createHmac('sha256', secret)
+            .update(`opl-link-account\0${cloudGrantScopeOrigin}\0${verified.actorId}`)
+            .digest('base64url');
+        }
+      }
+      if (config.cloudGrant?.allowGatewayFallback === false) {
+        throw apiError('AUTH_INVALID', 401);
+      }
+    }
     if (activeGatewayRequests >= 16) throw apiError('RATE_LIMITED', 429);
     activeGatewayRequests++;
     try {
