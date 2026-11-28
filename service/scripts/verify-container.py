@@ -71,6 +71,8 @@ allow-loopback-peers
                          '-e', 'OPL_LINK_TURN_URLS=turn:fixture.invalid:3478?transport=udp']
             run(*args, image)
             wait_health(name)
+            ready = run('docker', 'exec', name, 'node', '-e', "fetch('http://127.0.0.1:8788/readyz').then(async r=>{if(r.status!==200||JSON.stringify(await r.json())!=='{\"status\":\"ok\"}')process.exit(1)}).catch(()=>process.exit(1))")
+            assert ready == '', ready
             security = run('docker', 'exec', name, 'node', '-e', "const f=require('fs');for(const p of f.readdirSync('/proc').filter(x=>/^\\d+$/.test(x))){try{const s=f.readFileSync('/proc/'+p+'/status','utf8');if(/^Name:\\s+(node|turnserver)$/m.test(s)&&(!/^Uid:\\s+1000\\s+1000/m.test(s)||!/^CapEff:\\s+0+$/m.test(s)||!/^NoNewPrivs:\\s+1$/m.test(s)))process.exitCode=1}catch{}}")
             if turn:
                 for transport in [[], ['-t']]:
@@ -85,6 +87,7 @@ allow-loopback-peers
                 run('docker', 'stop', '-t', '12', name, timeout=20)
                 assert run('docker', 'inspect', '-f', '{{.State.ExitCode}}', name) == '0'
         print(json.dumps({'relay_only': True, 'bundled_turn': True, 'authenticated_turn_traffic': True,
+                          'readyz': True,
                           'uid_1000_no_capabilities': True, 'graceful_shutdown': True, 'child_failure_fails_container': True}))
 finally:
     for container in containers:

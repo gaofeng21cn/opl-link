@@ -8,6 +8,13 @@ import { NoiseIkSession, createNoisePrologue, generateKeyPair, fromBase64Url, to
 export type TokenPair = { accessToken: string; refreshToken: string; accessTokenExpiresAt: number; refreshTokenExpiresAt: number };
 export type Registration = TokenPair & { accountScope: string; serverUrl: string; hostDeviceId?: string };
 export type TestDevice = AccountDeviceDescriptor & { keys: ReturnType<typeof generateKeyPair>; credentials?: Registration };
+export type QualificationOptions = { healthPath?: '/healthz' | '/readyz' };
+
+function selectedHealthPath(options: QualificationOptions = {}): '/healthz' | '/readyz' {
+  const healthPath = options.healthPath ?? '/healthz';
+  if (healthPath !== '/healthz' && healthPath !== '/readyz') throw new Error('Invalid health path.');
+  return healthPath;
+}
 
 export function makeDevice(role: 'host' | 'client'): TestDevice {
   const keys = generateKeyPair();
@@ -98,10 +105,11 @@ export async function encryptedRoundTrip(host: TestDevice, client: TestDevice, h
   } finally { initiator.destroy(); responder.destroy(); }
 }
 
-export async function qualifyPublic(input: { gatewayAccessToken: string; otherAccountAccessToken: string }, origin = 'https://link.medopl.com') {
+export async function qualifyPublic(input: { gatewayAccessToken: string; otherAccountAccessToken: string }, origin = 'https://link.medopl.com', options: QualificationOptions = {}) {
+  const healthPath = selectedHealthPath(options);
   const wires: Wire[] = []; const hosts: TestDevice[] = []; const clients: Array<{ host: TestDevice; client: TestDevice }> = [];
   try {
-    assert.equal((await api(origin, '/healthz')).status, 200);
+    assert.equal((await api(origin, healthPath)).status, 200);
     const host = await registerHost(origin, input.gatewayAccessToken); hosts.push(host);
     const h = await connectDevice(origin, host); wires.push(h);
     const client = await enroll(origin, host); clients.push({ host, client });
