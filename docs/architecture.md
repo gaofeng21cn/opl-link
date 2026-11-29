@@ -12,7 +12,7 @@ App 的[手机扩展合同](https://github.com/gaofeng21cn/one-person-lab-app/bl
 
 本仓 `service/` 实现托管 Node Relay，固定复用 MIT DSH Remote Gateway/Store/crypto/protocol 原字节。每个经 Gateway 验证的有效普通或管理员账户使用独立 Gateway/Store 和虚拟 HTTP server；两种角色取得相同伴侣设备权限，不传递 Gateway 管理权限。公共 upgrade 路径按 scope 分发后，仍由上游设备 token 完成 hello 鉴权。设备目录与连接再按准确 Host grant 过滤。持久文件保存 token hash、账户设备和授权关系，短时 enrollment 响应只保存在内存；不保存 Gateway token、密码或本机业务 claim。
 
-服务构建由本仓镜像 workflow 持有，输出 immutable digest、provenance 与 receipt；`opl-instance-medopl` 持有域名/证书、持久 secret/volume、单副本单 writer 部署及公网资格。更新沿用持久 secret，保持账户 scope 与 Store verifier 稳定。详细环境与验收入口见[服务工程说明](../service/README.md)。
+服务构建由本仓镜像 workflow 持有，输出 immutable digest、provenance 与 receipt；独立部署实例（如受托管的生产运维基础设施）持有域名/证书、持久 secret/volume、单副本单 writer 部署及公网资格。更新沿用持久 secret，保持账户 scope 与 Store verifier 稳定。详细环境与验收入口见[服务工程说明](../service/README.md)。
 
 服务端默认交付为一个镜像、一个容器：固定上游 Relay 与官方 coturn 保持独立程序，在同一入口下启动和停止。
 配置 TURN 后，任一子进程意外退出都会终止整体；健康检查覆盖两条服务路径。未配置 TURN 时仍可运行 Relay。
@@ -64,3 +64,7 @@ SSE 复用原有 UTF-8 字节 parser，保留 LF/CRLF 空行边界。达到 64 M
 网络、RTC 分片和 loopback 使用 DSH Remote v1 协议；Noise 状态机使用固定版本的 Swift 开源库，ICE/NAT 使用持续维护的 BSD WebRTC 运行时。DSH Go 用于界面研究，未复制其界面源码或素材。旧 Ably、腾讯 IM、Cloudflare Worker、独立 Connector、Go 配对服务和私有加密 envelope 不进入当前运行路径。
 
 原生目录使用 canonical project identity，显式 temporary 标记和 Studio 同源的旧 scratch 目录规则将无项目会话投影到单独的临时对话分组；同一 thread ID 的重叠列表记录仅保留最新 owner 快照。NWPathMonitor 监听前台路由变化，通过原有 connectSelected epoch／Noise 重建路径恢复；不重放业务 mutation。
+
+### 上游 `f214c5a` Host-grant 适配边界
+
+固定的上游 `f214c5a` DSH Remote Gateway 尚未提供内置 Host-grant 授权回调，因此 `service/src/grant-control.ts` 组合了公开的 peer Map 注册点与 WebSocket `EventEmitter` 消息监听器：仅在 `connect.request` 前叠加精确的 OPL Host/client 授权检查，其余协议状态机与连接生命周期完全委托给原始监听器处理。若检测到监听注册顺序漂移会按 fail-closed 拒连；待上游提供原生授权回调时再替换该适配器。socket 替换、迟到帧、监听异常与撤销均有对应自动化测试，日志中抑制 socket 地址且不记录 SDP/ICE 凭据或内容。

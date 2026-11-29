@@ -10,9 +10,10 @@ Apple Developer 持有签名与 provisioning，App Store Connect 持有构建处
 ## 构建、导出与上传
 
 每次上传构建递增 `project.yml` 的 `CURRENT_PROJECT_VERSION` 并重新生成工程，在
-源码测试、模拟器构建及原生交互验收通过后执行同一归档流程：
+源码测试、模拟器构建及原生交互验收通过后通过环境变量传入你的 Apple Developer Team ID 执行同一归档流程（仓库本身不硬编码个人 Team ID）：
 
 ```sh
+export OPL_APPLE_TEAM_ID=<YOUR_10_CHAR_TEAM_ID>
 node scripts/distribute-ios.mjs archive /absolute/private/output
 node scripts/distribute-ios.mjs export /absolute/private/output
 # 核对归档版本、bundle ID、签名与导出 IPA 后上传：

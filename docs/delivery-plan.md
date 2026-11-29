@@ -24,5 +24,5 @@ Node Relay / coturn 服务镜像（`service/`），并通过跨端合同与 `opl
 | 客户端核心 & 合同 | `npm test` 验证必需资源、本地文档链接、Relay/Noise/RTCH 帧解码与 `LinkCore` 状态边界 |
 | 托管 Relay 服务 | `npm run check --prefix service && npm test --prefix service && npm run build --prefix service` 校验账户隔离、`account/*` / `invitations` / `enroll` / `devices` API 与 GRANT 控制 |
 | 一体化服务镜像 | `.github/workflows/link-service.yml` 发布 `ghcr.io/gaofeng21cn/opl-link-service` immutable digest 与 provenance receipt |
-| 公网基础设施 | `opl-instance-medopl` 运行 `service/scripts/qualify-public.mjs` 验证真实公网 WSS、Noise、双账号隔离、撤销与 TURN |
+| 公网基础设施 | 由独立部署实例运行 `service/scripts/qualify-public.mjs` 验证真实公网 WSS、Noise、双账号隔离、撤销与 TURN |
 | 原生模拟器 / 真机 | Xcode 未签名模拟器构建及 iPhone / iPhone Duo / iPad UI 测试覆盖排版、键盘、横竖屏与折叠连续性；真机业务及 TestFlight 需独立安装回读 |
