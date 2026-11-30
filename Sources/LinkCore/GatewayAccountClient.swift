@@ -42,10 +42,11 @@ public struct GatewayHost: Identifiable, Equatable, Sendable {
     }
 }
 
-/// Gateway account tokens go only to the fixed Gateway and the managed Link exchange.
+/// The fixed OPL Cloud endpoint exchanges the Gateway session for a Link Relay grant.
 /// Business requests still use a scoped per-host connection over Noise.
 public actor GatewayAccountClient {
     static let gateway = URL(string: "https://gateway.medopl.com/")!
+    private static let cloudGrantURL = URL(string: "https://cloud.medopl.com/api/v2/client/service-grant")!
     private let origin: RemoteServiceOrigin
     private let store: any GatewaySessionStore
     private let session: URLSession
@@ -55,6 +56,7 @@ public actor GatewayAccountClient {
     private var signingOut = false
     private var renewal: Task<GatewaySession, Error>?
     private var enrollments: Set<String> = []
+    private var relayGrant: (token: String, expiresAt: Date)?
 
     public init(store: any GatewaySessionStore) {
         self.init(store: store, session: LinkAPI.makeSession(NoRedirectDelegate()))
@@ -165,6 +167,7 @@ public actor GatewayAccountClient {
         let previous = current
         generation = UUID()
         current = nil
+        relayGrant = nil
         pendingVerification = nil
         renewal?.cancel()
         renewal = nil
@@ -215,17 +218,44 @@ public actor GatewayAccountClient {
     private func exchange(_ path: String, method: String = "GET", body: JSONValue? = nil, attempt: UUID, scope: String? = nil, reconcileResult: Bool = false) async throws -> JSONValue {
         guard let current else { throw Self.sessionExpired }
         try check(attempt)
-        let active = try await validSession(current, attempt: attempt)
-        let value: JSONValue
-        do {
-            value = try await request(origin.url, path: path, method: method, body: body, token: active.accessToken, scope: scope)
-        } catch LinkError.server(401, "AUTH_INVALID", _) {
-            let fresh = try await refresh(active, attempt: attempt)
-            do { value = try await request(origin.url, path: path, method: method, body: body, token: fresh.accessToken, scope: scope) }
-            catch LinkError.server(401, "AUTH_INVALID", _) { throw Self.sessionExpired }
-        }
+        let token = try await linkGrant(for: current, attempt: attempt)
+        try check(attempt)
+        let value = try await request(origin.url, path: path, method: method, body: body, token: token, scope: scope)
         if !reconcileResult { try check(attempt) }
         return value
+    }
+
+    private func linkGrant(for session: GatewaySession, attempt: UUID) async throws -> String {
+        if let relayGrant, relayGrant.expiresAt.timeIntervalSinceNow > 30 { return relayGrant.token }
+        let active = try await validSession(session, attempt: attempt)
+        let value: JSONValue
+        do {
+            value = try await requestLinkGrant(accessToken: active.accessToken)
+        } catch LinkError.server(401, _, _) {
+            let fresh = try await refresh(active, attempt: attempt)
+            do { value = try await requestLinkGrant(accessToken: fresh.accessToken) }
+            catch LinkError.server(401, _, _) { throw Self.sessionExpired }
+        }
+        try check(attempt)
+        guard value["service"].string == "link_relay", value["enabled"].bool == true,
+              value["actor_id"].string == session.profile.id, value["origin"].string == RemoteServiceOrigin.production,
+              let expiration = value["expires_at"].string,
+              let expiresAt = ISO8601DateFormatter().date(from: expiration), expiresAt > Date() else {
+            throw LinkError.invalidResponse
+        }
+        let token = try Self.token(value["grant_token"])
+        relayGrant = (token, expiresAt)
+        return token
+    }
+
+    private func requestLinkGrant(accessToken: String) async throws -> JSONValue {
+        do {
+            return try await request(Self.cloudGrantURL, method: "POST", body: .object([
+                "service": .string("link_relay"), "scope": .string("device:enroll")
+            ]), token: accessToken)
+        } catch LinkError.server(403, _, _) {
+            throw LinkError.server(403, "service_not_entitled", "此 OPL 账号尚未开通 OPL Link 远程访问。")
+        }
     }
 
     private func validSession(_ session: GatewaySession, attempt: UUID) async throws -> GatewaySession {
@@ -270,7 +300,11 @@ public actor GatewayAccountClient {
     }
 
     private func request(_ base: URL, path: String, method: String, body: JSONValue? = nil, token: String? = nil, scope: String? = nil) async throws -> JSONValue {
-        var request = URLRequest(url: base.appendingPathComponent("api/v1/" + path))
+        try await request(base.appendingPathComponent("api/v1/" + path), method: method, body: body, token: token, scope: scope)
+    }
+
+    private func request(_ url: URL, method: String, body: JSONValue? = nil, token: String? = nil, scope: String? = nil) async throws -> JSONValue {
+        var request = URLRequest(url: url)
         request.httpMethod = method
         request.timeoutInterval = 12
         request.setValue("application/json", forHTTPHeaderField: "Accept")
