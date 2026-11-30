@@ -689,6 +689,20 @@ dialog::backdrop {
   gap: 10px;
 }
 
+.archived-view-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  margin: 0 2px 4px;
+  border-radius: 9px;
+  background: var(--inset);
+  border: 1px solid var(--border-subtle);
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
 .sidebar-empty {
   margin: 24px 12px;
   font-size: 13px;

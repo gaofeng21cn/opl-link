@@ -170,3 +170,62 @@ test("Antigravity strips wrapper tags, reads SQLite/annotations metadata and hid
   assert.equal(fullChild.id, "sess-child");
 });
 
+test("Antigravity separates archived threads via pbtxt annotations and SQLite FTS for both Desktop and CLI", { timeout: 6000 }, async t => {
+  const home = await temporary(t);
+  await mkdir(join(home, "annotations"), { recursive: true });
+  await transcript(home, "active-1", [{ step_index: 0, type: "USER_INPUT", content: "Active work", status: "DONE" }]);
+  await transcript(home, "arch-pbtxt-notitle", [{ step_index: 0, type: "USER_INPUT", content: "Old pbtxt task", status: "DONE" }]);
+  await transcript(home, "arch-fts-only", [{ step_index: 0, type: "USER_INPUT", content: "Old fts task", status: "DONE" }]);
+  await transcript(home, "acp-archived", [{ step_index: 0, type: "USER_INPUT", content: "Archived ACP session", status: "DONE" }]);
+  await writeFile(join(home, "annotations", "arch-pbtxt-notitle.pbtxt"), "archived:true last_user_view_time:{seconds:1770000000}");
+  await writeFile(join(home, "annotations", "acp-archived.pbtxt"), "archived:true");
+  await writeFile(join(home, "annotations", "active-1.pbtxt"), 'title:"Active annotated archived:true example" archived:false');
+
+  const sqliteMod = await import("node:sqlite") as { DatabaseSync?: new (p: string) => { exec(s: string): void; close(): void } };
+  if (sqliteMod.DatabaseSync) {
+    const db = new sqliteMod.DatabaseSync(join(home, "conversation_summaries.db"));
+    db.exec(`
+      CREATE TABLE conversation_summaries (
+        conversation_id TEXT PRIMARY KEY,
+        title TEXT,
+        preview TEXT,
+        workspace_uris TEXT,
+        status TEXT,
+        parent_conversation_id TEXT,
+        nesting_depth INTEGER,
+        last_modified_time TEXT
+      );
+      CREATE TABLE conversations_fts (
+        conversation_id TEXT,
+        archived INTEGER
+      );
+      INSERT INTO conversation_summaries VALUES
+        ('active-1', 'Active Annotated', 'Active', '["file:///Users/me/repo"]', 'CASCADE_RUN_STATUS_IDLE', '', 0, '2026-11-30T07:00:00Z'),
+        ('arch-fts-only', 'Archived via FTS', 'Old', '["file:///Users/me/repo"]', 'CASCADE_RUN_STATUS_IDLE', '', 0, '2026-11-29T07:00:00Z');
+      INSERT INTO conversations_fts VALUES ('arch-fts-only', 1), ('active-1', 0);
+    `);
+    db.close();
+  }
+
+  const desktop = new AntigravityDesktopAdapter({ home });
+  t.after(() => desktop.stop());
+  await desktop.start();
+
+  const activeList = (await desktop.listThreads({ archived: false })).data;
+  assert.ok(activeList.some(item => item.id === "active-1"));
+  assert.ok(!activeList.some(item => item.id === "arch-pbtxt-notitle"));
+  if (sqliteMod.DatabaseSync) assert.ok(!activeList.some(item => item.id === "arch-fts-only"));
+
+  const archivedList = (await desktop.listThreads({ archived: true })).data;
+  assert.ok(archivedList.some(item => item.id === "arch-pbtxt-notitle" && item.archived === true));
+  if (sqliteMod.DatabaseSync) assert.ok(archivedList.some(item => item.id === "arch-fts-only" && item.archived === true));
+  assert.ok(!archivedList.some(item => item.id === "active-1"));
+
+  const cli = new AntigravityCliAdapter({ home, cwd: home, env: { PATH: home } });
+  t.after(() => cli.stop());
+  await cli.start();
+  const cliActive = (await cli.listThreads({ archived: false })).data;
+  assert.ok(cliActive.some(item => item.id === "active-1"));
+  assert.ok(!cliActive.some(item => item.id === "acp-archived"));
+});
+

@@ -115,6 +115,13 @@ interface SummaryRecord {
   preview: string;
   workspace: string;
   isChild: boolean;
+  archived: boolean;
+}
+
+interface AnnotationRecord {
+  title: string;
+  archived?: boolean;
+  stamp: string;
 }
 
 interface SummaryIndex {
@@ -168,6 +175,18 @@ export class AntigravityBrain {
       if (!mod.DatabaseSync) throw new Error("DatabaseSync unavailable");
       db = new mod.DatabaseSync(dbPath, { readOnly: true });
       db.exec("PRAGMA busy_timeout = 200;");
+      const ftsArchived = new Set<string>();
+      try {
+        const archivedRows = db.prepare(
+          "SELECT conversation_id FROM conversations_fts WHERE archived = 1 GROUP BY conversation_id"
+        ).all();
+        for (const row of archivedRows) {
+          const id = string(row.conversation_id);
+          if (safeSessionId(id)) ftsArchived.add(id);
+        }
+      } catch {
+        // Ignore when SQLite index lacks conversations_fts.
+      }
       const list = db.prepare(
         "SELECT conversation_id, title, preview, workspace_uris, parent_conversation_id, nesting_depth FROM conversation_summaries"
       ).all();
@@ -179,7 +198,13 @@ export class AntigravityBrain {
           preview: cleanTitleCandidate(string(row.preview), 180),
           workspace: parseWorkspaceUris(row.workspace_uris),
           isChild: Boolean(string(row.parent_conversation_id).trim()) || Number(row.nesting_depth) > 0,
+          archived: ftsArchived.has(id),
         });
+      }
+      for (const id of ftsArchived) {
+        if (!rows.has(id)) {
+          rows.set(id, { title: "", preview: "", workspace: "", isChild: false, archived: true });
+        }
       }
     } catch {
       // Fallback gracefully when node:sqlite is unavailable or DB is transiently busy.
@@ -190,7 +215,7 @@ export class AntigravityBrain {
     this.summaryCache = index;
     return index;
   }
-  private async readAnnotation(id: string): Promise<{ title: string; stamp: string }> {
+  private async readAnnotation(id: string): Promise<AnnotationRecord> {
     if (!safeSessionId(id)) return { title: "", stamp: "0" };
     const annRoot = await realpath(join(this.home, "annotations")).catch(() => "");
     if (!annRoot) return { title: "", stamp: "0" };
@@ -204,17 +229,29 @@ export class AntigravityBrain {
       const buf = Buffer.alloc(Math.min(info.size, 4096));
       const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
       const raw = buf.toString("utf8", 0, bytesRead);
-      const m = /(?:^|\s)title:"((?:[^"\\]|\\.)*)"/.exec(raw);
-      if (!m) return { title: "", stamp: String(info.mtimeMs) };
+      const metadata = raw.replace(/"(?:[^"\\]|\\.)*(?:"|$)/g, '""');
+      const archMatch = /(?:^|\s)archived\s*:\s*(true|false)\b/i.exec(metadata);
+      const archived = archMatch ? archMatch[1].toLowerCase() === "true" : undefined;
+      const m = /(?:^|\s)title\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(raw);
+      if (!m) return { title: "", ...(archived !== undefined ? { archived } : {}), stamp: String(info.mtimeMs) };
       const unescaped = m[1].replace(/\\(["\\ntr])/g, (_, ch: string) => (
         ch === "n" ? "\n" : ch === "t" ? "\t" : ch === "r" ? " " : ch
       ));
-      return { title: cleanTitleCandidate(unescaped, 120), stamp: String(info.mtimeMs) };
+      return {
+        title: cleanTitleCandidate(unescaped, 120),
+        ...(archived !== undefined ? { archived } : {}),
+        stamp: String(info.mtimeMs),
+      };
     } catch {
       return { title: "", stamp: "0" };
     } finally {
       await fh?.close().catch(() => {});
     }
+  }
+  async isArchived(id: string, preloadedSummaries?: SummaryIndex): Promise<boolean> {
+    const summaries = preloadedSummaries ?? await this.loadSummaryIndex();
+    const annotation = await this.readAnnotation(id);
+    return annotation.archived !== undefined ? annotation.archived : (summaries.rows.get(id)?.archived === true);
   }
   async locate(id: string) {
     if (!safeSessionId(id)) throw threadNotFound();
@@ -245,18 +282,22 @@ export class AntigravityBrain {
     const summaries = await this.loadSummaryIndex();
     for (const { id } of await this.entries()) {
       if (summaries.rows.get(id)?.isChild) continue;
-      const thread = await this.read(id, false, summaries).catch(() => undefined);
+      const annotation = await this.readAnnotation(id);
+      const archived = annotation.archived !== undefined ? annotation.archived : (summaries.rows.get(id)?.archived === true);
+      if (query.archived !== undefined && archived !== query.archived) continue;
+      const thread = await this.read(id, false, summaries, annotation).catch(() => undefined);
       if (!thread) continue;
       rows.push(thread);
       if (queryThreads(rows, query).length >= (query.limit ?? 100)) break;
     }
     return queryThreads(rows, query);
   }
-  async read(id: string, includeTurns = true, preloadedSummaries?: SummaryIndex): Promise<CanonicalThread> {
+  async read(id: string, includeTurns = true, preloadedSummaries?: SummaryIndex, preloadedAnnotation?: AnnotationRecord): Promise<CanonicalThread> {
     const { file, info, session } = await this.locate(id);
     const summaries = preloadedSummaries ?? await this.loadSummaryIndex();
     const summary = summaries.rows.get(id);
-    const annotation = await this.readAnnotation(id);
+    const annotation = preloadedAnnotation ?? await this.readAnnotation(id);
+    const archived = annotation.archived !== undefined ? annotation.archived : (summary?.archived === true);
     const old = Date.now() - info.mtimeMs > RECENT;
     const stamp = [info.ino, info.mtimeMs, info.size, old, summaries.stamp, annotation.stamp].join(":");
     const previous = this.cache.get(id);
@@ -319,6 +360,7 @@ export class AntigravityBrain {
       name: resolvedTitle,
       preview: resolvedPreview,
       cwd: resolvedCwd,
+      archived,
       ...(isTemporaryWorkspacePath(resolvedCwd) ? { isTemporaryWorkspace: true } : {}),
       createdAt: createdAt || info.birthtimeMs / 1000,
       updatedAt: Math.max(updatedAt, info.mtimeMs / 1000),

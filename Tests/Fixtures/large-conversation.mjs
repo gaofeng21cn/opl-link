@@ -28,7 +28,7 @@ createServer(async (request, response) => {
     case '/api/link/claim':
       return sendJSON(response, JSON.stringify({ schema, host, device, token: 'fixture-only-link-device-token' }));
     case '/api/link/bootstrap':
-      return sendJSON(response, JSON.stringify({ schema, host, device }));
+      return sendJSON(response, JSON.stringify({ schema, host, device, capabilities: ['readCodexModels'] }));
     case '/api/link/events': {
       response.writeHead(200, { 'Content-Type': 'text/event-stream' });
       response.write('data: {"method":"host/ready","params":{}}\n\n');
@@ -40,7 +40,17 @@ createServer(async (request, response) => {
   let body = '';
   for await (const part of request) body += part;
   const input = JSON.parse(body || '{}');
-  if (input.method === 'listThreads') return sendJSON(response, JSON.stringify({ result: { data: threads } }));
+  if (input.method === 'listThreads') {
+    const archived = [{ id: 'archived-fixture', title: '归档测试', archived: true }];
+    return sendJSON(response, JSON.stringify({ result: { data: input.payload.archived ? archived : threads } }));
+  }
+  if (input.method === 'readCodexModels') {
+    const models = ['sol', 'astra'].map(id => ({
+      id, displayName: id === 'astra' ? 'Astra' : 'Sol', isDefault: id === 'sol',
+      defaultReasoningEffort: 'low', supportedReasoningEfforts: ['low', 'xhigh', 'ultra'],
+    }));
+    return sendJSON(response, JSON.stringify({ result: { data: models, defaultModel: 'astra', defaultReasoningEffort: 'xhigh' } }));
+  }
   if (input.method === 'readThread') {
     if (input.payload.threadId === 'large-fixture') return sendJSON(response, largeResponse);
     if (input.payload.threadId === 'small-fixture') return sendJSON(response, smallResponse);

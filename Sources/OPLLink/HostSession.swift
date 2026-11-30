@@ -47,6 +47,8 @@ final class HostSession {
     var phoneContext: PhoneCapabilityContext?
     var phoneCapabilityRunning = false
     var models: [JSONValue] = []
+    private(set) var defaultModelID = ""
+    private(set) var defaultReasoningEffort = ""
     var selectedModel = ""
     var reasoningEffort = ""
     var pendingRequest: PendingRequest?
@@ -132,12 +134,42 @@ final class HostSession {
             && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty)
     }
     var selectedConversation: Conversation? { projection.selected }
-    var supportedReasoningEfforts: [JSONValue] {
-        let entry = models.first { item in
-            if selectedModel.isEmpty { return item["isDefault"].bool == true }
-            return (item["id"].string ?? item["model"].string) == selectedModel
+    static func reasoningEffortLabel(_ raw: String) -> String {
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "none": return "关闭"
+        case "minimal": return "极低"
+        case "low": return "低"
+        case "medium": return "中"
+        case "high": return "高"
+        case "xhigh": return "极高"
+        case "max": return "最高"
+        case "ultra": return "极限"
+        default: return raw
         }
-        return (entry?["supportedReasoningEfforts"].array ?? []).filter { value in
+    }
+    private func modelEntry(_ id: String) -> JSONValue? {
+        models.first { $0["id"].string == id || $0["model"].string == id }
+    }
+    private var defaultModelEntry: JSONValue? {
+        if !defaultModelID.isEmpty { return modelEntry(defaultModelID) }
+        return models.first { $0["isDefault"].bool == true }
+    }
+    private var activeModelEntry: JSONValue? {
+        selectedModel.isEmpty ? defaultModelEntry : modelEntry(selectedModel)
+    }
+    var defaultModelDisplayName: String? {
+        let entry = defaultModelEntry
+        return entry?["displayName"].string ?? entry?["name"].string ?? entry?["model"].string
+            ?? entry?["id"].string ?? (defaultModelID.isEmpty ? nil : defaultModelID)
+    }
+    var effectiveDefaultReasoningEffort: String? {
+        if !defaultReasoningEffort.isEmpty, supportedReasoningEfforts.contains(where: {
+            ($0["reasoningEffort"].string ?? $0["effort"].string ?? $0.string) == defaultReasoningEffort
+        }) { return defaultReasoningEffort }
+        return activeModelEntry?["defaultReasoningEffort"].string
+    }
+    var supportedReasoningEfforts: [JSONValue] {
+        return (activeModelEntry?["supportedReasoningEfforts"].array ?? []).filter { value in
             !(value["reasoningEffort"].string ?? value["effort"].string ?? value.string ?? "").isEmpty
         }
     }
@@ -216,7 +248,7 @@ final class HostSession {
         demo = false; projection = restoreReading ? SessionProjection(restoring: projection) : SessionProjection()
         ownerConnectionID = connection?.id
         resetComposerOperation(); let current = generation
-        sending = false; error = operationUncertain ? LinkError.unknownOutcome.localizedDescription : nil; models = []; capabilities = []
+        sending = false; error = operationUncertain ? LinkError.unknownOutcome.localizedDescription : nil; models = []; defaultModelID = ""; defaultReasoningEffort = ""; capabilities = []
         guard let connection else { return }
         if !restoreReading, projection.conversations.isEmpty {
             let key = ownerPreferenceKey
@@ -257,6 +289,8 @@ final class HostSession {
                 let result = try await client.invoke("readCodexModels")
                 guard let self, self.isCurrent(current, client), !Task.isCancelled else { return }
                 self.models = result["data"].array.isEmpty ? result["models"].array : result["data"].array
+                self.defaultModelID = result["defaultModel"].string ?? ""
+                self.defaultReasoningEffort = result["defaultReasoningEffort"].string ?? ""
             } catch {
                 if !Task.isCancelled { self?.logFailure("model catalog", error) }
             }
