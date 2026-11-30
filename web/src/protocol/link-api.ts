@@ -1,5 +1,5 @@
 import { concatBytes, utf8 } from "./encoding.ts";
-import { RelayError, type LoopbackRequest, type RelayTransport, type TransportEpoch } from "./relay-transport.ts";
+import { RelayError, type LoopbackRequest, type RelayTransport, type TransportEpoch, type TransportStats } from "./relay-transport.ts";
 import type {
   BootstrapResponse, Fields, GitSummary, HandoffReceipt, OwnerEvent, PendingServerRequest, ReadThreadOptions,
   SteerParams, ThreadItemResult, ThreadQuery, ThreadSnapshot, ThreadSummary, TurnParams, TurnReceipt, UnchangedThread,
@@ -14,7 +14,8 @@ export interface EventStreamOptions {
 const JSON_LIMIT = 16 * 1024 * 1024;
 const STREAM_LIMIT = 64 * 1024 * 1024;
 const SSE_LIMIT = 8 * 1024 * 1024;
-type LinkTransport = Pick<RelayTransport, "connect" | "epoch" | "httpOpen" | "httpRead" | "httpClose" | "close" | "transportMode">;
+type LinkTransport = Pick<RelayTransport, "connect" | "epoch" | "httpOpen" | "httpRead" | "httpClose" | "close" | "transportMode"> &
+  Partial<Pick<RelayTransport, "stats">>;
 type Gunzip = (bytes: Uint8Array, maximum: number) => Uint8Array | Promise<Uint8Array>;
 
 export class HostError extends Error {
@@ -72,6 +73,20 @@ export class LinkAPI {
   }
 
   close() { this.token = undefined; this.transport.close(); }
+
+  transportStats(): TransportStats {
+    return this.transport.stats?.() ?? {
+      mode: this.transport.transportMode,
+      state: this.transport.epoch === undefined ? "idle" : "connected",
+      connectedAt: null,
+      connectionSentBytes: 0,
+      connectionReceivedBytes: 0,
+      connectionRelayBytes: 0,
+      sessionSentBytes: 0,
+      sessionReceivedBytes: 0,
+      sessionRelayBytes: 0,
+    };
+  }
 
   async claimAccount(deviceName = "OPL Link Web") {
     const claim = record(await this.json("account/claim", { deviceName }, { gzip: false }));

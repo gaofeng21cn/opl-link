@@ -156,6 +156,13 @@ export class MultiHarnessRouter extends EventEmitter {
     if (adapter.descriptor().mode === "readonly") throw new LinkError("link_harness_readonly", "This Harness is read-only", 403);
     return this.online(adapter);
   }
+  private archivable(adapter: HarnessAdapter) {
+    this.requireEnabled(adapter.descriptor().id);
+    // DSH archive state is an OPL Link display projection and remains available
+    // when the optional DSH writer binary is absent.
+    if (adapter.descriptor().id === "dsh") return this.online(adapter);
+    return this.writable(adapter);
+  }
 
   async listThreads(query: ThreadQuery = {}) {
     const adapters = query.harnessId ? [this.adapter(query.harnessId)] : this.enabledAdapters();
@@ -218,8 +225,8 @@ export class MultiHarnessRouter extends EventEmitter {
       if (!adapter.handoffFromReadOnly || adapter.descriptor().id !== "antigravity-cli") throw unsupported();
       return adapter;
     }
-    if (harnessId) return this.writable(this.adapter(harnessId));
-    if (threadId) return this.writable((await this.resolveThread(threadId)).adapter);
+    if (harnessId) return method === "setArchived" ? this.archivable(this.adapter(harnessId)) : this.writable(this.adapter(harnessId));
+    if (threadId) return method === "setArchived" ? this.archivable((await this.resolveThread(threadId)).adapter) : this.writable((await this.resolveThread(threadId)).adapter);
     if (method === "startTurn") {
       const candidate = this.enabledAdapters().find(adapter => adapter.descriptor().online && adapter.descriptor().mode === "readwrite" && adapter.startTurn);
       if (candidate) return candidate;
@@ -289,7 +296,8 @@ export class MultiHarnessRouter extends EventEmitter {
         return adapter.readWorkspaceGit ? adapter.readWorkspaceGit(id) : workspace.git();
       }
     }
-    const adapter = this.writable(admitted ?? await this.approveTarget(method, payload));
+    const target = admitted ?? await this.approveTarget(method, payload);
+    const adapter = method === "setArchived" ? this.archivable(target) : this.writable(target);
     const input: TurnInput = { threadId: string(payload.threadId) || undefined, cwd: string(payload.cwd) || this.cwd,
       prompt: string(payload.prompt), model: string(payload.model) || undefined, reasoningEffort: string(payload.reasoningEffort) || undefined, inputs };
     switch (method) {

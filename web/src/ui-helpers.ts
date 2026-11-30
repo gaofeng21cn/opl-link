@@ -12,6 +12,44 @@ export interface ThreadGroup {
   items: ThreadSummary[];
 }
 
+export function harnessFilterID(harnessID: string): string {
+  return harnessID === "antigravity-cli" || harnessID === "antigravity-desktop" ? "antigravity" : harnessID;
+}
+
+export function matchesHarnessFilter(harnessID: string, filterID: string): boolean {
+  return filterID === "all" || harnessFilterID(harnessID) === filterID;
+}
+
+export interface HarnessFilterOption {
+  id: string;
+  label: string;
+  online: boolean;
+  mode: HarnessDescriptor["mode"];
+  harnessIDs: string[];
+}
+
+export function harnessFilterOptions(harnesses: HarnessDescriptor[]): HarnessFilterOption[] {
+  const options = new Map<string, HarnessFilterOption>();
+  for (const harness of harnesses) {
+    const id = harnessFilterID(harness.id);
+    const existing = options.get(id);
+    if (existing) {
+      existing.online ||= harness.online;
+      if (harness.mode === "readwrite") existing.mode = "readwrite";
+      existing.harnessIDs.push(harness.id);
+      continue;
+    }
+    options.set(id, {
+      id,
+      label: id === "antigravity" ? "AGY" : formatHarnessShortName(harness),
+      online: harness.online,
+      mode: harness.mode,
+      harnessIDs: [harness.id],
+    });
+  }
+  return [...options.values()];
+}
+
 export interface EffortChoice {
   value: string;
   label: string;
@@ -308,10 +346,11 @@ export function groupThreads(threads: ThreadSummary[]): ThreadGroup[] {
     const explicitTemp = [t.isTemporaryWorkspace, t.is_temporary_workspace, extra?.isTemporaryWorkspace, extra?.is_temporary_workspace].includes(true);
     const rawPath = firstString([t.workspace, t.cwd]).replace(/\/+$/, "") || "";
     const isProjectless = !canonicalProjectId && (explicitTemp || !rawPath || SCRATCH_PATH_RE.test(rawPath));
-    const key = canonicalProjectId ? `project:${canonicalProjectId}` : isProjectless ? "__scratch__" : `workspace:${rawPath}`;
+    const harnessLabel = temporaryHarnessLabel(t.harnessId);
+    const key = canonicalProjectId ? `project:${canonicalProjectId}` : isProjectless ? `scratch:${t.harnessId}` : `workspace:${rawPath}`;
     let group = map.get(key);
     if (!group) {
-      const label = isProjectless ? "临时对话" : (projectLabel || pathBase(canonicalProjectId || rawPath) || "临时对话");
+      const label = isProjectless ? `临时对话 · ${harnessLabel}` : (projectLabel || pathBase(canonicalProjectId || rawPath) || "临时对话");
       group = { key, label, path: isProjectless ? "" : rawPath, isProjectless, items: [] };
       map.set(key, group);
       latestByGroup.set(key, t.updatedAt ?? 0);
@@ -335,6 +374,16 @@ export function groupThreads(threads: ThreadSummary[]): ThreadGroup[] {
     const diff = (latestByGroup.get(b.key) ?? 0) - (latestByGroup.get(a.key) ?? 0);
     return diff || a.key.localeCompare(b.key);
   });
+}
+
+function temporaryHarnessLabel(harnessID: string): string {
+  switch (harnessID) {
+    case "antigravity-cli": return "AGY CLI";
+    case "antigravity-desktop": return "AGY 桌面";
+    case "dsh": return "DSH";
+    case "codex": return "Codex";
+    default: return harnessID || "未知引擎";
+  }
 }
 
 const EFFORT_LABELS: Record<string, string> = {
@@ -448,8 +497,8 @@ export function describeHarnessModelBehavior(harness: HarnessDescriptor | null |
 export function formatHarnessShortName(harness: Pick<HarnessDescriptor, "id" | "name">): string {
   switch (harness.id) {
     case "codex": return "Codex";
-    case "antigravity-cli": return "AGY CLI";
-    case "antigravity-desktop": return "AGY 桌面";
+    case "antigravity-cli": return "AGY";
+    case "antigravity-desktop": return "AGY";
     case "dsh": return "DSH";
     default: return harness.name;
   }
@@ -461,7 +510,8 @@ export function syncNewHarnessWithFilter(
   currentHarnessId: string,
 ): string {
   if (filterId === "all") return currentHarnessId;
-  const matched = harnesses.find(h => h.id === filterId);
+  const matched = harnesses.find(h => h.id === filterId)
+    ?? harnesses.find(h => harnessFilterID(h.id) === filterId && h.mode === "readwrite");
   if (matched && matched.online && matched.mode === "readwrite") return matched.id;
   return currentHarnessId;
 }

@@ -5,6 +5,17 @@ import { envelope, integer, readEnvelope, string } from "./wire.ts";
 
 export type TransportMode = "relay";
 export type TransportEpoch = number;
+export interface TransportStats {
+  mode: TransportMode;
+  state: "idle" | "connecting" | "connected";
+  connectedAt: number | null;
+  connectionSentBytes: number;
+  connectionReceivedBytes: number;
+  connectionRelayBytes: number;
+  sessionSentBytes: number;
+  sessionReceivedBytes: number;
+  sessionRelayBytes: number;
+}
 export type SocketFactory = (url: string, protocols: string[]) =>
   Pick<WebSocket, "addEventListener" | "send" | "close" | "readyState" | "bufferedAmount">;
 
@@ -75,6 +86,11 @@ interface Connection {
   relayMax: number;
   incoming: number;
   outgoing: number;
+  connectedAt: number | null;
+  sentBytes: number;
+  receivedBytes: number;
+  relaySentBytes: number;
+  relayReceivedBytes: number;
 }
 
 export class RelayTransport {
@@ -87,6 +103,9 @@ export class RelayTransport {
   private current?: Connection;
   private generation = 0;
   private closed = false;
+  private sessionSentBytes = 0;
+  private sessionReceivedBytes = 0;
+  private sessionRelayBytes = 0;
 
   constructor(options: RelayTransportOptions) {
     this.peer = { ...options.peer };
@@ -119,6 +138,7 @@ export class RelayTransport {
       epoch, socket, phase: "opening", ready: promise, resolve, reject, codec: new SecureMessageCodec(),
       pending: new Map(), lastReceived: now, lastSent: now, controlMax: CONTROL_MAX, relayMax: RELAY_MAX,
       incoming: 0, outgoing: 0,
+      connectedAt: null, sentBytes: 0, receivedBytes: 0, relaySentBytes: 0, relayReceivedBytes: 0,
       handshakeTimer: setTimeout(() => this.fail(connection, new RelayError("RELAY_TIMEOUT", "Relay handshake timed out")), 15_000),
       watchdog: setInterval(() => this.guard(connection, () => {
         const current = performance.now();
@@ -145,6 +165,22 @@ export class RelayTransport {
 
   get epoch(): TransportEpoch | undefined {
     return this.current?.phase === "ready" ? this.current.epoch : undefined;
+  }
+
+  stats(): TransportStats {
+    const connection = this.current;
+    const connected = connection?.phase === "ready";
+    return {
+      mode: this.transportMode,
+      state: connection ? (connected ? "connected" : "connecting") : "idle",
+      connectedAt: connected ? connection.connectedAt : null,
+      connectionSentBytes: connection?.sentBytes ?? 0,
+      connectionReceivedBytes: connection?.receivedBytes ?? 0,
+      connectionRelayBytes: connection ? connection.relaySentBytes + connection.relayReceivedBytes : 0,
+      sessionSentBytes: this.sessionSentBytes,
+      sessionReceivedBytes: this.sessionReceivedBytes,
+      sessionRelayBytes: this.sessionRelayBytes,
+    };
   }
 
   close() {
@@ -253,6 +289,12 @@ export class RelayTransport {
       throw new Error("Relay send limit exceeded");
     }
     connection.lastSent = performance.now();
+    connection.sentBytes += length;
+    this.sessionSentBytes += length;
+    if (type === "relay") {
+      connection.relaySentBytes += length;
+      this.sessionRelayBytes += length;
+    }
     connection.socket.send(text);
   }
 
@@ -288,6 +330,7 @@ export class RelayTransport {
         if (connection.phase !== "handshake" || payload.step !== 2) throw new Error("Unexpected Noise handshake");
         connection.noise!.readHandshake(unbase64url(string(payload.data)));
         connection.phase = "ready";
+        connection.connectedAt = Date.now();
         clearTimeout(connection.handshakeTimer);
         connection.resolve(connection.epoch);
         break;
@@ -298,6 +341,10 @@ export class RelayTransport {
         }
         const message = connection.codec.decode(connection.noise!.decrypt(unbase64url(string(payload.ciphertext))));
         connection.incoming++;
+        connection.relayReceivedBytes += bytes.length;
+        connection.receivedBytes += bytes.length;
+        this.sessionReceivedBytes += bytes.length;
+        this.sessionRelayBytes += bytes.length;
         if (message) this.receiveRPC(connection, message);
         break;
       }

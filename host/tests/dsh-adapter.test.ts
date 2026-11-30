@@ -46,6 +46,8 @@ test("DSH reads a real compressed v4 log, degrades without a binary and resumes 
   const text = ndjson(records);
   const cut = text.indexOf("\n", Math.floor(text.length / 2)) + 1;
   await writeFile(journal, Buffer.concat([zstdCompressSync(text.slice(0, cut)), zstdCompressSync(text.slice(cut))]));
+  const journalBeforeArchive = await import("node:fs/promises").then(fs => fs.readFile(journal));
+  const dataDir = join(home, "link-data");
   const lock = join(session, "session.lock");
   await writeFile(lock, "");
   const readonly = new DshAdapter({ home, env: { PATH: home } });
@@ -62,7 +64,7 @@ test("DSH reads a real compressed v4 log, degrades without a binary and resumes 
   await assert.rejects(readonly.startTurn({ prompt: "x" }), { code: "link_harness_readonly" });
 
   const binary = await mockBinary(home, "dsh", executable);
-  const adapter = new DshAdapter({ home, cwd: home, env: { ...process.env, OPL_DSH_BIN: binary } });
+  const adapter = new DshAdapter({ home, cwd: home, dataDir, env: { ...process.env, OPL_DSH_BIN: binary } });
   t.after(() => adapter.stop());
   await adapter.start();
   const locker = spawn("python3", ["-c", "import fcntl,sys,time; f=open(sys.argv[1]); fcntl.flock(f,fcntl.LOCK_EX); print('locked',flush=True); time.sleep(60)", lock]);
@@ -84,5 +86,14 @@ test("DSH reads a real compressed v4 log, degrades without a binary and resumes 
   assert.equal(result.accepted, true);
   await completed;
   assert.deepEqual(events, ["turn/started", "item/started", "item/completed", "item/agentMessage/delta", "turn/completed"]);
+
+  await adapter.setArchived("session-fixture", true);
+  assert.deepEqual((await adapter.listThreads({ archived: false })).data, []);
+  assert.equal((await adapter.listThreads({ archived: true })).data[0].archived, true);
+  assert.equal((await adapter.readThread("session-fixture")).archived, true);
+  assert.deepEqual(await import("node:fs/promises").then(fs => fs.readFile(journal)), journalBeforeArchive);
+  await adapter.setArchived("session-fixture", false);
+  assert.equal((await adapter.listThreads({ archived: false })).data[0].id, "session-fixture");
+  assert.deepEqual((await adapter.listThreads({ archived: true })).data, []);
 });
 

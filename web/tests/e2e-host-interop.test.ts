@@ -170,6 +170,10 @@ test("browser authenticates, claims and uses the real Host through the real acco
     assert.deepEqual(event, { method: "turn/started", params: { threadId, harnessId: "codex" } });
   } finally { abort.abort(); await stream; }
   assert.ok(wireCount > 10);
+  const stats = api.transportStats();
+  assert.equal(stats.mode, "relay");
+  assert.ok(stats.sessionRelayBytes > 0);
+  assert.ok(stats.connectionRelayBytes > 0);
   await session.revokeClientSession(host.deviceId);
   const revoked = await fetch(relayOrigin + "/api/v1/me", {
     headers: { authorization: "Bearer " + credentials.accessToken, "x-opl-account": credentials.accountScope },
