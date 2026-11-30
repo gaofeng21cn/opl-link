@@ -92,6 +92,26 @@ final class RemoteAccountTests: XCTestCase {
         }
     }
 
+    func testUnconfiguredCloudCatalogUsesLegacyRelayDuringTransition() async throws {
+        let client = GatewayAccountClient(store: GatewayCredentialFixture(), session: session())
+        let target = try peer
+        AccountURLProtocol.handler = { request in
+            switch request.url?.host {
+            case "cloud.medopl.com":
+                return (404, .object(["error": .string("unknown_service")]))
+            case "link.medopl.com":
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer gateway-access-fixture")
+                return (200, .object(["accountScope": .string(target.accountScope), "items": .array([])]))
+            default:
+                XCTFail("Unexpected credential destination")
+                throw LinkError.invalidResponse
+            }
+        }
+        _ = try await client.restore()
+        let hosts = try await client.hosts()
+        XCTAssertTrue(hosts.isEmpty)
+    }
+
     func testClosedRelayCannotCreateAWebSocketOnInvalidatedSession() async throws {
         var initial = RemoteAccount()
         initial.credentials = try RemoteCredentials(pair())

@@ -228,7 +228,7 @@ public actor GatewayAccountClient {
     private func linkGrant(for session: GatewaySession, attempt: UUID) async throws -> String {
         if let relayGrant, relayGrant.expiresAt.timeIntervalSinceNow > 30 { return relayGrant.token }
         let active = try await validSession(session, attempt: attempt)
-        let value: JSONValue
+        let value: JSONValue?
         do {
             value = try await requestLinkGrant(accessToken: active.accessToken)
         } catch LinkError.server(401, _, _) {
@@ -237,6 +237,10 @@ public actor GatewayAccountClient {
             catch LinkError.server(401, _, _) { throw Self.sessionExpired }
         }
         try check(attempt)
+        guard let value else {
+            // The managed Relay accepts legacy clients until the Cloud catalog entry goes live.
+            return current?.accessToken ?? active.accessToken
+        }
         guard value["service"].string == "link_relay", value["enabled"].bool == true,
               value["actor_id"].string == session.profile.id, value["origin"].string == RemoteServiceOrigin.production,
               let expiration = value["expires_at"].string,
@@ -248,11 +252,13 @@ public actor GatewayAccountClient {
         return token
     }
 
-    private func requestLinkGrant(accessToken: String) async throws -> JSONValue {
+    private func requestLinkGrant(accessToken: String) async throws -> JSONValue? {
         do {
             return try await request(Self.cloudGrantURL, method: "POST", body: .object([
                 "service": .string("link_relay"), "scope": .string("device:enroll")
             ]), token: accessToken)
+        } catch LinkError.server(404, "unknown_service", _) {
+            return nil
         } catch LinkError.server(403, _, _) {
             throw LinkError.server(403, "service_not_entitled", "此 OPL 账号尚未开通 OPL Link 远程访问。")
         }
@@ -321,7 +327,7 @@ public actor GatewayAccountClient {
         guard let http = response as? HTTPURLResponse else { throw LinkError.invalidResponse }
         guard (200...299).contains(http.statusCode) else {
             let value = try? RemoteWire.decode(data, maximum: 64 * 1024)
-            let code = value?["error"]["code"].string ?? "service_error"
+            let code = value?["error"]["code"].string ?? value?["error"].string ?? "service_error"
             if code == "HOST_OFFLINE" { throw LinkError.hostOffline }
             let message = code == "DEVICE_REVOKED" ? "这台手机的授权已在电脑上撤销。" : "连接服务暂时无法完成请求，请稍后再试。"
             throw LinkError.server(http.statusCode, code, message)
