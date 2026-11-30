@@ -13,6 +13,8 @@ import { api, registerHost, enroll, connectDevice, descriptor, makeDevice, quali
 
 const accountA = 'gateway-account-a-credentials';
 const accountB = 'gateway-account-b-credentials';
+const webOrigin = 'https://remote.medopl.com';
+const webHeaders = { Origin: webOrigin, 'Sec-Fetch-Site': 'cross-site' };
 let temporary: string, app: ReturnType<typeof createRelayService>, base: string, config: RelayConfig;
 const wires: Wire[] = [];
 
@@ -43,6 +45,25 @@ function accountGrant(host: TestDevice, client: TestDevice) {
 }
 function diskContents(directory: string): string {
   return readdirSync(directory, { withFileTypes: true }).map(entry => entry.isDirectory() ? diskContents(path.join(directory, entry.name)) : readFileSync(path.join(directory, entry.name), 'utf8')).join('\n');
+}
+function assertCors(response: Response, status: number): void {
+  assert.equal(response.status, status);
+  assert.equal(response.headers.get('Access-Control-Allow-Origin'), webOrigin);
+  assert.equal(response.headers.get('Vary'), 'Origin');
+}
+function rejectedUpgrade(socket: WebSocket): Promise<number> {
+  return new Promise((resolve, reject) => {
+    socket.once('unexpected-response', (_request, response) => {
+      response.resume();
+      socket.terminate();
+      resolve(response.statusCode!);
+    });
+    socket.once('open', () => {
+      socket.terminate();
+      reject(new Error('Unexpected WebSocket upgrade.'));
+    });
+    socket.once('error', reject);
+  });
 }
 
 beforeEach(async () => {
@@ -280,6 +301,144 @@ test('host registration cannot replace an existing key and HTTP requests remain 
   const crossOrigin = await fetch(`${base}/healthz`, { headers: { Origin: 'https://attacker.invalid' } }); assert.equal(crossOrigin.status, 403);
   const oversized = await fetch(`${base}/api/v1/devices/register`, { method: 'POST', headers: { Authorization: `Bearer ${accountA}` }, body: 'x'.repeat(17 * 1024) }); assert.equal(oversized.status, 413);
   const invalidUtf8 = await fetch(`${base}/api/v1/devices/register`, { method: 'POST', headers: { Authorization: `Bearer ${accountA}` }, body: new Uint8Array([0x7b, 0xff, 0x7d]) }); assert.equal(invalidUtf8.status, 400);
+});
+
+test('web origins must be trusted origins and cross-origin access is disabled by default', async () => {
+  for (const value of ['http://remote.medopl.com', `${webOrigin}/path`, '*']) {
+    assert.throws(() => createRelayService({ ...config, allowedWebOrigins: [value] }), /Invalid URL|trusted HTTPS origin/);
+  }
+  const response = await fetch(`${base}/healthz`, { headers: webHeaders });
+  assert.equal(response.status, 403);
+  assert.equal(response.headers.get('Access-Control-Allow-Origin'), null);
+  await response.body?.cancel();
+});
+
+test('unknown origins fail HTTP, preflight and WebSocket admission', async () => {
+  await app.close(); await start({ allowedWebOrigins: [webOrigin] });
+  const host = await registerHost(base, accountA);
+  const untrusted = { ...webHeaders, Origin: 'https://evil.example' };
+  for (const method of ['GET', 'OPTIONS']) {
+    const response = await fetch(`${base}/healthz`, { method, headers: untrusted });
+    assert.equal(response.status, 403);
+    assert.equal(response.headers.get('Access-Control-Allow-Origin'), null);
+    assert.equal((await response.json()).error.code, 'AUTH_INVALID');
+  }
+  const wsUrl = `${base.replace('http:', 'ws:')}/ws/v1/connect`;
+  const protocols = ['opl-link.v1', `opl-account.${host.credentials!.accountScope}`];
+  assert.equal(await rejectedUpgrade(new WebSocket(wsUrl, protocols, { headers: untrusted, handshakeTimeout: 5000 })), 403);
+
+  for (const headers of [new Headers(), new Headers({ Origin: base })]) {
+    const preflight = await fetch(`${base}/healthz`, { method: 'OPTIONS', headers });
+    assert.equal(preflight.status, 403);
+    await preflight.body?.cancel();
+    headers.set('Sec-Fetch-Site', 'cross-site');
+    const response = await fetch(`${base}/healthz`, { headers });
+    assert.equal(response.status, 403);
+    await response.body?.cancel();
+  }
+  const sameOrigin = await fetch(`${base}/healthz`, { headers: { Origin: base, 'Sec-Fetch-Site': 'same-origin' } });
+  assert.equal(sameOrigin.status, 200);
+  assert.equal(sameOrigin.headers.get('Access-Control-Allow-Origin'), null);
+  await sameOrigin.body?.cancel();
+});
+
+test('configured web origin receives CORS headers on preflight, health and authenticated API responses', async () => {
+  await app.close(); await start({ allowedWebOrigins: [webOrigin] });
+  const preflight = await fetch(`${base}/api/v1/auth/refresh`, {
+    method: 'OPTIONS',
+    headers: { ...webHeaders, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type,x-opl-account' },
+  });
+  assertCors(preflight, 204);
+  assert.equal(preflight.headers.get('Access-Control-Allow-Methods'), 'GET, POST, PUT, DELETE, OPTIONS');
+  assert.equal(preflight.headers.get('Access-Control-Allow-Headers'), 'Authorization, Content-Type, X-OPL-Account');
+  assert.equal(preflight.headers.get('Access-Control-Max-Age'), '600');
+  assert.equal(preflight.headers.get('Cache-Control'), 'no-store');
+  assert.equal(preflight.headers.get('X-Content-Type-Options'), 'nosniff');
+  assert.equal(await preflight.text(), '');
+  const health = await fetch(`${base}/healthz`, { headers: webHeaders });
+  assertCors(health, 200);
+  assert.deepEqual(await health.json(), { status: 'ok' });
+
+  const host = await onlineHost(); const hostWire = wires.at(-1)!;
+  assert.equal((await advertise(host, true)).status, 200);
+  const client = makeDevice('client');
+  const enrollment = await accountEnroll(host, client);
+  assert.equal(enrollment.status, 200);
+  client.credentials = enrollment.data;
+  const clientWire = await connectDevice(base, client); wires.push(clientWire);
+  const { accountScope, accessToken, refreshToken } = client.credentials!;
+  const scopeHeaders = { ...webHeaders, 'X-OPL-Account': accountScope };
+  const authHeaders = { ...scopeHeaders, Authorization: `Bearer ${accessToken}` };
+
+  clientWire.send('connect.request', { hostDeviceId: host.deviceId, preferredTransports: ['relay'] });
+  const { connectionId } = await hostWire.next('connect.incoming');
+  hostWire.send('connect.accepted', { connectionId });
+  await clientWire.next('connect.accepted');
+  const turnUrl = `${base}/api/v1/turn/credentials?connection_id=${connectionId}`;
+  const credentials = await fetch(turnUrl, { headers: authHeaders });
+  assertCors(credentials, 200);
+  assert.deepEqual(await credentials.json(), { iceServers: [{ urls: 'stun:stun.cloudflare.com:3478' }] });
+
+  const unauthorized = await fetch(turnUrl, { headers: scopeHeaders });
+  assertCors(unauthorized, 401);
+  assert.equal((await unauthorized.json()).error.code, 'AUTH_REQUIRED');
+  const missing = await fetch(`${base}/api/v1/turn/credentials?connection_id=unknown`, { headers: authHeaders });
+  assertCors(missing, 404);
+  assert.equal((await missing.json()).error.code, 'CONNECTION_NOT_FOUND');
+
+  const refresh = await fetch(`${base}/api/v1/auth/refresh`, {
+    method: 'POST', headers: { ...scopeHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ deviceId: client.deviceId, refreshToken }),
+  });
+  assertCors(refresh, 200);
+  const refreshed = await refresh.json();
+  assert.notEqual(refreshed.accessToken, accessToken);
+  const signout = await fetch(`${base}/api/v1/link/account/session/${client.deviceId}`, {
+    method: 'DELETE', headers: { ...scopeHeaders, Authorization: `Bearer ${refreshed.accessToken}` },
+  });
+  assertCors(signout, 200);
+  assert.deepEqual(await signout.json(), { status: 'disconnected' });
+  await clientWire.closed();
+});
+
+test('browser-style WebSocket negotiates opl-link.v1 and relays encrypted frames with a native host', async () => {
+  await app.close(); await start({ allowedWebOrigins: [webOrigin] });
+  const host = await onlineHost(); const hostWire = wires.at(-1)!;
+  const client = await enroll(base, host);
+  const { accountScope, accessToken } = client.credentials!;
+  const socket = new WebSocket(`${base.replace('http:', 'ws:')}/ws/v1/connect`, ['opl-link.v1', `opl-account.${accountScope}`], {
+    headers: webHeaders, handshakeTimeout: 5000,
+  });
+  const wire = new Wire(socket); wires.push(wire);
+  await once(socket, 'open');
+  assert.equal(socket.protocol, 'opl-link.v1');
+  wire.send('hello', { role: client.role, deviceId: client.deviceId, accessToken, protocols: [1], capabilities: ['transport.relay'], clientVersion: client.clientVersion });
+  await wire.next('hello.ack');
+  await encryptedRoundTrip(host, client, hostWire, wire);
+});
+
+test('WebSocket upgrades reject ambiguous or invalid account scope offers', async () => {
+  await app.close(); await start({ allowedWebOrigins: [webOrigin] });
+  const host = await registerHost(base, accountA);
+  const other = await registerHost(base, accountB);
+  const wsUrl = `${base.replace('http:', 'ws:')}/ws/v1/connect`;
+  const accountProtocol = `opl-account.${host.credentials!.accountScope}`;
+  const otherScope = other.credentials!.accountScope;
+  const protocols = ['opl-link.v1', accountProtocol];
+  const options = { headers: webHeaders, handshakeTimeout: 5000 };
+  assert.equal(await rejectedUpgrade(new WebSocket(wsUrl, [...protocols, `opl-account.${otherScope}`], options)), 403);
+  assert.equal(await rejectedUpgrade(new WebSocket(wsUrl, protocols, {
+    ...options, headers: { ...webHeaders, 'X-OPL-Account': otherScope },
+  })), 403);
+  for (const offer of [['opl-link.v1'], ['opl-link.v1', 'opl-account.invalid']]) {
+    assert.equal(await rejectedUpgrade(new WebSocket(wsUrl, offer, options)), 403);
+  }
+  const withProtocolHeader = (value: string | string[]) => new WebSocket(wsUrl, protocols, {
+    ...options,
+    finishRequest(request) { request.setHeader('Sec-WebSocket-Protocol', value); request.end(); },
+  });
+  assert.equal(await rejectedUpgrade(withProtocolHeader(protocols)), 403);
+  assert.equal(await rejectedUpgrade(withProtocolHeader([...protocols, accountProtocol].join(', '))), 400);
 });
 
 test('configured account capacity refuses only a new authenticated account', async () => {

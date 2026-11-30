@@ -2,7 +2,7 @@
 
 This service carries the existing OPL Link conversation bridge over an encrypted DSH Remote channel. Cross-repo product authority lives in [the App internet contract](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-internet.json). The service stores only account-scoped transport identities, host-to-client authorizations, and short-lived enrollment grants; conversation history, model credentials, and execution authority stay on the user's desktop Host.
 
-The pinned MIT Gateway, Store, ICE helper, crypto, and protocol files from upstream DSH Remote remain byte-identical under [`vendor/dsh-remote`](vendor/dsh-remote/source.json). Each verified OPL Gateway account receives an isolated Gateway/Store and virtual Node HTTP server (`X-OPL-Account` routes to that virtual server, while upstream device-token hello authenticates the socket and exact Host grants filter peer discovery and connections).
+The pinned MIT Gateway, Store, ICE helper, crypto, and protocol files from upstream DSH Remote remain byte-identical under [`vendor/dsh-remote`](vendor/dsh-remote/source.json). Each verified OPL Gateway account receives an isolated Gateway/Store and virtual Node HTTP server. HTTP and native WebSocket clients route by `X-OPL-Account`. Browser WebSocket clients offer `opl-link.v1` first and `opl-account.<scope>` second. The upstream device-token `hello` authenticates the socket, and exact Host grants filter peer discovery and connections.
 
 ## Configuration Reference
 
@@ -15,6 +15,7 @@ Environment variables control hosted defaults vs. self-hosted deployments. Publi
 | `OPL_LINK_LISTEN_HOST` | Default `127.0.0.1` | Bind address inside container (`--network host` setups must bind private/loopback behind HTTPS proxy) |
 | `PORT` | Default `8788` | HTTP/WebSocket listen port terminated by the operator's TLS reverse proxy |
 | `OPL_LINK_PUBLIC_ORIGIN` | Hosted default `https://link.medopl.com` | Public HTTPS origin advertised by the service (override for self-hosted deployments) |
+| `OPL_LINK_ALLOWED_WEB_ORIGINS` | Default empty | Comma-separated HTTPS origins for cross-origin browser HTTP and WebSocket access, such as `https://remote.medopl.com` |
 | `OPL_GATEWAY_ORIGIN` | Hosted default `https://gateway.medopl.com` | OPL Gateway identity service used to verify accounts via `/api/v1/auth/me` (override for self-hosted deployments) |
 | `OPL_LINK_STUN_URLS` | Default `stun:stun.cloudflare.com:3478` | Comma-separated STUN URLs advertised to clients for direct LAN/P2P negotiation |
 | `OPL_LINK_TURN_URLS` | Optional | Comma-separated TURN/TURNS URLs advertised when TURN is configured |
