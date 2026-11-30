@@ -60,3 +60,42 @@ test("an ambiguous mutation failure does not open a second loopback request", as
   await assert.rejects(() => api.startTurn("fixture", { prompt: "hello" }), { code: "RPC_TIMEOUT" });
   assert.equal(opens, 1);
 });
+
+test("openEvents automatically reconnects across transient transport failures until aborted", async () => {
+  let epoch = 1;
+  let reads = 0;
+  const states: string[] = [];
+  const errors: unknown[] = [];
+  const events: string[] = [];
+  const controller = new AbortController();
+
+  const api = new LinkAPI({
+    transportMode: "relay",
+    get epoch() { return epoch; },
+    connect: async () => ++epoch,
+    httpOpen: async () => ({ status: 200, headers: { "content-type": "text/event-stream" } }),
+    httpRead: async () => {
+      reads++;
+      if (reads === 1) throw new RelayError("TRANSPORT_CLOSED", "Relay dropped");
+      if (reads === 2) {
+        return { data: utf8('data: {"method":"host/ready","params":{}}\n\n'), done: true };
+      }
+      controller.abort();
+      return { data: new Uint8Array(), done: true };
+    },
+    httpClose: async () => {},
+    close() {},
+  });
+
+  await api.openEvents(
+    event => { events.push(event.method); },
+    error => { errors.push(error); },
+    controller.signal,
+    { onStateChange: state => { states.push(state); } },
+  );
+
+  assert.equal(errors.length, 1);
+  assert.ok(states.includes("reconnecting"));
+  assert.ok(states.includes("connected"));
+  assert.deepEqual(events, ["host/ready"]);
+});

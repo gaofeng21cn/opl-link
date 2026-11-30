@@ -8,6 +8,9 @@ import type {
 import { decodeJSON, record, string } from "./wire.ts";
 
 const SCHEMA = "opl_link_studio_wire.v2";
+export interface EventStreamOptions {
+  onStateChange?: (state: "connected" | "reconnecting") => void;
+}
 const JSON_LIMIT = 16 * 1024 * 1024;
 const STREAM_LIMIT = 64 * 1024 * 1024;
 const SSE_LIMIT = 8 * 1024 * 1024;
@@ -134,9 +137,15 @@ export class LinkAPI {
     return this.invoke<GitSummary>("readThreadWorkspaceGit", { threadId, harnessId });
   }
 
-  async openEvents(onEvent: (event: OwnerEvent) => void, onError: (error: unknown) => void, signal: AbortSignal): Promise<void> {
-    try {
-      while (!signal.aborted) {
+  async openEvents(
+    onEvent: (event: OwnerEvent) => void,
+    onError: (error: unknown) => void,
+    signal: AbortSignal,
+    options?: EventStreamOptions,
+  ): Promise<void> {
+    let backoffMs = 1000;
+    while (!signal.aborted) {
+      try {
         const epoch = await this.transport.connect();
         signal.throwIfAborted();
         const id = crypto.randomUUID();
@@ -148,6 +157,8 @@ export class LinkAPI {
           if (head.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "text/event-stream") {
             throw new Error("Invalid event stream content type");
           }
+          backoffMs = 1000;
+          options?.onStateChange?.("connected");
           const parser = new SSEParser();
           let total = 0;
           while (!signal.aborted) {
@@ -163,11 +174,18 @@ export class LinkAPI {
             if (done || total === STREAM_LIMIT) { if (done) parser.finish(); break; }
           }
         } finally { await this.closeHandle(id, epoch); }
-        // The owner rotates the stream at its byte cap and emits a fresh host/ready.
-        if (!signal.aborted) await new Promise(resolve => setTimeout(resolve, 250));
+        if (!signal.aborted) await waitAbortable(250, signal);
+      } catch (error) {
+        if (signal.aborted) return;
+        if (error instanceof HostError && (error.status === 401 || error.status === 403)) {
+          onError(error);
+          return;
+        }
+        options?.onStateChange?.("reconnecting");
+        onError(error);
+        await waitAbortable(backoffMs, signal);
+        backoffMs = Math.min(backoffMs * 2, 10_000);
       }
-    } catch (error) {
-      if (!signal.aborted) onError(error);
     }
   }
 
@@ -261,4 +279,19 @@ async function decompressGzip(bytes: Uint8Array, maximum: number) {
     await reader.cancel().catch(() => {});
     reader.releaseLock();
   }
+}
+
+function waitAbortable(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise(resolve => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
 }

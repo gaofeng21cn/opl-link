@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { findBinary } from "../runtime.js";
 import { LinkError, array, fields, string, threadNotFound } from "../types.js";
 import type { CanonicalThread, ConversationTurn, Fields, HandoffSource, HarnessDescriptor, ThreadQuery, TimelineItem, TurnInput } from "../types.js";
-import { AntigravityBrain, contentText, safeSessionId } from "./antigravity-desktop.js";
+import { AntigravityBrain, contentText, isTemporaryWorkspacePath, safeSessionId, sanitizeAntigravityText } from "./antigravity-desktop.js";
 import { AdapterEvents, WORKSPACE_CAPABILITIES, physicalWorkspace, queryThreads, threadFields } from "./common.js";
 import { OwnerRpc } from "./process.js";
 
@@ -117,8 +117,12 @@ export class AntigravityCliAdapter extends AdapterEvents {
         const id = string(value.sessionId ?? value.id);
         if (!safeSessionId(id)) continue;
         const previous = merged.get(id);
+        const rawTitle = sanitizeAntigravityText(string(value.title)).split("\n")[0]?.trim().slice(0, 120) ?? "";
+        const mergedCwd = previous?.cwd || string(value.cwd);
         merged.set(id, threadFields({ ...value, ...previous, id,
-          name: string(value.title) || previous?.name, cwd: string(value.cwd) || previous?.cwd,
+          name: previous?.name && previous.name !== "Antigravity session" ? previous.name : (rawTitle || previous?.name),
+          cwd: mergedCwd,
+          ...(isTemporaryWorkspacePath(mergedCwd) ? { isTemporaryWorkspace: true } : {}),
           updatedAt: Math.max(previous?.updatedAt ?? 0, Date.parse(string(value.updatedAt)) / 1000 || 0)
         }, this.descriptor()));
       }
@@ -143,7 +147,13 @@ export class AntigravityCliAdapter extends AdapterEvents {
         const listed = fields(await rpc.request("session/list", {}, 3000).catch(() => null));
         const row = array(listed.sessions ?? listed.data).map(fields).find(item => (item.sessionId ?? item.id) === id);
         if (!row && !local && !existing) throw threadNotFound();
-        if (row) { thread.cwd = string(row.cwd); thread.workspace = thread.cwd; thread.name ||= string(row.title); }
+        if (row) {
+          const cleanTitle = sanitizeAntigravityText(string(row.title)).split("\n")[0]?.trim().slice(0, 120) ?? "";
+          thread.cwd = thread.cwd || string(row.cwd);
+          thread.workspace = thread.cwd;
+          if (!thread.name || thread.name === "Antigravity session") thread.name = cleanTitle || thread.name;
+          if (isTemporaryWorkspacePath(thread.cwd)) thread.isTemporaryWorkspace = true;
+        }
       }
       if (!thread.cwd && local) return local;
       const session = await this.load(id, thread, rpc);

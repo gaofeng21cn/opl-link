@@ -1,9 +1,13 @@
-import type { Fields, PendingServerRequest, ThreadItem, ThreadSnapshot, ThreadSummary, ThreadTurn } from "./protocol/index.ts";
+import type {
+  AccountHostSummary, Fields, PendingServerRequest, ThreadItem, ThreadSnapshot, ThreadSummary, ThreadTurn,
+} from "./protocol/index.ts";
 
 export interface ThreadGroup {
   key: string;
   label: string;
   path: string;
+  subtitle?: string;
+  isProjectless: boolean;
   items: ThreadSummary[];
 }
 
@@ -196,22 +200,127 @@ export function describeProcessItem(item: ThreadItem): { title: string; badge: s
   return { title: tool || "工具调用", badge: "工具", detail: parts.filter(Boolean).join("\n\n") || extractText(item) };
 }
 
+const SCRATCH_PATH_RE = /(?:^\/(?:private\/)?tmp(?:\/|$)|^\/(?:private\/)?var\/folders\/|\/\.opl-scratch(?:\/|$)|\/scratch(?:\/|$)|^\/Users\/[^/]+\/Documents\/Codex(?:\/|$)|^\/home\/[^/]+\/Documents\/Codex(?:\/|$)|\/(?:Library\/Application Support\/One Person Lab\/opl-data|\.opl-app-data)\/conversations(?:\/[^/]+)*\/codex-temp-[^/]+$|antigravity-probe-|antigravity-real-chain-)/i;
+const WRAPPER_LINE_RE = /^(?:#{1,6}\s*)?(?:user\s+prompt|user\s+request|会话上下文|context\s+summary)\s*[:：]?$/i;
+
+export function normalizeDisplayHosts(hosts: AccountHostSummary[]): AccountHostSummary[] {
+  const sorted = [...hosts].sort((a, b) => (
+    Number(b.online) - Number(a.online)
+    || ((b.lastSeenAt ?? 0) - (a.lastSeenAt ?? 0))
+    || a.name.localeCompare(b.name)
+    || a.deviceId.localeCompare(b.deviceId)
+  ));
+  const groups = new Map<string, AccountHostSummary[]>();
+  for (const host of sorted) {
+    const key = host.name.trim().toLowerCase() || host.deviceId;
+    const list = groups.get(key);
+    if (list) list.push(host);
+    else groups.set(key, [host]);
+  }
+  const result: AccountHostSummary[] = [];
+  for (const group of groups.values()) {
+    const online = group.filter(h => h.online);
+    if (online.length > 0) result.push(...online);
+    else result.push(group[0]);
+  }
+  return result;
+}
+
+export function pickPreferredHost(displayHosts: AccountHostSummary[], previousId: string | null): string | null {
+  if (previousId && displayHosts.some(h => h.deviceId === previousId && h.online)) return previousId;
+  const firstOnline = displayHosts.find(h => h.online);
+  if (firstOnline) return firstOnline.deviceId;
+  if (previousId && displayHosts.some(h => h.deviceId === previousId)) return previousId;
+  return displayHosts[0]?.deviceId ?? null;
+}
+
+export function hostsEquivalent(a: AccountHostSummary[], b: AccountHostSummary[]): boolean {
+  if (a.length !== b.length) return false;
+  return a.every((host, idx) => {
+    const other = b[idx];
+    return host.deviceId === other.deviceId
+      && host.name === other.name
+      && host.online === other.online
+      && host.identityKey === other.identityKey
+      && (host.lastSeenAt ?? null) === (other.lastSeenAt ?? null);
+  });
+}
+
+export function sanitizeDisplayText(raw: string | undefined): string {
+  if (!raw) return "";
+  let text = raw.replace(/\r\n?/g, "\n");
+  const requestMatch = /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/i.exec(text);
+  if (requestMatch) text = requestMatch[1];
+  else text = text.replace(/<\/?(?:USER_REQUEST|ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|CONTEXT_SUMMARY|SYSTEM_MESSAGE|system-reminder)[^>]*>/gi, "");
+  text = text
+    .replace(/<(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|CONTEXT_SUMMARY|SYSTEM_MESSAGE|system-reminder)\b[^>]*>[\s\S]*?<\/(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|CONTEXT_SUMMARY|SYSTEM_MESSAGE|system-reminder)>/gi, "")
+    .replace(/<(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|CONTEXT_SUMMARY|SYSTEM_MESSAGE|system-reminder)\b[^>]*>[\s\S]*$/gi, "")
+    .replace(/^.*(?:The current local time is:|The user changed setting\b|Time sampled while preparing turn\b)[^\n]*$/gim, "");
+  for (const rawLine of text.split("\n")) {
+    const cleaned = rawLine.replace(/^(?:user|用户)\s*[:：]\s*/i, "").replace(/^#+\s*/, "").replace(/\s+/g, " ").trim();
+    if (!cleaned || WRAPPER_LINE_RE.test(cleaned) || /^["'“”‘’.,:;!?-]+$/.test(cleaned)) continue;
+    return cleaned;
+  }
+  return "";
+}
+
+export function threadDisplayInfo(item: ThreadSummary): { title: string; preview: string } {
+  const cleanName = sanitizeDisplayText(item.name);
+  const cleanPreview = sanitizeDisplayText(item.preview);
+  const title = cleanName || cleanPreview || "未命名对话";
+  const preview = cleanPreview && cleanPreview !== title ? cleanPreview : "";
+  return { title, preview };
+}
+
+function firstString(values: unknown[]): string {
+  for (const v of values) {
+    if (typeof v === "string" && v.trim()) return v.trim();
+  }
+  return "";
+}
+
+function pathBase(value: string): string {
+  return value.split(/[\\/]/).filter(Boolean).pop() || value;
+}
+
 export function groupThreads(threads: ThreadSummary[]): ThreadGroup[] {
   const map = new Map<string, ThreadGroup>();
-  const sorted = [...threads].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+  const latestByGroup = new Map<string, number>();
+  const sorted = [...threads].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || a.id.localeCompare(b.id));
   for (const t of sorted) {
-    const rawPath = t.workspace || t.cwd || "";
-    const isScratch = !rawPath || rawPath.includes("/tmp") || rawPath.includes("/scratch");
-    const key = isScratch ? "__scratch__" : rawPath;
+    const extra = t.extra && typeof t.extra === "object" ? (t.extra as Fields) : undefined;
+    const canonicalProjectId = firstString([t.canonicalProjectId, t.canonical_project_id, extra?.canonicalProjectId, extra?.canonical_project_id, t.projectId]);
+    const projectLabel = firstString([t.projectLabel, t.projectName]);
+    const explicitTemp = [t.isTemporaryWorkspace, t.is_temporary_workspace, extra?.isTemporaryWorkspace, extra?.is_temporary_workspace].includes(true);
+    const rawPath = firstString([t.workspace, t.cwd]).replace(/\/+$/, "") || "";
+    const isProjectless = !canonicalProjectId && (explicitTemp || !rawPath || SCRATCH_PATH_RE.test(rawPath));
+    const key = canonicalProjectId ? `project:${canonicalProjectId}` : isProjectless ? "__scratch__" : `workspace:${rawPath}`;
     let group = map.get(key);
     if (!group) {
-      const base = rawPath.split("/").filter(Boolean).pop() || "临时对话";
-      group = { key, label: isScratch ? "临时对话" : base, path: isScratch ? "" : rawPath, items: [] };
+      const label = isProjectless ? "临时对话" : (projectLabel || pathBase(canonicalProjectId || rawPath) || "临时对话");
+      group = { key, label, path: isProjectless ? "" : rawPath, isProjectless, items: [] };
       map.set(key, group);
+      latestByGroup.set(key, t.updatedAt ?? 0);
+    } else {
+      latestByGroup.set(key, Math.max(latestByGroup.get(key) ?? 0, t.updatedAt ?? 0));
     }
     group.items.push(t);
   }
-  return [...map.values()];
+  const groups = [...map.values()];
+  const labelCounts = new Map<string, number>();
+  for (const g of groups) {
+    if (!g.isProjectless) labelCounts.set(g.label, (labelCounts.get(g.label) ?? 0) + 1);
+  }
+  for (const g of groups) {
+    if (!g.isProjectless && (labelCounts.get(g.label) ?? 0) > 1 && g.path) {
+      g.subtitle = g.path;
+    }
+  }
+  return groups.sort((a, b) => {
+    if (a.isProjectless !== b.isProjectless) return a.isProjectless ? 1 : -1;
+    const diff = (latestByGroup.get(b.key) ?? 0) - (latestByGroup.get(a.key) ?? 0);
+    return diff || a.key.localeCompare(b.key);
+  });
 }
 
 export function normalizeModels(raw: unknown): ModelChoice[] {

@@ -107,3 +107,66 @@ test("Antigravity CLI merges local history with ACP, maps streaming updates and 
   assert.equal((await adapter.readThread("new-acp")).turns.at(-1).status, "interrupted");
 });
 
+test("Antigravity strips wrapper tags, reads SQLite/annotations metadata and hides child threads from list", { timeout: 6000 }, async t => {
+  const home = await temporary(t);
+  await mkdir(join(home, "annotations"), { recursive: true });
+  await transcript(home, "sess-main", [
+    { step_index: 0, type: "USER_INPUT", content: "<USER_REQUEST>\n会话上下文：\nuser: <system-reminder>\nIgnore\n</system-reminder>\n修复 Cloud Web 标题与分组\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-11-30\n</ADDITIONAL_METADATA>" },
+    { step_index: 1, type: "PLANNER_RESPONSE", content: "我已经查明原因并准备修复。", status: "DONE" },
+  ]);
+  await transcript(home, "sess-annot", [
+    { step_index: 0, type: "USER_INPUT", content: "<USER_REQUEST>\nUser Prompt\n请优化我的家庭 VLAN\n</USER_REQUEST>" },
+    { step_index: 1, type: "PLANNER_RESPONSE", content: "正在分析网关设备。", status: "DONE" },
+  ]);
+  await transcript(home, "sess-child", [
+    { step_index: 0, type: "USER_INPUT", content: "Subagent task" },
+  ]);
+  await writeFile(join(home, "annotations", "sess-annot.pbtxt"), 'title:"UniFi Network VLAN \\"Pro\\""  last_user_view_time:{seconds:1796024418}');
+
+  const sqliteMod = await import("node:sqlite") as { DatabaseSync?: new (p: string) => { exec(s: string): void; close(): void } };
+  if (sqliteMod.DatabaseSync) {
+    const db = new sqliteMod.DatabaseSync(join(home, "conversation_summaries.db"));
+    db.exec(`
+      CREATE TABLE conversation_summaries (
+        conversation_id TEXT PRIMARY KEY,
+        title TEXT,
+        preview TEXT,
+        workspace_uris TEXT,
+        status TEXT,
+        parent_conversation_id TEXT,
+        nesting_depth INTEGER,
+        last_modified_time TEXT
+      );
+      INSERT INTO conversation_summaries VALUES
+        ('sess-main', '修复标题与分组', '会话上下文：', '["file:///Users/gaofeng/workspace/opl-link"]', 'CASCADE_RUN_STATUS_IDLE', '', 0, '2026-11-30T07:00:00Z'),
+        ('sess-annot', '', '', '["file:///private/var/folders/xx/T/antigravity-probe-123"]', 'CASCADE_RUN_STATUS_IDLE', '', 0, '2026-11-30T07:00:00Z'),
+        ('sess-child', 'Child', 'Child', '["file:///Users/gaofeng/workspace/opl-link"]', 'CASCADE_RUN_STATUS_IDLE', 'sess-main', 1, '2026-11-30T07:00:00Z');
+    `);
+    db.close();
+  }
+
+  const adapter = new AntigravityDesktopAdapter({ home });
+  t.after(() => adapter.stop());
+  await adapter.start();
+
+  const listed = (await adapter.listThreads({ limit: 10 })).data;
+  assert.ok(!listed.some(item => item.id === "sess-child"), "child subagent thread must be filtered from listThreads");
+
+  const mainSummary = listed.find(item => item.id === "sess-main")!;
+  assert.ok(mainSummary);
+  assert.equal(mainSummary.name, sqliteMod.DatabaseSync ? "修复标题与分组" : "修复 Cloud Web 标题与分组");
+  assert.equal(mainSummary.preview, "修复 Cloud Web 标题与分组");
+  assert.ok(!mainSummary.name.includes("USER_REQUEST") && !mainSummary.name.includes("会话上下文"));
+  if (sqliteMod.DatabaseSync) assert.equal(mainSummary.cwd, "/Users/gaofeng/workspace/opl-link");
+
+  const annotSummary = listed.find(item => item.id === "sess-annot")!;
+  assert.equal(annotSummary.name, 'UniFi Network VLAN "Pro"');
+  assert.equal(annotSummary.preview, "请优化我的家庭 VLAN");
+  if (sqliteMod.DatabaseSync) assert.equal(annotSummary.isTemporaryWorkspace, true);
+
+  const fullMain = await adapter.readThread("sess-main");
+  assert.equal(fullMain.turns[0].items[0].text, "修复 Cloud Web 标题与分组");
+  const fullChild = await adapter.readThread("sess-child");
+  assert.equal(fullChild.id, "sess-child");
+});
+

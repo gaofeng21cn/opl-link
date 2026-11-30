@@ -1,7 +1,8 @@
 import { createReadStream, watch, type FSWatcher } from "node:fs";
-import { readdir, realpath, stat } from "node:fs/promises";
+import { open, readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, normalize } from "node:path";
+import { fileURLToPath } from "node:url";
 import { array, fields, string, threadNotFound } from "../types.js";
 import type { CanonicalThread, ConversationTurn, Fields, HarnessDescriptor, ThreadQuery, TimelineItem } from "../types.js";
 import { isInside } from "../workspace.js";
@@ -12,13 +13,121 @@ const RECENT = 10 * 60_000;
 const MAX_WATCHES = 32;
 const MAX_TRANSCRIPT = 128 * 1024 * 1024;
 const MAX_TURNS = 2000;
+const SQLITE_SPECIFIER = "node:sqlite";
 const running = /^(running|in_progress|inprogress|pending|streaming|started|executing)$/i;
 const failed = /^(error|failed|aborted)$/i;
+const BOILERPLATE_LINE = /^(?:#{1,6}\s*)?(?:user\s+prompt|user\s+request|会话上下文|context\s+summary)\s*[:：]?$/i;
+const LEADING_ROLE = /^(?:user|用户)\s*[:：]\s*/i;
 export const safeSessionId = (id: string) => /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,199}$/.test(id);
 export function contentText(value: unknown): string {
   if (typeof value === "string") return value;
   return array(value).map(block => string(fields(block).text)).filter(Boolean).join("\n");
 }
+
+export function sanitizeAntigravityText(raw: string): string {
+  if (!raw) return "";
+  let text = raw.replace(/\r\n?/g, "\n");
+  const requestMatch = /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/i.exec(text);
+  if (requestMatch) {
+    text = requestMatch[1];
+  } else {
+    text = text
+      .replace(/<\/?(?:USER_REQUEST|ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|CONTEXT_SUMMARY|SYSTEM_MESSAGE|system-reminder)[^>]*>/gi, "");
+  }
+  text = text
+    .replace(/<(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|CONTEXT_SUMMARY|SYSTEM_MESSAGE|system-reminder)\b[^>]*>[\s\S]*?<\/(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|CONTEXT_SUMMARY|SYSTEM_MESSAGE|system-reminder)>/gi, "")
+    .replace(/<(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|CONTEXT_SUMMARY|SYSTEM_MESSAGE|system-reminder)\b[^>]*>[\s\S]*$/gi, "")
+    .replace(/^.*The current local time is:.*$/gim, "")
+    .replace(/^.*The user changed setting\b.*$/gim, "")
+    .replace(/^.*Time sampled while preparing turn\b.*$/gim, "");
+
+  const kept: string[] = [];
+  let skippingBoilerplate = true;
+  for (const rawLine of text.split("\n")) {
+    let line = rawLine.trimEnd();
+    if (skippingBoilerplate) {
+      const trimmed = line.trim();
+      if (!trimmed || BOILERPLATE_LINE.test(trimmed)) continue;
+      if (LEADING_ROLE.test(trimmed)) {
+        line = trimmed.replace(LEADING_ROLE, "").trimStart();
+        if (!line || BOILERPLATE_LINE.test(line)) continue;
+      }
+      skippingBoilerplate = false;
+    }
+    kept.push(line);
+  }
+  return kept.join("\n").trim();
+}
+
+function firstSnippet(text: string, maxLen: number): string {
+  for (const rawLine of text.split("\n")) {
+    const cleaned = rawLine.replace(/^#+\s*/, "").replace(/\s+/g, " ").trim();
+    if (!cleaned || BOILERPLATE_LINE.test(cleaned) || /^["'“”‘’.,:;!?-]+$/.test(cleaned)) continue;
+    return cleaned.slice(0, maxLen).trim();
+  }
+  return "";
+}
+
+function cleanTitleCandidate(raw: string | undefined, maxLen = 120): string {
+  if (!raw) return "";
+  const sanitized = sanitizeAntigravityText(raw);
+  return firstSnippet(sanitized || raw, maxLen);
+}
+
+export function isTemporaryWorkspacePath(cwd: string): boolean {
+  if (!cwd) return false;
+  const lower = normalize(cwd).toLowerCase();
+  return lower === "/tmp" || lower.startsWith("/tmp/") || lower === "/private/tmp" || lower.startsWith("/private/tmp/")
+    || lower.startsWith("/var/folders/") || lower.startsWith("/private/var/folders/")
+    || lower.includes("/.opl-scratch") || lower.includes("/antigravity-probe-");
+}
+
+function parseWorkspaceUris(raw: unknown): string {
+  if (typeof raw !== "string" || !raw.trim()) return "";
+  const parseUri = (candidate: string): string => {
+    const trimmed = candidate.trim();
+    if (trimmed.startsWith("file://")) {
+      try {
+        const fsPath = fileURLToPath(trimmed);
+        return isAbsolute(fsPath) ? normalize(fsPath) : "";
+      } catch { return ""; }
+    }
+    return isAbsolute(trimmed) ? normalize(trimmed) : "";
+  };
+  if (raw.trim().startsWith("[")) {
+    try {
+      const list = JSON.parse(raw);
+      if (Array.isArray(list)) {
+        for (const item of list) {
+          if (typeof item === "string") {
+            const parsed = parseUri(item);
+            if (parsed) return parsed;
+          }
+        }
+      }
+    } catch { /* fallback below */ }
+  }
+  return parseUri(raw);
+}
+
+interface SummaryRecord {
+  title: string;
+  preview: string;
+  workspace: string;
+  isChild: boolean;
+}
+
+interface SummaryIndex {
+  stamp: string;
+  rows: Map<string, SummaryRecord>;
+}
+
+interface SqliteDbLike {
+  exec(sql: string): void;
+  prepare(sql: string): { all(): Fields[] };
+  close(): void;
+}
+type DatabaseSyncCtor = new (path: string, options?: { readOnly?: boolean }) => SqliteDbLike;
 
 function activity(step: Fields) {
   if (step.type === "ERROR_MESSAGE" || failed.test(string(step.status))) return "failed";
@@ -39,9 +148,74 @@ function toolItem(call: Fields, id: string): TimelineItem {
 /** Read owner artifacts without opening the desktop database or modifying its history. */
 export class AntigravityBrain {
   private readonly cache = new Map<string, { stamp: string; thread: CanonicalThread }>();
+  private summaryCache?: SummaryIndex;
   constructor(readonly home: string, private readonly descriptor: () => HarnessDescriptor) {}
   get root() { return join(this.home, "brain"); }
   async exists() { return (await stat(this.root).catch(() => undefined))?.isDirectory() === true; }
+  private async loadSummaryIndex(): Promise<SummaryIndex> {
+    const dbPath = join(this.home, "conversation_summaries.db");
+    const dbStat = await stat(dbPath).catch(() => undefined);
+    if (!dbStat?.isFile()) return { stamp: "none", rows: new Map() };
+    const walStat = await stat(dbPath + "-wal").catch(() => undefined);
+    const stamp = [dbStat.ino, dbStat.mtimeMs, dbStat.size, walStat?.mtimeMs ?? 0, walStat?.size ?? 0].join(":");
+    if (this.summaryCache && this.summaryCache.stamp === stamp) {
+      return this.summaryCache;
+    }
+    const rows = new Map<string, SummaryRecord>();
+    let db: SqliteDbLike | undefined;
+    try {
+      const mod = await import(SQLITE_SPECIFIER) as { DatabaseSync?: DatabaseSyncCtor };
+      if (!mod.DatabaseSync) throw new Error("DatabaseSync unavailable");
+      db = new mod.DatabaseSync(dbPath, { readOnly: true });
+      db.exec("PRAGMA busy_timeout = 200;");
+      const list = db.prepare(
+        "SELECT conversation_id, title, preview, workspace_uris, parent_conversation_id, nesting_depth FROM conversation_summaries"
+      ).all();
+      for (const row of list) {
+        const id = string(row.conversation_id);
+        if (!safeSessionId(id)) continue;
+        rows.set(id, {
+          title: cleanTitleCandidate(string(row.title), 120),
+          preview: cleanTitleCandidate(string(row.preview), 180),
+          workspace: parseWorkspaceUris(row.workspace_uris),
+          isChild: Boolean(string(row.parent_conversation_id).trim()) || Number(row.nesting_depth) > 0,
+        });
+      }
+    } catch {
+      // Fallback gracefully when node:sqlite is unavailable or DB is transiently busy.
+    } finally {
+      try { db?.close(); } catch { /* ignore */ }
+    }
+    const index = { stamp, rows };
+    this.summaryCache = index;
+    return index;
+  }
+  private async readAnnotation(id: string): Promise<{ title: string; stamp: string }> {
+    if (!safeSessionId(id)) return { title: "", stamp: "0" };
+    const annRoot = await realpath(join(this.home, "annotations")).catch(() => "");
+    if (!annRoot) return { title: "", stamp: "0" };
+    const annFile = await realpath(join(annRoot, id + ".pbtxt")).catch(() => "");
+    if (!annFile || !isInside(annRoot, annFile)) return { title: "", stamp: "0" };
+    const info = await stat(annFile).catch(() => undefined);
+    if (!info?.isFile()) return { title: "", stamp: "0" };
+    let fh;
+    try {
+      fh = await open(annFile, "r");
+      const buf = Buffer.alloc(Math.min(info.size, 4096));
+      const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+      const raw = buf.toString("utf8", 0, bytesRead);
+      const m = /(?:^|\s)title:"((?:[^"\\]|\\.)*)"/.exec(raw);
+      if (!m) return { title: "", stamp: String(info.mtimeMs) };
+      const unescaped = m[1].replace(/\\(["\\ntr])/g, (_, ch: string) => (
+        ch === "n" ? "\n" : ch === "t" ? "\t" : ch === "r" ? " " : ch
+      ));
+      return { title: cleanTitleCandidate(unescaped, 120), stamp: String(info.mtimeMs) };
+    } catch {
+      return { title: "", stamp: "0" };
+    } finally {
+      await fh?.close().catch(() => {});
+    }
+  }
   async locate(id: string) {
     if (!safeSessionId(id)) throw threadNotFound();
     const root = await realpath(this.root).catch(() => "");
@@ -68,23 +242,28 @@ export class AntigravityBrain {
   }
   async list(query: ThreadQuery = {}) {
     const rows: CanonicalThread[] = [];
+    const summaries = await this.loadSummaryIndex();
     for (const { id } of await this.entries()) {
-      const thread = await this.read(id, false).catch(() => undefined);
+      if (summaries.rows.get(id)?.isChild) continue;
+      const thread = await this.read(id, false, summaries).catch(() => undefined);
       if (!thread) continue;
       rows.push(thread);
       if (queryThreads(rows, query).length >= (query.limit ?? 100)) break;
     }
     return queryThreads(rows, query);
   }
-  async read(id: string, includeTurns = true): Promise<CanonicalThread> {
+  async read(id: string, includeTurns = true, preloadedSummaries?: SummaryIndex): Promise<CanonicalThread> {
     const { file, info, session } = await this.locate(id);
+    const summaries = preloadedSummaries ?? await this.loadSummaryIndex();
+    const summary = summaries.rows.get(id);
+    const annotation = await this.readAnnotation(id);
     const old = Date.now() - info.mtimeMs > RECENT;
-    const stamp = [info.ino, info.mtimeMs, info.size, old].join(":");
+    const stamp = [info.ino, info.mtimeMs, info.size, old, summaries.stamp, annotation.stamp].join(":");
     const previous = this.cache.get(id);
     if (!includeTurns && previous?.stamp === stamp) return { ...previous.thread, readOnly: this.descriptor().mode === "readonly" };
     const turns: ConversationTurn[] = [];
     let current: ConversationTurn | undefined;
-    let title = "", workspace = "";
+    let userSnippet = "", assistantSnippet = "", workspace = "";
     let createdAt = 0, updatedAt = 0, index = 0, state = "completed";
     const stream = createReadStream(file, { end: Math.min(info.size, MAX_TRANSCRIPT) - Number(info.size > 0) });
     for await (const line of lines(stream)) {
@@ -92,14 +271,17 @@ export class AntigravityBrain {
       if (!step || !["USER_INPUT", "PLANNER_RESPONSE", "ERROR_MESSAGE", "CHECKPOINT"].includes(string(step.type))) continue;
       index++;
       const stepId = String(step.step_index ?? step.id ?? index);
-      const text = contentText(step.content ?? step.text ?? step.message);
+      const rawText = contentText(step.content ?? step.text ?? step.message);
+      const cleanText = step.type === "USER_INPUT" ? sanitizeAntigravityText(rawText) : rawText;
+      const displayText = step.type === "USER_INPUT" ? (cleanText || rawText) : rawText;
       const time = timestamp(step.created_at ?? step.createdAt);
       if (time) { createdAt ||= time; updatedAt = Math.max(time, updatedAt); }
       const cwd = string(step.workspace ?? step.cwd ?? step.workspace_path ?? fields(step.metadata).workspace);
       if (isAbsolute(cwd)) workspace ||= cwd;
       if (step.type === "CHECKPOINT") continue;
       state = activity(step);
-      if (step.type === "USER_INPUT") title ||= text.split("\n").find(line => line.trim())?.trim().slice(0, 120) ?? "";
+      if (step.type === "USER_INPUT" && !userSnippet) userSnippet = firstSnippet(cleanText, 160);
+      if (step.type === "PLANNER_RESPONSE" && !assistantSnippet) assistantSnippet = firstSnippet(cleanText, 160);
       if (!includeTurns) continue;
       if (step.type === "USER_INPUT" || !current) {
         if (current?.status === "inProgress") current.status = "completed";
@@ -109,18 +291,19 @@ export class AntigravityBrain {
       }
       const thinking = contentText(step.thinking);
       if (thinking) current.items.push({ id: stepId + ":reasoning", type: "reasoning", content: [thinking] });
-      if (text) current.items.push({ id: stepId + ":message", type: step.type === "USER_INPUT" ? "userMessage" : "agentMessage", text });
+      if (displayText) current.items.push({ id: stepId + ":message", type: step.type === "USER_INPUT" ? "userMessage" : "agentMessage", text: displayText });
       for (const [offset, raw] of array(step.tool_calls).entries()) {
         current.items.push(toolItem(fields(raw), stepId + ":tool:" + offset));
       }
       current.status = state;
     }
-    if (!title) {
+    let taskTitle = "";
+    if (!annotation.title && !summary?.title && !userSnippet) {
       const artifact = await realpath(join(session, "task.md")).catch(() => "");
       const artifactInfo = artifact && isInside(session, artifact) ? await stat(artifact).catch(() => undefined) : undefined;
       if (artifactInfo?.isFile()) {
         for await (const line of lines(createReadStream(artifact, { end: 4095 }), 4096)) {
-          if (line.trim()) { title = line.replace(/^#+\s*/, "").trim().slice(0, 120); break; }
+          if (line.trim()) { taskTitle = cleanTitleCandidate(line, 120); break; }
         }
       }
     }
@@ -128,10 +311,19 @@ export class AntigravityBrain {
       state = "interrupted";
       if (current) current.status = state;
     }
-    const thread = threadFields({ id, name: title || "Antigravity session", preview: title, cwd: workspace,
+    const resolvedTitle = annotation.title || summary?.title || userSnippet.slice(0, 120) || summary?.preview.slice(0, 120) || taskTitle || "Antigravity session";
+    const resolvedPreview = [userSnippet, summary?.preview, assistantSnippet].find(c => Boolean(c) && c !== resolvedTitle) ?? "";
+    const resolvedCwd = workspace || summary?.workspace || "";
+    const thread = threadFields({
+      id,
+      name: resolvedTitle,
+      preview: resolvedPreview,
+      cwd: resolvedCwd,
+      ...(isTemporaryWorkspacePath(resolvedCwd) ? { isTemporaryWorkspace: true } : {}),
       createdAt: createdAt || info.birthtimeMs / 1000,
       updatedAt: Math.max(updatedAt, info.mtimeMs / 1000),
-      status: { type: state === "inProgress" ? "active" : state === "failed" ? "failed" : "idle" }, turns,
+      status: { type: state === "inProgress" ? "active" : state === "failed" ? "failed" : "idle" },
+      turns,
       ...(info.size > MAX_TRANSCRIPT ? { transcriptTruncated: true } : {})
     }, this.descriptor());
     if (this.cache.size >= 512) this.cache.delete(this.cache.keys().next().value!);
