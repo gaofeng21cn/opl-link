@@ -38,10 +38,20 @@ jobs:
     outputs:
       labels: ${{ steps.select.outputs.labels }}
     steps:
+      - name: Mint read-only Ops GitHub App token
+        id: ops_app_token
+        if: ${{ vars.OPL_OPS_READONLY_APP_ID != '' }}
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.OPL_OPS_READONLY_APP_ID }}
+          private-key: ${{ secrets.OPL_OPS_READONLY_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
       - id: select
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.OPL_CI_RUNNER_INVENTORY_TOKEN }}
+          GH_TOKEN: ${{ steps.ops_app_token.outputs.token || secrets.OPL_CI_RUNNER_INVENTORY_TOKEN }}
           LOCAL_LABELS: '["self-hosted","macOS","ARM64","opl-family-ci-macos"]'
         run: |
           set -eo pipefail
