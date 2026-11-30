@@ -50,13 +50,20 @@ OPL_NOISE_NODE_MODULE_ROOT=/path/to/node_modules/root \
 
 Both require `OPL_LINK_LIVE_PAIRING_FILE` and `OPL_LINK_LIVE_THREAD`. Set `OPL_LINK_LIVE_READONLY=1` to inspect existing responses, restore connections, and preview files in read-only mode.
 
-## Relay Service Local Checks
+## Relay Service & Standalone Host Local Checks
 
 ```sh
+# Relay service (service/)
 npm ci --prefix service --ignore-scripts
 npm run check --prefix service
 npm test --prefix service
 npm run build --prefix service
+
+# Standalone multi-harness Host (host/)
+npm ci --prefix host --ignore-scripts
+npm run check --prefix host
+npm test --prefix host
+node host/dist/cli.js status --json
 ```
 
-See [the Relay service guide](../service/README.md) for container packaging, environment variables, API endpoints, and public qualification.
+See [the Relay service guide](../service/README.md) for container packaging, environment variables, API endpoints, and public qualification. Use `node host/dist/cli.js start` or `node host/dist/cli.js service install` to run the standalone background host for Codex, Antigravity CLI/Desktop, and OPL DSH.

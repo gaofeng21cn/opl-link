@@ -7,6 +7,7 @@ import Network
 final class AppModel {
     private let vault = DeviceVault()
     private let storage = LinkPreferences()
+    private let threadCache = ThreadCache()
     @ObservationIgnored private lazy var gateway = GatewayAccountClient(store: vault)
     private let pathMonitor = NWPathMonitor()
     private var networkPath: String?
@@ -37,7 +38,41 @@ final class AppModel {
     var search = ""
     private(set) var showArchived = false
     private(set) var computerFilter: String?
+    var harnessFilter: String?
     private(set) var focusedHostID: String?
+
+    var availableHarnessKinds: [String] {
+        var kinds: [String] = []
+        var seen: Set<String> = []
+        for session in visibleSessions {
+            for harness in session.harnesses where harness.online && seen.insert(harness.kind).inserted {
+                kinds.append(harness.kind)
+            }
+            for conv in session.projection.conversations {
+                let kind = conv.harnessKind ?? "codex"
+                if seen.insert(kind).inserted { kinds.append(kind) }
+            }
+        }
+        let order = ["codex", "antigravity", "dsh"]
+        return kinds.sorted { (order.firstIndex(of: $0) ?? 99) < (order.firstIndex(of: $1) ?? 99) }
+    }
+    struct LaunchTarget: Identifiable {
+        let session: HostSession
+        let harness: HarnessInfo
+        let label: String
+        var id: String { "\(session.viewID.uuidString):\(harness.id)" }
+    }
+    var launchTargets: [LaunchTarget] {
+        let writable = visibleSessions.filter(\.online)
+        let hostCount = writable.count
+        return writable.flatMap { session in
+            let list = session.writableHarnesses.isEmpty ? [HarnessInfo.legacyCodex] : session.writableHarnesses
+            return list.map { harness in
+                let label = hostCount > 1 ? "\(session.deviceName) · \(harness.name)" : harness.name
+                return LaunchTarget(session: session, harness: harness, label: label)
+            }
+        }
+    }
 
     var focusedSession: HostSession? {
         if let focusedHostID { return sessions[focusedHostID] }
@@ -349,7 +384,7 @@ final class AppModel {
                     self.connections = updated
                 }
                 guard self.canConnect(host, epoch: epoch) else { return }
-                let next = session ?? HostSession(connection: connection, storage: self.storage, showArchived: self.showArchived)
+                let next = session ?? HostSession(connection: connection, storage: self.storage, threadCache: self.threadCache, showArchived: self.showArchived)
                 next.setConnection(connection)
                 self.sessions[host.id] = next
                 if next.suspended { await next.resume() }
@@ -407,6 +442,7 @@ final class AppModel {
             storage.value.gatewayLogoutPending = nil
             storage.value.save()
             try vault.save(connections)
+            await threadCache.clearAll()
         } catch {
             gatewayError = error.localizedDescription
         }
@@ -417,7 +453,7 @@ final class AppModel {
         if pairedSession?.connection?.id == id { focusedHostID = nil; computerFilter = nil; return }
         let old = pairedSession
         old?.suspend()
-        let next = HostSession(connection: connection, storage: storage, showArchived: showArchived)
+        let next = HostSession(connection: connection, storage: storage, threadCache: threadCache, showArchived: showArchived)
         pairedSession = next
         focusedHostID = nil
         computerFilter = nil
@@ -487,7 +523,7 @@ final class AppModel {
     func loadDemo() {
         guard gatewayProfile == nil else { return }
         let previous = pairedSession
-        let next = HostSession(storage: storage)
+        let next = HostSession(storage: storage, threadCache: threadCache)
         next.loadDemo()
         pairedSession = next
         previous?.suspend()
@@ -507,7 +543,7 @@ final class AppModel {
                 hostDeviceID: id, hostIdentityKey: RemoteWire.base64URL(Data(repeating: UInt8(index), count: 32))
             )
             let connection = Connection(id: id, name: name, hostID: id, endpoint: endpoint, token: "", expiresAt: "", remote: peer, gatewayAccountID: "fixture")
-            let session = HostSession(connection: connection, storage: storage)
+            let session = HostSession(connection: connection, storage: storage, threadCache: threadCache)
             session.demo = true
             let thread: JSONValue = .object([
                 "id": .string("same-thread-id"), "title": .string(title), "workspace": .string("/fixture/project")

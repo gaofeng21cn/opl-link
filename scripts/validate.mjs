@@ -27,5 +27,7 @@ for (const file of [
   'project.yml', 'Sources/OPLLink/Info.plist', 'Resources/Assets.xcassets/AppIcon.appiconset/Contents.json',
   'service/package.json', 'service/package-lock.json', 'service/src/main.ts', 'service/Dockerfile',
   'service/vendor/dsh-remote/source.json', '.github/workflows/link-service.yml',
+  'host/package.json', 'host/package-lock.json', 'host/src/cli.ts',
+  'host/vendor/dsh-remote/provenance.json', '.github/workflows/link-host.yml',
 ]) await access(path.join(root, file));
 console.log('JSON, local document links and required native/Relay resources are valid.');

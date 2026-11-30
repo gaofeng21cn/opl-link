@@ -8,7 +8,7 @@ struct RootView: View {
     @State private var renamed: OwnedConversation?
     @State private var renameText = ""
     @State private var archived: OwnedConversation?
-    @State private var newComputer = false
+    @State private var newConversationTargetDialog = false
     @State private var visibility = NavigationSplitViewVisibility.all
     @State private var compactColumn = NavigationSplitViewColumn.detail
     @State private var expanded = false
@@ -32,6 +32,9 @@ struct RootView: View {
         NavigationSplitView(columnVisibility: $visibility, preferredCompactColumn: $compactColumn) {
             List {
                 deviceSection
+                if model.availableHarnessKinds.count > 1 {
+                    harnessFilterSection
+                }
                 if let error = model.error ?? model.gatewayDirectoryError {
                     Section { Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.red) }
                 }
@@ -64,7 +67,7 @@ struct RootView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { startConversation() } label: { Image(systemName: "square.and.pencil") }
                         .accessibilityLabel("新对话").accessibilityIdentifier("newConversation")
-                        .disabled(writableSessions.isEmpty)
+                        .disabled(model.launchTargets.isEmpty)
                 }
                 ToolbarItem(placement: .bottomBar) {
                     Button { settings = true } label: { Label("设置", systemImage: "gearshape") }
@@ -93,6 +96,7 @@ struct RootView: View {
             renamed = nil
             renameText = ""
             archived = nil
+            model.harnessFilter = nil
         }
         .onAppear { compactColumn = model.hasComputers ? .sidebar : .detail }
         .sheet(isPresented: $model.connectionSheet) { PairingSheet(model: model) }
@@ -126,14 +130,53 @@ struct RootView: View {
         .confirmationDialog(archived?.conversation.archived == true ? "恢复这段对话？" : "归档这段对话？", isPresented: Binding(get: { archived != nil }, set: { if !$0 { archived = nil } }), titleVisibility: .visible) {
             Button(archived?.conversation.archived == true ? "恢复对话" : "归档对话") { if let archived { Task { await archived.session.archive(archived.conversation) } }; archived = nil }
         } message: { Text("文件和对话内容会保留在电脑上。") }
-        .confirmationDialog("在哪台电脑上新建对话？", isPresented: $newComputer, titleVisibility: .visible) {
-            ForEach(writableSessions, id: \.viewID) { session in
-                Button(session.deviceName) { startConversation(on: session) }
+        .confirmationDialog("在哪个引擎开始新对话？", isPresented: $newConversationTargetDialog, titleVisibility: .visible) {
+            ForEach(model.launchTargets) { target in
+                Button(target.label) { startConversation(on: target.session, harnessID: target.harness.id) }
             }
         }
     }
 
-    private var writableSessions: [HostSession] { model.visibleSessions.filter(\.online) }
+    private var harnessFilterSection: some View {
+        Section {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    harnessChip(title: "全部", kind: nil)
+                    ForEach(model.availableHarnessKinds, id: \.self) { kind in
+                        harnessChip(title: harnessKindLabel(kind), kind: kind)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+        }
+    }
+    private func harnessChip(title: String, kind: String?) -> some View {
+        let selected = model.harnessFilter == kind
+        return Button {
+            model.harnessFilter = kind
+        } label: {
+            Text(title)
+                .font(.caption.weight(selected ? .semibold : .regular))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .foregroundStyle(selected ? LinkTheme.onAccent : LinkTheme.ink)
+                .background(selected ? LinkTheme.accent : LinkTheme.surface, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("harnessFilter-\(kind ?? "all")")
+    }
+    private func harnessKindLabel(_ kind: String) -> String {
+        switch kind {
+        case "codex": "Codex"
+        case "antigravity": "Antigravity"
+        case "dsh": "OPL DSH"
+        default: kind
+        }
+    }
+
     private var pendingRequests: [OwnedRequest] {
         model.visibleSessions.flatMap { session in
             session.online ? session.projection.requests.map { OwnedRequest(session: session, request: $0) } : []
@@ -154,17 +197,21 @@ struct RootView: View {
         visibility = expanded ? .all : .detailOnly
     }
     private func startConversation() {
-        if writableSessions.count == 1, let session = writableSessions.first { startConversation(on: session) }
-        else { newComputer = true }
+        let targets = model.launchTargets
+        if targets.count == 1, let only = targets.first {
+            startConversation(on: only.session, harnessID: only.harness.id)
+        } else {
+            newConversationTargetDialog = true
+        }
     }
-    private func startConversation(on session: HostSession) {
-        session.newConversation()
+    private func startConversation(on session: HostSession, harnessID: String) {
+        session.newConversation(harnessID: harnessID)
         openDetail(session)
     }
     @ViewBuilder private func computer(_ host: GatewayHost) -> some View {
         let session = model.session(for: host)
-        let groups = session?.groups(matching: model.search) ?? []
-        if session?.online != true || (groups.isEmpty && model.search.isEmpty) {
+        let groups = session?.groups(matching: model.search, harnessKindFilter: model.harnessFilter) ?? []
+        if session?.online != true || (groups.isEmpty && model.search.isEmpty && model.harnessFilter == nil) {
             Section {
                 Label(model.computerStatus(host), systemImage: session?.online == true ? "link" : "wifi.slash")
                     .font(.caption).foregroundStyle(LinkTheme.muted)
@@ -183,7 +230,8 @@ struct RootView: View {
     }
 
     @ViewBuilder private func directory(_ session: HostSession, groups suppliedGroups: [WorkspaceGroup]? = nil) -> some View {
-        let groups = suppliedGroups ?? session.groups(matching: model.search)
+        let groups = suppliedGroups ?? session.groups(matching: model.search, harnessKindFilter: model.harnessFilter)
+        let showBadges = session.multiHarnessSupported || model.availableHarnessKinds.count > 1
         if session === model.pairedSession, !session.demo {
             Section {
                 Label(session.connectionStatus, systemImage: session.online ? "link" : "wifi.slash")
@@ -200,15 +248,21 @@ struct RootView: View {
                         openDetail(session)
                         Task { await session.open(conversation.id) }
                     } label: {
-                        ConversationRow(conversation: conversation, pinned: session.isPinned(conversation.id))
-                            .foregroundStyle(LinkTheme.ink)
+                        ConversationRow(
+                            conversation: conversation,
+                            pinned: session.isPinned(conversation.id),
+                            harnessLabel: showBadges ? badgeText(for: conversation, on: session) : nil
+                        )
+                        .foregroundStyle(LinkTheme.ink)
                     }
                     .accessibilityIdentifier("thread-\(conversation.id)")
                     .accessibilityAddTraits(session === model.focusedSession && session.selection == conversation.id ? .isSelected : [])
                     .contextMenu {
                         Button { session.togglePin(conversation.id) } label: { Label(session.isPinned(conversation.id) ? "取消置顶" : "置顶", systemImage: "pin") }
-                        Button { renamed = OwnedConversation(session: session, conversation: conversation); renameText = conversation.title } label: { Label("重命名", systemImage: "pencil") }.disabled(!session.online || session.demo)
-                        Button { archived = OwnedConversation(session: session, conversation: conversation) } label: { Label(conversation.archived ? "恢复对话" : "归档对话", systemImage: "archivebox") }.disabled(!session.online || session.demo)
+                        if !conversation.readOnly {
+                            Button { renamed = OwnedConversation(session: session, conversation: conversation); renameText = conversation.title } label: { Label("重命名", systemImage: "pencil") }.disabled(!session.online || session.demo)
+                            Button { archived = OwnedConversation(session: session, conversation: conversation) } label: { Label(conversation.archived ? "恢复对话" : "归档对话", systemImage: "archivebox") }.disabled(!session.online || session.demo)
+                        }
                     }
                 }
             } header: {
@@ -226,6 +280,11 @@ struct RootView: View {
             ContentUnavailableView(model.showArchived ? "暂无归档对话" : "还没有对话", systemImage: "bubble.left.and.bubble.right")
                 .listRowSeparator(.hidden)
         }
+    }
+
+    private func badgeText(for conversation: Conversation, on session: HostSession) -> String {
+        let base = conversation.harnessName ?? session.harness(for: conversation)?.name ?? "Codex"
+        return conversation.readOnly ? "\(base) · 只读" : base
     }
 
     private var deviceSection: some View {
@@ -286,6 +345,7 @@ private struct OwnedRequest: Identifiable {
 struct ConversationRow: View {
     let conversation: Conversation
     let pinned: Bool
+    var harnessLabel: String? = nil
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 5) {
@@ -294,7 +354,17 @@ struct ConversationRow: View {
                     if pinned { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(LinkTheme.muted) }
                 }
                 Text(conversation.preview.isEmpty ? conversation.state.label : conversation.preview).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                if conversation.state != .idle { RunStatusLabel(state: conversation.state).font(.caption.weight(.medium)) }
+                HStack(spacing: 6) {
+                    if let harnessLabel, !harnessLabel.isEmpty {
+                        Text(harnessLabel)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(LinkTheme.muted)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(LinkTheme.inset, in: Capsule())
+                    }
+                    if conversation.state != .idle { RunStatusLabel(state: conversation.state).font(.caption.weight(.medium)) }
+                }
             }
         }.padding(.vertical, 5)
         .accessibilityElement(children: .combine)
@@ -355,7 +425,7 @@ private struct GatewayComputers: View {
             if model.gatewayRefreshing {
                 ProgressView("正在查找电脑…")
             } else {
-                Text("在电脑上打开 OPL App，登录同一账号并确认手机访问已开启。")
+                Text("在电脑上启动 OPL Link Host 或打开 OPL App，登录同一账号即可自动发现。")
                     .font(.subheadline).foregroundStyle(LinkTheme.muted)
             }
         }
@@ -461,6 +531,12 @@ struct SettingsSheet: View {
                     ForEach(model.activeSessions.filter { $0.connection != nil }, id: \.viewID) { session in
                         LabeledContent(session.deviceName, value: session.connectionStatus)
                         if let peer = session.connection?.remote { LabeledContent("电脑身份", value: peer.fingerprint).font(.subheadline.monospaced()) }
+                        if session.multiHarnessSupported {
+                            ForEach(session.harnesses) { harness in
+                                let badge = !harness.online ? (harness.statusDetail ?? "未运行") : (harness.isReadOnly ? "只读监控" : "可操作")
+                                LabeledContent("  \(harness.name)", value: badge).font(.subheadline)
+                            }
+                        }
                         Button("撤销与\(session.deviceName)的连接", role: .destructive) { revoke = session }
                             .disabled(!session.online)
                     }
@@ -471,8 +547,8 @@ struct SettingsSheet: View {
                     Button("扫码连接电脑") { dismiss(); Task { try? await Task.sleep(for: .milliseconds(300)); model.connectionSheet = true } }
                 }
                 Section("使用说明") {
-                    Text("工作在电脑上执行。电脑需要开机、联网，并运行 OPL App。")
-                    Text("返回前台时会重新读取最新状态。离线时保留草稿，不会替你排队发送命令。")
+                    Text("任务在电脑上的 Codex、Antigravity 或 OPL DSH 中执行。电脑需开机、联网，并运行 OPL Link Host 或 OPL App。")
+                    Text("已读过的对话会在手机本地加密缓存以实现秒开，但一切更新与写入仍以在线电脑为唯一权威。")
                     Text("此版本没有远程推送。离开 App 后的进展，回到 App 即可同步查看。")
                 }.font(.subheadline).foregroundStyle(LinkTheme.muted)
                 Section {
@@ -495,7 +571,7 @@ struct SettingsSheet: View {
                     if model.pairedSession?.demo == true { Button("退出演示") { model.exitDemo(); dismiss() } }
                     else if model.gatewayProfile == nil { Button("查看演示") { model.loadDemo(); dismiss() } }
                 }
-                Section { LabeledContent("OPL Link", value: "2.0 · 原生 iOS 伴侣") }
+                Section { LabeledContent("OPL Link", value: "2.0 · 通用原生伴侣") }
             }
             .navigationTitle("设置").navigationBarTitleDisplayMode(.inline)
             .task { await model.sampleTransport() }

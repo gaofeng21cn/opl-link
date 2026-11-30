@@ -1,0 +1,210 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { connect } from "node:net";
+import { stat } from "node:fs/promises";
+import { findBinary } from "../runtime.js";
+import { LinkError, array, fields, string, threadNotFound } from "../types.js";
+import type { CanonicalThread, Fields, HarnessDescriptor, PendingRequest, ThreadQuery, TurnInput } from "../types.js";
+import { AdapterEvents, WORKSPACE_CAPABILITIES, queryThreads, threadFields } from "./common.js";
+import { OwnerRpc } from "./process.js";
+
+const CAPABILITIES = ["listThreads", "readThread", "startTurn", "steerTurn", "interruptTurn",
+  "readCodexModels", "listPendingServerRequests", "respondToServerRequest", "renameThread", "setArchived", ...WORKSPACE_CAPABILITIES];
+
+export async function isLiveSocket(path: string): Promise<boolean> {
+  if (!(await stat(path).catch(() => undefined))?.isSocket()) return false;
+  return new Promise(resolve => {
+    const socket = connect(path);
+    const finish = (live: boolean) => { socket.destroy(); resolve(live); };
+    socket.setTimeout(500, () => finish(false));
+    socket.once("connect", () => finish(true));
+    socket.once("error", () => finish(false));
+  });
+}
+
+export class CodexAdapter extends AdapterEvents {
+  readonly home: string;
+  readonly socket: string;
+  private binary?: string;
+  private rpc?: OwnerRpc;
+  private opening?: Promise<void>;
+  private reconnectTimer?: NodeJS.Timeout;
+  private stopped = false;
+  private statusDetail?: string;
+  private readonly pending = new Map<PendingRequest["id"], PendingRequest>();
+  private readonly archived = new Map<string, boolean>();
+
+  constructor(private readonly options: { env?: NodeJS.ProcessEnv; cwd?: string; home?: string; initializeTimeout?: number } = {}) {
+    super();
+    this.home = options.home ?? this.env.CODEX_HOME ?? join(homedir(), ".codex");
+    this.socket = join(this.home, "app-server-control", "app-server-control.sock");
+  }
+  private get env() { return this.options.env ?? process.env; }
+  async detect() {
+    this.binary = await findBinary(this.env.OPL_CODEX_BIN || "codex", this.env);
+    if (!this.binary) this.statusDetail = "codex CLI not found";
+    return { binary: this.binary ?? null, home: this.home, sharedSocketLive: this.binary ? await isLiveSocket(this.socket) : false };
+  }
+  descriptor = (): HarnessDescriptor => ({ id: "codex", kind: "codex", name: "Codex", mode: "readwrite",
+    online: this.rpc?.closed === false, statusDetail: this.statusDetail, capabilities: this.binary ? [...CAPABILITIES] : [] });
+
+  async start() {
+    this.stopped = false;
+    await this.ensureStarted();
+  }
+  private async ensureStarted() {
+    if (this.stopped || this.rpc?.closed === false) return;
+    this.opening ??= this.open().finally(() => { this.opening = undefined; });
+    await this.opening;
+  }
+  private async open() {
+    const { binary, sharedSocketLive } = await this.detect();
+    if (!binary || this.stopped) return;
+    const modes = sharedSocketLive ? [["proxy", "--sock", this.socket], ["--stdio"]] : [["--stdio"]];
+    for (const args of modes) {
+      const current = new OwnerRpc(binary, ["app-server", ...args], {
+        env: { ...this.env, CODEX_HOME: this.home }, cwd: this.options.cwd
+      });
+      try {
+        await current.request("initialize", { clientInfo: { name: "opl-link-host", title: "OPL Link Host", version: "0.1.0" },
+          capabilities: { experimentalApi: true } }, this.options.initializeTimeout ?? 5000);
+        current.notify("initialized");
+        if (this.stopped) { await current.close(); return; }
+      } catch { await current.close(); continue; }
+      this.rpc = current;
+      this.statusDetail = args[0] === "proxy" ? "Shared app-server proxy" : "App-server stdio";
+      current.on("message", (message: Fields) => { if (this.rpc === current) this.message(message); });
+      current.once("disconnected", () => {
+        if (this.rpc !== current) return;
+        this.rpc = undefined;
+        this.clearRequests("disconnected");
+        this.statusDetail = "Codex app-server disconnected";
+        this.scheduleReconnect();
+      });
+      return;
+    }
+    this.statusDetail = "Codex app-server initialization failed";
+    this.scheduleReconnect();
+  }
+  private scheduleReconnect() {
+    if (this.stopped || this.reconnectTimer) return;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = undefined;
+      void this.ensureStarted().catch(() => this.scheduleReconnect());
+    }, 5000);
+    this.reconnectTimer.unref();
+  }
+  async stop() {
+    this.stopped = true;
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = undefined;
+    await this.opening;
+    const current = this.rpc;
+    this.rpc = undefined;
+    this.pending.clear();
+    await current?.close();
+  }
+
+  private message(message: Fields) {
+    const method = string(message.method);
+    const params = fields(message.params);
+    const threadId = string(params.threadId) || string(fields(params.thread).id);
+    if (typeof message.id === "string" || typeof message.id === "number") {
+      this.pending.set(message.id, { id: message.id, method, params });
+      this.publish("codex/server-request", { id: message.id, method, params: { ...params, threadId } });
+      return;
+    }
+    if (method === "serverRequest/resolved" && (typeof params.requestId === "string" || typeof params.requestId === "number")) {
+      this.clearRequests("resolved", [params.requestId], threadId);
+      return;
+    }
+    if (method === "turn/completed") {
+      const turnId = fields(params.turn).id ?? params.turnId;
+      const ids = [...this.pending.values()].filter(request => request.params.threadId === threadId &&
+        request.params.turnId === turnId).map(request => request.id);
+      this.clearRequests("turn_completed", ids, threadId);
+    }
+    if (method === "thread/archived") this.archived.set(threadId, true);
+    if (method === "thread/unarchived") this.archived.set(threadId, false);
+    if (threadId) this.publish(method, { ...params, threadId });
+  }
+
+  private clearRequests(reason: string, ids = [...this.pending.keys()], threadId?: string) {
+    if (!ids.length) return;
+    for (const id of ids) this.pending.delete(id);
+    this.publish("codex/server-requests-cleared", { reason, count: ids.length, requestIds: ids, threadId });
+    // iOS clears its projection on this event. Re-emit requests the owner still holds.
+    for (const request of this.pending.values()) this.publish("codex/server-request", { ...request });
+  }
+
+  private async request(method: string, params?: Fields) {
+    await this.ensureStarted();
+    if (!this.rpc) throw new LinkError("link_harness_offline", this.statusDetail ?? "Codex is offline", 503);
+    return this.rpc.request(method, params);
+  }
+  async listThreads(query: ThreadQuery = {}) {
+    const limit = query.limit ?? 100;
+    const data: CanonicalThread[] = [];
+    for (const archived of query.archived === undefined ? [false, true] : [query.archived]) {
+      let cursor: string | undefined;
+      for (let page = 0; page < 5 && data.filter(thread => thread.archived === archived).length < limit; page++) {
+        const result = fields(await this.request("thread/list", { archived, limit, cursor, sortKey: "updated_at",
+          ...(query.searchTerm ? { searchTerm: query.searchTerm } : {}), ...(query.workspace ? { cwd: query.workspace } : {}) }));
+        const rows = array(result.data).map(thread => threadFields({ ...fields(thread), archived }, this.descriptor())).filter(thread => thread.id);
+        for (const thread of rows) this.archived.set(thread.id, archived);
+        data.push(...queryThreads(rows, query));
+        const next = string(result.nextCursor);
+        if (!next || next === cursor) break;
+        cursor = next;
+      }
+    }
+    return { data: queryThreads(data, query) };
+  }
+  async readThread(threadId: string) {
+    let reply;
+    try { reply = fields(await this.request("thread/read", { threadId, includeTurns: true })); }
+    catch (error) {
+      const reason = fields(error).ownerReason;
+      if (typeof reason === "string" && /not found|unknown thread|no rollout|does not exist|invalid thread id/i.test(reason)) throw threadNotFound();
+      if (typeof reason === "string" && /not materialized/i.test(reason)) {
+        reply = fields(await this.request("thread/read", { threadId, includeTurns: false }));
+      } else throw error;
+    }
+    const raw = fields(reply.thread);
+    if (raw.id !== threadId) throw threadNotFound();
+    return threadFields({ ...raw, archived: raw.archived ?? this.archived.get(threadId) }, this.descriptor());
+  }
+  private inputs(input: TurnInput) {
+    return [...(input.prompt ? [{ type: "text", text: input.prompt, text_elements: [] }] : []), ...input.inputs ?? []];
+  }
+  async startTurn(input: TurnInput) {
+    let threadId = input.threadId;
+    if (threadId) await this.request("thread/resume", { threadId });
+    else threadId = string(fields(fields(await this.request("thread/start", { cwd: input.cwd ?? this.options.cwd })).thread).id);
+    if (!threadId) throw new LinkError("invalid_app_server_response", "Codex did not return a conversation", 502);
+    const turn = fields(fields(await this.request("turn/start", { threadId, input: this.inputs(input), model: input.model, effort: input.reasoningEffort })).turn);
+    if (!string(turn.id)) throw new LinkError("invalid_app_server_response", "Codex did not confirm the turn", 502);
+    return { threadId, turnId: string(turn.id), accepted: true as const };
+  }
+  steerTurn(input: TurnInput & { threadId: string; expectedTurnId: string }) {
+    return this.request("turn/steer", { threadId: input.threadId, expectedTurnId: input.expectedTurnId, input: this.inputs(input) });
+  }
+  interruptTurn(threadId: string, turnId: string) { return this.request("turn/interrupt", { threadId, turnId }); }
+  readModels() { return this.request("model/list", { limit: 100 }); }
+  async renameThread(threadId: string, name: string) {
+    await this.request("thread/name/set", { threadId, name }); return { threadId, name };
+  }
+  async setArchived(threadId: string, archived: boolean) {
+    await this.request(archived ? "thread/archive" : "thread/unarchive", { threadId });
+    this.archived.set(threadId, archived);
+    return { threadId, archived };
+  }
+  async listPendingServerRequests() { return [...this.pending.values()]; }
+  async respondToServerRequest(id: PendingRequest["id"], result: Fields) {
+    if (!this.rpc || !this.pending.has(id)) throw new LinkError("link_request_expired", "Request expired", 409);
+    this.rpc.respond(id, result);
+    this.clearRequests("responded", [id]);
+    return { id, accepted: true };
+  }
+}
+

@@ -7,7 +7,42 @@ public enum RunState: String, Codable, Sendable {
     }
 }
 
-public struct Conversation: Identifiable, Equatable, Sendable {
+public struct HarnessInfo: Identifiable, Equatable, Codable, Sendable {
+    public let id: String
+    public let kind: String
+    public let name: String
+    public let mode: String
+    public let online: Bool
+    public let statusDetail: String?
+    public let capabilities: Set<String>
+    public var isReadOnly: Bool { mode == "readonly" }
+
+    public init(id: String, kind: String, name: String, mode: String, online: Bool, statusDetail: String? = nil, capabilities: Set<String>) {
+        self.id = id
+        self.kind = kind
+        self.name = name
+        self.mode = mode
+        self.online = online
+        self.statusDetail = statusDetail
+        self.capabilities = capabilities
+    }
+
+    public init(_ value: JSONValue) {
+        let id = value["id"].string ?? ""
+        self.init(id: id, kind: value["kind"].string ?? id, name: value["name"].string ?? id,
+                  mode: value["mode"].string ?? "readonly", online: value["online"].bool ?? false,
+                  statusDetail: value["statusDetail"].string, capabilities: Set(value["capabilities"].array.compactMap(\.string)))
+    }
+
+    public static let legacyCodex = HarnessInfo(
+        id: "codex", kind: "codex", name: "Codex", mode: "readwrite", online: true, statusDetail: nil,
+        capabilities: ["listThreads", "readThread", "readThreadItem", "startTurn", "steerTurn", "interruptTurn",
+                       "listPendingServerRequests", "respondToServerRequest", "readCodexModels", "listThreadWorkspace",
+                       "readThreadWorkspaceFile", "readThreadWorkspaceGit", "renameThread", "setArchived"]
+    )
+}
+
+public struct Conversation: Identifiable, Equatable, Codable, Sendable {
     public let id: String
     public var title: String
     public var preview: String
@@ -20,6 +55,15 @@ public struct Conversation: Identifiable, Equatable, Sendable {
     public var state: RunState
     public var turns: [ConversationTurn]
     public var activeTurnID: String?
+    public var revision: String?
+    public var totalTurns: Int?
+    public var hasOlderTurns: Bool
+    public var oldestTurnId: String?
+    public var artifactsSummary: [ArtifactReference]?
+    public var harnessID: String?
+    public var harnessKind: String?
+    public var harnessName: String?
+    public var readOnly: Bool
     public var isProjectless: Bool { canonicalProjectID == nil && (isTemporaryWorkspace || workspace.isEmpty || Self.isManagedScratch(workspace)) }
     public var projectKey: String { canonicalProjectID.map { "project:\($0)" } ?? (isProjectless ? "projectless" : "workspace:\(workspace)") }
     public var projectName: String { isProjectless ? "临时对话" : projectLabel ?? URL(fileURLWithPath: canonicalProjectID ?? workspace).lastPathComponent }
@@ -41,11 +85,123 @@ public struct Conversation: Identifiable, Equatable, Sendable {
         state = flags.contains(where: { $0 == "waitingOnApproval" || $0 == "waitingOnUserInput" }) ? .waiting : status == "active" || status == "running" ? .running : status == "systemError" || status == "failed" ? .failed : .idle
         turns = value["turns"].array.map(ConversationTurn.init)
         activeTurnID = turns.last(where: { $0.status == "inProgress" })?.id ?? value["activeTurnId"].string
+        revision = value["revision"].string
+        totalTurns = try? RemoteWire.integer(value["totalTurns"])
+        hasOlderTurns = value["hasOlderTurns"].bool ?? false
+        oldestTurnId = value["oldestTurnId"].string
+        if case .array(let entries) = value["artifactsSummary"] {
+            artifactsSummary = entries.compactMap { entry in
+                guard let path = entry["relativePath"].string, let kind = ArtifactReference.Kind(rawValue: entry["kind"].string ?? "") else { return nil }
+                return ArtifactReference(relativePath: path, kind: kind)
+            }
+        }
+        harnessID = value["harnessId"].string ?? value["harnessID"].string
+        harnessKind = value["harnessKind"].string
+        harnessName = value["harnessName"].string
+        readOnly = value["readOnly"].bool ?? false
         if let last = turns.last, state != .running && state != .waiting {
             if last.status == "failed" { state = .failed }
             if ["interrupted", "cancelled"].contains(last.status) { state = .interrupted }
         }
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, preview, workspace, canonicalProjectID, projectLabel, isTemporaryWorkspace
+        case updatedAt, archived, state, turns, activeTurnID, revision, totalTurns, hasOlderTurns
+        case oldestTurnId, artifactsSummary, harnessID, harnessKind, harnessName, readOnly
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        title = try values.decode(String.self, forKey: .title)
+        preview = try values.decode(String.self, forKey: .preview)
+        workspace = try values.decode(String.self, forKey: .workspace)
+        canonicalProjectID = try values.decodeIfPresent(String.self, forKey: .canonicalProjectID)
+        projectLabel = try values.decodeIfPresent(String.self, forKey: .projectLabel)
+        isTemporaryWorkspace = try values.decode(Bool.self, forKey: .isTemporaryWorkspace)
+        updatedAt = try values.decode(Date.self, forKey: .updatedAt)
+        archived = try values.decode(Bool.self, forKey: .archived)
+        state = try values.decode(RunState.self, forKey: .state)
+        turns = try values.decode([ConversationTurn].self, forKey: .turns)
+        activeTurnID = try values.decodeIfPresent(String.self, forKey: .activeTurnID)
+        revision = try values.decodeIfPresent(String.self, forKey: .revision)
+        totalTurns = try values.decodeIfPresent(Int.self, forKey: .totalTurns)
+        hasOlderTurns = try values.decodeIfPresent(Bool.self, forKey: .hasOlderTurns) ?? false
+        oldestTurnId = try values.decodeIfPresent(String.self, forKey: .oldestTurnId)
+        artifactsSummary = try values.decodeIfPresent([ArtifactReference].self, forKey: .artifactsSummary)
+        harnessID = try values.decodeIfPresent(String.self, forKey: .harnessID)
+        harnessKind = try values.decodeIfPresent(String.self, forKey: .harnessKind)
+        harnessName = try values.decodeIfPresent(String.self, forKey: .harnessName)
+        readOnly = try values.decodeIfPresent(Bool.self, forKey: .readOnly) ?? false
+    }
+
+    public mutating func mergeWindow(_ newer: Conversation) {
+        guard id == newer.id else { return }
+        let hadTurns = !turns.isEmpty
+        var indices: [String: Int] = [:]
+        for (index, turn) in turns.enumerated() where indices[turn.id] == nil {
+            indices[turn.id] = index
+        }
+        for turn in newer.turns {
+            if let index = indices[turn.id] {
+                turns[index] = turn
+            } else {
+                indices[turn.id] = turns.count
+                turns.append(turn)
+            }
+        }
+
+        title = newer.title
+        preview = newer.preview
+        workspace = newer.workspace
+        canonicalProjectID = newer.canonicalProjectID
+        projectLabel = newer.projectLabel
+        isTemporaryWorkspace = newer.isTemporaryWorkspace
+        updatedAt = newer.updatedAt
+        archived = newer.archived
+        state = newer.state
+        activeTurnID = newer.activeTurnID
+        revision = newer.revision
+        totalTurns = newer.totalTurns
+        artifactsSummary = newer.artifactsSummary
+        harnessID = newer.harnessID
+        harnessKind = newer.harnessKind
+        harnessName = newer.harnessName
+        readOnly = newer.readOnly
+
+        if let totalTurns, turns.count >= totalTurns {
+            hasOlderTurns = false
+            oldestTurnId = turns.first?.id
+        } else if !hadTurns {
+            hasOlderTurns = newer.hasOlderTurns
+            oldestTurnId = newer.oldestTurnId ?? turns.first?.id
+        } else {
+            oldestTurnId = oldestTurnId ?? turns.first?.id
+        }
+    }
+
+    public mutating func prependOlderTurns(from page: Conversation) {
+        guard id == page.id else { return }
+        var knownIDs = Set(turns.map(\.id))
+        let older = page.turns.filter { knownIDs.insert($0.id).inserted }
+        turns.insert(contentsOf: older, at: 0)
+        hasOlderTurns = page.hasOlderTurns
+        oldestTurnId = page.oldestTurnId ?? turns.first?.id
+        totalTurns = page.totalTurns ?? totalTurns
+        revision = page.revision ?? revision
+    }
+
+    @discardableResult public mutating func replaceItem(_ fullItem: TimelineItem, turnID: String?) -> Bool {
+        for index in turns.indices where turnID == nil || turns[index].id == turnID {
+            if let itemIndex = turns[index].items.firstIndex(where: { $0.id == fullItem.id }) {
+                turns[index].items[itemIndex] = fullItem
+                return true
+            }
+        }
+        return false
+    }
+
     public static func directory(_ value: JSONValue) -> [Conversation] {
         let rows = value.array.isEmpty ? value["data"].array : value.array
         var unique: [String: Conversation] = [:]
@@ -110,7 +266,7 @@ public struct Conversation: Identifiable, Equatable, Sendable {
     }
 }
 
-public struct ConversationTurn: Identifiable, Equatable, Sendable {
+public struct ConversationTurn: Identifiable, Equatable, Codable, Sendable {
     public let id: String
     public var status: String
     public var items: [TimelineItem]
@@ -124,14 +280,14 @@ public struct ConversationTurn: Identifiable, Equatable, Sendable {
     public var messages: [TimelineItem] { items.filter { $0.kind == .user || $0.kind == .assistant } }
 }
 
-public struct FileChange: Equatable, Sendable {
+public struct FileChange: Equatable, Codable, Sendable {
     public let path: String
     public let diff: String?
     public let kind: String
     public init(_ value: JSONValue) { path = value["path"].string ?? ""; diff = value["diff"].string; kind = value["kind"].string ?? value["kind"]["type"].string ?? "修改" }
 }
-public struct TimelineItem: Identifiable, Equatable, Sendable {
-    public enum Kind: String, Sendable { case user, assistant, tool, reasoning, plan }
+public struct TimelineItem: Identifiable, Equatable, Codable, Sendable {
+    public enum Kind: String, Codable, Sendable { case user, assistant, tool, reasoning, plan }
     public let id: String
     public let kind: Kind
     public var text: String
@@ -139,8 +295,12 @@ public struct TimelineItem: Identifiable, Equatable, Sendable {
     public let status: String
     public let changedPaths: [String]
     public let changes: [FileChange]
-    public init(id: String, kind: Kind, text: String, title: String = "", status: String = "", changedPaths: [String] = []) {
+    public var truncated: Bool
+    public var fullBytes: Int?
+    public init(id: String, kind: Kind, text: String, title: String = "", status: String = "", changedPaths: [String] = [], truncated: Bool = false, fullBytes: Int? = nil) {
         self.id = id; self.kind = kind; self.text = text; self.title = title; self.status = status; self.changedPaths = changedPaths; self.changes = []
+        self.truncated = truncated
+        self.fullBytes = fullBytes
     }
     public init(_ value: JSONValue) {
         id = value["id"].string ?? UUID().uuidString
@@ -148,6 +308,8 @@ public struct TimelineItem: Identifiable, Equatable, Sendable {
         status = value["status"].string ?? ""
         changes = type == "fileChange" ? value["changes"].array.map(FileChange.init) : []
         changedPaths = changes.map(\.path)
+        truncated = value["truncated"].bool ?? false
+        fullBytes = try? RemoteWire.integer(value["fullBytes"])
         switch type {
         case "userMessage":
             kind = .user; title = "你"
@@ -172,6 +334,23 @@ public struct TimelineItem: Identifiable, Equatable, Sendable {
             kind = .tool; title = type == "webSearch" ? "搜索" : type == "imageGeneration" ? "生成图片" : "执行步骤"
             text = value["text"].string ?? value["query"].string ?? value["description"].string ?? ""
         }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, kind, text, title, status, changedPaths, changes, truncated, fullBytes
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        kind = try values.decode(Kind.self, forKey: .kind)
+        text = try values.decode(String.self, forKey: .text)
+        title = try values.decode(String.self, forKey: .title)
+        status = try values.decode(String.self, forKey: .status)
+        changedPaths = try values.decode([String].self, forKey: .changedPaths)
+        changes = try values.decode([FileChange].self, forKey: .changes)
+        truncated = try values.decodeIfPresent(Bool.self, forKey: .truncated) ?? false
+        fullBytes = try values.decodeIfPresent(Int.self, forKey: .fullBytes)
     }
 }
 
@@ -222,8 +401,8 @@ public struct WorkspaceEntry: Identifiable, Equatable, Sendable {
     }
 }
 
-public struct ArtifactReference: Identifiable, Equatable, Sendable {
-    public enum Kind: Sendable { case referenced, changed }
+public struct ArtifactReference: Identifiable, Equatable, Codable, Sendable {
+    public enum Kind: String, Codable, Sendable { case referenced, changed }
     public let relativePath: String
     public let kind: Kind
     public var id: String { relativePath }
@@ -245,7 +424,21 @@ public struct ArtifactReference: Identifiable, Equatable, Sendable {
     }
     public static func collect(_ conversation: Conversation) -> [ArtifactReference] {
         var result: [ArtifactReference] = []
-        var seen = Set<String>()
+        var indices: [String: Int] = [:]
+        func record(_ path: String, kind: Kind) {
+            guard !path.isEmpty else { return }
+            if let index = indices[path] {
+                if conversation.artifactsSummary != nil && kind == .changed {
+                    result[index] = ArtifactReference(relativePath: path, kind: kind)
+                }
+            } else {
+                indices[path] = result.count
+                result.append(ArtifactReference(relativePath: path, kind: kind))
+            }
+        }
+        for artifact in conversation.artifactsSummary ?? [] {
+            if let path = safeRelativePath(artifact.relativePath) { record(path, kind: artifact.kind) }
+        }
         func relative(_ path: String) -> String? {
             let decoded = path.removingPercentEncoding ?? path
             let candidate: String
@@ -254,16 +447,16 @@ public struct ArtifactReference: Identifiable, Equatable, Sendable {
             return safeRelativePath(candidate)
         }
         let regex = try? NSRegularExpression(pattern: #"\[[^\]]+\]\(([^\s)]+)\)"#)
-        for item in conversation.turns.flatMap(\.items) where item.kind == .assistant {
+        let items = conversation.turns.flatMap(\.items)
+        for item in items where item.kind == .assistant {
             let range = NSRange(item.text.startIndex..., in: item.text)
             for match in regex?.matches(in: item.text, range: range) ?? [] {
-                guard let r = Range(match.range(at: 1), in: item.text), let path = relative(String(item.text[r])), seen.insert(path).inserted else { continue }
-                result.append(ArtifactReference(relativePath: path, kind: .referenced))
+                guard let r = Range(match.range(at: 1), in: item.text), let path = relative(String(item.text[r])) else { continue }
+                record(path, kind: .referenced)
             }
         }
-        for path in conversation.turns.flatMap(\.items).flatMap(\.changedPaths) {
-            guard let path = relative(path), seen.insert(path).inserted else { continue }
-            result.append(ArtifactReference(relativePath: path, kind: .changed))
+        for path in items.flatMap(\.changedPaths) {
+            if let path = relative(path) { record(path, kind: .changed) }
         }
         return result
     }

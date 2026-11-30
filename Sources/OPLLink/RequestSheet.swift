@@ -12,8 +12,19 @@ struct RequestSheet: View {
     @State private var custom: [String: String] = [:]
     @State private var busy = false
     @State private var failure: String?
+    private var matchingItem: TimelineItem? {
+        guard request.method == "item/fileChange/requestApproval",
+              let conversation = model.selectedConversation,
+              conversation.id == request.threadID,
+              let itemID = request.params["itemId"].string else { return nil }
+        let turnID = request.params["turnId"].string
+        return conversation.turns.filter { turnID == nil || $0.id == turnID }.flatMap(\.items).first { $0.id == itemID }
+    }
     private var changes: [FileChange] { request.scopedChanges(in: model.selectedConversation) }
-    private var readableScope: Bool { request.method != "item/fileChange/requestApproval" || (!changes.isEmpty && changes.allSatisfy { !$0.path.isEmpty && $0.diff != nil && ($0.diff?.utf8.count ?? 0) <= 65536 }) }
+    private var readableScope: Bool {
+        request.method != "item/fileChange/requestApproval"
+            || (matchingItem?.truncated != true && !changes.isEmpty && changes.allSatisfy { !$0.path.isEmpty && $0.diff != nil && ($0.diff?.utf8.count ?? 0) <= 65536 })
+    }
     private var questions: [JSONValue] { request.params["questions"].array }
     private var current: JSONValue { questions.indices.contains(page) ? questions[page] : .null }
     private var questionID: String { current["id"].string ?? "question-\(page)" }
@@ -56,6 +67,14 @@ struct RequestSheet: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("稍后") { dismiss() } } }
         }
         .presentationDetents([.large]).presentationDragIndicator(.visible)
+        .task(id: request.id) {
+            if request.method == "item/fileChange/requestApproval",
+               matchingItem?.truncated == true,
+               let turnID = request.params["turnId"].string ?? model.selectedConversation?.turns.first(where: { $0.items.contains(where: { $0.id == request.params["itemId"].string }) })?.id,
+               let itemID = request.params["itemId"].string {
+                _ = await model.fetchFullItem(turnID: turnID, itemID: itemID)
+            }
+        }
     }
     @ViewBuilder private var questionContent: some View {
         if questions.isEmpty {

@@ -41,9 +41,22 @@ strict wire decoder 在 Foundation 解析前拒绝重复 JSON 名称、无效 UT
 
 Keychain 使用 `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`。每 host transport context 保存私钥、设备 ID、access/refresh token 与 expiry；Connection 保存固定电脑公钥和本机业务 bearer。刷新后的凭据必须安全保存成功才能使用；只有用户确认新二维码且服务明确返回 `DEVICE_REVOKED` 时，才可生成新的手机身份，自动重连不更换身份。未知 claim 结果要求在电脑生成新二维码。手机移除连接先取得本机 owner 的撤销 ACK，再尽力 REST self-revoke 传输关系，并清理该 host 的 Keychain context；Relay 故障不阻止已确认的本机移除。
 
-## 同步与写入
+## 同步、移动优化与多 Harness 独立宿主
 
-业务仍是 JSON + SSE。loopback 使用固定虚拟 origin `http://127.0.0.1:43177`，不创建 HTTP 监听端口，路径只允许 `/api/link/`。`http.open` 的 body 与 `http.read` 的 data 使用上游标准 Base64；每个请求句柄绑定确切 Noise session epoch。旧连接的迟到 RPC、分片、stream handle 和取消结果不能进入新连接。
+业务仍是 JSON + SSE（`opl_link_studio_wire.v2`）。loopback 使用固定虚拟 origin `http://127.0.0.1:43177`，不创建 HTTP 监听端口，路径只允许 `/api/link/`。`http.open` 放行 `accept-encoding`，允许客户端在 JSON 请求携带 `Accept-Encoding: gzip` 并以 Darwin 原生 `zlib` 在限定上限内解压；SSE `/events` 与二进制 `/download` 保持未压缩流。兼容老版本拒绝 `accept-encoding` 请求头的旧宿主时，客户端会按连接 epoch 自动降级重发该只读请求。
+
+为避免数十 MB 历史对话在移动端重复全量下载，协议与客户端采用四层优化：
+1. **瘦身投影与按需展开**：`readThread` 支持 `slim: true`，裁剪已完成历史轮次中冗长的命令输出、工作区工具明细与大段推理内容（保留用户/助手对话正文、全部 turns 归纳生成的 `artifactsSummary` 以及活跃轮待审批且 `<= 65536` 字节的完整 `fileChange` diff）；点开某条截断过程步骤时调用 `readThreadItem` 按需读取全文。审批面板额外校验未截断标记，禁止对不完整 diff 盲目单次放行。
+2. **轮次窗口与活跃尾轮同步**：首屏拉取尾部 `tailTurns` 轮次，向上翻历史按 `beforeTurnId` 分页前插且保持阅读锚点；流式增量期间 `SessionProjection` 区分活跃轮刷新（`needsActiveTurnRefresh`）与目录刷新（`needsDirectoryRefresh`），仅带 `afterTurnId` / `ifRevision` 拉取活跃尾轮并在命中 `unchanged: true` 时跳过下载。
+3. **加密只读磁盘缓存**：`ThreadCache` 使用 `.completeFileProtection` 在 `Caches/OPLLinkThreadCache/` 按 `ownerKey` 哈希分区保存最近读取的瘦身快照（上限 50 MiB / 100 条对话、按修改时间 LRU 淘汰），供点击对话 0 ms 渲染并用 `ifRevision` 与电脑核对，撤销设备或退出账号即清除。该缓存是非权威只读加速层，不替代电脑权威状态。
+4. **独立后台与多 Harness 适配 (`host/`)**：除内置于 OPL Studio 外，本仓 `host/` 提供独立跨平台 Node.js 常驻后台 `opl-link-host`（复刻固定字节校验的 `ds-harness-remote` carrier，状态独立存于 `~/.opl-link-host`）。通过统一 `MultiHarnessRouter` 同时接入：
+   - **Codex** (`readwrite`)：优先连接共享 `codex app-server daemon`（`proxy --sock`），缺失时平滑回退独立 `codex app-server --stdio`；
+   - **Antigravity CLI** (`readwrite`)：对接官方 `agy acp --stdio`（`session/list` / `load` / `new` / `prompt` / `cancel`），并支持把只读桌面会话一键接力到新的 ACP 会话；
+   - **Antigravity 桌面端** (`readonly`)：严格只读监听本地桌面会话 `transcript.jsonl` 日志提供实时进展与产物查看；
+   - **OPL DSH** (`readwrite`)：通过 Node 24 原生 zstd 读取 `~/.dsh/sessions` 并调用公开的 `dsh --profile headless --json` 执行续聊。
+   每个 Harness 在 `/bootstrap` 中声明各自 `mode` 与 `capabilities` 集合，手机端据此精确控制能力展示、屏蔽只读会话写操作，并将各对话路由至所属 Harness。
+
+`http.open` 的 body 与 `http.read` 的 data 使用上游标准 Base64；每个请求句柄绑定确切 Noise session epoch。旧连接的迟到 RPC、分片、stream handle 和取消结果不能进入新连接。
 
 SSE 复用原有 UTF-8 字节 parser，保留 LF/CRLF 空行边界。达到 64 MiB、收到 EOF 或断线后重新建立流。新连接收到 `host/ready` 并读回目录、当前对话和待处理请求后才允许写入，模型列表随后独立读取。重连时保留上次的阅读内容，旧审批句柄失效。没有游标的文本增量触发 350 ms 合并重读，避免在恢复快照上重复追加。
 

@@ -1,0 +1,419 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import { realpath } from "node:fs/promises";
+import { hostname } from "node:os";
+import { join } from "node:path";
+import { pipeline } from "node:stream/promises";
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
+import type { LinkHandler, LinkRequest, LinkResponse, PeerContext } from "./loopback.js";
+import { LINK_METHODS, MUTATIONS, type LinkMethod, type MultiHarnessRouter, validatePayload } from "./router.js";
+import { errorCode, privateDirectory, readPrivateJson, sha256, stableJson, writePrivateJson } from "./runtime.js";
+import { LinkUploads, type UploadScope } from "./uploads.js";
+import { LinkError, fields, isRecord, required, string, type Fields, type OwnerEvent } from "./types.js";
+import { CHUNK_BYTES } from "./workspace.js";
+
+export { LINK_METHODS } from "./router.js";
+export const LINK_SCHEMA = "opl_link_studio_wire.v2";
+export const DEVICE_STATE = "link-host-devices.json";
+const FEATURES = ["readThreadWindow", "readThreadSlim", "gzipResponse", "multiHarness"];
+const PAIR_TTL = 120_000;
+const DEVICE_TTL = 30 * 24 * 60 * 60_000;
+const MAX_RESPONSE = 64 * 1024 * 1024;
+const MAX_BODY = 70 * 1024 * 1024;
+const compress = promisify(gzip);
+const MUTATION_METHODS = new Set<string>(MUTATIONS);
+const unauthenticated = () => new LinkError("link_device_unauthorized", "Pair this phone again", 401);
+export interface LinkInternet {
+  status(): { status: string; reasonCode?: string };
+  isRemoteAccessEnabled(): boolean;
+  createInvitation(): Promise<{ serverUrl: string; accountScope: string; hostDeviceId: string; hostIdentityKey: string; enrollmentToken: string; expiresAt: number }>;
+  verifyAccountGrant(context: PeerContext): Promise<void>;
+  revoke(deviceId: string): Promise<void>;
+}
+interface Device {
+  id: string; name: string; createdAt: string; lastSeenAt: string; expiresAt: string; tokenHash: string;
+  remotePeerId?: string; remotePeerKey?: string; revokedAt?: string;
+}
+interface Reservation { hash: string; result?: Promise<unknown>; unknown?: boolean }
+interface Stream { device: Device; timer?: NodeJS.Timeout; bytes: number; events: boolean }
+interface Pairing { expiresAt: number; remote: boolean }
+interface State { schema: "opl_link_host_devices.v1"; hostId: string; devices: Device[]; operations: { key: string; hash: string }[] }
+
+const projectDevice = ({ tokenHash: _, remotePeerKey: __, ...device }: Device) => device;
+
+async function readJson(req: LinkRequest, max = 16 * 1024): Promise<Fields> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += bytes.length;
+    if (size > max) { req.resume(); throw new LinkError("link_request_too_large", "Request exceeds the size limit", 413); }
+    chunks.push(bytes);
+  }
+  try {
+    const value: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+    if (isRecord(value)) return value;
+  } catch { /* Caller must supply a JSON object. */ }
+  throw new LinkError("invalid_link_request", "Invalid JSON request");
+}
+
+export async function sendJson(res: LinkResponse, status: number, value: unknown, req?: LinkRequest) {
+  let bytes = Buffer.from(JSON.stringify(value));
+  if (bytes.length > MAX_RESPONSE) throw new LinkError("link_response_too_large", "Read a smaller conversation window", 413);
+  const headers: Record<string, string | number> = { "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store", "x-content-type-options": "nosniff" };
+  if (req && bytes.length > 1024) {
+    headers.vary = "Accept-Encoding";
+    const accepts = (req.headers["accept-encoding"] ?? "").split(",").some(entry => {
+      const [coding, ...params] = entry.trim().toLowerCase().split(";");
+      return coding.trim() === "gzip" && !params.some(param => /^\s*q\s*=\s*0(?:\.0*)?\s*$/.test(param));
+    });
+    if (accepts) { bytes = Buffer.from(await compress(bytes)); headers["content-encoding"] = "gzip"; }
+  }
+  headers["content-length"] = bytes.length;
+  res.writeHead(status, headers);
+  res.end(bytes);
+}
+
+export async function readDeviceState(dataDir: string): Promise<State | undefined> {
+  let value: unknown;
+  try { value = await readPrivateJson(join(dataDir, DEVICE_STATE)); }
+  catch (error) { if (errorCode(error) === "ENOENT") return; throw error; }
+  if (!isRecord(value) || value.schema !== "opl_link_host_devices.v1" || typeof value.hostId !== "string" ||
+      !Array.isArray(value.devices) || !Array.isArray(value.operations) ||
+      value.devices.some(device => !isRecord(device) || typeof device.id !== "string" ||
+        !/^[a-f0-9]{64}$/.test(string(device.tokenHash)) || !Number.isFinite(Date.parse(string(device.expiresAt)))) ||
+      value.operations.some(entry => !isRecord(entry) || typeof entry.key !== "string" || !/^[a-f0-9]{64}$/.test(string(entry.hash)))) {
+    throw new LinkError("link_device_state_invalid", "Host device state could not be verified", 503);
+  }
+  return value as unknown as State;
+}
+
+export async function createLinkCompanion({ hostCore, dataDir, now = Date.now, heartbeatMs = 15_000,
+  direct, internet, hostName = hostname() }: {
+  hostCore: MultiHarnessRouter; dataDir: string; now?: () => number; heartbeatMs?: number;
+  direct?: { endpoint: string; debugLoopback?: boolean }; internet?: LinkInternet; hostName?: string;
+}) {
+  await privateDirectory(dataDir);
+  const state = await readDeviceState(dataDir);
+  const host = { id: state?.hostId ?? randomUUID(), name: hostName, platform: process.platform };
+  const endpoint = direct ? new URL(direct.endpoint) : undefined;
+  if (endpoint && (endpoint.username || endpoint.password || endpoint.search || endpoint.hash || endpoint.pathname !== "/" ||
+    (endpoint.protocol !== "https:" && !(direct?.debugLoopback === true && endpoint.protocol === "http:" && endpoint.hostname === "127.0.0.1")))) {
+    throw new LinkError("link_https_required", "Direct access requires a trusted HTTPS origin");
+  }
+  const devices = new Map<string, Device>(state?.devices.map(device => [device.id, device]));
+  const operations = new Map<string, Reservation>(state?.operations.map(entry => [entry.key, { hash: entry.hash, unknown: true }]));
+  const pairs = new Map<string, Pairing>();
+  const accountClaims = new Map<string, Promise<unknown>>();
+  const streams = new Map<LinkResponse, Stream>();
+  const uploads = await LinkUploads.open(join(dataDir, "uploads"), now);
+  const capabilities = [...LINK_METHODS, ...FEATURES];
+  let closed = false;
+  let writes: Promise<void> = Promise.resolve();
+
+  function persist() {
+    const data: State = { schema: "opl_link_host_devices.v1", hostId: host.id, devices: [...devices.values()].map(device => ({ ...device })),
+      operations: [...operations].map(([key, value]) => ({ key, hash: value.hash })) };
+    writes = writes.catch(() => {}).then(() => writePrivateJson(join(dataDir, DEVICE_STATE), data));
+    return writes;
+  }
+  try { if (!state) await persist(); }
+  catch (error) { await uploads.close(); throw error; }
+
+  function deviceActive(device: Device) {
+    return !device.revokedAt && Date.parse(device.expiresAt) > now() && devices.get(device.id)?.tokenHash === device.tokenHash;
+  }
+  function authenticate(req: LinkRequest, peer?: PeerContext) {
+    const token = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.authorization ?? "")?.[1];
+    const hash = token ? sha256(token) : "";
+    const device = [...devices.values()].find(value => value.tokenHash === hash && deviceActive(value));
+    if (!device || (device.remotePeerId ? !peer || (internet && !internet.isRemoteAccessEnabled()) ||
+      peer.peerDeviceId !== device.remotePeerId || peer.peerIdentityKey !== device.remotePeerKey : peer)) throw unauthenticated();
+    device.lastSeenAt = new Date(now()).toISOString();
+    return device;
+  }
+  async function createPairing() {
+    if (closed) throw new LinkError("link_host_closed", "Host is closing", 503);
+    for (const [key, pair] of pairs) if (pair.expiresAt <= now()) pairs.delete(key);
+    if (pairs.size >= 16) throw new LinkError("link_pairing_limit", "Wait for a pairing code to expire", 429);
+    const invitation = !endpoint && internet ? await internet.createInvitation() : undefined;
+    if (!endpoint && !invitation) throw new LinkError("link_pairing_unavailable", "Enable Relay or configure a direct listener", 409);
+    if (closed || pairs.size >= 16) throw new LinkError("link_pairing_unavailable", "Pairing is unavailable", 409);
+    const expiresAtMs = Math.min(now() + PAIR_TTL, invitation?.expiresAt ?? Infinity);
+    const code = randomBytes(32).toString("base64url");
+    const expiresAt = new Date(expiresAtMs).toISOString();
+    const url = new URL("opllink://pair");
+    const values = invitation ? { serverUrl: invitation.serverUrl, accountScope: invitation.accountScope,
+      hostDeviceId: invitation.hostDeviceId, hostIdentityKey: invitation.hostIdentityKey, enrollmentToken: invitation.enrollmentToken, code, expiresAt }
+      : { endpoint: endpoint!.href, code };
+    for (const [key, value] of Object.entries(values)) url.searchParams.set(key, value);
+    pairs.set(sha256(code), { expiresAt: expiresAtMs, remote: Boolean(invitation) });
+    const digest = invitation ? sha256(Buffer.from(invitation.hostIdentityKey, "base64url")) : sha256(host.id);
+    const hostFingerprint = digest.slice(0, 16).toUpperCase().match(/.{4}/g)!.join(" ");
+    return { schema: LINK_SCHEMA, ...values, expiresAt, hostFingerprint, pairingURL: url.href };
+  }
+
+  async function issueDevice(name: string, peer?: PeerContext, prior?: Device) {
+    for (const [id, device] of devices) {
+      if (id !== prior?.id && !deviceActive(device) && !device.revokedAt) {
+        devices.delete(id);
+        for (const key of operations.keys()) if (key.startsWith(id + ":")) operations.delete(key);
+      }
+    }
+    if (!prior && [...devices.values()].filter(device => deviceActive(device)).length >= 32) {
+      throw new LinkError("link_device_limit", "Remove an unused device first", 409);
+    }
+    const token = randomBytes(32).toString("base64url");
+    const date = new Date(now()).toISOString();
+    const device: Device = { id: prior?.id ?? randomUUID(), name, createdAt: prior?.createdAt ?? date, lastSeenAt: date,
+      expiresAt: new Date(now() + DEVICE_TTL).toISOString(), tokenHash: sha256(token),
+      ...(peer ? { remotePeerId: peer.peerDeviceId, remotePeerKey: peer.peerIdentityKey } : {}) };
+    devices.set(device.id, device);
+    if (prior) for (const [res, stream] of streams) if (stream.device === prior) closeStream(res, true);
+    try { await persist(); }
+    catch (error) { if (prior) devices.set(prior.id, prior); else devices.delete(device.id); throw error; }
+    return { schema: LINK_SCHEMA, host, device: projectDevice(device), token, expiresAt: device.expiresAt };
+  }
+  function claim(payload: Fields, peer?: PeerContext) {
+    const key = sha256(required(payload.code, "code", 128));
+    const pair = pairs.get(key);
+    if (!pair || pair.expiresAt <= now()) { pairs.delete(key); throw new LinkError("link_pairing_expired", "Generate a fresh pairing code", 410); }
+    if (pair.remote !== Boolean(peer) || (peer && internet && !internet.isRemoteAccessEnabled())) throw unauthenticated();
+    const name = required(payload.deviceName, "deviceName", 80);
+    pairs.delete(key);
+    return issueDevice(name, peer);
+  }
+  function accountClaim(payload: Fields, peer?: PeerContext) {
+    if (!peer || !internet) throw unauthenticated();
+    if (Object.keys(payload).some(key => key !== "deviceName")) throw new LinkError("invalid_link_request", "Only the phone name is accepted");
+    const name = required(payload.deviceName, "deviceName", 80);
+    const key = peer.peerDeviceId + ":" + peer.peerIdentityKey;
+    const pending = accountClaims.get(key);
+    if (pending) return pending;
+    const operation = (async () => {
+      await internet.verifyAccountGrant(peer);
+      if (closed || !internet.isRemoteAccessEnabled()) throw unauthenticated();
+      const prior = [...devices.values()].find(device => device.remotePeerId === peer.peerDeviceId && device.remotePeerKey === peer.peerIdentityKey);
+      if (prior?.revokedAt) throw unauthenticated();
+      return issueDevice(name, peer, prior);
+    })().finally(() => { accountClaims.delete(key); });
+    accountClaims.set(key, operation);
+    return operation;
+  }
+
+  function closeStream(res: LinkResponse, abort = false) {
+    const stream = streams.get(res);
+    if (!stream) return;
+    clearInterval(stream.timer);
+    streams.delete(res);
+    if (abort) res.destroy();
+  }
+  async function revokeDevice(id: string, relay = true) {
+    const device = devices.get(id);
+    if (!device) return { id, revoked: true };
+    device.revokedAt = new Date(now()).toISOString();
+    for (const [res, stream] of streams) if (stream.device.id === id) closeStream(res, true);
+    for (const key of operations.keys()) if (key.startsWith(id + ":")) operations.delete(key);
+    await persist();
+    await uploads.revoke(id);
+    if (relay && device.remotePeerId) await internet?.revoke(device.remotePeerId);
+    return { id, revoked: true };
+  }
+  function readDevices() {
+    return { schema: LINK_SCHEMA, host, endpoint: endpoint?.href ?? null, internet: internet?.status() ?? { status: "disabled" },
+      devices: [...devices.values()].filter(device => deviceActive(device)).map(projectDevice) };
+  }
+
+  async function scope(payload: Fields, harnessId: string): Promise<UploadScope> {
+    const threadId = string(payload.threadId);
+    const canonical = threadId
+      ? await hostCore.readThread(threadId, harnessId)
+      : payload.handoffFrom !== undefined ? await hostCore.readThread(required(fields(payload.handoffFrom).threadId, "threadId"),
+        required(fields(payload.handoffFrom).harnessId, "harnessId")) : undefined;
+    const cwd = await realpath(canonical ? canonical.workspace || canonical.cwd : hostCore.cwd).catch(() => "");
+    if (!cwd || (!canonical && payload.cwd !== undefined && await realpath(required(payload.cwd, "cwd", 4096)).catch(() => "") !== cwd)) {
+      throw new LinkError("invalid_link_workspace", "Choose the host workspace", 403);
+    }
+    return { harnessId, threadId: threadId || undefined, cwd };
+  }
+  async function dispatch(method: LinkMethod, payload: Fields, device: Device) {
+    if (!MUTATION_METHODS.has(method)) return hostCore.invoke(method, payload);
+    const adapter = await hostCore.approveTarget(method, payload);
+    if (!deviceActive(device)) throw unauthenticated();
+    if (!Array.isArray(payload.attachments) || payload.attachments.length === 0) {
+      if (payload.attachments !== undefined && !Array.isArray(payload.attachments)) throw new LinkError("invalid_link_attachment", "Attachments must be an array");
+      return hostCore.invoke(method, payload, undefined, adapter);
+    }
+    const target = await scope(payload, adapter.descriptor().id);
+    if (!deviceActive(device)) throw unauthenticated();
+    const { inputs, discard } = await uploads.stage(device.id, payload.attachments, target);
+    if (!deviceActive(device)) { await discard(); throw unauthenticated(); }
+    // An owner may still be using the staged paths after a failed response.
+    return hostCore.invoke(method, payload, inputs, adapter);
+  }
+  async function invoke(device: Device, request: Fields) {
+    if (Object.keys(request).some(key => !["method", "payload", "requestId"].includes(key)) ||
+      !LINK_METHODS.includes(request.method as LinkMethod) || request.payload !== undefined && !isRecord(request.payload)) {
+      throw new LinkError("link_method_rejected", "This method is unavailable to OPL Link", 403);
+    }
+    const method = request.method as LinkMethod;
+    const payload = fields(request.payload);
+    validatePayload(method, payload);
+    if (!MUTATION_METHODS.has(method)) return dispatch(method, payload, device);
+    const id = required(request.requestId, "requestId", 128);
+    if (!/^[A-Za-z0-9_-]{16,128}$/.test(id)) throw new LinkError("invalid_link_request_id", "Use a unique request ID");
+    const key = device.id + ":" + id;
+    const hash = sha256(stableJson({ method, payload }));
+    const existing = operations.get(key);
+    if (existing) {
+      if (existing.hash !== hash) throw new LinkError("link_request_conflict", "Request ID was used for another action", 409);
+      if (existing.unknown || !existing.result) throw new LinkError("link_outcome_unknown", "Read the conversation before retrying", 409);
+      return existing.result;
+    }
+    if (operations.size >= 10_000) throw new LinkError("link_operation_limit", "Host operation limit reached", 429);
+    const entry: Reservation = { hash };
+    operations.set(key, entry);
+    entry.result = persist().then(() => {
+      if (closed || !deviceActive(device)) throw unauthenticated();
+      return dispatch(method, payload, device);
+    });
+    void entry.result.catch(() => { entry.unknown = true; });
+    return entry.result;
+  }
+
+  function frame(res: LinkResponse, event: string) {
+    const stream = streams.get(res);
+    if (!stream) return;
+    const size = Buffer.byteLength(event);
+    stream.bytes += size;
+    if (size > 1024 * 1024 || stream.bytes > MAX_RESPONSE || !res.write(event)) {
+      closeStream(res);
+      res.end();
+    }
+  }
+  function events(res: LinkResponse, device: Device) {
+    res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform", "x-accel-buffering": "no" });
+    const timer = setInterval(() => {
+      if (!deviceActive(device)) { closeStream(res); res.end(); }
+      else frame(res, ": heartbeat\n\n");
+    }, heartbeatMs);
+    timer.unref();
+    streams.set(res, { device, timer, bytes: 0, events: true });
+    res.once("close", () => closeStream(res));
+    frame(res, "data: " + JSON.stringify({ method: "host/ready", params: { host, capabilities, harnesses: hostCore.harnesses() } }) + "\n\n");
+  }
+  const onEvent = (event: OwnerEvent) => {
+    const data = "data: " + JSON.stringify(event) + "\n\n";
+    for (const [res, stream] of streams) {
+      if (!deviceActive(stream.device)) closeStream(res, true);
+      else if (stream.events) frame(res, data);
+    }
+  };
+  hostCore.on("event", onEvent);
+
+  function assertChannel(req: LinkRequest, peer?: PeerContext) {
+    if (peer) {
+      if (!peer.connectionId || !peer.peerDeviceId || !peer.peerIdentityKey) throw unauthenticated();
+      return;
+    }
+    const socket = (req as LinkRequest & { socket?: { encrypted?: boolean; remoteAddress?: string } }).socket;
+    if (!endpoint || (!socket?.encrypted && !(direct?.debugLoopback && socket?.remoteAddress === "127.0.0.1"))) {
+      throw new LinkError("link_https_required", "OPL Link requires a trusted HTTPS or Noise connection", 403);
+    }
+    if (req.headers.origin && req.headers.origin !== endpoint.origin) throw new LinkError("link_origin_rejected", "Untrusted request origin", 403);
+  }
+
+  async function download(req: LinkRequest, res: LinkResponse, target: URL, device: Device) {
+    if (req.method === "GET") {
+      const query = target.searchParams;
+      if ([...query.keys()].some(key => !["threadId", "harnessId", "relativePath", "offset", "length"].includes(key))) {
+        throw new LinkError("invalid_link_download", "Invalid file request");
+      }
+      const { workspace } = await hostCore.workspace(required(query.get("threadId"), "threadId"), query.get("harnessId") ?? undefined);
+      const file = await workspace.readBytes(required(query.get("relativePath"), "relativePath", 4096),
+        Number(query.get("offset") ?? 0), Number(query.get("length") ?? CHUNK_BYTES), req.headers["if-match"]);
+      if (!deviceActive(device)) throw unauthenticated();
+      res.writeHead(200, { "content-type": "application/octet-stream", "content-length": file.data.length,
+        etag: file.etag, "x-opl-file-size": file.sizeBytes, "x-opl-file-offset": file.offset,
+        "x-opl-file-eof": String(file.eof), "cache-control": "no-store", "x-content-type-options": "nosniff" });
+      res.end(file.data);
+      return;
+    }
+    const payload = await readJson(req);
+    if (Object.keys(payload).some(key => !["threadId", "harnessId", "relativePath"].includes(key))) {
+      throw new LinkError("invalid_link_download", "Invalid file request");
+    }
+    const file = await hostCore.download(required(payload.threadId, "threadId"), required(payload.relativePath, "relativePath", 4096), string(payload.harnessId) || undefined);
+    try {
+      if (!deviceActive(device)) throw unauthenticated();
+      streams.set(res, { device, events: false, bytes: 0 });
+      res.writeHead(200, { "content-type": "application/octet-stream", "content-length": file.sizeBytes,
+        "content-disposition": "attachment; filename*=UTF-8''" + encodeURIComponent(file.name).replace(/['()*]/g, c => "%" + c.charCodeAt(0).toString(16)),
+        "cache-control": "no-store", "x-content-type-options": "nosniff" });
+      await pipeline(file.stream, res);
+    } finally { closeStream(res); await file.close(); }
+  }
+
+  const handle: LinkHandler = async (req, res, peer) => {
+    let suffix = "";
+    const json = (value: unknown) => sendJson(res, 200, value, req);
+    try {
+      if (closed) throw new LinkError("link_host_closed", "Host is closing", 503);
+      assertChannel(req, peer);
+      const target = new URL(req.url ?? "/", "http://localhost");
+      if (!target.pathname.startsWith("/api/link/")) throw new LinkError("link_endpoint_not_found", "Unknown companion route", 404);
+      suffix = target.pathname.slice("/api/link".length);
+      if (suffix === "/claim" && req.method === "POST") { await json(await claim(await readJson(req), peer)); return; }
+      if (suffix === "/account/claim" && req.method === "POST") { await json(await accountClaim(await readJson(req), peer)); return; }
+      const device = authenticate(req, peer);
+      if (suffix === "/bootstrap" && req.method === "GET") {
+        await json({ schema: LINK_SCHEMA, host, cwd: hostCore.cwd, device: projectDevice(device), capabilities, harnesses: hostCore.harnesses() });
+        return;
+      }
+      if (suffix === "/invoke" && req.method === "POST") {
+        await json({ result: await invoke(device, await readJson(req, MAX_BODY)) });
+        return;
+      }
+      if (suffix === "/disconnect" && req.method === "POST") { await json(await revokeDevice(device.id, false)); return; }
+      if (suffix === "/events" && req.method === "GET") { events(res, device); return; }
+      if (suffix === "/download" && (req.method === "GET" || req.method === "POST")) {
+        await download(req, res, target, device); return;
+      }
+      if (suffix === "/uploads" && req.method === "POST") {
+        const payload = await readJson(req);
+        const adapter = await hostCore.approveTarget("startTurn", payload);
+        const target = await scope(payload, adapter.descriptor().id);
+        if (!deviceActive(device)) throw unauthenticated();
+        await json(await uploads.create(device.id, payload, target));
+        return;
+      }
+      const uploadId = /^\/uploads\/([a-f0-9-]{36})$/.exec(suffix)?.[1];
+      if (uploadId && req.method === "GET") { await json(uploads.inspect(device.id, uploadId)); return; }
+      if (uploadId && req.method === "PUT") {
+        const payload = await readJson(req, 720 * 1024);
+        if (!deviceActive(device)) throw unauthenticated();
+        await json(await uploads.append(device.id, uploadId, payload)); return;
+      }
+      if (uploadId && req.method === "DELETE") { await json(await uploads.remove(device.id, uploadId)); return; }
+      throw new LinkError("link_endpoint_not_found", "Unknown companion route", 404);
+    } catch (error) {
+      if (res.headersSent || res.destroyed) { res.destroy(); return; }
+      const failure = error instanceof LinkError ? error : new LinkError("link_host_error", "Host could not complete the request", 500);
+      await sendJson(res, failure.httpStatus, { error: { code: failure.code, message: failure.message, details: {} } },
+        suffix === "/events" || suffix === "/download" ? undefined : req);
+    }
+  };
+
+  async function close() {
+    closed = true;
+    pairs.clear();
+    hostCore.off("event", onEvent);
+    for (const res of streams.keys()) closeStream(res, true);
+    await Promise.all([...accountClaims.values()].map(claim => claim.catch(() => {})));
+    await uploads.close();
+    await writes.catch(() => {});
+  }
+  return { host, handle, createPairing, readDevices, revokeDevice, close };
+}
+
