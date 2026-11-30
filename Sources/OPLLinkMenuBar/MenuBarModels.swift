@@ -105,6 +105,8 @@ public struct HostStatusSnapshot: Codable, Equatable, Sendable {
     public let ready: Bool?
     public let pid: Int?
     public let dataDir: String
+    public let appVersion: String?
+    public let appBuild: String?
     public let hostName: String?
     public let direct: String?
     public let remoteEnabled: Bool

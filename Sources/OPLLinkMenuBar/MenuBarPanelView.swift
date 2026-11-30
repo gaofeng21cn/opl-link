@@ -3,6 +3,7 @@ import SwiftUI
 
 struct MenuBarPanelView: View {
     @ObservedObject var store: MenuBarStore
+    @ObservedObject var updater: AppUpdater
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {

@@ -83,6 +83,7 @@ On macOS, launch **`OPL Link.app`** (packaged from `Sources/OPLLinkMenuBar` via 
 
 - **One-click account & QR setup**: Reuse an existing local OPL session, sign in with your OPL account (with 2FA support), or pop open a 120-second QR code and fingerprint directly inside the menu bar card.
 - **Per-Harness toggles & Launch at Login**: Enable or pause remote access and toggle Codex, Antigravity CLI, Antigravity Desktop (read-only), or OPL DSH individually.
+- **Sparkle 2 updates**: The signed universal macOS app checks for Ed25519-verified updates through the GitHub Releases feed.
 - **Four-state single-icon cooperation with OPL App**:
   - When **only OPL App** is used (without background Link), OPL App keeps its standard Electron tray and quits cleanly with zero background processes.
   - When **only OPL Link** is active, the menu bar renders the clean interlocking Link rings (`connecting`, `paused`, and `attention` cues).

@@ -14,7 +14,7 @@ xcodebuild -project OPLLink.xcodeproj -scheme OPLLink -destination 'platform=iOS
 - `npm test` validates repository JSON files, `Package.resolved` lockfiles, required native and Relay files, every local relative Markdown link, and runs `LinkCore` state and security-boundary tests (`swift test`).
 - SwiftPM package revisions are locked in `Package.resolved` and `OPLLink.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`.
 - Launch a Debug build with `--demo` to inspect realistic sample conversations without connecting to a real computer.
-- Native source CI runs `LinkCoreTests` and unsigned iOS Simulator builds only; it never publishes or uploads Apple binaries. Simulator runs that exercise Keychain persistence need local ad-hoc signing (`CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=''`), without requiring an Apple Developer distribution certificate.
+- Native source CI runs the Swift tests, the macOS Sparkle contract test, and an unsigned iOS Simulator build. Simulator runs that exercise Keychain persistence use local ad-hoc signing (`CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=''`).
 - Keep prior native UI evidence distinct from internet transport qualification; see [the delivery plan](delivery-plan.md) for qualification boundaries.
 
 ## Live Host, Relay & Noise Interoperability Tests
@@ -71,3 +71,19 @@ swift build --product OPLLinkMenuBar
 ```
 
 See [the Relay service guide](../service/README.md) for container packaging, environment variables, API endpoints, and public qualification. Use `./scripts/build-macos-app.sh --bundle-node` to produce a standalone signed macOS `OPL Link.app` bundle, or use `node host/dist/cli.js start` / `node host/dist/cli.js service install` on headless servers.
+
+## macOS Release and Updater
+
+`Resources/OPLLinkMenuBar/Info.plist` defines the menu bar version, build number, and Sparkle feed. Sparkle 2 checks for updates every six hours by default and leaves installation to the user. The app records scheduled update availability for the menu bar panel. XCTest and bare Swift executables keep Sparkle disabled.
+
+```sh
+swift test
+./Tests/sparkle-updater-contract.test.sh
+OPL_LINK_ARCHS="arm64 x86_64" ./scripts/build-macos-app.sh --bundle-node auto
+```
+
+The universal build places `OPL Link.app` in `dist/` by default and embeds Sparkle, Node, and the lockfile-pinned WebRTC addons for Apple Silicon and Intel. Pass `--sign-identity "Developer ID Application: FENG GAO (SVVC4TA784)"` for hardened-runtime signing. When a running Host reports a different bundle version or build, the menu bar restarts it on launch using the same data directory and saved configuration.
+
+The bundled Node runtime for releases requires macOS 13.5 or later.
+
+The macOS release workflow runs for the tag matching `v` plus the bundle version. The shared OPL workflow signs and notarizes the universal app and DMG, then creates a signed Sparkle appcast. The release publishes `OPL-Link.dmg`, its SHA-256 checksum, and `appcast.xml`. Readback verifies the public assets, the Ed25519 signature, and the latest-release feed.

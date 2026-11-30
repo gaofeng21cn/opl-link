@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmod, readFile, realpath, stat, symlink } from "node:fs/promises";
+import { chmod, cp, mkdir, readFile, realpath, stat, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import test from "node:test";
@@ -45,6 +45,8 @@ test("compiled daemon exposes owner-only IPC and a loopback pairing lifecycle", 
   assert.equal(socket.mode & 0o777, 0o600);
   const status = await command("status", "--live");
   assert.equal(status.running, true);
+  assert.equal(status.appVersion, null);
+  assert.equal(status.appBuild, null);
   assert.equal(status.relay.status, "disabled");
   assert.equal(status.relay.enabled, false);
   assert.equal(status.remoteEnabled, false);
@@ -67,7 +69,49 @@ test("compiled daemon exposes owner-only IPC and a loopback pairing lifecycle", 
   await bootstrap.body?.cancel();
   daemon.kill();
   assert.deepEqual(await exit, [0, null]);
-  assert.equal((await command("status")).running, false);
+  const offline = await command("status");
+  assert.equal(offline.running, false);
+  assert.equal(offline.appVersion, null);
+  assert.equal(offline.appBuild, null);
+});
+
+test("bundled status keeps the running version after the app files are replaced", { timeout: 10_000 }, async t => {
+  const directory = await temporary(t);
+  const bundle = join(directory, "host");
+  const dataDir = join(directory, "data");
+  await mkdir(bundle);
+  await cp(new URL("../dist", import.meta.url), join(bundle, "dist"), { recursive: true });
+  await symlink(fileURLToPath(new URL("../node_modules", import.meta.url)), join(bundle, "node_modules"), "dir");
+  await writeFile(join(bundle, "package.json"), JSON.stringify({ type: "module" }));
+  const buildInfo = join(bundle, "build-info.json");
+  await writeFile(buildInfo, JSON.stringify({ appVersion: "0.2.0", appBuild: "2" }));
+  const bundledCLI = join(bundle, "dist", "cli.js");
+  const args = ["--data-dir", dataDir, "--harnesses=", "--local-only"];
+  const daemon = spawn(process.execPath, [bundledCLI, "start", ...args], { cwd: directory });
+  const exit = once(daemon, "close");
+  t.after(async () => {
+    if (daemon.exitCode === null && daemon.signalCode === null) daemon.kill();
+    await exit;
+  });
+  daemon.stderr.resume();
+  await Promise.race([
+    once(daemon.stdout, "data"),
+    exit.then(([code]) => { throw new Error("Host stopped before starting: " + code); })
+  ]);
+  await writeFile(buildInfo, JSON.stringify({ appVersion: "0.2.1", appBuild: "3" }));
+  const ipc = await invokeControl(dataDir, { command: "status" });
+  assert.equal(ipc.appVersion, "0.2.0");
+  assert.equal(ipc.appBuild, "2");
+  const status = async () => JSON.parse((await run(process.execPath, [bundledCLI, "status", ...args, "--json"])).stdout);
+  const live = await status();
+  assert.equal(live.appVersion, "0.2.0");
+  assert.equal(live.appBuild, "2");
+  await invokeControl(dataDir, { command: "shutdown" });
+  assert.deepEqual(await exit, [0, null]);
+  const offline = await status();
+  assert.equal(offline.running, false);
+  assert.equal(offline.appVersion, "0.2.1");
+  assert.equal(offline.appBuild, "3");
 });
 
 test("compiled daemon persists settings, coordinates both apps, and shuts down after replying", { timeout: 15_000 }, async t => {

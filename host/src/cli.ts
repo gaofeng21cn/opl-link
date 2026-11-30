@@ -166,7 +166,15 @@ async function offlineAccountStatus(directory: string) {
     oplCliAvailable: Boolean(await findBinary(process.env.OPL_LINK_OPL_BIN || "opl")) };
 }
 
+async function readBuildInfo() {
+  const path = new URL("../build-info.json", import.meta.url);
+  const info = await readFile(path, "utf8").then(value => fields(JSON.parse(value))).catch(() => ({} as Fields));
+  return { appVersion: string(info.appVersion) || null, appBuild: string(info.appBuild) || null };
+}
+
 async function start(config: Config) {
+  // Keep the running code's version even when an app update replaces its files on disk.
+  const buildInfo = await readBuildInfo();
   const cwd = process.cwd();
   let settings = { ...config.saved, ...config.overrides };
   const adapters = makeHarnesses([...HARNESS_IDS], cwd);
@@ -254,7 +262,7 @@ async function start(config: Config) {
             detectedHarnesses(adapters, router), accountStatus(), serviceSummary(config.service)
           ]);
           const { devices } = companion.readDevices();
-          return { running: true, ready: live, pid: process.pid, dataDir: config.directory, cwd, hostName,
+          return { running: true, ready: live, pid: process.pid, dataDir: config.directory, cwd, hostName, ...buildInfo,
             direct: direct?.endpoint ?? null, remoteEnabled: remoteEnabled(), relay: relayStatus(), config: settings,
             account, pairedDevices: devices.length, devices, harnesses, service, menuBar: menuBarSummary(), oplApp: oplAppSummary() };
         }
@@ -385,7 +393,10 @@ async function start(config: Config) {
 
 async function status(config: Config, live: boolean) {
   for (let attempt = 0; attempt < (live ? 10 : 1); attempt++) {
-    try { return await invokeControl(config.directory, { command: "status" }); }
+    try {
+      const running = fields(await invokeControl(config.directory, { command: "status" }));
+      return { appVersion: null, appBuild: null, ...running };
+    }
     catch (error) {
       if (!isOffline(error) && !["link_control_starting", "link_control_socket_invalid"].includes(errorCode(error) ?? "")) throw error;
       if (live && attempt < 9) { await delay(100); continue; }
@@ -396,12 +407,13 @@ async function status(config: Config, live: boolean) {
   const settings = { ...config.saved, ...config.overrides };
   const adapters = makeHarnesses([...HARNESS_IDS], cwd);
   const router = new MultiHarnessRouter(adapters, cwd, settings.enabledHarnesses);
-  const [state, harnesses, service, account] = await Promise.all([
-    readDeviceState(config.directory), detectedHarnesses(adapters, router, true), serviceSummary(config.service), offlineAccountStatus(config.directory)
+  const [state, harnesses, service, account, buildInfo] = await Promise.all([
+    readDeviceState(config.directory), detectedHarnesses(adapters, router, true), serviceSummary(config.service),
+    offlineAccountStatus(config.directory), readBuildInfo()
   ]);
   const remoteEnabled = !config.localOnly && settings.remoteEnabled;
   const devices = state?.devices.filter(device => !device.revokedAt && Date.parse(device.expiresAt) > Date.now()).map(projectDevice) ?? [];
-  return { running: false, ready: false, dataDir: config.directory, cwd, hostName: process.env.OPL_LINK_HOST_NAME || hostname(),
+  return { running: false, ready: false, dataDir: config.directory, cwd, hostName: process.env.OPL_LINK_HOST_NAME || hostname(), ...buildInfo,
     direct: null, remoteEnabled, config: settings, service, account: {
     ...account, ...(settings.accountEmail ? { email: settings.accountEmail } : {})
   }, relay: { origin: settings.relayOrigin, status: remoteEnabled ? "stopped" : "disabled",
@@ -441,6 +453,7 @@ export async function main(args = process.argv.slice(2)) {
       if (values.json) json(result);
       else {
         console.log("OPL Link Host " + (result.running ? "running" : "stopped"));
+        if (result.appVersion || result.appBuild) console.log("App version " + (result.appVersion ?? "unknown") + " · build " + (result.appBuild ?? "unknown"));
         console.log("Relay " + fields(result.relay).status + " · paired devices " + result.pairedDevices);
         for (const item of Array.isArray(result.harnesses) ? result.harnesses : []) {
           console.log(item.id + "  " + item.mode + "  " + (item.statusDetail ?? item.binary ?? item.home));

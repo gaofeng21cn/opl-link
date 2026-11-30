@@ -3,6 +3,7 @@ set -euo pipefail
 
 usage() {
   echo "Usage: $0 [--output DIR] [--bundle-node [auto|PATH]] [--sign-identity ID]"
+  echo 'Set OPL_LINK_ARCHS="arm64 x86_64" to build a universal app with a bundled Node runtime.'
 }
 
 fail() {
@@ -49,6 +50,22 @@ if [[ -n "$BUNDLE_NODE" && "$BUNDLE_NODE" != auto ]]; then
   BUNDLE_NODE="$(cd "$(dirname "$BUNDLE_NODE")" && pwd -P)/$(basename "$BUNDLE_NODE")"
 fi
 
+# Keep the default native build unchanged and use SwiftPM's universal build for releases.
+SWIFT_BUILD_ARGS=(-c release --product OPLLinkMenuBar)
+UNIVERSAL=false
+if [[ -n "${OPL_LINK_ARCHS:-}" ]]; then
+  read -r -a ARCHS <<< "$OPL_LINK_ARCHS"
+  case "${ARCHS[*]}" in
+    "arm64 x86_64"|"x86_64 arm64") UNIVERSAL=true ;;
+    arm64|x86_64) ;;
+    *) fail 'OPL_LINK_ARCHS must list arm64, x86_64, or both' ;;
+  esac
+  for arch in "${ARCHS[@]}"; do
+    SWIFT_BUILD_ARGS+=(--arch "$arch")
+  done
+  BUNDLE_NODE="${BUNDLE_NODE:-auto}"
+fi
+
 STAGING="$(mktemp -d "$OUTPUT/.opl-link.XXXXXX")"
 trap 'rm -rf "$STAGING"' EXIT
 cd "$ROOT"
@@ -62,17 +79,77 @@ if [[ ! -x host/node_modules/.bin/tsc ]]; then
   npm ci --prefix host
 fi
 npm run build --prefix host
-swift build -c release --product OPLLinkMenuBar
-SWIFT_BIN="$(swift build -c release --show-bin-path)/OPLLinkMenuBar"
+swift build "${SWIFT_BUILD_ARGS[@]}"
+SWIFT_BIN="$(swift build "${SWIFT_BUILD_ARGS[@]}" --show-bin-path)/OPLLinkMenuBar"
 
-CONTENTS="$STAGING/OPL Link.app/Contents"
+SPARKLE_SOURCE="$(find "$ROOT/.build/artifacts" -type d \
+  -path '*/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework' -print -quit)"
+[[ -d "$SPARKLE_SOURCE" ]] || fail "Sparkle.framework not found in SwiftPM artifacts"
+
 APP="$STAGING/OPL Link.app"
+CONTENTS="$APP/Contents"
 RESOURCES="$CONTENTS/Resources"
-mkdir -p "$CONTENTS/MacOS" "$RESOURCES/host"
-install -m 0755 "$SWIFT_BIN" "$CONTENTS/MacOS/OPLLinkMenuBar"
-cp -R host/dist host/vendor host/package.json host/package-lock.json "$RESOURCES/host/"
-npm ci --omit=dev --prefix "$RESOURCES/host"
-rm -f "$RESOURCES/host/node_modules/.package-lock.json"
+HOST="$RESOURCES/host"
+SPARKLE="$CONTENTS/Frameworks/Sparkle.framework"
+PLIST="$CONTENTS/Info.plist"
+MACOS_RESOURCES="$ROOT/Resources/OPLLinkMenuBar"
+MAIN_BINARY="$CONTENTS/MacOS/OPLLinkMenuBar"
+mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Frameworks" "$HOST"
+install -m 0755 "$SWIFT_BIN" "$MAIN_BINARY"
+ditto "$SPARKLE_SOURCE" "$SPARKLE"
+cp "$MACOS_RESOURCES/Info.plist" "$PLIST"
+plutil -lint "$PLIST"
+FEED_URL="$(plutil -extract SUFeedURL raw "$PLIST")"
+PUBLIC_ED_KEY="$(plutil -extract SUPublicEDKey raw "$PLIST")"
+[[ -n "$FEED_URL" && -n "$PUBLIC_ED_KEY" ]] || fail "Sparkle SUFeedURL and SUPublicEDKey must be configured in Info.plist"
+
+cp -R host/dist host/vendor host/package.json host/package-lock.json "$HOST/"
+"$BUILD_NODE" -e 'process.stdout.write(JSON.stringify({appVersion: process.argv[1], appBuild: process.argv[2]}) + "\n")' \
+  "$(plutil -extract CFBundleShortVersionString raw "$PLIST")" \
+  "$(plutil -extract CFBundleVersion raw "$PLIST")" >"$HOST/build-info.json"
+
+VERIFY_ARCHS=()
+if [[ -n "${OPL_LINK_ARCHS:-}" ]]; then
+  VERIFY_ARCHS=("${ARCHS[@]}")
+fi
+npm ci --omit=dev --prefix "$HOST"
+rm -f "$HOST/node_modules/.package-lock.json"
+
+# npm installs optional native packages for its own CPU. For another CPU, unpack
+# exactly the tarball and integrity pinned in the Host lockfile.
+bundle_wrtc() {
+  local node_arch="$1" mach_arch="$2"
+  local name="@roamhq/wrtc-darwin-$node_arch"
+  local target="$HOST/node_modules/$name"
+  local metadata version url integrity archive actual
+
+  metadata="$("$BUILD_NODE" -e '
+    const lock = require(process.argv[1]);
+    const {version, resolved, integrity} = lock.packages["node_modules/" + process.argv[2]];
+    console.log(version, resolved, integrity);
+  ' "$HOST/package-lock.json" "$name")"
+  read -r version url integrity <<< "$metadata"
+  if [[ ! -f "$target/wrtc.node" ]]; then
+    archive="$STAGING/wrtc-darwin-$node_arch.tgz"
+    curl -fsS --proto '=https' "$url" -o "$archive" || fail "Could not download locked $name@$version"
+    actual="sha512-$(openssl dgst -sha512 -binary "$archive" | openssl base64 -A)"
+    [[ "$integrity" == "$actual" ]] || fail "Integrity check failed for $name@$version"
+    mkdir -p "$target"
+    tar -xzf "$archive" --strip-components 1 -C "$target"
+  fi
+  [[ -f "$target/wrtc.node" ]] || fail "$name@$version is missing its native addon"
+  [[ "$("$BUILD_NODE" -p 'require(process.argv[1]).version' "$target/package.json")" == "$version" ]] ||
+    fail "Unexpected bundled version for $name"
+  lipo -verify_arch "$mach_arch" "$target/wrtc.node"
+}
+
+for arch in ${VERIFY_ARCHS[@]+"${VERIFY_ARCHS[@]}"}; do
+  lipo -verify_arch "$arch" "$MAIN_BINARY"
+  lipo -verify_arch "$arch" "$SPARKLE/Versions/B/Sparkle"
+  node_arch="$arch"
+  [[ "$arch" != x86_64 ]] || node_arch=x64
+  bundle_wrtc "$node_arch" "$arch"
+done
 
 ICON_SOURCE="$ROOT/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
 ICON_SET="$STAGING/AppIcon.iconset"
@@ -89,66 +166,89 @@ is_standalone_node() {
   awk '/^[[:space:]]/ && $1 !~ /^\/(usr\/lib|System\/Library)\// { external = 1 } END { exit external }' <<<"$dependencies"
 }
 
+download_node() {
+  local arch="$1" archive="node-$NODE_VERSION-darwin-$1.tar.gz"
+  curl -fsS --proto '=https' "$NODE_URL/$archive" -o "$STAGING/$archive"
+  (
+    cd "$STAGING"
+    awk -v archive="$archive" '$2 == archive { print }' SHASUMS256.txt | shasum -a 256 -c -
+    tar -xzf "$archive" "node-$NODE_VERSION-darwin-$arch/bin/node"
+  )
+}
+
 if [[ "$BUNDLE_NODE" == auto ]]; then
   BUNDLE_NODE="$BUILD_NODE"
-  if ! is_standalone_node "$BUNDLE_NODE"; then
-    # Homebrew Node commonly links to libraries outside the app bundle.
-    NODE_ARCH="$("$BUILD_NODE" -p 'process.arch')"
-    [[ "$NODE_ARCH" == arm64 || "$NODE_ARCH" == x64 ]] || fail "Unsupported Node architecture: $NODE_ARCH"
-    NODE_DIST="node-$NODE_VERSION-darwin-$NODE_ARCH"
+  if "$UNIVERSAL" || [[ -n "${OPL_LINK_ARCHS:-}" ]] || ! is_standalone_node "$BUNDLE_NODE"; then
     NODE_URL="https://nodejs.org/dist/$NODE_VERSION"
-    (
-      cd "$STAGING"
-      curl -fsS --proto '=https' "$NODE_URL/$NODE_DIST.tar.gz" -o "$NODE_DIST.tar.gz"
-      curl -fsS --proto '=https' "$NODE_URL/SHASUMS256.txt" -o SHASUMS256.txt
-      awk -v archive="$NODE_DIST.tar.gz" '$2 == archive { print }' SHASUMS256.txt | shasum -a 256 -c -
-      tar -xzf "$NODE_DIST.tar.gz" "$NODE_DIST/bin/node"
-    )
-    BUNDLE_NODE="$STAGING/$NODE_DIST/bin/node"
+    curl -fsS --proto '=https' "$NODE_URL/SHASUMS256.txt" -o "$STAGING/SHASUMS256.txt"
+    if "$UNIVERSAL"; then
+      download_node arm64
+      download_node x64
+      BUNDLE_NODE="$STAGING/node"
+      lipo -create "$STAGING/node-$NODE_VERSION-darwin-x64/bin/node" \
+        "$STAGING/node-$NODE_VERSION-darwin-arm64/bin/node" -output "$BUNDLE_NODE"
+    else
+      NODE_ARCH="${OPL_LINK_ARCHS:-$("$BUILD_NODE" -p 'process.arch')}"
+      [[ "$NODE_ARCH" != x86_64 ]] || NODE_ARCH=x64
+      [[ "$NODE_ARCH" == arm64 || "$NODE_ARCH" == x64 ]] || fail "Unsupported Node architecture: $NODE_ARCH"
+      download_node "$NODE_ARCH"
+      BUNDLE_NODE="$STAGING/node-$NODE_VERSION-darwin-$NODE_ARCH/bin/node"
+    fi
   fi
 fi
+RUNTIME="$RESOURCES/runtime/node"
 if [[ -n "$BUNDLE_NODE" ]]; then
   [[ -x "$BUNDLE_NODE" ]] || fail "Node executable is unavailable: $BUNDLE_NODE"
-  "$BUNDLE_NODE" -e 'if (Number(process.versions.node.split(".")[0]) < 24 || process.platform !== "darwin") process.exit(1)' ||
-    fail "Choose a macOS Node.js 24 or newer executable"
   is_standalone_node "$BUNDLE_NODE" || fail "Use a standalone Node binary from nodejs.org or --bundle-node auto"
+  for arch in ${VERIFY_ARCHS[@]+"${VERIFY_ARCHS[@]}"}; do
+    lipo -verify_arch "$arch" "$BUNDLE_NODE"
+  done
   mkdir "$RESOURCES/runtime"
-  install -m 0755 "$BUNDLE_NODE" "$RESOURCES/runtime/node"
-  codesign --force --sign "$SIGN_IDENTITY" "$RESOURCES/runtime/node"
-  "$RESOURCES/runtime/node" "$RESOURCES/host/dist/cli.js" --help >/dev/null
+  install -m 0755 "$BUNDLE_NODE" "$RUNTIME"
 fi
 
-cat > "$CONTENTS/Info.plist" <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleExecutable</key><string>OPLLinkMenuBar</string>
-  <key>CFBundleIdentifier</key><string>com.onepersonlab.link.menubar</string>
-  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-  <key>CFBundleName</key><string>OPL Link</string>
-  <key>CFBundleDisplayName</key><string>OPL Link</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
-  <key>CFBundleVersion</key><string>1</string>
-  <key>CFBundleIconFile</key><string>AppIcon</string>
-  <key>LSMinimumSystemVersion</key><string>13.0</string>
-  <key>LSUIElement</key><true/>
-  <key>CFBundleURLTypes</key>
-  <array>
-    <dict>
-      <key>CFBundleURLName</key><string>com.onepersonlab.link.menubar</string>
-      <key>CFBundleTypeRole</key><string>Viewer</string>
-      <key>CFBundleURLSchemes</key><array><string>opllink-menubar</string></array>
-    </dict>
-  </array>
-</dict>
-</plist>
-PLIST
+SIGN_ARGS=(--force --sign "$SIGN_IDENTITY")
+NODE_SIGN_ARGS=()
+if [[ "$SIGN_IDENTITY" != "-" ]]; then
+  SIGN_ARGS+=(--options runtime --timestamp)
+  NODE_SIGN_ARGS+=(--entitlements "$MACOS_RESOURCES/Node.entitlements")
+fi
 
-plutil -lint "$CONTENTS/Info.plist"
-codesign --force --sign "$SIGN_IDENTITY" --deep "$APP"
+find "$APP" -type f \( -name '*.node' -o -name '*.dylib' \) -print0 > "$STAGING/native-code"
+while IFS= read -r -d '' binary; do
+  codesign "${SIGN_ARGS[@]}" "$binary"
+done < "$STAGING/native-code"
+
+if [[ -n "$BUNDLE_NODE" ]]; then
+  codesign "${SIGN_ARGS[@]}" ${NODE_SIGN_ARGS[@]+"${NODE_SIGN_ARGS[@]}"} "$RUNTIME"
+  "$RUNTIME" -e 'if (Number(process.versions.node.split(".")[0]) < 24 || process.platform !== "darwin") process.exit(1)' ||
+    fail "Choose a working standalone macOS Node.js 24 or newer executable"
+  "$RUNTIME" "$HOST/dist/cli.js" --help >/dev/null
+  # Load the packaged addon with the signed Node process to verify library validation.
+  if [[ -d "$HOST/node_modules/@roamhq/wrtc-darwin-$("$RUNTIME" -p 'process.arch')" ]]; then
+    "$RUNTIME" -e 'require(process.argv[1])' "$HOST/node_modules/@roamhq/wrtc"
+  fi
+fi
+
+SPARKLE_VERSION="$SPARKLE/Versions/B"
+codesign "${SIGN_ARGS[@]}" "$SPARKLE_VERSION/XPCServices/Installer.xpc"
+codesign "${SIGN_ARGS[@]}" --preserve-metadata=entitlements "$SPARKLE_VERSION/XPCServices/Downloader.xpc"
+codesign "${SIGN_ARGS[@]}" "$SPARKLE_VERSION/Autoupdate"
+codesign "${SIGN_ARGS[@]}" "$SPARKLE_VERSION/Updater.app"
+codesign "${SIGN_ARGS[@]}" "$SPARKLE"
+codesign "${SIGN_ARGS[@]}" "$MAIN_BINARY"
+codesign "${SIGN_ARGS[@]}" "$APP"
 codesign --verify --deep --strict "$APP"
+
+if [[ "$SIGN_IDENTITY" != "-" ]]; then
+  SIGNATURE_DETAILS="$(codesign -dv --verbose=4 "$APP" 2>&1)"
+  grep -q '^Authority=Developer ID Application:' <<<"$SIGNATURE_DETAILS"
+  grep -q 'flags=.*runtime' <<<"$SIGNATURE_DETAILS"
+  grep -q '^Timestamp=' <<<"$SIGNATURE_DETAILS"
+  if [[ -n "${OPL_EXPECTED_TEAM_ID:-}" ]]; then
+    grep -Fxq "TeamIdentifier=$OPL_EXPECTED_TEAM_ID" <<<"$SIGNATURE_DETAILS"
+  fi
+fi
 if [[ -d "$APP_DIR" ]]; then
   mv "$APP_DIR" "$STAGING/previous.app"
   if ! mv "$APP" "$APP_DIR"; then

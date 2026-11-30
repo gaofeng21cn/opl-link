@@ -10,6 +10,8 @@ on:
       - 'Package.swift'
       - 'Package.resolved'
       - 'project.yml'
+      - 'scripts/build-macos-app.sh'
+      - '.github/workflows/release.yml'
       - '.github/workflows/source-checks.yml'
   pull_request:
     paths: *native-paths
@@ -95,6 +97,8 @@ jobs:
           echo "OPL_LINK_DERIVED_DATA=$derived_data" >> "$GITHUB_ENV"
       - name: Test LinkCore and OPLLinkMenuBar behavior
         run: swift test --scratch-path "$OPL_LINK_SWIFT_SCRATCH"
+      - name: Verify macOS Sparkle updater contract
+        run: ./Tests/sparkle-updater-contract.test.sh
       - name: Build macOS menu bar release executable
         run: swift build -c release --product OPLLinkMenuBar --scratch-path "$OPL_LINK_SWIFT_SCRATCH"
       - name: Verify Release endpoint policy

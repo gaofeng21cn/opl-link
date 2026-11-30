@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import Darwin
 import Foundation
 
 public enum HostProcessSupervisor {
@@ -127,11 +128,79 @@ public enum HostProcessSupervisor {
         }
     }
 
-    /// Ensures `opl-link-host` is reachable on `control.sock`, spawning it detached if needed.
-    public static func ensureDaemonRunning(client: ControlSocketClient) async throws {
-        if (try? await client.status(timeout: 1.5)) != nil {
-            return
+    enum UpdateRestart: Equatable {
+        case service, standalone
+    }
+
+    static func updateRestart(
+        for status: HostStatusSnapshot,
+        appVersion: String?,
+        appBuild: String?
+    ) -> UpdateRestart? {
+        guard status.running, let appVersion, let appBuild else { return nil }
+        let versionDiffers = status.appVersion.map { $0 != appVersion } ?? false
+        let buildDiffers = status.appBuild.map { $0 != appBuild } ?? false
+        guard versionDiffers || buildDiffers else { return nil }
+        return status.service.installed ? .service : .standalone
+    }
+
+    static func restartAfterUpdateIfNeeded(snapshot: HostStatusSnapshot, client: ControlSocketClient) async throws {
+        let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        let appBuild = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+        guard let restart = updateRestart(for: snapshot, appVersion: appVersion, appBuild: appBuild) else { return }
+        let (cli, node) = try hostExecutables()
+        let timeout = ControlSocketError(
+            code: "link_host_update_restart_timeout",
+            message: "后台服务未能切换到当前应用版本，请点击「查看日志」排查。"
+        )
+        switch restart {
+        case .service:
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: node)
+            process.arguments = [cli, "service", "restart", "--data-dir", client.dataDirectoryURL.path]
+            process.standardInput = FileHandle.nullDevice
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            let exitStatus: Int32 = try await withCheckedThrowingContinuation { continuation in
+                process.terminationHandler = { continuation.resume(returning: $0.terminationStatus) }
+                do { try process.run() }
+                catch { continuation.resume(throwing: error) }
+            }
+            guard exitStatus == 0 else {
+                throw ControlSocketError(
+                    code: "link_host_service_restart_failed",
+                    message: "无法重新启动后台服务，请点击「查看日志」排查。"
+                )
+            }
+            for _ in 0..<25 {
+                if let current = try? await client.status(timeout: 0.6),
+                   current.pid != snapshot.pid, current.appVersion == appVersion, current.appBuild == appBuild {
+                    return
+                }
+                try await Task.sleep(nanoseconds: 200_000_000)
+            }
+            throw timeout
+        case .standalone:
+            try await client.shutdownHost()
+            // The socket can disappear before the old process finishes closing its stores.
+            let oldPID = snapshot.pid.flatMap { pid_t(exactly: $0) }.flatMap { $0 > 0 ? $0 : nil }
+            for _ in 0..<25 where !hasStopped(pid: oldPID, client: client) {
+                try await Task.sleep(nanoseconds: 200_000_000)
+            }
+            guard hasStopped(pid: oldPID, client: client) else { throw timeout }
+            let current = try await ensureDaemonRunning(client: client)
+            guard current.pid != snapshot.pid, current.appVersion == appVersion, current.appBuild == appBuild else {
+                throw timeout
+            }
         }
+    }
+
+    private static func hasStopped(pid: pid_t?, client: ControlSocketClient) -> Bool {
+        let exited = pid.map { kill($0, 0) == -1 && errno == ESRCH } ?? true
+        return exited && !client.isSocketPresent()
+    }
+
+    private static func hostExecutables() throws -> (cli: String, node: String) {
         guard let cli = findHostCliPath() else {
             throw ControlSocketError(
                 code: "link_host_cli_missing",
@@ -144,7 +213,16 @@ public enum HostProcessSupervisor {
                 message: "需要 Node.js 24 或打包内置运行时才能启动远程后台。"
             )
         }
+        return (cli, node)
+    }
 
+    /// Ensures `opl-link-host` is reachable on `control.sock`, spawning it detached if needed.
+    @discardableResult
+    public static func ensureDaemonRunning(client: ControlSocketClient) async throws -> HostStatusSnapshot {
+        if let status = try? await client.status(timeout: 1.5) {
+            return status
+        }
+        let (cli, node) = try hostExecutables()
         let dir = client.dataDirectoryURL
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
 
@@ -182,8 +260,8 @@ public enum HostProcessSupervisor {
         try process.run()
 
         for _ in 0..<25 {
-            if (try? await client.status(timeout: 0.6)) != nil {
-                return
+            if let status = try? await client.status(timeout: 0.6) {
+                return status
             }
             try await Task.sleep(nanoseconds: 200_000_000)
         }
