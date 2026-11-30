@@ -126,7 +126,10 @@ public actor LinkAPI {
         return response
     }
     public func invoke(_ method: String, _ payload: JSONValue = .object([:]), requestID: String = UUID().uuidString) async throws -> JSONValue {
-        try await json("invoke", body: .object(["method": .string(method), "payload": payload, "requestId": .string(requestID)]))["result"]
+        let body = JSONValue.object(["method": .string(method), "payload": payload, "requestId": .string(requestID)])
+        // The desktop LinkLoopback can stream a whole conversation up to 64 MiB.
+        let maximum = method == "readThread" ? 64 * 1024 * 1024 : Self.jsonResponseLimit
+        return try await json("invoke", body: body, maximum: maximum)["result"]
     }
     public func disconnect() async throws {
         _ = try await json("disconnect", body: .object([:]))
@@ -243,12 +246,13 @@ public actor LinkAPI {
         }
     }
     private struct HTTPResult { let status: Int; let headers: [String: String]; let data: Data }
-    private func json(_ path: String, method: String? = nil, body: JSONValue? = nil) async throws -> JSONValue {
-        let response = try await http(path, method: method ?? (body == nil ? "GET" : "POST"), body: body)
+    private static let jsonResponseLimit = 16 * 1024 * 1024
+    private func json(_ path: String, method: String? = nil, body: JSONValue? = nil, maximum: Int = jsonResponseLimit) async throws -> JSONValue {
+        let response = try await http(path, method: method ?? (body == nil ? "GET" : "POST"), body: body, maximum: maximum)
         try Self.validate(status: response.status, data: response.data)
-        return try RemoteWire.decode(response.data, maximum: 16 * 1024 * 1024)
+        return try RemoteWire.decode(response.data, maximum: maximum)
     }
-    private func http(_ path: String, query: [URLQueryItem] = [], method: String = "GET", body: JSONValue? = nil, headers: [String: String] = [:], maximum: Int = 16 * 1024 * 1024) async throws -> HTTPResult {
+    private func http(_ path: String, query: [URLQueryItem] = [], method: String = "GET", body: JSONValue? = nil, headers: [String: String] = [:], maximum: Int) async throws -> HTTPResult {
         guard !closed else { throw LinkError.disconnected }
         if let relay {
             let generation = try await relay.sessionEpoch(), id = UUID().uuidString

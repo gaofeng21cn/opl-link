@@ -17,6 +17,8 @@ final class HostSession {
     var sending = false
     var reconnecting = false
     var error: String?
+    private(set) var threadReadError: String?
+    var loadingThread: Bool { threadReadTask != nil }
     var operationUncertain: Bool {
         get { preferences.uncertainOperations?.contains(draftKey) == true }
         set {
@@ -49,6 +51,8 @@ final class HostSession {
     private var generation: UUID { projection.epoch }
     private var snapshotRefreshTask: Task<Void, Never>?
     private var snapshotDirty = false
+    private var selectionEpoch = UUID()
+    private var threadReadTask: Task<Bool, Error>?
     private(set) var suspended = false
     private var ownerConnectionID: String?
     private var verifiedUncertain: Set<String> = []
@@ -131,6 +135,7 @@ final class HostSession {
         if sending { markUncertain(draftKey) }
         let oldClient = api
         api = nil; transportEvidence = nil
+        resetThreadRead()
         pendingRequest = nil
         await oldClient?.close()
         await closing?.value
@@ -269,7 +274,9 @@ final class HostSession {
         }
     }
     private func refresh(using client: LinkAPI, generation current: UUID) async throws {
-        guard isCurrent(current, client) else { return }
+        // A refresh triggered by a new event needs a snapshot taken after that event.
+        if let threadReadTask { _ = await threadReadTask.result }
+        guard isCurrent(current, client), !Task.isCancelled else { return }
         let archived = showArchived
         let directory = try await client.invoke("listThreads", .object(["archived": .bool(archived)]))
         guard isCurrent(current, client), archived == showArchived else { return }
@@ -277,9 +284,7 @@ final class HostSession {
         guard isCurrent(current, client), archived == showArchived else { return }
         projection.replaceDirectory(directory, epoch: current); projection.replaceRequests(requests, epoch: current)
         if let selection {
-            let value = try await client.invoke("readThread", .object(["threadId": .string(selection), "includeTurns": .bool(true)]))
-            guard isCurrent(current, client), self.selection == selection else { return }
-            try projection.replaceThread(value, epoch: current)
+            guard try await readSelectedThread(selection, using: client, generation: current) else { return }
         }
         if operationUncertain { verifiedUncertain.insert(draftKey) }
     }
@@ -292,17 +297,56 @@ final class HostSession {
     func open(_ id: String) async {
         guard selection != id else { return }
         if sending { markUncertain(draftKey) }
-        selection = id; pendingRequest = nil; resetComposerOperation(); attachments = []; phoneContext = nil; selectedModel = ""; reasoningEffort = ""
-        if demo { projection.selected = projection.conversations.first { $0.id == id }; return }
+        selection = id; resetThreadRead()
+        pendingRequest = nil; resetComposerOperation(); attachments = []; phoneContext = nil; selectedModel = ""; reasoningEffort = ""
         projection.selected = projection.conversations.first { $0.id == id }
-        guard let api else { return }; let current = generation
-        do {
-            let value = try await api.invoke("readThread", .object(["threadId": .string(id), "includeTurns": .bool(true)]))
-            guard isCurrent(current, api), selection == id else { return }; try projection.replaceThread(value, epoch: current)
-        } catch { if isCurrent(current, api), selection == id { self.error = error.localizedDescription } }
+        await retryThreadRead()
+    }
+    func retryThreadRead() async {
+        guard let id = selection, let api, !demo else { return }
+        let current = generation
+        let selectedEpoch = selectionEpoch
+        do { _ = try await readSelectedThread(id, using: api, generation: current) }
+        catch {
+            if isCurrent(current, api), selectionEpoch == selectedEpoch, !Task.isCancelled {
+                threadReadError = error.localizedDescription
+            }
+        }
+    }
+    private func readSelectedThread(_ id: String, using client: LinkAPI, generation current: UUID) async throws -> Bool {
+        guard isCurrent(current, client), selection == id, !Task.isCancelled else { return false }
+        if let threadReadTask { return try await threadReadTask.value }
+        let selectedEpoch = selectionEpoch
+        let read = Task {
+            defer { if selectionEpoch == selectedEpoch { threadReadTask = nil } }
+            do {
+                let value = try await client.invoke("readThread", .object(["threadId": .string(id), "includeTurns": .bool(true)]))
+                guard isCurrent(current, client), selectionEpoch == selectedEpoch, !Task.isCancelled else { return false }
+                try projection.replaceThread(value, epoch: current)
+                threadReadError = nil
+                return true
+            } catch {
+                guard isCurrent(current, client), selectionEpoch == selectedEpoch, !Task.isCancelled else { return false }
+                guard (error as? LinkError) == .invalidResponse else { throw error }
+                threadReadError = "这条对话暂时无法读取，请重试或在电脑上查看。"
+                return false
+            }
+        }
+        threadReadTask = read
+        return try await read.value
+    }
+    private func resetThreadRead() {
+        selectionEpoch = UUID()
+        threadReadTask?.cancel()
+        threadReadTask = nil
+        threadReadError = nil
     }
     private func resetComposerOperation() { composerEpoch = UUID(); activeSendID = nil; sending = false }
-    func newConversation() { if sending { markUncertain(draftKey) }; selection = nil; pendingRequest = nil; resetComposerOperation(); projection.selected = nil; attachments = []; phoneContext = nil; selectedModel = ""; reasoningEffort = "" }
+    func newConversation() {
+        if sending { markUncertain(draftKey) }
+        selection = nil; resetThreadRead()
+        pendingRequest = nil; resetComposerOperation(); projection.selected = nil; attachments = []; phoneContext = nil; selectedModel = ""; reasoningEffort = ""
+    }
     func openRequest(_ request: PendingRequest, afterDismissal: Bool = false) async {
         let epoch = generation, deviceID = connection?.id
         guard projection.owns(request), let thread = request.threadID else { return }
@@ -476,6 +520,7 @@ final class HostSession {
         for key in inFlightMutations.values { markUncertain(key) }
         if sending { markUncertain(draftKey) }
         suspended = true
+        resetThreadRead()
         connectionAttempt = UUID()
         connecting = false; reconnecting = false
         connectionLog.notice("Scene suspended")
@@ -494,6 +539,7 @@ final class HostSession {
         for key in inFlightMutations.values { markUncertain(key) }
         let previous = api; api = nil; Task { await previous?.close() }
         streamTask?.cancel(); snapshotRefreshTask?.cancel(); snapshotRefreshTask = nil; snapshotDirty = false; demo = true; selection = nil; phoneContext = nil
+        resetThreadRead()
         projection = DemoContent.projection(); pendingRequest = nil; resetComposerOperation(); capabilities = Set(["startTurn", "listThreadWorkspace", "readCodexModels"]); models = []
         error = nil; connecting = false; attachments = []
     }

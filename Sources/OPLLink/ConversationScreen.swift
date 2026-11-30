@@ -22,7 +22,10 @@ struct ConversationScreen: View {
                 LazyVStack(alignment: .leading, spacing: 24) {
                     if model.demo { Label("演示模式 · 示例内容", systemImage: "play.circle").font(.caption).foregroundStyle(LinkTheme.muted) }
                     if let conversation {
-                        if conversation.turns.isEmpty { ContentUnavailableView("还没有消息", systemImage: "bubble.left", description: Text("发送消息，让电脑继续处理。")) }
+                        if conversation.turns.isEmpty && model.threadReadError == nil {
+                            if model.loadingThread { ProgressView("正在载入对话…") }
+                            else { ContentUnavailableView("还没有消息", systemImage: "bubble.left", description: Text("发送消息，让电脑继续处理。")) }
+                        }
                         ForEach(conversation.turns) { turn in
                             TurnView(turn: turn)
                         }
@@ -40,6 +43,13 @@ struct ConversationScreen: View {
                         }
                         artifactList(for: conversation)
                     } else { newConversationContent }
+                    if let error = model.threadReadError {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Label(error, systemImage: "exclamationmark.circle").font(.subheadline).foregroundStyle(.red)
+                            Button("重新载入对话") { Task { await model.retryThreadRead() } }.font(.subheadline)
+                                .disabled(model.loadingThread)
+                        }
+                    }
                     if let error = model.error {
                         VStack(alignment: .leading, spacing: 10) {
                             Label(error, systemImage: "exclamationmark.circle").font(.subheadline).foregroundStyle(.red)
