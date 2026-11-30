@@ -19,7 +19,7 @@ import { authorizeLinkHost, CREDENTIAL_FILE, createLinkInternet, loginGatewayFor
 import type { LinkHandler } from "./loopback.js";
 import { MultiHarnessRouter } from "./router.js";
 import { errorCode, findBinary } from "./runtime.js";
-import { manageService, type ServiceAction, type ServiceOptions } from "./service-manager.js";
+import { manageService, normalizeServicePath, type ServiceAction, type ServiceOptions } from "./service-manager.js";
 import { fields, LinkError, required, string, type Fields } from "./types.js";
 
 const HARNESS_IDS: readonly string[] = HOST_HARNESS_IDS;
@@ -178,6 +178,7 @@ async function start(config: Config) {
   let direct: Awaited<ReturnType<typeof directListener>>;
   let internet: Awaited<ReturnType<typeof createLinkInternet>> | undefined;
   let stopping = false;
+  let handoffServiceStart = false;
   let live = false;
   let mutations = Promise.resolve();
   let wake!: () => void;
@@ -297,6 +298,15 @@ async function start(config: Config) {
         case "serviceAction": {
           const action = string(request.action) as ServiceAction;
           if (!SERVICE_ACTIONS.includes(action)) throw new LinkError("invalid_link_control", "Choose a service action");
+          if (action === "install" && !(await serviceSummary(config.service)).active) {
+            return mutate(async () => {
+              const installed = await manageService("install", config.service, process.platform, homedir(), { deferStart: true });
+              handoffServiceStart = true;
+              stopping = true;
+              afterReply(wake);
+              return installed;
+            });
+          }
           if (["stop", "restart", "uninstall"].includes(action) && (await serviceSummary(config.service)).active) {
             // A managed daemon cannot report the result of an action that stops its own process.
             afterReply(() => {
@@ -365,6 +375,12 @@ async function start(config: Config) {
     const failure = results.find(result => result.status === "rejected");
     if (failure?.status === "rejected") throw failure.reason;
   }
+  if (handoffServiceStart) {
+    const child = spawn(config.service.node, [config.service.cli, "service", "start", "--data-dir", config.directory],
+      { detached: true, stdio: "ignore" });
+    child.on("error", () => console.error("Could not hand off OPL Link Host to system service manager"));
+    child.unref();
+  }
 }
 
 async function status(config: Config, live: boolean) {
@@ -409,7 +425,7 @@ export async function main(args = process.argv.slice(2)) {
   const origin = values.relay === undefined ? undefined : relayOrigin(values.relay);
   const overrides = { ...(enabledHarnesses ? { enabledHarnesses } : {}), ...(origin ? { relayOrigin: origin } : {}) };
   const service: ServiceOptions = { node: process.execPath, cli: fileURLToPath(import.meta.url), dataDir: directory,
-    cwd: process.cwd(), path: process.env.PATH, args: [
+    cwd: process.cwd(), path: normalizeServicePath(process.env.PATH), args: [
       ...(enabledHarnesses ? ["--harnesses", enabledHarnesses.join(",")] : []), ...(origin ? ["--relay", origin] : []),
       ...(localOnly ? ["--local-only"] : []), ...(port === undefined ? [] : ["--direct-port", String(port)])
     ] };

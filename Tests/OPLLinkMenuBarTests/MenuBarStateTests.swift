@@ -162,5 +162,20 @@ final class MenuBarStateTests: XCTestCase {
         XCTAssertNil(offline.oplApp)
         XCTAssertEqual(offline.relay.status, "stopped")
     }
+
+    func testBuildDaemonPATHIncludesLocalBinAndDeduplicates() {
+        let built = HostProcessSupervisor.buildDaemonPATH(
+            nodeBinary: "/Applications/OPL Link.app/Contents/Resources/runtime/node",
+            basePath: "/usr/bin:/bin:/opt/homebrew/bin:/usr/bin",
+            homeDirectory: "/Users/example"
+        )
+        let parts = built.split(separator: ":").map(String.init)
+        XCTAssertEqual(parts.first, "/Applications/OPL Link.app/Contents/Resources/runtime")
+        XCTAssertTrue(parts.contains("/Users/example/.local/bin"))
+        XCTAssertTrue(parts.contains("/opt/homebrew/bin"))
+        XCTAssertTrue(parts.contains("/usr/local/bin"))
+        XCTAssertEqual(parts.filter { $0 == "/usr/bin" }.count, 1)
+        XCTAssertEqual(parts.filter { $0 == "/opt/homebrew/bin" }.count, 1)
+    }
 }
 #endif
