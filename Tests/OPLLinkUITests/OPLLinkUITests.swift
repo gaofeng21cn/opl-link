@@ -63,6 +63,46 @@ final class OPLLinkUITests: XCTestCase {
         capture(app, "conversation-landscape")
         XCUIDevice.shared.orientation = .portrait
     }
+    // Start Tests/Fixtures/large-conversation.mjs on the Mac
+    // and pass OPL_LINK_LARGE_FIXTURE_PORT to the UI test runner.
+    func testLargeConversationAndSwitchWhenConfigured() throws {
+        guard let port = ProcessInfo.processInfo.environment["OPL_LINK_LARGE_FIXTURE_PORT"].flatMap(UInt16.init), port > 0 else {
+            throw XCTSkip("Requires a local Link conversation fixture")
+        }
+        var pairing = URLComponents()
+        pairing.scheme = "opllink"
+        pairing.host = "pair"
+        pairing.queryItems = [
+            URLQueryItem(name: "endpoint", value: "http://127.0.0.1:\(port)"),
+            URLQueryItem(name: "code", value: "simulator-only-pairing-code")
+        ]
+        let app = XCUIApplication()
+        app.launchEnvironment["OPL_LINK_ALLOW_LOOPBACK_HTTP"] = "1"
+        app.launchEnvironment["OPL_LINK_PAIRING_URL"] = try XCTUnwrap(pairing.string)
+        app.launch()
+        let large = app.descendants(matching: .any)["thread-large-fixture"].firstMatch
+        let small = app.descendants(matching: .any)["thread-small-fixture"].firstMatch
+        let unavailable = app.descendants(matching: .any)["thread-unavailable-fixture"].firstMatch
+        let sidebar = app.descendants(matching: .any)["BackButton"].firstMatch
+        XCTAssertTrue(large.waitForExistence(timeout: 20))
+        large.tap()
+        XCTAssertTrue(app.staticTexts["LARGE_CONVERSATION_BODY"].waitForExistence(timeout: 30))
+        if !unavailable.exists { sidebar.tap() }
+        XCTAssertTrue(unavailable.waitForExistence(timeout: 10))
+        unavailable.tap()
+        XCTAssertTrue(app.buttons["重新载入对话"].waitForExistence(timeout: 10))
+        if !small.exists { sidebar.tap() }
+        XCTAssertTrue(small.waitForExistence(timeout: 10))
+        small.tap()
+        XCTAssertTrue(app.staticTexts["SMALL_CONVERSATION_BODY"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["重新载入对话"].exists)
+        if !large.exists { sidebar.tap() }
+        XCTAssertTrue(large.waitForExistence(timeout: 10))
+        large.tap()
+        XCTAssertTrue(app.staticTexts["LARGE_CONVERSATION_BODY"].waitForExistence(timeout: 30))
+        XCTAssertFalse(app.staticTexts["电脑返回了无法识别的数据，请更新两端后重试。"].exists)
+        capture(app, "large-conversation-after-switch")
+    }
     func testFirstRunAndNativeApprovalSheet() {
         let app = XCUIApplication(); app.launchArguments = ["--demo"]; app.launch()
         let approval = app.staticTexts["整理项目参考材料"]
