@@ -39,6 +39,38 @@ final class OPLLinkUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars.descendants(matching: .staticText).matching(NSPredicate(format: "label CONTAINS %@", "旅行对话")).firstMatch.exists)
         capture(app, "conversation-on-selected-computer")
     }
+    func testDuplicateGatewayComputerNamesCanBeRemovedAndRestoredOnThisPhone() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--demo-computers"]
+        app.launch()
+        let firstHostID = "f8db4175-eb02-4a97-9fea-000000000001"
+        let secondHostID = "f8db4175-eb02-4a97-9fea-000000000002"
+        let failedHostID = "f8db4175-eb02-4a97-9fea-000000000003"
+        let filter = app.buttons["computerFilter"]
+        XCTAssertTrue(filter.waitForExistence(timeout: 10))
+        filter.tap()
+        app.buttons["账号和电脑"].tap()
+
+        let firstHost = app.buttons["manageGatewayHost-\(firstHostID)"]
+        let secondHost = app.buttons["manageGatewayHost-\(secondHostID)"]
+        let failedHost = app.buttons["manageGatewayHost-\(failedHostID)"]
+        XCTAssertTrue(firstHost.waitForExistence(timeout: 5))
+        XCTAssertTrue(secondHost.waitForExistence(timeout: 5))
+        XCTAssertTrue(failedHost.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Gaofeng-Mini · 00000001")).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Gaofeng-Mini · 00000002")).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["连接失败"].exists)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "电脑尚未在线")).firstMatch.exists)
+        capture(app, "duplicate-computers-with-identity-suffixes")
+
+        firstHost.tap()
+        app.buttons["hideGatewayHost-\(firstHostID)"].tap()
+        XCTAssertTrue(app.buttons["restoreGatewayHost-\(firstHostID)"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["manageGatewayHost-\(secondHostID)"].exists)
+        capture(app, "computer-removed-from-this-phone")
+        app.buttons["restoreGatewayHost-\(firstHostID)"].tap()
+        XCTAssertTrue(app.buttons["manageGatewayHost-\(firstHostID)"].waitForExistence(timeout: 5))
+    }
     func testScannedComputerRequiresIdentityConfirmation() {
         var url = URLComponents(); url.scheme = "opllink"; url.host = "pair"
         url.queryItems = [URLQueryItem(name: "serverUrl", value: "https://link.medopl.com"), URLQueryItem(name: "accountScope", value: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"), URLQueryItem(name: "hostDeviceId", value: "26fe3c55-eedc-40b5-bf07-5688fe9d3547"), URLQueryItem(name: "hostIdentityKey", value: "NYBy1jZYgNGu6jKa35EhODhR7SGijjt16WXQ0s0WYlQ"), URLQueryItem(name: "enrollmentToken", value: "public-preview-token-only"), URLQueryItem(name: "code", value: "public-preview-claim-not-valid"), URLQueryItem(name: "expiresAt", value: String(Int(Date().timeIntervalSince1970 * 1000) + 120000))]

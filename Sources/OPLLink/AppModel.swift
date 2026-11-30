@@ -68,7 +68,10 @@ final class AppModel {
         return writable.flatMap { session in
             let list = session.writableHarnesses.isEmpty ? [HarnessInfo.legacyCodex] : session.writableHarnesses
             return list.map { harness in
-                let label = hostCount > 1 ? "\(session.deviceName) · \(harness.name)" : harness.name
+                let hostName = session.connection?.remote.flatMap { peer in
+                    discoveredGatewayHosts.first(where: { $0.id == peer.hostDeviceID }).map(gatewayHostDisplayName)
+                } ?? session.deviceName
+                let label = hostCount > 1 ? "\(hostName) · \(harness.name)" : harness.name
                 return LaunchTarget(session: session, harness: harness, label: label)
             }
         }
@@ -98,9 +101,57 @@ final class AppModel {
         if let session = sessions[host.id], session.online { return "已连接" }
         if connecting(to: host) { return "正在连接…" }
         if sessions[host.id]?.reconnecting == true { return "正在重新连接…" }
+        if connectionError(for: host) != nil { return "连接失败" }
         return "尚未连接"
     }
     func isPaused(_ host: GatewayHost) -> Bool { storage.value.pausedComputers?.contains(host.peer.accountKey) == true }
+
+    func gatewayHostDisplayName(_ host: GatewayHost) -> String {
+        let name = host.displayName
+        let matches = discoveredGatewayHosts.filter { $0.displayName.localizedStandardCompare(name) == .orderedSame }
+        guard matches.count > 1 else { return name }
+        let suffix = String(host.id.filter(\.isHexDigit).suffix(8)).uppercased()
+        return "\(name) · \(suffix)"
+    }
+
+    func removeGatewayHostFromThisPhone(_ host: GatewayHost) {
+        guard discoveredGatewayHosts.contains(where: { $0.id == host.id }),
+              let accountID = gatewayProfile?.id else { return }
+        var hidden = storage.value.hiddenGatewayHostKeys ?? []
+        guard hidden.insert(gatewayHostPreferenceKey(accountID: accountID, hostID: host.id)).inserted else { return }
+        storage.value.hiddenGatewayHostKeys = hidden
+        storage.value.save()
+        gatewayHosts.removeAll { $0.id == host.id }
+        hiddenGatewayHosts = discoveredGatewayHosts.filter { isGatewayHostHidden($0) }
+        connectionTasks.removeValue(forKey: host.id)?.cancel()
+        hostFailures.removeValue(forKey: host.id)
+        if let session = sessions.removeValue(forKey: host.id) {
+            session.suspend()
+            Task { await session.stop() }
+        }
+        if computerFilter == host.id { computerFilter = nil }
+        if focusedHostID == host.id { focusedHostID = nil }
+    }
+
+    func restoreGatewayHostOnThisPhone(_ host: GatewayHost) {
+        guard let accountID = gatewayProfile?.id else { return }
+        var hidden = storage.value.hiddenGatewayHostKeys ?? []
+        hidden.remove(gatewayHostPreferenceKey(accountID: accountID, hostID: host.id))
+        storage.value.hiddenGatewayHostKeys = hidden
+        storage.value.save()
+        hiddenGatewayHosts = discoveredGatewayHosts.filter { isGatewayHostHidden($0) }
+        gatewayHosts = discoveredGatewayHosts.filter { !isGatewayHostHidden($0) }
+        startOnlineComputers()
+    }
+
+    private func gatewayHostPreferenceKey(accountID: String, hostID: String) -> String {
+        "\(accountID)|\(hostID)"
+    }
+
+    private func isGatewayHostHidden(_ host: GatewayHost) -> Bool {
+        guard let accountID = gatewayProfile?.id else { return false }
+        return storage.value.hiddenGatewayHostKeys?.contains(gatewayHostPreferenceKey(accountID: accountID, hostID: host.id)) == true
+    }
 
     func filterComputers(_ hostID: String?) {
         computerFilter = hostID
@@ -142,6 +193,8 @@ final class AppModel {
     var gatewaySheet = false
     private(set) var gatewayProfile: GatewayAccountProfile?
     private(set) var gatewayHosts: [GatewayHost] = []
+    private(set) var hiddenGatewayHosts: [GatewayHost] = []
+    private var discoveredGatewayHosts: [GatewayHost] = []
     private(set) var gatewayError: String?
     private(set) var gatewayDirectoryError: String?
     private(set) var gatewaySigningIn = false
@@ -300,7 +353,12 @@ final class AppModel {
         do {
             let hosts = try await gateway.hosts()
             guard epoch == gatewayEpoch, !suspended, !Task.isCancelled else { return }
-            gatewayHosts = hosts.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            discoveredGatewayHosts = hosts.sorted {
+                let order = $0.displayName.localizedStandardCompare($1.displayName)
+                return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+            }
+            hiddenGatewayHosts = discoveredGatewayHosts.filter { isGatewayHostHidden($0) }
+            gatewayHosts = discoveredGatewayHosts.filter { !isGatewayHostHidden($0) }
             gatewayDirectoryError = nil
             let current = Dictionary(uniqueKeysWithValues: hosts.map { ($0.id, $0) })
             for (id, session) in sessions {
@@ -429,6 +487,8 @@ final class AppModel {
         focusedHostID = nil
         computerFilter = nil
         gatewayHosts.removeAll()
+        hiddenGatewayHosts.removeAll()
+        discoveredGatewayHosts.removeAll()
         defer { gatewaySigningOut = false }
         for task in pending + retiring { await task.value }
         retiringSessions.removeAll()
@@ -552,6 +612,16 @@ final class AppModel {
             gatewayHosts.append(GatewayHost(name: name, online: true, lastSeenAt: nil, peer: peer))
             sessions[id] = session
         }
+        gatewayHosts[0] = GatewayHost(name: "Gaofeng-Mini", online: true, lastSeenAt: nil, peer: gatewayHosts[0].peer)
+        gatewayHosts[1] = GatewayHost(name: "Gaofeng-Mini", online: true, lastSeenAt: nil, peer: gatewayHosts[1].peer)
+        let failedID = "f8db4175-eb02-4a97-9fea-000000000003"
+        let failedPeer = RemotePeer(
+            origin: origin, accountScope: RemoteWire.base64URL(Data(repeating: 2, count: 32)),
+            hostDeviceID: failedID, hostIdentityKey: RemoteWire.base64URL(Data(repeating: 3, count: 32))
+        )
+        gatewayHosts.append(GatewayHost(name: "Gaofeng-Mini", online: true, lastSeenAt: nil, peer: failedPeer))
+        hostFailures[failedID] = .hostOffline
+        discoveredGatewayHosts = gatewayHosts
     }
     #endif
 }
