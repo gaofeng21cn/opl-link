@@ -3,6 +3,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY index.html tsconfig.json tsconfig.server.json vite.config.ts ./
+COPY public ./public
 COPY src ./src
 COPY server ./server
 RUN npm run build

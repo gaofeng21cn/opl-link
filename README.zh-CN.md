@@ -131,6 +131,7 @@ node dist/cli.js pair
 | 平台 / 组件 | 当前状态 | 说明 |
 | --- | --- | --- |
 | **iPhone & iPad (iOS 17+)** | 外部测试 / 源码构建 | 面向 TestFlight 分发或 Xcode 16+ 本地打包 |
+| **浏览器云端工作台 (`web/`)** | Web / Cloud Run | 无状态 Auth BFF + 浏览器内存 Noise IK 端到端加密直连中继 |
 | **独立后台宿主 (`host/`)** | Node.js 24+ (`macOS` / `Linux`) | 常驻后台多 Harness 守护进程，统一接入 Codex、Antigravity 与 OPL DSH |
 | **Relay 中继服务 (`service/`)** | 单容器镜像 | 集成 Node Relay 与官方 coturn，用于托管服务或自行部署 |
 | **Android** | 早期开发中 | 蓝图与跨端协议规划见独立仓库 [`opl-link-android`](https://github.com/gaofeng21cn/opl-link-android) |
@@ -169,13 +170,18 @@ npm test --prefix host
 
 真实主机联调、跨语言 Noise 互操作验证以及传入 `OPL_APPLE_TEAM_ID` 打包 TestFlight 的流程，请参阅 [开发与测试指南](docs/development.md) 与 [iOS 安装与分发说明](docs/ios-distribution.md)。
 
-### 托管 Relay 服务 (`service/`)
+### 托管 Relay 服务 (`service/`) 与浏览器云端工作台 (`web/`)
 
 ```sh
 npm ci --prefix service --ignore-scripts
 npm run check --prefix service
 npm test --prefix service
 npm run build --prefix service
+
+npm ci --prefix web --ignore-scripts
+npm run check --prefix web
+npm test --prefix web
+npm run build --prefix web
 ```
 
 [服务镜像工作流](.github/workflows/link-service.yml) 会在 `main` 分支发布带 BuildKit SLSA provenance 的 `ghcr.io/gaofeng21cn/opl-link-service` 单容器固定摘要镜像。部署配置表、API 列表与公网资格验证详见 [Relay 服务工程说明](service/README.md)。

@@ -126,6 +126,7 @@ node dist/cli.js pair
 | Component | Status | Notes |
 | --- | --- | --- |
 | **iPhone & iPad (iOS 17+)** | External Beta / Source Build | TestFlight beta distribution or local Xcode 16+ build |
+| **Cloud Web Workbench (`web/`)** | Browser / Cloud Run | Stateless Auth BFF + browser-side Noise IK E2EE direct to Relay (`wss://`) |
 | **Standalone Host (`host/`)** | Node.js 24+ (`macOS` / `Linux`) | Cross-platform background daemon for Codex, Antigravity CLI/Desktop, and OPL DSH |
 | **Relay Service (`service/`)** | Containerized | Single container bundling the Node Relay + coturn for hosted or self-hosted deployments |
 | **Android** | Early Development | Tracked separately in [`opl-link-android`](https://github.com/gaofeng21cn/opl-link-android) |
@@ -164,13 +165,18 @@ npm test --prefix host
 
 See [Development & Testing](docs/development.md) and [iOS Distribution](docs/ios-distribution.md) for live integration lanes and TestFlight archiving (`OPL_APPLE_TEAM_ID`).
 
-### Hosted Relay Service (`service/`)
+### Hosted Relay Service (`service/`) & Cloud Web Workbench (`web/`)
 
 ```sh
 npm ci --prefix service --ignore-scripts
 npm run check --prefix service
 npm test --prefix service
 npm run build --prefix service
+
+npm ci --prefix web --ignore-scripts
+npm run check --prefix web
+npm test --prefix web
+npm run build --prefix web
 ```
 
 The [image workflow](.github/workflows/link-service.yml) builds an immutable single-container OCI image publishing `ghcr.io/gaofeng21cn/opl-link-service` with BuildKit SLSA provenance. See [`service/README.md`](service/README.md) for deployment details.

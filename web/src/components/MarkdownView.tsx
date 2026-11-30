@@ -1,0 +1,86 @@
+import { useState, type ReactNode } from "react";
+import { parseMarkdownBlocks, tokenizeInline, type MarkdownBlock } from "../ui-helpers.ts";
+
+function renderInline(text: string): ReactNode[] {
+  return tokenizeInline(text).map((tok, idx) => {
+    if (tok.kind === "code") return <code key={idx} className="md-code-inline">{tok.text}</code>;
+    if (tok.kind === "strong") return <strong key={idx}>{tok.text}</strong>;
+    if (tok.kind === "link") {
+      return (
+        <a key={idx} href={tok.href} target="_blank" rel="noopener noreferrer">
+          {tok.label}
+        </a>
+      );
+    }
+    return <span key={idx}>{tok.text}</span>;
+  });
+}
+
+function CodeFence({ lang, code }: { lang: string; code: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    void navigator.clipboard?.writeText(code).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    }).catch(() => {});
+  };
+  return (
+    <div className="md-code-block">
+      <div className="md-code-head">
+        <span>{lang || "text"}</span>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={copy}>
+          {copied ? "已复制" : "复制"}
+        </button>
+      </div>
+      <pre className="code-pre scroller">{code}</pre>
+    </div>
+  );
+}
+
+function BlockNode({ block }: { block: MarkdownBlock }) {
+  switch (block.kind) {
+    case "heading":
+      if (block.level === 1) return <h1>{renderInline(block.text)}</h1>;
+      if (block.level === 2) return <h2>{renderInline(block.text)}</h2>;
+      if (block.level === 3) return <h3>{renderInline(block.text)}</h3>;
+      return <h4>{renderInline(block.text)}</h4>;
+    case "paragraph":
+      return <p>{renderInline(block.text)}</p>;
+    case "blockquote":
+      return <blockquote>{renderInline(block.text)}</blockquote>;
+    case "list":
+      return block.ordered ? (
+        <ol>{block.items.map((item, idx) => <li key={idx}>{renderInline(item)}</li>)}</ol>
+      ) : (
+        <ul>{block.items.map((item, idx) => <li key={idx}>{renderInline(item)}</li>)}</ul>
+      );
+    case "code":
+      return <CodeFence lang={block.lang} code={block.code} />;
+    case "table":
+      return (
+        <div className="md-table-wrap scroller">
+          <table className="md-table">
+            <thead>
+              <tr>{block.headers.map((h, i) => <th key={i}>{renderInline(h)}</th>)}</tr>
+            </thead>
+            <tbody>
+              {block.rows.map((row, ri) => (
+                <tr key={ri}>
+                  {block.headers.map((_, ci) => <td key={ci}>{renderInline(row[ci] ?? "")}</td>)}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+  }
+}
+
+export function MarkdownView({ text }: { text: string }) {
+  const blocks = parseMarkdownBlocks(text);
+  return (
+    <div className="md-body">
+      {blocks.map((block, idx) => <BlockNode key={idx} block={block} />)}
+    </div>
+  );
+}

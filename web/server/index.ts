@@ -60,12 +60,16 @@ export function createWebServer(config = readConfig(), options: { staticRoot?: s
       if (req.headers["sec-fetch-site"]?.split(",").some(value => value.trim().toLowerCase() === "cross-site")) {
         throw new HTTPError(403, "cross_site_request");
       }
-      for (const name of ["host", "origin", "sec-fetch-site", "x-forwarded-proto"]) {
+      for (const name of ["host", "origin", "sec-fetch-site", "x-forwarded-proto", "x-forwarded-host"]) {
         if ((req.headersDistinct[name]?.length ?? 0) > 1) throw new HTTPError(400, "duplicate_request_header");
       }
-      if (req.method !== "GET" && publicHost &&
-          (req.headers.host?.toLowerCase() !== publicHost || req.headers.origin !== config.publicOrigin)) {
-        throw new HTTPError(403, "request_origin_rejected");
+      if (req.method !== "GET" && publicHost) {
+        const rawForwarded = req.headers["x-forwarded-host"];
+        const forwardedHost = typeof rawForwarded === "string" ? rawForwarded.toLowerCase() : undefined;
+        const effectiveHost = forwardedHost || req.headers.host?.toLowerCase();
+        if (effectiveHost !== publicHost || req.headers.origin !== config.publicOrigin) {
+          throw new HTTPError(403, "request_origin_rejected");
+        }
       }
       if (url.search || path !== url.pathname) throw new HTTPError(404, "not_found");
       const secure = config.production || req.headers["x-forwarded-proto"] === "https" ||

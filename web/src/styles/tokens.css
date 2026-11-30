@@ -1,0 +1,104 @@
+:root {
+  --opl-canvas-light: #F3F5FA;
+  --opl-canvas-dark: #1C2028;
+  --opl-surface-light: #FFFFFF;
+  --opl-surface-dark: #272C36;
+  --opl-inset-light: #E9EDF4;
+  --opl-inset-dark: #222731;
+  --opl-user-light: #E5EBF6;
+  --opl-user-dark: #2C3548;
+  --opl-ink-light: #151922;
+  --opl-ink-dark: #EEF2F9;
+  --opl-muted-light: #5E6572;
+  --opl-muted-dark: #B5BDCA;
+  --opl-accent-light: #4C65AD;
+  --opl-accent-dark: #A2BAF2;
+  --opl-on-accent-light: #FFFFFF;
+  --opl-on-accent-dark: #111622;
+  --opl-amber-light: #946013;
+  --opl-amber-dark: #E7B768;
+  --opl-amber-bg-light: #F8EFE0;
+  --opl-amber-bg-dark: #33291A;
+  --opl-danger-light: #B33434;
+  --opl-danger-dark: #F29B9B;
+  --opl-danger-bg-light: #FDF1F1;
+  --opl-danger-bg-dark: #362024;
+  --opl-border-light: rgba(21, 25, 34, 0.10);
+  --opl-border-dark: rgba(238, 242, 249, 0.12);
+
+  --canvas: var(--opl-canvas-light);
+  --surface: var(--opl-surface-light);
+  --inset: var(--opl-inset-light);
+  --user-bubble: var(--opl-user-light);
+  --ink: var(--opl-ink-light);
+  --muted: var(--opl-muted-light);
+  --accent: var(--opl-accent-light);
+  --on-accent: var(--opl-on-accent-light);
+  --amber: var(--opl-amber-light);
+  --amber-bg: var(--opl-amber-bg-light);
+  --danger: var(--opl-danger-light);
+  --danger-bg: var(--opl-danger-bg-light);
+  --border: var(--opl-border-light);
+
+  --scrollbar-track: #E9EDF4;
+  --scrollbar-thumb: #697282;
+
+  @media (prefers-color-scheme: dark) {
+    --canvas: var(--opl-canvas-dark);
+    --surface: var(--opl-surface-dark);
+    --inset: var(--opl-inset-dark);
+    --user-bubble: var(--opl-user-dark);
+    --ink: var(--opl-ink-dark);
+    --muted: var(--opl-muted-dark);
+    --accent: var(--opl-accent-dark);
+    --on-accent: var(--opl-on-accent-dark);
+    --amber: var(--opl-amber-dark);
+    --amber-bg: var(--opl-amber-bg-dark);
+    --danger: var(--opl-danger-dark);
+    --danger-bg: var(--opl-danger-bg-dark);
+    --border: var(--opl-border-dark);
+    --scrollbar-track: #222731;
+    --scrollbar-thumb: #8A93A4;
+  }
+
+  @supports (color: light-dark(white, black)) {
+    --canvas: light-dark(var(--opl-canvas-light), var(--opl-canvas-dark));
+    --surface: light-dark(var(--opl-surface-light), var(--opl-surface-dark));
+    --inset: light-dark(var(--opl-inset-light), var(--opl-inset-dark));
+    --user-bubble: light-dark(var(--opl-user-light), var(--opl-user-dark));
+    --ink: light-dark(var(--opl-ink-light), var(--opl-ink-dark));
+    --muted: light-dark(var(--opl-muted-light), var(--opl-muted-dark));
+    --accent: light-dark(var(--opl-accent-light), var(--opl-accent-dark));
+    --on-accent: light-dark(var(--opl-on-accent-light), var(--opl-on-accent-dark));
+    --amber: light-dark(var(--opl-amber-light), var(--opl-amber-dark));
+    --amber-bg: light-dark(var(--opl-amber-bg-light), var(--opl-amber-bg-dark));
+    --danger: light-dark(var(--opl-danger-light), var(--opl-danger-dark));
+    --danger-bg: light-dark(var(--opl-danger-bg-light), var(--opl-danger-bg-dark));
+    --border: light-dark(var(--opl-border-light), var(--opl-border-dark));
+    --scrollbar-track: light-dark(#E9EDF4, #222731);
+    --scrollbar-thumb: light-dark(#697282, #8A93A4);
+  }
+
+  color-scheme: light dark;
+  accent-color: var(--accent);
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+}
+
+@supports not (scrollbar-color: auto) {
+  .scroller {
+    scrollbar-width: auto;
+  }
+  .scroller::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  .scroller::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 999px;
+  }
+  .scroller::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+}

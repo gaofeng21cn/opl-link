@@ -152,6 +152,8 @@ test("BFF rejects cross-site API requests before auth, validates Origin and Host
   assert.equal(crossSite.headers.get("cache-control"), "no-store");
   assert.equal((await request("/api/auth/login", loginBody, { origin: "https://other.example.test" })).status, 403);
   assert.equal((await request("/api/auth/login", loginBody, { host: "other.example.test" })).status, 403);
+  assert.equal((await request("/api/auth/login", loginBody, { host: "cloudrun.example.test", "x-forwarded-host": "other.example.test" })).status, 403);
+  assert.equal((await request("/api/auth/login", loginBody, { host: "cloudrun.example.test", "x-forwarded-host": new URL(publicOrigin).host })).status, 200);
   const html = await request("/hosts/example");
   assert.equal(html.status, 200);
   assert.equal(html.headers.get("cache-control"), "no-cache");
