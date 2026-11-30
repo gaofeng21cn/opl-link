@@ -8,6 +8,20 @@ private struct MenuBarContentHeightKey: PreferenceKey {
     }
 }
 
+private struct MenuBarScrollEdgeTreatment: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollEdgeEffectHidden(true, for: .vertical)
+        } else if #available(macOS 13.3, *) {
+            content.scrollBounceBehavior(.basedOnSize)
+        } else {
+            content
+        }
+    }
+}
+
 struct MenuBarPanelView: View {
     @ObservedObject var store: MenuBarStore
     @State private var measuredContentHeight: CGFloat = 480
@@ -41,7 +55,9 @@ struct MenuBarPanelView: View {
                 }
             )
         }
+        .modifier(MenuBarScrollEdgeTreatment())
         .frame(width: 368, height: resolvedHeight)
+        .background(MacLinkTheme.canvas)
         .onPreferenceChange(MenuBarContentHeightKey.self) { height in
             if height > 0, abs(height - measuredContentHeight) > 1 {
                 measuredContentHeight = height
