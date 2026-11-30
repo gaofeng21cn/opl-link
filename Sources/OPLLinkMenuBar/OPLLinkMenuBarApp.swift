@@ -54,7 +54,7 @@ struct OPLLinkMenuBarApp: App {
                 }
             )
         ) {
-            MenuBarPanelView(store: store)
+            menuBarPanel
         } label: {
             HStack(spacing: 4) {
                 Image(nsImage: MenuBarIconRenderer.render(mode: store.visualMode))
@@ -63,10 +63,20 @@ struct OPLLinkMenuBarApp: App {
                         .font(.caption.monospacedDigit())
                 }
             }
-            .help(store.toolTipText)
             .accessibilityLabel(store.toolTipText)
         }
         .menuBarExtraStyle(.window)
+    }
+
+    @ViewBuilder
+    private var menuBarPanel: some View {
+        if #available(macOS 15.0, *) {
+            MenuBarPanelView(store: store)
+                .containerBackground(MacLinkTheme.canvas, for: .window)
+        } else {
+            MenuBarPanelView(store: store)
+                .background(MacLinkTheme.canvas)
+        }
     }
 }
 #endif

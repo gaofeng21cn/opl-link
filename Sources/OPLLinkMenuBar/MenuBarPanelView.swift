@@ -1,8 +1,20 @@
 #if os(macOS)
 import SwiftUI
 
+private struct MenuBarContentHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 struct MenuBarPanelView: View {
     @ObservedObject var store: MenuBarStore
+    @State private var measuredContentHeight: CGFloat = 480
+
+    private var resolvedHeight: CGFloat {
+        min(max(measuredContentHeight, 260), 620)
+    }
 
     var body: some View {
         ScrollView {
@@ -23,10 +35,18 @@ struct MenuBarPanelView: View {
                 footerSection
             }
             .padding(14)
+            .background(
+                GeometryReader { proxy in
+                    Color.clear.preference(key: MenuBarContentHeightKey.self, value: proxy.size.height)
+                }
+            )
         }
-        .frame(width: 368)
-        .frame(maxHeight: 620)
-        .background(MacLinkTheme.canvas)
+        .frame(width: 368, height: resolvedHeight)
+        .onPreferenceChange(MenuBarContentHeightKey.self) { height in
+            if height > 0, abs(height - measuredContentHeight) > 1 {
+                measuredContentHeight = height
+            }
+        }
     }
 
     private var headerSection: some View {
@@ -345,12 +365,13 @@ struct MenuBarPanelView: View {
     private var pairingAndDevicesSection: some View {
         MenuBarCard {
             HStack {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("手机配对与设备")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("设备与临时配对")
                         .font(.subheadline.weight(.semibold))
-                    Text("已连接 \(store.status?.devices.count ?? 0) 台手机或平板")
+                    Text("已连接 \(store.status?.devices.count ?? 0) 台设备 · 同账号登录自动发现，免登录时可扫码")
                         .font(.caption)
                         .foregroundStyle(MacLinkTheme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
                 Button {
