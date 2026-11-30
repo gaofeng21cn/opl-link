@@ -62,6 +62,7 @@ public actor LinkAPI {
     private let peer: RemotePeer?
     private let accounts: RemoteAccountSession?
     private let relay: RelayTransport?
+    private var legacyLoopbackEpoch: UUID?
     private var closed = false
     deinit { session.invalidateAndCancel() }
     public init(endpoint: Endpoint, token: String? = nil) {
@@ -248,9 +249,19 @@ public actor LinkAPI {
     private struct HTTPResult { let status: Int; let headers: [String: String]; let data: Data }
     private static let jsonResponseLimit = 16 * 1024 * 1024
     private func json(_ path: String, method: String? = nil, body: JSONValue? = nil, maximum: Int = jsonResponseLimit) async throws -> JSONValue {
-        let response = try await http(path, method: method ?? (body == nil ? "GET" : "POST"), body: body, maximum: maximum)
-        try Self.validate(status: response.status, data: response.data)
-        return try RemoteWire.decode(response.data, maximum: maximum)
+        let response = try await http(path, method: method ?? (body == nil ? "GET" : "POST"), body: body,
+                                      headers: ["Accept-Encoding": "gzip"], maximum: maximum)
+        return try Self.decodeJSONResponse(status: response.status, contentEncoding: response.headers["content-encoding"],
+                                           data: response.data, maximum: maximum, viaRelay: relay != nil)
+    }
+    static func decodeJSONResponse(status: Int, contentEncoding: String?, data: Data, maximum: Int, viaRelay: Bool) throws -> JSONValue {
+        let gzipped = contentEncoding?.lowercased().contains("gzip") == true
+        // URLSession can deliver decoded bytes while retaining the original encoding header.
+        let decoded = gzipped && (viaRelay || data.starts(with: [0x1f, 0x8b]))
+            ? try Gzip.decompress(data, maximum: maximum)
+            : data
+        try validate(status: status, data: decoded)
+        return try RemoteWire.decode(decoded, maximum: maximum)
     }
     private func http(_ path: String, query: [URLQueryItem] = [], method: String = "GET", body: JSONValue? = nil, headers: [String: String] = [:], maximum: Int) async throws -> HTTPResult {
         guard !closed else { throw LinkError.disconnected }
@@ -281,8 +292,12 @@ public actor LinkAPI {
     private func remoteOpen(_ relay: RelayTransport, id: String, generation: UUID, path: String, query: [URLQueryItem] = [], method: String, body: JSONValue?, headers: [String: String]) async throws -> HTTPResult {
         var requestHeaders = headers
         if let token { requestHeaders["Authorization"] = "Bearer " + token }
-        let params = try Self.remoteOpenParameters(id: id, path: path, query: query, method: method, body: body, headers: requestHeaders)
-        let head = try await relay.rpc("loopback.call", params, session: generation)
+        if generation == legacyLoopbackEpoch { requestHeaders.removeValue(forKey: "Accept-Encoding") }
+        let (head, legacyHost) = try await Self.openLoopback(headers: requestHeaders) { headers in
+            let params = try Self.remoteOpenParameters(id: id, path: path, query: query, method: method, body: body, headers: headers)
+            return try await relay.rpc("loopback.call", params, session: generation)
+        }
+        if legacyHost { legacyLoopbackEpoch = generation }
         let status = try RemoteWire.integer(head["status"], minimum: 100, maximum: 599)
         guard case .array = head["headers"] else { throw LinkError.invalidResponse }
         var resultHeaders: [String: String] = [:]
@@ -294,6 +309,15 @@ public actor LinkAPI {
         guard !(300...399).contains(status) else { throw LinkError.invalidResponse }
         return HTTPResult(status: status, headers: resultHeaders, data: Data())
     }
+    static func openLoopback(headers: [String: String], send: ([String: String]) async throws -> JSONValue) async throws -> (head: JSONValue, legacyHost: Bool) {
+        do { return (try await send(headers), false) }
+        catch let error as LinkError where error == RelayTransport.loopbackHeaderRejection && headers["Accept-Encoding"] != nil {
+            // The legacy adapter rejects this header before allocating a handle or invoking the route.
+            var fallback = headers
+            fallback.removeValue(forKey: "Accept-Encoding")
+            return (try await send(fallback), true)
+        }
+    }
     static func remoteOpenParameters(id: String, path: String, query: [URLQueryItem] = [], method: String, body: JSONValue?, headers: [String: String]) throws -> JSONValue {
         guard !path.contains(".."), !path.hasPrefix("/"), !path.contains("?") else { throw LinkError.invalidEndpoint }
         var components = URLComponents(); components.path = "/api/link/" + path; if !query.isEmpty { components.queryItems = query }
@@ -304,7 +328,7 @@ public actor LinkAPI {
             let encoder = JSONEncoder(); encoder.outputFormatting = .withoutEscapingSlashes
             params["body"] = .string(try encoder.encode(body).base64EncodedString())
         }
-        params["headers"] = .array(requestHeaders.sorted { $0.key < $1.key }.map { .array([.string($0.key), .string($0.value)]) })
+        params["headers"] = .array(requestHeaders.sorted { $0.key < $1.key }.map { .array([.string($0.key.lowercased()), .string($0.value)]) })
         return .object(params)
     }
     private func remoteClose(_ relay: RelayTransport, id: String, generation: UUID) async {
@@ -323,6 +347,8 @@ public actor LinkAPI {
         var components = URLComponents(url: validated.route(path), resolvingAgainstBaseURL: false)!; if !query.isEmpty { components.queryItems = query }
         var request = URLRequest(url: components.url!); request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        // Suppress URLSession's automatic compression negotiation for SSE and range downloads.
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
         if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
         if let body { request.setValue("application/json", forHTTPHeaderField: "Content-Type"); request.httpBody = try JSONEncoder().encode(body) }

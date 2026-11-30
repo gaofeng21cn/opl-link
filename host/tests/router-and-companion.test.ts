@@ -1,0 +1,204 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { EventEmitter } from "node:events";
+import { mkdir, readFile, stat, symlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
+import { createLinkCompanion, type LinkInternet } from "../dist/companion.js";
+import { LinkLoopback, LINK_VIRTUAL_PORT } from "../dist/loopback.js";
+import { MultiHarnessRouter } from "../dist/router.js";
+import { LinkError } from "../dist/types.js";
+import { temporary, thread } from "./helpers.ts";
+
+const peer = { connectionId: "conn", peerDeviceId: "phone", peerIdentityKey: "phone-key" };
+const internet: LinkInternet = {
+  status: () => ({ status: "ready" }), isRemoteAccessEnabled: () => true,
+  createInvitation: async () => ({ serverUrl: "https://relay.example", accountScope: "test-scope", hostDeviceId: "host",
+    hostIdentityKey: randomBytes(32).toString("base64url"), enrollmentToken: "test-invitation", expiresAt: Date.now() + 120_000 }),
+  verifyAccountGrant: async context => { assert.deepEqual(context, peer); },
+  revoke: async () => {}
+};
+
+class Harness extends EventEmitter {
+  reads: string[] = [];
+  mutations = 0;
+  lastInput?: Record<string, unknown>;
+  readonly id: string;
+  readonly items: ReturnType<typeof thread>[];
+  readonly readonly: boolean;
+  readonly degraded: boolean;
+  constructor(id: string, items: ReturnType<typeof thread>[], readonlyMode = false, degraded = false) {
+    super();
+    this.id = id;
+    this.items = items;
+    this.readonly = readonlyMode;
+    this.degraded = degraded;
+  }
+  descriptor = () => ({ id: this.id, kind: this.id.startsWith("antigravity") ? "antigravity" : this.id,
+    name: this.id, mode: this.readonly ? "readonly" : "readwrite", online: true, capabilities: [] });
+  async start() {}
+  async stop() {}
+  async listThreads() {
+    if (this.degraded) throw Error("fixture offline");
+    return { data: this.items };
+  }
+  async readThread(id: string) {
+    this.reads.push(id);
+    const row = this.items.find(item => item.id === id);
+    if (!row) throw new LinkError("link_thread_not_found", "missing", 404);
+    return row;
+  }
+  async renameThread(id: string, name: string) { this.mutations++; return { threadId: id, name }; }
+  async startTurn(input: Record<string, unknown>) { this.lastInput = input; this.mutations++; return { threadId: "new", turnId: "turn", accepted: true }; }
+  async handoffFromReadOnly(input: Record<string, unknown>) { this.lastInput = input; return { threadId: "handed-off", turnId: "agy-turn" }; }
+}
+
+async function http(loop: LinkLoopback, method: string, path: string, payload?: unknown, token?: string, encoding?: string) {
+  const id = randomUUID();
+  const headers = [...(token ? [["authorization", "Bearer " + token]] : []), ...(encoding ? [["accept-encoding", encoding]] : [])];
+  const head = await loop.call({ op: "http.open", id, port: LINK_VIRTUAL_PORT, method, path: "/api/link" + path, headers,
+    ...(payload === undefined ? {} : { body: Buffer.from(JSON.stringify(payload)).toString("base64") }) });
+  const chunks: Buffer[] = [];
+  for (;;) {
+    const part = await loop.call({ op: "http.read", id });
+    if (part.done) break;
+    const bytes = Buffer.from(part.data, "base64");
+    assert.ok(bytes.length <= 65536);
+    chunks.push(bytes);
+  }
+  const responseHeaders = Object.fromEntries(head.headers);
+  const buffer = Buffer.concat(chunks);
+  const body = responseHeaders["content-encoding"] === "gzip" ? gunzipSync(buffer) : buffer;
+  return { status: head.status, headers: responseHeaders, bytes: body, chunks: chunks.length,
+    json: responseHeaders["content-type"]?.includes("json") ? JSON.parse(body.toString()) : undefined };
+}
+
+test("router isolates degraded owners, probes Codex first and guards read-only writes", async t => {
+  const cwd = await temporary(t);
+  const codex = new Harness("codex", [thread("codex-1", cwd, 2)]);
+  const cli = new Harness("antigravity-cli", [thread("cli-1", cwd, 3)]);
+  const desktop = new Harness("antigravity-desktop", [thread("desk-1", cwd, 4)], true);
+  const dsh = new Harness("dsh", [thread("dsh-1", cwd, 1)], false, true);
+  const router = new MultiHarnessRouter([desktop, dsh, codex, cli], cwd);
+  assert.equal((await router.readThread("desk-1")).harnessId, "antigravity-desktop");
+  assert.deepEqual(codex.reads, ["desk-1"]);
+  assert.deepEqual(cli.reads, ["desk-1"]);
+  assert.deepEqual((await router.listThreads()).data.map(value => value.id), ["desk-1", "cli-1", "codex-1"]);
+  assert.equal((await router.listThreads({ harnessId: "antigravity-cli" })).data[0].id, "cli-1");
+  await assert.rejects(router.invoke("renameThread", { threadId: "desk-1", name: "test" }), { code: "link_harness_readonly", httpStatus: 403 });
+  await assert.rejects(router.invoke("startTurn", { harnessId: "antigravity-desktop", threadId: "desk-1", prompt: "test" }), { code: "link_harness_readonly" });
+  await assert.rejects(router.invoke("respondToServerRequest", { harnessId: "antigravity-desktop", id: 1, response: {} }), { code: "link_harness_readonly" });
+  assert.equal(desktop.mutations, 0);
+  const handoff = await router.invoke("startTurn", { handoffFrom: { harnessId: "antigravity-desktop", threadId: "desk-1" } });
+  assert.equal(handoff.threadId, "handed-off");
+  assert.equal(cli.lastInput?.workspace, cwd);
+  const events: unknown[] = [];
+  router.on("event", event => events.push(event));
+  desktop.emit("event", { method: "turn/completed", params: { threadId: "desk-1" } });
+  assert.deepEqual(events, [{ method: "turn/completed", params: { threadId: "desk-1", harnessId: "antigravity-desktop" } }]);
+});
+
+test("every Harness can browse, preview, download and inspect canonical cwd", async t => {
+  const cwd = await temporary(t);
+  await writeFile(join(cwd, "notes.txt"), "hello world");
+  await symlink("/etc/passwd", join(cwd, "outside"));
+  const ids = ["codex", "antigravity-cli", "antigravity-desktop", "dsh"];
+  const router = new MultiHarnessRouter(ids.map(id => new Harness(id, [{ ...thread(id, cwd), workspace: "" }], id.endsWith("desktop"))), cwd);
+  for (const harnessId of ids) {
+    const request = { threadId: harnessId, harnessId };
+    const listed = await router.invoke("listThreadWorkspace", request);
+    assert.deepEqual(listed.entries.map(entry => entry.name), ["notes.txt"]);
+    assert.equal((await router.invoke("readThreadWorkspaceFile", { ...request, relativePath: "notes.txt" })).content, "hello world");
+    assert.equal((await router.invoke("readThreadWorkspaceGit", request)).threadId, harnessId);
+    const file = await router.download(harnessId, "notes.txt", harnessId);
+    const bytes: Buffer[] = [];
+    for await (const chunk of file.stream) bytes.push(chunk);
+    await file.close();
+    assert.equal(Buffer.concat(bytes).toString(), "hello world");
+    await assert.rejects(router.invoke("readThreadWorkspaceFile", { ...request, relativePath: "outside" }), { code: "workspace_path_outside_root" });
+  }
+});
+
+test("Noise loopback routes gzip in chunks, raw ranges, upload integrity and durable non-replay", async t => {
+  const cwd = await temporary(t);
+  const dataDir = join(cwd, "data");
+  await mkdir(dataDir, { mode: 0o700 });
+  const large = randomBytes(170_000).toString("base64");
+  const codex = new Harness("codex", [{ ...thread("sys", cwd), preview: large }]);
+  const desktop = new Harness("antigravity-desktop", [thread("desk", cwd, 2)], true);
+  const router = new MultiHarnessRouter([codex, desktop], cwd);
+  let companion = await createLinkCompanion({ hostCore: router, dataDir, internet, hostName: "fixture" });
+  const loop = new LinkLoopback({ context: peer, handle: (...args) => companion.handle(...args) });
+  t.after(async () => { loop.closeAll(); await companion.close(); });
+  const pairing = await companion.createPairing();
+  const pairUrl = new URL(pairing.pairingURL);
+  assert.equal([...pairUrl.searchParams.keys()].length, 7);
+  assert.match(pairing.hostFingerprint, /^(?:[0-9A-F]{4} ){3}[0-9A-F]{4}$/);
+  const claim = await http(loop, "POST", "/claim", { code: pairing.code, deviceName: "Test phone" });
+  assert.equal(claim.status, 200);
+  assert.equal((await http(loop, "POST", "/claim", { code: pairing.code, deviceName: "Other" })).status, 410);
+  const token = claim.json.token;
+  const statePath = join(dataDir, "link-host-devices.json");
+  assert.ok(!(await readFile(statePath, "utf8")).includes(token));
+  assert.equal((await stat(statePath)).mode & 0o777, 0o600);
+  const bootstrap = await http(loop, "GET", "/bootstrap", undefined, token);
+  assert.equal(bootstrap.json.schema, "opl_link_studio_wire.v2");
+  assert.ok(bootstrap.json.capabilities.includes("multiHarness"));
+  assert.equal(bootstrap.json.harnesses[1].mode, "readonly");
+  const wrongPeer = new LinkLoopback({ context: { ...peer, peerIdentityKey: "another-key" }, handle: companion.handle });
+  t.after(() => wrongPeer.closeAll());
+  assert.equal((await http(wrongPeer, "GET", "/bootstrap", undefined, token)).status, 401);
+  await assert.rejects(loop.call({ op: "http.open", id: randomUUID(), port: LINK_VIRTUAL_PORT, method: "GET",
+    path: "/api/link/a/../devices", headers: [] }), { code: "LOOPBACK_PORT_DENIED" });
+  const listed = await http(loop, "POST", "/invoke", { method: "listThreads" }, token, "br, gzip");
+  assert.equal(listed.headers["content-encoding"], "gzip");
+  assert.equal(listed.headers.vary, "Accept-Encoding");
+  assert.ok(listed.chunks > 1);
+  assert.equal(listed.json.result.data[1].preview, large);
+  assert.equal((await http(loop, "POST", "/invoke", { method: "listThreads" }, token, "gzip;q=0")).headers["content-encoding"], undefined);
+  const eventId = randomUUID();
+  const eventHead = await loop.call({ op: "http.open", id: eventId, port: LINK_VIRTUAL_PORT, method: "GET",
+    path: "/api/link/events", headers: [["authorization", "Bearer " + token], ["accept-encoding", "gzip"]] });
+  assert.ok(!Object.fromEntries(eventHead.headers)["content-encoding"]);
+  const ready = await loop.call({ op: "http.read", id: eventId });
+  assert.match(Buffer.from(ready.data, "base64").toString(), /host\/ready.*harnesses/);
+  await loop.call({ op: "close", id: eventId });
+  const readonly = await http(loop, "POST", "/invoke", { method: "renameThread", requestId: randomUUID(), payload: { threadId: "desk", name: "edit" } }, token);
+  assert.equal(readonly.status, 403);
+  assert.equal(readonly.json.error.code, "link_harness_readonly");
+
+  const bytes = Buffer.from("upload bytes");
+  const request = { requestId: randomUUID(), threadId: "sys", name: "attachment.txt", mimeType: "text/plain",
+    size: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") };
+  const upload = await http(loop, "POST", "/uploads", request, token);
+  const path = "/uploads/" + upload.json.id;
+  const chunk = { offset: 0, base64: bytes.toString("base64") };
+  assert.equal((await http(loop, "PUT", path, chunk, token)).json.status, "complete");
+  assert.equal((await http(loop, "PUT", path, chunk, token)).json.receivedBytes, bytes.length);
+  const write = { method: "startTurn", requestId: randomUUID(), payload: { threadId: "sys", prompt: "test", attachments: [{ uploadId: upload.json.id }] } };
+  const result = await http(loop, "POST", "/invoke", write, token);
+  assert.equal(result.status, 200);
+  assert.equal(await readFile(codex.lastInput?.inputs[0].path, "utf8"), "upload bytes");
+  assert.deepEqual((await http(loop, "POST", "/invoke", write, token)).json, result.json);
+  assert.equal(codex.mutations, 1);
+  const conflict = await http(loop, "POST", "/invoke", { ...write, payload: { ...write.payload, prompt: "changed" } }, token);
+  assert.equal(conflict.json.error.code, "link_request_conflict");
+
+  await writeFile(join(cwd, "range.txt"), "123456");
+  const range = "/download?threadId=desk&harnessId=antigravity-desktop&relativePath=range.txt";
+  const first = await http(loop, "GET", range + "&length=2", undefined, token, "gzip");
+  assert.equal(first.headers["content-encoding"], undefined);
+  assert.equal(first.bytes.toString(), "12");
+  assert.ok(first.headers.etag);
+  assert.equal((await http(loop, "GET", range + "&offset=2&length=2", undefined, token)).status, 412);
+
+  await companion.close();
+  companion = await createLinkCompanion({ hostCore: router, dataDir, internet, hostName: "fixture" });
+  const restarted = await http(loop, "POST", "/invoke", write, token);
+  assert.equal(restarted.json.error.code, "link_outcome_unknown");
+  assert.equal(codex.mutations, 1);
+  await companion.revokeDevice(claim.json.device.id);
+  assert.equal((await http(loop, "GET", "/bootstrap", undefined, token)).status, 401);
+});
+

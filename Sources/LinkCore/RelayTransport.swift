@@ -347,8 +347,12 @@ actor RelayTransport {
         guard let call = pending.removeValue(forKey: id) else { return } // Late/cancelled calls cannot affect a new request.
         call.timeout.cancel()
         if type == "rpc.response" { call.continuation.resume(returning: payload["result"]) }
-        else { call.continuation.resume(throwing: serviceError(payload)) }
+        else if payload["code"].string == "INVALID_MESSAGE",
+                payload["message"].string == "Unsupported or duplicate request header." {
+            call.continuation.resume(throwing: Self.loopbackHeaderRejection)
+        } else { call.continuation.resume(throwing: serviceError(payload)) }
     }
+    static let loopbackHeaderRejection = LinkError.server(503, "INVALID_MESSAGE", "Unsupported or duplicate request header.")
     private func serviceError(_ payload: JSONValue) -> LinkError {
         let code = payload["code"].string ?? "remote_error"
         if ["HOST_OFFLINE", "DEVICE_OFFLINE", "HOST_UNAVAILABLE"].contains(code) { return .hostOffline }

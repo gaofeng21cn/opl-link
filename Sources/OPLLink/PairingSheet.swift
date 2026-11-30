@@ -12,7 +12,7 @@ struct PairingSheet: View {
                     Image(systemName: "qrcode.viewfinder").font(.system(size: 46, weight: .light)).padding(.top, 12)
                     VStack(alignment: .leading, spacing: 10) {
                         Text(model.pairingCandidate == nil ? "扫码连接电脑" : "确认这台电脑").font(.title.bold())
-                        Text(model.pairingCandidate == nil ? "在电脑 OPL App 的设置中打开「手机访问」，生成配对二维码。" : "请确认这正是你刚在 OPL App 中生成的二维码。两端显示的电脑身份应一致。")
+                        Text(model.pairingCandidate == nil ? "在电脑 OPL App 或 OPL Link Host (`opl-link-host pair`) 中生成配对二维码。" : "请确认这正是你刚在电脑上生成的二维码。两端显示的电脑身份应一致。")
                             .font(.body).foregroundStyle(LinkTheme.muted).fixedSize(horizontal: false, vertical: true)
                     }
                     if let peer = model.pairingCandidate?.remote {

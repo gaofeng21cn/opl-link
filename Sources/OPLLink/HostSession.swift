@@ -4,6 +4,15 @@ import LinkCore
 import UniformTypeIdentifiers
 import os
 
+struct ExpandedStepDetail: Identifiable, Equatable {
+    let id: String
+    let title: String
+    let status: String
+    let text: String
+    let truncated: Bool
+    let fullBytes: Int?
+}
+
 @MainActor @Observable
 final class HostSession {
     let viewID = UUID()
@@ -19,6 +28,10 @@ final class HostSession {
     var error: String?
     private(set) var threadReadError: String?
     var loadingThread: Bool { threadReadTask != nil }
+    var syncingThread = false
+    var loadingOlderTurns = false
+    var expandingItemIDs: Set<String> = []
+    var expandedItemDetail: ExpandedStepDetail?
     var operationUncertain: Bool {
         get { preferences.uncertainOperations?.contains(draftKey) == true }
         set {
@@ -28,6 +41,8 @@ final class HostSession {
     }
     var canAcknowledgeUncertain: Bool { online && verifiedUncertain.contains(draftKey) }
     var capabilities: Set<String> = []
+    var harnesses: [HarnessInfo] = [.legacyCodex]
+    var selectedHarnessID = "codex"
     var attachments: [Attachment] = []
     var phoneContext: PhoneCapabilityContext?
     var phoneCapabilityRunning = false
@@ -36,6 +51,7 @@ final class HostSession {
     var reasoningEffort = ""
     var pendingRequest: PendingRequest?
     private let storage: LinkPreferences
+    private let threadCache: ThreadCache
     private var preferences: LocalPreferences {
         get { storage.value }
         set { storage.value = newValue }
@@ -70,7 +86,51 @@ final class HostSession {
         return "尚未连接"
     }
     var online: Bool { demo || projection.isSynchronized }
-    var canSend: Bool { online && !sending && !operationUncertain && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty) }
+    var windowingSupported: Bool { capabilities.contains("readThreadWindow") || capabilities.contains("readThreadSlim") }
+    var multiHarnessSupported: Bool { capabilities.contains("multiHarness") || harnesses.count > 1 }
+    var writableHarnesses: [HarnessInfo] { harnesses.filter { $0.online && !$0.isReadOnly } }
+    var activeHarness: HarnessInfo? {
+        if let selected = selectedConversation {
+            return harness(for: selected)
+        }
+        return harnesses.first { $0.id == selectedHarnessID } ?? writableHarnesses.first ?? harnesses.first
+    }
+    var supportsSteer: Bool {
+        guard !isSelectedReadOnly else { return false }
+        if let activeHarness { return activeHarness.capabilities.contains("steerTurn") }
+        return capabilities.contains("steerTurn")
+    }
+    var supportsModels: Bool {
+        guard !isSelectedReadOnly else { return false }
+        if multiHarnessSupported, let activeHarness {
+            return activeHarness.capabilities.contains("readCodexModels") || activeHarness.capabilities.contains("readModels")
+        }
+        return !models.isEmpty || capabilities.contains("readCodexModels")
+    }
+    var isSelectedReadOnly: Bool {
+        selectedConversation?.readOnly == true || activeHarness?.isReadOnly == true
+    }
+    var canHandoffToAgyCLI: Bool {
+        isSelectedReadOnly
+            && selectedConversation != nil
+            && online
+            && !demo
+            && writableHarnesses.contains(where: { $0.id == "antigravity-cli" && $0.online })
+    }
+    func harness(for conversation: Conversation?) -> HarnessInfo? {
+        guard let conversation else { return nil }
+        if let id = conversation.harnessID, let matched = harnesses.first(where: { $0.id == id }) {
+            return matched
+        }
+        if let kind = conversation.harnessKind, let matched = harnesses.first(where: { $0.kind == kind }) {
+            return matched
+        }
+        return harnesses.first(where: { $0.id == "codex" }) ?? harnesses.first
+    }
+    var canSend: Bool {
+        online && !isSelectedReadOnly && !sending && !operationUncertain
+            && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty)
+    }
     var selectedConversation: Conversation? { projection.selected }
     var supportedReasoningEfforts: [JSONValue] {
         let entry = models.first { item in
@@ -88,18 +148,27 @@ final class HostSession {
         get { preferences.drafts[draftKey] ?? "" }
         set { preferences.drafts[draftKey] = newValue; preferences.save() }
     }
-    func groups(matching search: String) -> [WorkspaceGroup] {
-        let visible = projection.conversations.filter {
-            $0.archived == showArchived && (search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) || $0.preview.localizedCaseInsensitiveContains(search))
+    func groups(matching search: String, harnessKindFilter: String? = nil) -> [WorkspaceGroup] {
+        let visible = projection.conversations.filter { conversation in
+            guard conversation.archived == showArchived else { return false }
+            if let harnessKindFilter {
+                let kind = conversation.harnessKind ?? harness(for: conversation)?.kind ?? "codex"
+                if kind != harnessKindFilter { return false }
+            }
+            if search.isEmpty { return true }
+            return conversation.title.localizedCaseInsensitiveContains(search)
+                || conversation.preview.localizedCaseInsensitiveContains(search)
+                || (conversation.harnessName?.localizedCaseInsensitiveContains(search) ?? false)
         }
         return WorkspaceGroup.grouped(visible, pinned: Set(visible.filter { isPinned($0.id) }.map(\.id)))
     }
     private let vault = DeviceVault()
     private var closing: Task<Void, Never>?
 
-    init(connection: Connection? = nil, storage: LinkPreferences, showArchived: Bool = false) {
+    init(connection: Connection? = nil, storage: LinkPreferences, threadCache: ThreadCache = ThreadCache(), showArchived: Bool = false) {
         self.connection = connection
         self.storage = storage
+        self.threadCache = threadCache
         self.showArchived = showArchived
     }
 
@@ -121,6 +190,9 @@ final class HostSession {
     func revoke() async throws {
         guard let api, online else { throw LinkError.disconnected }
         try await api.disconnect()
+        if !demo {
+            await threadCache.clear(ownerKey: ownerPreferenceKey)
+        }
         await stop()
     }
 
@@ -146,6 +218,12 @@ final class HostSession {
         resetComposerOperation(); let current = generation
         sending = false; error = operationUncertain ? LinkError.unknownOutcome.localizedDescription : nil; models = []; capabilities = []
         guard let connection else { return }
+        if !restoreReading, projection.conversations.isEmpty {
+            let key = ownerPreferenceKey
+            if let cachedDirectory = await threadCache.loadDirectory(ownerKey: key), generation == current, !suspended {
+                projection.conversations = cachedDirectory
+            }
+        }
         let client = LinkAPI(connection: connection, store: vault); api = client
         connecting = true
         do {
@@ -164,11 +242,16 @@ final class HostSession {
     private func applyBootstrap(_ bootstrap: JSONValue) {
         capabilities = Set(bootstrap["capabilities"].array.compactMap(\.string))
         defaultWorkspace = bootstrap["cwd"].string ?? bootstrap["workspace"]["cwd"].string ?? bootstrap["host"]["cwd"].string
+        let parsedHarnesses = bootstrap["harnesses"].array.map(HarnessInfo.init).filter { !$0.id.isEmpty }
+        harnesses = parsedHarnesses.isEmpty ? [.legacyCodex] : parsedHarnesses
+        if !writableHarnesses.contains(where: { $0.id == selectedHarnessID }), let first = writableHarnesses.first {
+            selectedHarnessID = first.id
+        }
         connection = connection?.updatingHostName(from: bootstrap)
     }
     private func refreshModels(_ client: LinkAPI, generation current: UUID) {
         modelRefreshTask?.cancel()
-        guard capabilities.contains("readCodexModels") else { return }
+        guard capabilities.contains("readCodexModels") || harnesses.contains(where: { $0.online && ($0.capabilities.contains("readCodexModels") || $0.capabilities.contains("readModels")) }) else { return }
         modelRefreshTask = Task { [weak self] in
             do {
                 let result = try await client.invoke("readCodexModels")
@@ -209,6 +292,13 @@ final class HostSession {
                     for try await event in await client.events() {
                         guard self.isCurrent(current, client), !Task.isCancelled else { return }
                         if event.method == "host/ready" {
+                            if let readyHarnesses = event.params["harnesses"].array.nilIfEmpty {
+                                let parsed = readyHarnesses.map(HarnessInfo.init).filter { !$0.id.isEmpty }
+                                if !parsed.isEmpty { self.harnesses = parsed }
+                            }
+                            if let readyCaps = event.params["capabilities"].array.compactMap(\.string).nilIfEmpty {
+                                self.capabilities.formUnion(readyCaps)
+                            }
                             try await self.refresh(using: client, generation: current)
                             guard self.isCurrent(current, client), !Task.isCancelled else { return }
                             self.projection.isSynchronized = true; self.connecting = false; self.reconnecting = false; delay = 1
@@ -217,7 +307,7 @@ final class HostSession {
                             self.refreshModels(client, generation: current)
                         } else {
                             self.projection.apply(event)
-                            if self.projection.needsThreadRefresh || ["thread/started", "thread/archived", "thread/unarchived", "codex/server-requests-cleared"].contains(event.method) {
+                            if self.projection.needsDirectoryRefresh || self.projection.needsActiveTurnRefresh {
                                 self.scheduleCanonicalRefresh(client, generation: current)
                             }
                         }
@@ -255,8 +345,13 @@ final class HostSession {
                 self.snapshotDirty = false
                 try? await Task.sleep(for: .milliseconds(350))
                 guard !Task.isCancelled, self.isCurrent(current, client) else { return }
-                do { try await self.refresh(using: client, generation: current) }
-                catch {
+                do {
+                    if self.projection.isSynchronized && !self.projection.needsDirectoryRefresh && self.windowingSupported, let selection = self.selection {
+                        _ = try await self.refreshActiveTurn(selection, using: client, generation: current)
+                    } else {
+                        try await self.refresh(using: client, generation: current)
+                    }
+                } catch {
                     guard !Task.isCancelled, self.isCurrent(current, client) else { return }
                     self.logFailure("snapshot", error)
                     if self.terminalConnectionError(error) {
@@ -274,7 +369,6 @@ final class HostSession {
         }
     }
     private func refresh(using client: LinkAPI, generation current: UUID) async throws {
-        // A refresh triggered by a new event needs a snapshot taken after that event.
         if let threadReadTask { _ = await threadReadTask.result }
         guard isCurrent(current, client), !Task.isCancelled else { return }
         let archived = showArchived
@@ -283,8 +377,11 @@ final class HostSession {
         let requests = try await client.invoke("listPendingServerRequests")
         guard isCurrent(current, client), archived == showArchived else { return }
         projection.replaceDirectory(directory, epoch: current); projection.replaceRequests(requests, epoch: current)
+        if !archived {
+            await threadCache.saveDirectory(projection.conversations, ownerKey: ownerPreferenceKey)
+        }
         if let selection {
-            guard try await readSelectedThread(selection, using: client, generation: current) else { return }
+            guard try await readSelectedThread(selection, using: client, generation: current, preferWindow: true) else { return }
         }
         if operationUncertain { verifiedUncertain.insert(draftKey) }
     }
@@ -299,30 +396,100 @@ final class HostSession {
         if sending { markUncertain(draftKey) }
         selection = id; resetThreadRead()
         pendingRequest = nil; resetComposerOperation(); attachments = []; phoneContext = nil; selectedModel = ""; reasoningEffort = ""
-        projection.selected = projection.conversations.first { $0.id == id }
+        let summary = projection.conversations.first { $0.id == id }
+        if let harnessID = summary?.harnessID { selectedHarnessID = harnessID }
+        projection.selected = summary
+        if !demo {
+            let epoch = generation
+            let selectedEpoch = selectionEpoch
+            if let cached = await threadCache.loadThread(ownerKey: ownerPreferenceKey, threadID: id),
+               generation == epoch, selectionEpoch == selectedEpoch, selection == id {
+                projection.selected = cached
+            }
+        }
         await retryThreadRead()
     }
     func retryThreadRead() async {
         guard let id = selection, let api, !demo else { return }
         let current = generation
         let selectedEpoch = selectionEpoch
-        do { _ = try await readSelectedThread(id, using: api, generation: current) }
+        do { _ = try await readSelectedThread(id, using: api, generation: current, preferWindow: true) }
         catch {
             if isCurrent(current, api), selectionEpoch == selectedEpoch, !Task.isCancelled {
                 threadReadError = error.localizedDescription
             }
         }
     }
-    private func readSelectedThread(_ id: String, using client: LinkAPI, generation current: UUID) async throws -> Bool {
+    private func refreshActiveTurn(_ id: String, using client: LinkAPI, generation current: UUID) async throws -> Bool {
+        guard let existing = projection.selected, existing.id == id else {
+            return try await readSelectedThread(id, using: client, generation: current, preferWindow: true)
+        }
+        guard threadReadTask == nil, isCurrent(current, client), !Task.isCancelled else { return false }
+        let selectedEpoch = selectionEpoch
+        let tailAnchor = existing.turns.last?.id
+        var payload: [String: JSONValue] = [
+            "threadId": .string(id),
+            "includeTurns": .bool(true),
+            "slim": .bool(true)
+        ]
+        if let tailAnchor, !tailAnchor.isEmpty {
+            payload["afterTurnId"] = .string(tailAnchor)
+        } else {
+            payload["tailTurns"] = .number(2)
+        }
+        if let rev = existing.revision, !rev.isEmpty {
+            payload["ifRevision"] = .string(rev)
+        }
+        if let harnessID = existing.harnessID ?? activeHarness?.id, multiHarnessSupported {
+            payload["harnessId"] = .string(harnessID)
+        }
+        let value = try await client.invoke("readThread", .object(payload))
+        guard isCurrent(current, client), selectionEpoch == selectedEpoch, !Task.isCancelled else { return false }
+        try projection.mergeThreadWindow(value, epoch: current)
+        if let updated = projection.selected {
+            await threadCache.saveThread(updated, ownerKey: ownerPreferenceKey)
+        }
+        threadReadError = nil
+        return true
+    }
+    private func readSelectedThread(_ id: String, using client: LinkAPI, generation current: UUID, preferWindow: Bool) async throws -> Bool {
         guard isCurrent(current, client), selection == id, !Task.isCancelled else { return false }
         if let threadReadTask { return try await threadReadTask.value }
         let selectedEpoch = selectionEpoch
+        let useWindow = preferWindow && windowingSupported
+        let existing = projection.selected?.id == id ? projection.selected : nil
+        let cachedRevision = existing?.turns.isEmpty == false ? existing?.revision : nil
+        let harnessID = existing?.harnessID ?? projection.conversations.first(where: { $0.id == id })?.harnessID
         let read = Task {
-            defer { if selectionEpoch == selectedEpoch { threadReadTask = nil } }
+            defer {
+                if selectionEpoch == selectedEpoch {
+                    threadReadTask = nil
+                    syncingThread = false
+                }
+            }
+            if existing?.turns.isEmpty == false { syncingThread = true }
             do {
-                let value = try await client.invoke("readThread", .object(["threadId": .string(id), "includeTurns": .bool(true)]))
+                var payload: [String: JSONValue] = ["threadId": .string(id), "includeTurns": .bool(true)]
+                if useWindow {
+                    payload["slim"] = .bool(true)
+                    payload["tailTurns"] = .number(12)
+                    if let cachedRevision, !cachedRevision.isEmpty {
+                        payload["ifRevision"] = .string(cachedRevision)
+                    }
+                }
+                if let harnessID, multiHarnessSupported {
+                    payload["harnessId"] = .string(harnessID)
+                }
+                let value = try await client.invoke("readThread", .object(payload))
                 guard isCurrent(current, client), selectionEpoch == selectedEpoch, !Task.isCancelled else { return false }
-                try projection.replaceThread(value, epoch: current)
+                if useWindow {
+                    try projection.mergeThreadWindow(value, epoch: current)
+                } else {
+                    try projection.replaceThread(value, epoch: current)
+                }
+                if let selected = projection.selected {
+                    await threadCache.saveThread(selected, ownerKey: ownerPreferenceKey)
+                }
                 threadReadError = nil
                 return true
             } catch {
@@ -335,15 +502,100 @@ final class HostSession {
         threadReadTask = read
         return try await read.value
     }
+    func loadOlderTurns() async {
+        guard online, !demo, !loadingOlderTurns, windowingSupported,
+              let api, let selected = selectedConversation, selected.hasOlderTurns,
+              let beforeTurnID = selected.oldestTurnId ?? selected.turns.first?.id else { return }
+        let current = generation
+        let selectedEpoch = selectionEpoch
+        loadingOlderTurns = true
+        defer { loadingOlderTurns = false }
+        var payload: [String: JSONValue] = [
+            "threadId": .string(selected.id),
+            "includeTurns": .bool(true),
+            "slim": .bool(true),
+            "tailTurns": .number(15),
+            "beforeTurnId": .string(beforeTurnID)
+        ]
+        if let harnessID = selected.harnessID, multiHarnessSupported {
+            payload["harnessId"] = .string(harnessID)
+        }
+        do {
+            let page = try await api.invoke("readThread", .object(payload))
+            guard isCurrent(current, api), selectionEpoch == selectedEpoch, !Task.isCancelled else { return }
+            try projection.prependOlderTurns(page, epoch: current)
+            if let updated = projection.selected {
+                await threadCache.saveThread(updated, ownerKey: ownerPreferenceKey)
+            }
+        } catch {
+            if isCurrent(current, api), selectionEpoch == selectedEpoch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+    func expandProcessItem(turnID: String, itemID: String, fallbackTitle: String) async {
+        guard let item = await fetchFullItem(turnID: turnID, itemID: itemID) else { return }
+        expandedItemDetail = ExpandedStepDetail(
+            id: item.id,
+            title: item.title.isEmpty ? fallbackTitle : item.title,
+            status: item.status,
+            text: item.text,
+            truncated: item.truncated,
+            fullBytes: item.fullBytes
+        )
+    }
+    @discardableResult
+    func fetchFullItem(turnID: String, itemID: String) async -> TimelineItem? {
+        guard online, !demo, let api, let selected = selectedConversation,
+              capabilities.contains("readThreadItem") else { return nil }
+        guard !expandingItemIDs.contains(itemID) else { return nil }
+        let current = generation
+        let selectedEpoch = selectionEpoch
+        expandingItemIDs.insert(itemID)
+        defer { expandingItemIDs.remove(itemID) }
+        var payload: [String: JSONValue] = [
+            "threadId": .string(selected.id),
+            "turnId": .string(turnID),
+            "itemId": .string(itemID)
+        ]
+        if let harnessID = selected.harnessID, multiHarnessSupported {
+            payload["harnessId"] = .string(harnessID)
+        }
+        do {
+            let result = try await api.invoke("readThreadItem", .object(payload))
+            guard isCurrent(current, api), selectionEpoch == selectedEpoch else { return nil }
+            let rawItem = result["item"].object != nil ? result["item"] : result
+            var parsed = TimelineItem(rawItem)
+            parsed.truncated = result["truncated"].bool ?? parsed.truncated
+            if let bytes = result["fullBytes"].number, bytes >= 0, bytes <= Double(Int.max) {
+                parsed.fullBytes = Int(bytes)
+            }
+            _ = projection.replaceExpandedItem(result, turnID: turnID, epoch: current)
+            if let updated = projection.selected {
+                await threadCache.saveThread(updated, ownerKey: ownerPreferenceKey)
+            }
+            return parsed
+        } catch {
+            if isCurrent(current, api), selectionEpoch == selectedEpoch {
+                self.error = error.localizedDescription
+            }
+            return nil
+        }
+    }
     private func resetThreadRead() {
         selectionEpoch = UUID()
         threadReadTask?.cancel()
         threadReadTask = nil
         threadReadError = nil
+        syncingThread = false
+        loadingOlderTurns = false
+        expandingItemIDs.removeAll()
+        expandedItemDetail = nil
     }
     private func resetComposerOperation() { composerEpoch = UUID(); activeSendID = nil; sending = false }
-    func newConversation() {
+    func newConversation(harnessID: String? = nil) {
         if sending { markUncertain(draftKey) }
+        if let harnessID { selectedHarnessID = harnessID }
         selection = nil; resetThreadRead()
         pendingRequest = nil; resetComposerOperation(); projection.selected = nil; attachments = []; phoneContext = nil; selectedModel = ""; reasoningEffort = ""
     }
@@ -355,6 +607,32 @@ final class HostSession {
         guard generation == epoch, connection?.id == deviceID, selection == thread, projection.owns(request) else { return }
         pendingRequest = request
     }
+    func handoffToAntigravityCLI() async {
+        guard canHandoffToAgyCLI, let source = selectedConversation, let api else { return }
+        let current = generation
+        sending = true; error = nil
+        defer { if isCurrent(current, api) { sending = false } }
+        let recent = source.turns.suffix(4).flatMap(\.items).filter { $0.kind == .user || $0.kind == .assistant }.map { item in
+            let prefix = item.kind == .user ? "User" : "Assistant"
+            return "\(prefix): \(String(item.text.prefix(1000)))"
+        }.joined(separator: "\n\n")
+        let handoffPrompt = "Continuing work from Antigravity Desktop conversation \"\(source.title)\" (id: \(source.id)).\nWorkspace: \(source.workspace.isEmpty ? "(unspecified)" : source.workspace)\n\nRecent context:\n\(recent)"
+        var payload: [String: JSONValue] = [
+            "harnessId": .string("antigravity-cli"),
+            "prompt": .string(handoffPrompt),
+            "handoffFrom": .object(["harnessId": .string(source.harnessID ?? "antigravity-desktop"), "threadId": .string(source.id)])
+        ]
+        if !source.workspace.isEmpty { payload["cwd"] = .string(source.workspace) }
+        do {
+            let result = try await performMutation(api, method: "startTurn", payload: .object(payload))
+            guard isCurrent(current, api), let newThreadID = result["threadId"].string else { return }
+            selectedHarnessID = "antigravity-cli"
+            await refresh()
+            await open(newThreadID)
+        } catch {
+            if isCurrent(current, api) { self.error = error.localizedDescription }
+        }
+    }
     func send(steer: Bool = false) async {
         guard canSend else { return }
         if demo { error = "这是演示模式。连接电脑后可以发送消息和附件。"; return }
@@ -362,9 +640,11 @@ final class HostSession {
         let submitted = draft, key = draftKey, originSelection = selection, current = generation
         let composer = composerEpoch, sendID = UUID(), submittedIDs = Set(attachments.map(\.id))
         let submittedModel = selectedModel, submittedEffort = reasoningEffort
+        let targetHarnessID = selectedConversation?.harnessID ?? selectedHarnessID
         let contextText = phoneContext.map { "\n\n[OPL Link 手机能力，仅本次请求使用]\n\($0.text)\n[/OPL Link 手机能力]" } ?? ""
         var payload: [String: JSONValue] = ["prompt": .string(submitted + contextText)]
         if let selection { payload["threadId"] = .string(selection) }
+        if multiHarnessSupported { payload["harnessId"] = .string(targetHarnessID) }
         if !steer && !submittedModel.isEmpty { payload["model"] = .string(submittedModel) }
         if !steer && !submittedEffort.isEmpty { payload["reasoningEffort"] = .string(submittedEffort) }
         if steer, let turnID = selectedConversation?.activeTurnID { payload["expectedTurnId"] = .string(turnID) }
@@ -382,7 +662,6 @@ final class HostSession {
             let result = try await performMutation(api, method: steer ? "steerTurn" : "startTurn", payload: .object(payload), threadID: originSelection)
             Task { for reference in uploaded { if let id = reference["uploadId"].string { try? await api.removeUpload(id) } } }
             guard isCurrent(current, api) else { return }
-            // Clear only the accepted snapshot. The user may already be typing another message.
             if preferences.drafts[key] == submitted { preferences.drafts[key] = "" }
             let stillEditingOrigin = composerEpoch == composer && selection == originSelection
             if stillEditingOrigin {
@@ -395,8 +674,13 @@ final class HostSession {
                         if !remaining.isEmpty { preferences.drafts[draftKey] = remaining; preferences.drafts[key] = "" }
                     }
                     if let id = result["turnId"].string {
-                        let empty: JSONValue = .object(["id": .string(threadID), "title": .string(submitted), "turns": .array([.object(["id": .string(id), "status": .string("inProgress"), "items": .array([])])])])
-                        if projection.selected?.id != threadID { try projection.replaceThread(empty) }
+                        var empty: [String: JSONValue] = ["id": .string(threadID), "title": .string(submitted), "turns": .array([.object(["id": .string(id), "status": .string("inProgress"), "items": .array([])])])]
+                        if multiHarnessSupported, let harness = activeHarness {
+                            empty["harnessId"] = .string(harness.id)
+                            empty["harnessKind"] = .string(harness.kind)
+                            empty["harnessName"] = .string(harness.name)
+                        }
+                        if projection.selected?.id != threadID { try projection.replaceThread(.object(empty)) }
                         projection.selected?.activeTurnID = id; projection.selected?.state = .running
                     }
                 }
@@ -438,7 +722,9 @@ final class HostSession {
     func stopTurn() async {
         guard online, !operationUncertain, let id = selection, let turnID = selectedConversation?.activeTurnID, let api else { return }
         let current = generation
-        do { _ = try await performMutation(api, method: "interruptTurn", payload: .object(["threadId": .string(id), "turnId": .string(turnID)])); if isCurrent(current, api) { await refresh() } }
+        var payload: [String: JSONValue] = ["threadId": .string(id), "turnId": .string(turnID)]
+        if let harnessID = selectedConversation?.harnessID, multiHarnessSupported { payload["harnessId"] = .string(harnessID) }
+        do { _ = try await performMutation(api, method: "interruptTurn", payload: .object(payload)); if isCurrent(current, api) { await refresh() } }
         catch { if isCurrent(current, api) { self.error = operationUncertain ? LinkError.unknownOutcome.localizedDescription : error.localizedDescription; await refresh() } }
     }
     func respond(_ request: PendingRequest, payload: JSONValue) async -> Bool {
@@ -454,18 +740,22 @@ final class HostSession {
         } catch { if isCurrent(current, api), selection == request.threadID { pendingRequest = nil; self.error = operationUncertain ? LinkError.unknownOutcome.localizedDescription : error.localizedDescription; await refresh() }; return false }
     }
     func archive(_ conversation: Conversation) async {
-        guard online, let api, !demo else { return }
+        guard online, let api, !demo, !conversation.readOnly else { return }
         let current = generation
+        var payload: [String: JSONValue] = ["threadId": .string(conversation.id), "archived": .bool(!conversation.archived), "confirmed": .bool(true)]
+        if let harnessID = conversation.harnessID, multiHarnessSupported { payload["harnessId"] = .string(harnessID) }
         do {
-            _ = try await performMutation(api, method: "setArchived", payload: .object(["threadId": .string(conversation.id), "archived": .bool(!conversation.archived), "confirmed": .bool(true)]))
+            _ = try await performMutation(api, method: "setArchived", payload: .object(payload))
             guard isCurrent(current, api) else { return }
             if selection == conversation.id { newConversation() }; await refresh()
         } catch { if isCurrent(current, api) { self.error = error.localizedDescription } }
     }
     func rename(_ conversation: Conversation, to name: String) async {
-        guard online, let api, !demo else { return }
+        guard online, let api, !demo, !conversation.readOnly else { return }
         let current = generation
-        do { _ = try await performMutation(api, method: "renameThread", payload: .object(["threadId": .string(conversation.id), "name": .string(name)])); if isCurrent(current, api) { await refresh() } }
+        var payload: [String: JSONValue] = ["threadId": .string(conversation.id), "name": .string(name)]
+        if let harnessID = conversation.harnessID, multiHarnessSupported { payload["harnessId"] = .string(harnessID) }
+        do { _ = try await performMutation(api, method: "renameThread", payload: .object(payload)); if isCurrent(current, api) { await refresh() } }
         catch { if isCurrent(current, api) { self.error = error.localizedDescription } }
     }
     func isPinned(_ id: String) -> Bool { preferences.pins.contains("\(ownerPreferenceKey):\(id)") }
@@ -493,7 +783,11 @@ final class HostSession {
     func files(threadID: String, path: String) async throws -> [WorkspaceEntry] {
         guard let api, !demo else { return [] }
         let current = generation
-        let result = try await api.invoke("listThreadWorkspace", .object(["threadId": .string(threadID), "relativePath": .string(path)]))
+        var payload: [String: JSONValue] = ["threadId": .string(threadID), "relativePath": .string(path)]
+        if let harnessID = selectedConversation?.harnessID ?? projection.conversations.first(where: { $0.id == threadID })?.harnessID, multiHarnessSupported {
+            payload["harnessId"] = .string(harnessID)
+        }
+        let result = try await api.invoke("listThreadWorkspace", .object(payload))
         guard isCurrent(current, api) else { throw CancellationError() }
         return result["entries"].array.compactMap(WorkspaceEntry.init)
     }
@@ -540,7 +834,15 @@ final class HostSession {
         let previous = api; api = nil; Task { await previous?.close() }
         streamTask?.cancel(); snapshotRefreshTask?.cancel(); snapshotRefreshTask = nil; snapshotDirty = false; demo = true; selection = nil; phoneContext = nil
         resetThreadRead()
-        projection = DemoContent.projection(); pendingRequest = nil; resetComposerOperation(); capabilities = Set(["startTurn", "listThreadWorkspace", "readCodexModels"]); models = []
+        projection = DemoContent.projection(); pendingRequest = nil; resetComposerOperation()
+        harnesses = [.legacyCodex]
+        selectedHarnessID = "codex"
+        capabilities = Set(["startTurn", "listThreadWorkspace", "readCodexModels", "steerTurn", "readThreadItem"])
+        models = []
         error = nil; connecting = false; attachments = []
     }
+}
+
+private extension Array {
+    var nilIfEmpty: [Element]? { isEmpty ? nil : self }
 }

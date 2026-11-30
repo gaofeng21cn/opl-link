@@ -8,39 +8,39 @@
 
 <h1 align="center">OPL Link</h1>
 
-<p align="center"><strong>Your iPhone and iPad companion for One Person Lab App</strong></p>
-<p align="center">Continue live desktop runs · Answer approvals & questions · Attach files & share outputs · End-to-end encrypted</p>
+<p align="center"><strong>Universal mobile companion for Codex, Antigravity, OPL DSH, and One Person Lab App</strong></p>
+<p align="center">Continue live desktop &amp; CLI sessions · Instant mobile cache &amp; pagination · Approvals &amp; file delivery · End-to-end encrypted</p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/iOS%20%2F%20iPadOS-17%2B-blue.svg" alt="iOS and iPadOS 17+" />
+  <img src="https://img.shields.io/badge/Node.js-24%2B%20Standalone%20Host-339933.svg" alt="Node.js 24+ Standalone Host" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="Apache-2.0 License" /></a>
-  <img src="https://img.shields.io/badge/platform-iPhone%20%26%20iPad-black.svg" alt="iPhone and iPad" />
-  <a href="https://github.com/gaofeng21cn/one-person-lab-app"><img src="https://img.shields.io/badge/companion-OPL%20App-0969da.svg" alt="Companion for OPL App" /></a>
+  <a href="https://github.com/gaofeng21cn/one-person-lab-app"><img src="https://img.shields.io/badge/ecosystem-One%20Person%20Lab-0969da.svg" alt="One Person Lab Ecosystem" /></a>
 </p>
 
 <p align="center">
   <a href="#features">Features</a> ·
+  <a href="#supported-harnesses">Supported Harnesses</a> ·
   <a href="#how-it-works">How It Works</a> ·
   <a href="#privacy--security">Privacy & Security</a> ·
-  <a href="#install--availability">Install & Availability</a> ·
   <a href="#for-developers--self-hosting">For Developers</a>
 </p>
 
-OPL Link brings your [One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app) desktop sessions to your pocket. Step away from your desk and keep your Codex workflows moving: watch live progress, steer or stop active runs, respond to approvals and structured prompts, send photos or files, and preview finished workspace deliverables — while your computer keeps all files, credentials, and execution authority.
+OPL Link brings your computers' local AI coding and research sessions to your iPhone and iPad. Whether your desktop runs **[One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app)** or the lightweight standalone **`OPL Link Host`** background daemon (`host/`), you can pick up work anywhere over fast domestic or cross-network Noise-encrypted connections — watching live progress, sending follow-ups or mid-run steering, answering approvals, attaching files, and downloading workspace results while every file, key, and runtime stays on your own computer.
 
 <table>
   <tr>
     <td width="33%" valign="top">
-      <strong>Multi-Computer Companion</strong><br/>
-      Sign in with the same OPL Gateway account on desktop and mobile to auto-connect online computers in one unified view — or scan a 120s QR code as fallback.
+      <strong>Multi-Computer, Multi-Harness</strong><br/>
+      Aggregate sessions across your Mac, Windows, and headless Linux hosts, filter by Codex, Antigravity, or OPL DSH, and launch new sessions on any writable target.
     </td>
     <td width="33%" valign="top">
-      <strong>Full Session Control</strong><br/>
-      Continue existing threads, review exact file diffs before approving, send mid-run steering instructions, attach up to 5 files (10 MiB each), and download/share results.
+      <strong>Built for Mobile Bandwidth</strong><br/>
+      Slim process projection, `gzip` JSON compression, tail-window turn pagination with on-demand `readThreadItem`, and an encrypted read-through disk cache keep even multi-megabyte threads fast.
     </td>
     <td width="33%" valign="top">
       <strong>End-to-End Encrypted</strong><br/>
-      Connects automatically via LAN/P2P, TURN, or WSS Relay with Noise IK encryption. Relay servers forward ciphertext only and never read conversation plaintext.
+      Connects automatically via LAN/P2P, TURN, or WSS Relay with pinned `Noise_IK` encryption. Relay servers forward ciphertext only and never read conversation plaintext.
     </td>
   </tr>
 </table>
@@ -49,73 +49,114 @@ OPL Link brings your [One Person Lab App](https://github.com/gaofeng21cn/one-per
 
 ## Features
 
-- **Unified or Per-Computer View**: Follow conversations and pending actions across **All Computers** at once, or filter down to a single Mac, Windows, or Linux machine running OPL App.
-- **Readable Mobile Native UI**: Clean typography with native GitHub Flavored Markdown rendering, horizontal scrolling for wide code blocks and tables, adaptive single/two-column layout across iPhone, foldable/Duo, and iPad, plus Light/Dark mode, Dynamic Type, and VoiceOver support.
-- **Safe Approvals & Prompts**: File-change and command approvals appear in a focused bottom sheet with the exact readable diff when available — incomplete diffs can be rejected immediately or deferred back to your desktop.
-- **Workspace File Delivery**: Browse and download conversation outputs (`If-Match` ranged downloads up to 256 MiB), preview Markdown natively, or inspect and export other files via QuickLook and the iOS Share Sheet.
-- **Optional Phone Capabilities (Off by Default)**: Explicitly attach one-shot context from your Calendar, Reminders, Location/Maps, Photo Library, Music, HealthKit summary, or iOS 26+ AlarmKit for the single message you choose — cleared immediately after sending, with zero global tools injected into normal sessions.
+- **Unified or Filtered Directory**: Browse conversations across **All Computers** at once, filter to one computer, or filter across **Codex**, **Antigravity**, and **OPL DSH**.
+- **Four-Layer Mobile Speed Optimization**:
+  1. **Host Slim Projection**: Oversized command outputs, diffs, and reasoning traces are trimmed to previews (`truncated: true`) while keeping user/assistant replies and active pending approval diffs (`<= 64 KiB`) intact; tap **"查看完整内容"** to load the full step via `readThreadItem` on demand.
+  2. **JSON `gzip` Compression**: Automatic `Accept-Encoding: gzip` negotiation over both direct HTTP and Noise `LinkLoopback`.
+  3. **Turn Pagination & Active-Tail Sync**: Opens the latest turn window immediately (`tailTurns`), loads older turns cleanly upward (`beforeTurnId`), and coalesces live streaming events into lightweight active-tail refreshes (`afterTurnId` / `ifRevision`) instead of re-fetching full history.
+  4. **Encrypted Read-Through Cache**: Per-host LRU cache (`50 MiB` / `100` threads, `.completeFileProtection` on iOS) renders threads immediately on tap, validates `revision` with the online host, and clears cleanly on disconnect or sign-out.
+- **Readable Mobile Native UI**: Native GitHub Flavored Markdown rendering, horizontal scrolling for wide code blocks and tables, adaptive iPhone / foldable / iPad layouts, Light/Dark mode, Dynamic Type, and VoiceOver support.
+- **Safe Approvals & Prompts**: File-change and command approvals open in a bottom sheet that refuses one-tap approval if diffs are incomplete or truncated.
+- **Workspace File Delivery**: Ranged `If-Match` downloads up to 256 MiB, native Markdown reading, QuickLook preview, and iOS Share Sheet export.
+- **Optional Phone Capabilities (Off by Default)**: Explicitly attach one-shot context from Calendar, Reminders, Location/Maps, Photos, Music, HealthKit summary, or iOS 26+ AlarmKit for a single message and clear immediately after send.
+
+---
+
+## Supported Harnesses
+
+When running the standalone **`opl-link-host`** daemon (`host/`), each computer exposes only the capabilities each local Harness genuinely supports:
+
+| Harness | Mode | Local Backing | Mobile Capabilities |
+| --- | --- | --- | --- |
+| **Codex / OPL App** | Read / Write | Shared `codex app-server daemon` (`proxy --sock`) or `codex app-server --stdio` | Full control: list, read, start, steer, stop, approvals, questions, models, workspace files, rename, archive |
+| **Antigravity CLI (`agy`)** | Read / Write | Official `agy acp --stdio` (`session/list`, `load`, `new`, `prompt`, `cancel`) | List, read, start & continue sessions, live tool/thinking stream, stop, workspace files, CLI handoff |
+| **Antigravity Desktop 2.0** | Read-Only Monitor | Read-only tail watcher over local desktop `transcript.jsonl` logs | Live read-only monitoring, history, workspace files, plus one-tap **"CLI 接力"** into `antigravity-cli` |
+| **OPL DSH** | Read / Write | Local `~/.dsh/sessions` (Node 24 zstd) + official `dsh --profile headless --json` | List, read, start & continue DSH sessions (including configured DSH model combinations), stop, files |
 
 ---
 
 ## How It Works
 
-Get connected in three simple steps:
+### Option 1: Standalone Background Host (Recommended for Always-On & Headless Hosts)
 
-1. **Keep OPL App running on your computer**: Open [One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app) on your desktop and sign in with your OPL Gateway account (Mobile Access is enabled by default).
-2. **Open OPL Link on iPhone or iPad**: Sign in with the **same OPL Gateway account** to discover and connect to your online computers automatically — or scan the 120-second one-time QR code shown in desktop settings.
-3. **Continue right where you left off**: Open any active project or temporary conversation, send follow-ups, handle approvals, and return to foreground anytime to re-sync automatically.
+Keep remote access available even when One Person Lab App is closed or on headless Linux workstations:
 
-> **Transport selection is automatic**: OPL Link tries local-network or direct P2P (`WebRTC DataChannel`) first, falls back through TURN if needed, and drops seamlessly to encrypted WebSocket Relay — no VPN, port forwarding, or manual firewall setup required.
+```sh
+cd host
+npm ci --ignore-scripts
+npm run build
+node dist/cli.js status --json
+node dist/cli.js start
+```
+
+Install as an OS user background service (`LaunchAgent` on macOS, `systemd --user` on Linux) or generate a one-time QR pairing link anytime:
+
+```sh
+node dist/cli.js service install
+node dist/cli.js pair
+```
+
+### Option 2: Built Into One Person Lab App
+
+1. **Keep OPL App running on your computer**: Open [One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app) and sign in with your OPL Gateway account (Mobile Access is enabled by default).
+2. **Open OPL Link on iPhone or iPad**: Sign in with the **same OPL Gateway account** to connect automatically — or scan the 120-second one-time QR code.
+3. **Pick up work anywhere**: Open any project or temporary conversation, handle approvals, or bring the app to the foreground to sync immediately.
+
+> **Zero network setup**: OPL Link tries local-network or direct P2P (`WebRTC DataChannel`) first, falls back through TURN when needed, and drops seamlessly to encrypted WebSocket Relay — no VPN or router port forwarding required.
 
 ---
 
 ## Privacy & Security
 
-- **Your computer remains the source of truth**: Execution, conversation history databases, model credentials, and workspace boundaries stay on your desktop — your phone never stores a duplicate history database or separate API keys.
-- **Encrypted end to end**: Every session establishes a per-connection `Noise_IK_25519_ChaChaPoly_SHA256` encrypted channel pinned to your computer's public key before any session claim or file transfer occurs.
-- **Isolated per-computer credentials**: Mobile transport identities are stored per computer inside iOS Keychain (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`). Revoking one computer never affects your other machines.
-- **No silent offline replays**: If a connection drops mid-action, your draft stays safe locally and ambiguous actions prompt you to verify desktop state instead of silently re-sending turns or approvals.
+- **Your computer remains the source of truth**: Execution, history databases, model credentials, and workspace boundaries stay on your computer. The mobile disk cache is strictly non-authoritative read acceleration.
+- **Encrypted end to end**: Every session establishes a per-connection `Noise_IK_25519_ChaChaPoly_SHA256` encrypted channel pinned to your computer's public key before any business request or file transfer occurs.
+- **Isolated per-computer credentials**: Transport identities are stored per computer inside iOS Keychain (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`).
+- **No silent offline replays**: Drafts remain safe locally when offline, and ambiguous mutations require online readback rather than silently re-sending turns or approvals.
 
 ---
 
 ## Install & Availability
 
-| Platform | Status | Notes |
+| Component | Status | Notes |
 | --- | --- | --- |
-| **iPhone & iPad (iOS 17+)** | External Beta / Source Build | TestFlight external beta distribution; developers can also archive and sign locally with Xcode 16+ |
-| **Relay Service** | Containerized (`service/`) | Single container image bundling the Node Relay + coturn for hosted or self-hosted deployments |
+| **iPhone & iPad (iOS 17+)** | External Beta / Source Build | TestFlight beta distribution or local Xcode 16+ build |
+| **Standalone Host (`host/`)** | Node.js 24+ (`macOS` / `Linux`) | Cross-platform background daemon for Codex, Antigravity CLI/Desktop, and OPL DSH |
+| **Relay Service (`service/`)** | Containerized | Single container bundling the Node Relay + coturn for hosted or self-hosted deployments |
 | **Android** | Early Development | Tracked separately in [`opl-link-android`](https://github.com/gaofeng21cn/opl-link-android) |
-
-> Background push notifications (APNs), home-screen Widgets, and Live Activities are planned future additions; today OPL Link re-syncs all online computers immediately when brought to the foreground.
 
 ---
 
 ## For Developers & Self-Hosting
 
 <details>
-<summary><strong>Click to expand local build, test, and Relay self-hosting instructions</strong></summary>
+<summary><strong>Click to expand local build, test, standalone Host, and Relay service commands</strong></summary>
 
 ### Prerequisites
 
 - **iOS / Swift**: macOS, Xcode 16+ (Swift 6, targeting iOS 17+), [XcodeGen](https://github.com/yonaskolb/XcodeGen)
-- **Checks & Relay Service**: Node.js 22+
+- **Standalone Host & Relay Service**: Node.js 24+ (Relay checks also support Node 22+)
 
 ### Quick Local Verification
 
 ```sh
-# 1. Validate JSON schemas, local doc links, required assets, and run Swift LinkCoreTests
+# 1. Validate JSON, local doc links, assets, and run Swift LinkCoreTests
 npm test
 
-# 2. Regenerate Xcode project from project.yml (no personal Apple Team ID hardcoded)
+# 2. Regenerate Xcode project from project.yml (no hardcoded Apple Team ID)
 xcodegen generate
 
 # 3. Unsigned iOS Simulator build
 xcodebuild -project OPLLink.xcodeproj -scheme OPLLink \
   -destination 'generic/platform=iOS Simulator' \
   -derivedDataPath /tmp/opl-link-derived CODE_SIGNING_ALLOWED=NO build
+
+# 4. Standalone multi-harness host checks & tests
+npm ci --prefix host --ignore-scripts
+npm run check --prefix host
+npm test --prefix host
 ```
 
-For real-host live integration, `@lukeburns/clatterjs` Noise interoperability, Keychain/UI live lanes, and TestFlight archiving (via `OPL_APPLE_TEAM_ID`), see [Development & Testing](docs/development.md) and [iOS Distribution](docs/ios-distribution.md).
+See [Development & Testing](docs/development.md) and [iOS Distribution](docs/ios-distribution.md) for live integration lanes and TestFlight archiving (`OPL_APPLE_TEAM_ID`).
 
 ### Hosted Relay Service (`service/`)
 
@@ -126,7 +167,7 @@ npm test --prefix service
 npm run build --prefix service
 ```
 
-The [image workflow](.github/workflows/link-service.yml) builds an immutable single-container OCI image publishing `ghcr.io/gaofeng21cn/opl-link-service` with BuildKit SLSA provenance. See [`service/README.md`](service/README.md) for deployment configuration, environment tables, and public qualification.
+The [image workflow](.github/workflows/link-service.yml) builds an immutable single-container OCI image publishing `ghcr.io/gaofeng21cn/opl-link-service` with BuildKit SLSA provenance. See [`service/README.md`](service/README.md) for deployment details.
 
 </details>
 
@@ -138,9 +179,9 @@ The [image workflow](.github/workflows/link-service.yml) builds an immutable sin
 | --- | --- |
 | [Product Experience (`docs/product.md`)](docs/product.md) | Detailed mobile workflows, offline recovery, and optional extension boundaries |
 | [Design System (`DESIGN.md`)](DESIGN.md) | Adaptive iPhone / Duo / iPad layouts, typography, and interaction rules |
-| [Architecture (`docs/architecture.md`)](docs/architecture.md) | Pairing, Noise IK, WebRTC/TURN/WSS fallback, sync, and file transfer internals |
+| [Architecture (`docs/architecture.md`)](docs/architecture.md) | Pairing security, Noise IK, WebRTC/TURN/WSS fallback, mobile optimization, and standalone Host |
 | [Delivery Plan (`docs/delivery-plan.md`)](docs/delivery-plan.md) | Verification tiers across unit tests, Relay, Simulator, real devices, and distribution |
-| [Development Guide (`docs/development.md`)](docs/development.md) | Local builds, Simulator tests, `--demo` mode, and live test lanes |
+| [Development Guide (`docs/development.md`)](docs/development.md) | Local builds, Simulator tests, standalone Host testing, and live lanes |
 | [Relay Service (`service/README.md`)](service/README.md) | Single-container Relay + coturn packaging, config table, APIs, and image workflow |
-| [Cross-Repo Contracts (`one-person-lab-app`)](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json) | Canonical product, wire, internet, and companion-extension contracts |
+| [Cross-Repo Contracts (`one-person-lab-app`)](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json) | Canonical product, wire, internet, universal host, and extension contracts |
 | [Third-Party Notices](THIRD_PARTY_NOTICES.md) & [License (`LICENSE`)](LICENSE) | Upstream attributions (MarkdownUI, swift-noise, WebRTC, DSH Remote) and Apache-2.0 license |

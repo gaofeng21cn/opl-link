@@ -8,39 +8,39 @@
 
 <h1 align="center">OPL Link</h1>
 
-<p align="center"><strong>One Person Lab App 的 iPhone / iPad 原生伴侣客户端</strong></p>
-<p align="center">随时查看桌面任务进展 · 回复审批与提问 · 发送附件与预览成果 · 全程端到端加密</p>
+<p align="center"><strong>面向 Codex、Antigravity、OPL DSH 与 One Person Lab App 的通用手机端远程伴侣</strong></p>
+<p align="center">随时查看电脑端多引擎进展 · 加密本地缓存秒开与分页加载 · 回复审批与预览成果 · 全程端到端加密</p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/iOS%20%2F%20iPadOS-17%2B-blue.svg" alt="iOS 与 iPadOS 17+" />
+  <img src="https://img.shields.io/badge/Node.js-24%2B%20Standalone%20Host-339933.svg" alt="Node.js 24+ 独立后台宿主" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="Apache-2.0 许可证" /></a>
-  <img src="https://img.shields.io/badge/platform-iPhone%20%26%20iPad-black.svg" alt="iPhone 与 iPad" />
-  <a href="https://github.com/gaofeng21cn/one-person-lab-app"><img src="https://img.shields.io/badge/companion-OPL%20App-0969da.svg" alt="OPL App 伴侣" /></a>
+  <a href="https://github.com/gaofeng21cn/one-person-lab-app"><img src="https://img.shields.io/badge/ecosystem-One%20Person%20Lab-0969da.svg" alt="One Person Lab 生态" /></a>
 </p>
 
 <p align="center">
   <a href="#核心功能">核心功能</a> ·
-  <a href="#三步快速连接">三步快速连接</a> ·
+  <a href="#支持的多-harness-范围与真实边界">支持引擎</a> ·
+  <a href="#快速开始">快速开始</a> ·
   <a href="#隐私与安全承诺">隐私与安全</a> ·
-  <a href="#安装与平台支持">安装与支持</a> ·
   <a href="#开发者与自托管">开发者与自托管</a>
 </p>
 
-OPL Link 是 [One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app) 的原生 iPhone / iPad 伴侣客户端。当你离开电脑前时，可以继续同一段桌面 Codex 对话：实时查看执行进展、随时追加要求或停止运行、审批关键操作与回答提问、发送图片和文件，并下载或分享工作区产出成果——同时所有文件、密钥和执行权威始终保留在你自己的电脑上。
+OPL Link 让你的 iPhone 和 iPad 随时接管自己电脑上的 AI 工作流。无论电脑端运行的是 **[One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app)**，还是轻量级独立后台守护进程 **`OPL Link Host`**（`host/`），都能免翻墙高速连回本地或远端主机——实时查看任务进度、续发消息或运行中插话、回应关键审批与提问、上传附件，并下载或分享产出文件；而对话历史、模型凭据与执行权限始终保留在你自己的电脑上。
 
 <table>
   <tr>
     <td width="33%" valign="top">
-      <strong>多台电脑自动协同</strong><br/>
-      手机与电脑登录同一个 OPL Gateway 账号即可自动发现并连接在线电脑，聚合查看或按单台筛选；也支持 120 秒一次性扫码配对。
+      <strong>多电脑、多 Harness 统一聚合</strong><br/>
+      一台手机同时汇聚 Mac、Windows 与无界面 Linux 主机上的对话，可按 <strong>Codex</strong>、<strong>Antigravity</strong>、<strong>OPL DSH</strong> 一键筛选，并按目标引擎新建对话。
     </td>
     <td width="33%" valign="top">
-      <strong>完整对话与文件控制</strong><br/>
-      延续同一会话继续对话、审阅清晰 diff 后再决定允许或拒绝、支持一次最多 5 个（单个 ≤10 MiB）附件，并可下载、QuickLook 预览与分享成果。
+      <strong>专为移动网络优化的加载体验</strong><br/>
+      服务端瘦身投影 + <code>gzip</code> 压缩 + 尾部轮次分页 + 加密只读本地缓存，让数十 MB 的超长对话也能首屏秒开，按需点击再查看完整单步日志。
     </td>
     <td width="33%" valign="top">
       <strong>端到端加密、直连优先</strong><br/>
-      自动按局域网/P2P → TURN → 加密 WSS Relay 协商通道，全程使用 Noise IK 加密；中继服务只转发密文，不读取任何对话明文。
+      自动按局域网/P2P → TURN → 加密 WSS Relay 协商通道，全程使用 Noise IK 加密；中继服务只转发密文，绝不读取任何对话明文。
     </td>
   </tr>
 </table>
@@ -49,30 +49,69 @@ OPL Link 是 [One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-
 
 ## 核心功能
 
-- **多机聚合与单机筛选**：默认在「全部电脑」中按设备分组浏览对话与待处理事项，也能切换筛选单台 Mac、Windows 或 Linux 桌面主机。
-- **为移动端打磨的原生阅读体验**：正文优先、自动折叠冗长工具输出，支持原生 Markdown（含宽表格与代码块横向滚动）、iPhone / 折叠双屏 / iPad 单双栏自适应、浅深色模式、动态大字体（Dynamic Type）与 VoiceOver 无障碍访问。
-- **审慎安全的审批面板**：需要确认命令执行或文件变更时，底部弹出清晰可读的理由与精确文件 diff；若 diff 不完整，可直接在手机拒绝或留回电脑处理，杜绝盲目放行。
-- **工作区文件下载与分享**：支持分段断点校验下载（最大 256 MiB）、Markdown 原生内页阅读，以及其余格式通过系统 QuickLook 预览和 iOS 分享面板转发。
-- **可选的手机能力扩展（默认关闭）**：仅当你为当前这一条消息明确挑选时，才会前台读取一次日历、提醒事项、位置/地图、相册选图、音乐、健康摘要或 iOS 26+ 一次性闹钟作为当次上下文，发出后立即清除；普通远程对话不会注入额外手机工具或提示词。
+- **多机聚合与引擎筛选**：默认在「全部电脑」中按设备和项目浏览对话，多引擎上线时可按 `全部` · `Codex` · `Antigravity` · `OPL DSH` 快速筛选，新建对话时自由指定目标电脑与执行引擎。
+- **四层移动加载优化（38 MB 超长对话直降至几百 KB）**：
+  1. **过程瘦身 + 按需展开 (`readThreadItem`)**：历史轮次冗长的命令输出、终端日志与 diff 默认只传摘要预览（同时保证进行中的待审批文件 diff `<= 64 KiB` 100% 完整）；需要排查细节时再点击「查看完整内容」单独拉取该步骤全文。
+  2. **JSON 响应 `gzip` 压缩**：在直接 HTTP 与托管 Noise Loopback 隧道间自动协商 `gzip` 压缩，显著节省移动流量与中继延迟。
+  3. **尾部窗口分页 & 活跃轮次局部同步**：打开对话先拉最近一屏轮次（`tailTurns`），向上翻阅点击「加载更早的消息」分页补全且保持当前阅读位置不跳动；流式回复期间只刷新当前活跃尾轮（`afterTurnId` / `ifRevision`），告别每次重拉全量历史。
+  4. **手机端加密加速缓存**：按电脑隔离的 LRU 磁盘缓存（上限 `50 MiB` / `100` 条对话，iOS 启用 `.completeFileProtection` 加密保护），点开对话 0 ms 先显缓存、同时后台携带 `revision` 与电脑核对，断连或退出账号自动清理。
+- **为移动端打磨的原生阅读体验**：正文优先、自动折叠冗长过程、原生 Markdown（含宽表格与代码块横向滚动）、iPhone / 折叠屏 / iPad 自适应分栏、浅深色模式与无障碍支持。
+- **审慎安全的审批面板**：命令执行与文件改动审批需在取得完整可读 diff 后才允许单次放行；若数据不完整，会阻止盲目放行并提示回电脑确认。
+- **工作区文件交付与可选手机扩展**：支持断点校验分片下载（最大 256 MiB）、QuickLook 预览、系统分享，以及默认关闭的请求级一次性手机能力上下文（日历、提醒、位置、相册、音乐、健康、iOS 26+ 闹钟）。
 
 ---
 
-## 三步快速连接
+## 支持的多 Harness 范围与真实边界
 
-1. **电脑端保持 OPL App 运行**：在你的电脑打开 [One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app) 并登录 OPL Gateway 账号（桌面端默认开启「手机访问」）。
-2. **手机端登录同一账号**：在 iPhone 或 iPad 打开 OPL Link，登录**同一 OPL Gateway 账号**即可自动识别在线电脑；也可通过桌面端设置页的 120 秒一次性二维码扫码配对。
-3. **无缝接续工作**：点开任意已有对话（或指定执行电脑新建对话）即可查看进展、回复审批或发送附件；应用切回前台时自动重新同步最新状态。
+配合独立后台程序 **`opl-link-host`**（`host/`）使用时，界面会根据各引擎实际公开能力动态适配，不提供无法执行的假按钮：
 
-> **免配置自动选路**：OPL Link 会自动先尝试局域网与 P2P 直连（`WebRTC DataChannel`），必要时自动切至 TURN 或加密 WSS Relay——无需自配 VPN、路由器端口映射或手动填写复杂网络参数。
+| Harness | 权限模式 | 本地对接机制 | 手机端能力说明 |
+| --- | --- | --- | --- |
+| **Codex / OPL App** | 完整读写 | 优先接入本机共享 `codex app-server daemon`（`proxy --sock`），兼容回退 `codex app-server --stdio` | 全功能：历史读取、新建、续聊、run 中插话（steer）、停止、审批/问答、模型选择、工作区浏览下载、重命名、归档 |
+| **Antigravity CLI (`agy`)** | 完整读写 | 对接官方 `agy acp --stdio`（`session/list` / `load` / `new` / `prompt` / `cancel`） | 列出历史、新建与续聊、实时思考/工具流监控、停止执行、工作区文件浏览与接力 |
+| **Antigravity 桌面端 2.0** | 实时只读监控 | 合规只读监听本地桌面会话 `transcript.jsonl` 与产物目录 | 实时监控对话与进度、查看历史与产物文件；当同机 `agy CLI` 在线时提供一键**「CLI 接力」**继续工作 |
+| **OPL DSH** | 完整读写 | 读取 `~/.dsh/sessions`（Node 24 原生 zstd 解压）+ 官方 `dsh --profile headless --json` | 查看 DSH 历史会话（含内配 DeepSeek / Claude / Grok 等模型组合）、续聊与新建、停止、文件预览 |
+
+---
+
+## 快速开始
+
+### 方式一：独立轻量后台 `OPL Link Host`（推荐，不用常开 OPL App）
+
+适合 macOS 日常后台待命，以及无图形界面的 Linux 工作站 / GPU 服务器：
+
+```sh
+cd host
+npm ci --ignore-scripts
+npm run build
+
+# 查看本机检测到的 Codex / Antigravity / DSH 状态
+node dist/cli.js status --json
+
+# 前台启动，或安装为系统开机后台服务（macOS LaunchAgent / Linux systemd --user）
+node dist/cli.js start
+node dist/cli.js service install
+
+# 生成一次性 120 秒配对二维码与指纹
+node dist/cli.js pair
+```
+
+### 方式二：继续使用 One Person Lab App 内置入口
+
+1. **电脑端保持 OPL App 运行**：在电脑打开 [One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app) 并登录 OPL Gateway 账号（默认开启「手机访问」）。
+2. **手机端登录同一账号**：在 iPhone 或 iPad 打开 OPL Link 登录**同一 OPL Gateway 账号**即可自动发现连接，也支持扫描 120 秒一次性配对二维码。
+3. **随时随地续接工作**：点开任意项目对话、处理审批或切换回前台自动增量同步。
+
+> **免配置自动选路**：自动优先局域网或 P2P 直连（`WebRTC DataChannel`），必要时切至 TURN，再兜底加密 WSS Relay——无需配置 VPN、路由器端口映射或公网域名。
 
 ---
 
 ## 隐私与安全承诺
 
-- **电脑端保留全部数据与执行权威**：对话历史数据库、模型凭据、工具执行与工作区文件边界始终留在电脑本地，手机不会另存第二套完整历史库或模型 API Key。
-- **全程端到端加密**：每次会话建连后都会先基于电脑固定的公钥完成 `Noise_IK_25519_ChaChaPoly_SHA256` 握手，本机授权与所有消息/文件收发全部在密文通道内完成。
-- **每台电脑独立设备凭据**：各台电脑的传输密钥与授权令牌隔离保存在 iOS Keychain（`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`）中，撤销一台电脑的授权不影响其他设备。
-- **断网绝不静默重放敏感操作**：网络中断时，你的输入草稿会安全保留在本地；对于发送或审批等结果不确定的写入动作，界面会提示核对电脑状态，绝不离线排队或擅自重复提交。
+- **电脑端保留全部数据与执行权威**：执行器、原始历史数据库、模型凭据与工作区权限边界始终留在电脑本地；手机本地加密缓存仅为非权威只读加速层。
+- **全程端到端加密**：每次会话基于固定电脑公钥完成 `Noise_IK_25519_ChaChaPoly_SHA256` 握手，业务消息与文件片段全在密文内收发。
+- **每台电脑独立设备凭据**：凭据按设备隔离保存在 iOS Keychain（`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`），撤销单台电脑互不影响。
+- **断网绝不静默重放敏感操作**：离线期间草稿保留本地；发送、停止与审批等写入发生未知结果时，要求在线核对电脑实际状态，绝不离线排队自动重放。
 
 ---
 
@@ -80,23 +119,22 @@ OPL Link 是 [One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-
 
 | 平台 / 组件 | 当前状态 | 说明 |
 | --- | --- | --- |
-| **iPhone & iPad (iOS 17+)** | 外部测试 / 源码构建 | 面向 TestFlight 外部测试分发；开发者也可使用 Xcode 16+ 本地打包签名 |
-| **Relay 中继服务** | 单容器镜像 (`service/`) | 集成 Node Relay 与官方 coturn，可用于托管实例或自行部署 |
+| **iPhone & iPad (iOS 17+)** | 外部测试 / 源码构建 | 面向 TestFlight 分发或 Xcode 16+ 本地打包 |
+| **独立后台宿主 (`host/`)** | Node.js 24+ (`macOS` / `Linux`) | 常驻后台多 Harness 守护进程，统一接入 Codex、Antigravity 与 OPL DSH |
+| **Relay 中继服务 (`service/`)** | 单容器镜像 | 集成 Node Relay 与官方 coturn，用于托管服务或自行部署 |
 | **Android** | 早期开发中 | 蓝图与跨端协议规划见独立仓库 [`opl-link-android`](https://github.com/gaofeng21cn/opl-link-android) |
-
-> 后台系统推送通知（APNs）、桌面小组件与灵动岛/Live Activity 属于后续规划能力；当前版本在切换回前台时自动同步所有在线电脑的最新对话与待审批事项。
 
 ---
 
 ## 开发者与自托管
 
 <details>
-<summary><strong>点击展开本地构建、测试命令与 Relay 服务开发指南</strong></summary>
+<summary><strong>点击展开本地构建、测试命令、独立后台与 Relay 服务开发指南</strong></summary>
 
 ### 环境要求
 
 - **iOS / Swift 开发**：macOS、Xcode 16+（Swift 6，最低部署 iOS 17.0）、[XcodeGen](https://github.com/yonaskolb/XcodeGen)
-- **工程检查与 Relay 服务**：Node.js 22+
+- **独立后台宿主与 Relay 服务**：Node.js 24+（Relay 服务最低支持 Node 22+）
 
 ### 快速本地验证
 
@@ -111,9 +149,14 @@ xcodegen generate
 xcodebuild -project OPLLink.xcodeproj -scheme OPLLink \
   -destination 'generic/platform=iOS Simulator' \
   -derivedDataPath /tmp/opl-link-derived CODE_SIGNING_ALLOWED=NO build
+
+# 4. 独立后台宿主类型检查与测试
+npm ci --prefix host --ignore-scripts
+npm run check --prefix host
+npm test --prefix host
 ```
 
-真实主机联调、`@lukeburns/clatterjs` 跨语言 Noise 互操作验证、原生 Keychain/UI live 用例以及传入 `OPL_APPLE_TEAM_ID` 打包 TestFlight 的完整流程，请参阅 [开发与测试指南](docs/development.md) 与 [iOS 安装与分发说明](docs/ios-distribution.md)。
+真实主机联调、跨语言 Noise 互操作验证以及传入 `OPL_APPLE_TEAM_ID` 打包 TestFlight 的流程，请参阅 [开发与测试指南](docs/development.md) 与 [iOS 安装与分发说明](docs/ios-distribution.md)。
 
 ### 托管 Relay 服务 (`service/`)
 
@@ -136,9 +179,9 @@ npm run build --prefix service
 | --- | --- |
 | [产品体验规范 (`docs/product.md`)](docs/product.md) | 完整产品路径、断网恢复与可选手机扩展规则（[`PRODUCT.md`](PRODUCT.md) 为入口） |
 | [界面与交互设计 (`DESIGN.md`)](DESIGN.md) | iPhone / 折叠屏 / iPad 自适应排版、字号与无障碍规范 |
-| [系统架构 (`docs/architecture.md`)](docs/architecture.md) | 配对安全、Noise IK、WebRTC/TURN/WSS 回退、SSE 同步与文件分段传输 |
+| [系统架构 (`docs/architecture.md`)](docs/architecture.md) | 配对安全、Noise IK、移动加载优化、多 Harness 独立后台宿主与文件分段传输 |
 | [交付与验证分层 (`docs/delivery-plan.md`)](docs/delivery-plan.md) | 单元测试、Relay、模拟器、真机与分发的独立证明边界 |
-| [开发与联调指南 (`docs/development.md`)](docs/development.md) | 本地构建、`--demo` 示例模式、Live Host 与跨语言 Noise 联调 |
+| [开发与联调指南 (`docs/development.md`)](docs/development.md) | 本地构建、`--demo` 示例模式、独立宿主与联调测试车道 |
 | [Relay 服务说明 (`service/README.md`)](service/README.md) | 单容器 Relay + coturn 打包、配置参数表、账号/配对接口与镜像发布 |
-| [跨端权威合同 (`one-person-lab-app`)](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json) | 跨端产品、业务 wire、互联网接入与手机扩展的唯一合同来源 |
+| [跨端权威合同 (`one-person-lab-app`)](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json) | 跨端产品、业务 wire、互联网接入、通用宿主与手机扩展合同来源 |
 | [第三方开源许可声明](THIRD_PARTY_NOTICES.md) · [Apache-2.0 许可证](LICENSE) | MarkdownUI、swift-noise、WebRTC、DSH Remote 等开源致谢与仓库根许可证 |

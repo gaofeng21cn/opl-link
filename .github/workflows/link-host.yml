@@ -1,0 +1,30 @@
+name: Link host daemon
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'host/**'
+      - '.github/workflows/link-host.yml'
+  pull_request:
+    paths:
+      - 'host/**'
+      - '.github/workflows/link-host.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: link-host-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: host/package-lock.json
+      - run: npm ci --prefix host --ignore-scripts
+      - run: npm run check --prefix host
+      - run: npm test --prefix host

@@ -15,19 +15,80 @@ struct ConversationScreen: View {
     @State private var downloading: String?
     @State private var phoneCapabilities = false
     private var conversation: Conversation? { model.selectedConversation }
-    private var signature: String { conversation?.turns.flatMap(\.items).map { "\($0.id):\($0.text.utf8.count):\($0.status)" }.joined(separator: "|") ?? "" }
+    private var tailSignature: String {
+        guard let lastTurn = conversation?.turns.last else { return "" }
+        let lastItem = lastTurn.items.last
+        return "\(conversation?.turns.count ?? 0)|\(lastTurn.id)|\(lastTurn.status)|\(lastTurn.items.count)|\(lastItem?.id ?? "")|\(lastItem?.text.utf8.count ?? 0)|\(lastItem?.status ?? "")"
+    }
+    private var navigationSubtitle: String {
+        guard model.online else { return "\(model.deviceName) · 连接已断开" }
+        let stateLabel = conversation?.state.label ?? "已连接"
+        if let conversation, model.multiHarnessSupported {
+            let hID = conversation.harnessID ?? "codex"
+            if conversation.readOnly {
+                let hName = conversation.harnessName ?? model.harness(for: conversation)?.name ?? "Antigravity 桌面"
+                return "\(model.deviceName) · \(hName) · 只读"
+            }
+            if hID != "codex" {
+                let hName = conversation.harnessName ?? model.harness(for: conversation)?.name ?? hID
+                return "\(model.deviceName) · \(hName) · \(stateLabel)"
+            }
+        } else if conversation == nil, model.multiHarnessSupported, let active = model.activeHarness, active.id != "codex" {
+            return "\(model.deviceName) · \(active.name) · \(stateLabel)"
+        }
+        return "\(model.deviceName) · \(stateLabel)"
+    }
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 24) {
                     if model.demo { Label("演示模式 · 示例内容", systemImage: "play.circle").font(.caption).foregroundStyle(LinkTheme.muted) }
+                    if model.syncingThread && !(conversation?.turns.isEmpty ?? true) {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.mini)
+                            Text("正在同步最新进度…").font(.caption).foregroundStyle(LinkTheme.muted)
+                        }
+                    }
                     if let conversation {
+                        if conversation.hasOlderTurns && model.windowingSupported && model.online && !model.demo {
+                            HStack {
+                                Spacer()
+                                if model.loadingOlderTurns {
+                                    ProgressView("正在载入更早的消息…").font(.caption)
+                                } else {
+                                    Button {
+                                        let anchorID = conversation.turns.first?.id
+                                        Task {
+                                            await model.loadOlderTurns()
+                                            if let anchorID {
+                                                proxy.scrollTo(anchorID, anchor: .top)
+                                            }
+                                        }
+                                    } label: {
+                                        Label("加载更早的消息", systemImage: "arrow.up.circle")
+                                            .font(.subheadline.weight(.medium))
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .accessibilityIdentifier("loadOlderTurns")
+                                }
+                                Spacer()
+                            }
+                            .padding(.vertical, 4)
+                        }
                         if conversation.turns.isEmpty && model.threadReadError == nil {
                             if model.loadingThread { ProgressView("正在载入对话…") }
                             else { ContentUnavailableView("还没有消息", systemImage: "bubble.left", description: Text("发送消息，让电脑继续处理。")) }
                         }
                         ForEach(conversation.turns) { turn in
-                            TurnView(turn: turn)
+                            TurnView(
+                                turn: turn,
+                                expandingIDs: model.expandingItemIDs,
+                                canExpand: model.online && !model.demo && model.capabilities.contains("readThreadItem"),
+                                onExpand: { item in
+                                    Task { await model.expandProcessItem(turnID: turn.id, itemID: item.id, fallbackTitle: item.title) }
+                                }
+                            )
+                            .id(turn.id)
                         }
                         if !model.currentRequests.isEmpty {
                             ForEach(model.currentRequests) { request in
@@ -64,7 +125,7 @@ struct ConversationScreen: View {
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
             .simultaneousGesture(DragGesture(minimumDistance: 8).onChanged { _ in following = false })
-            .onChange(of: signature) { _, _ in if following { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { proxy.scrollTo("bottom", anchor: .bottom) } } }
+            .onChange(of: tailSignature) { _, _ in if following { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { proxy.scrollTo("bottom", anchor: .bottom) } } }
             .onChange(of: model.selection) { _, _ in following = true; proxy.scrollTo("bottom", anchor: .bottom) }
             .overlay(alignment: .bottomTrailing) {
                 if !following {
@@ -72,10 +133,10 @@ struct ConversationScreen: View {
                         .accessibilityLabel("回到最新消息").padding(18)
                 }
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) { composer }
+            .safeAreaInset(edge: .bottom, spacing: 0) { composerArea }
         }
         .background(LinkTheme.canvas)
-        .modifier(LinkNavigationContext(title: conversation?.title ?? "新对话", subtitle: "\(model.deviceName) · \(model.online ? conversation?.state.label ?? "已连接" : "连接已断开")"))
+        .modifier(LinkNavigationContext(title: conversation?.title ?? "新对话", subtitle: navigationSubtitle))
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { files = true } label: { Label("文件", systemImage: "folder") }
@@ -84,7 +145,12 @@ struct ConversationScreen: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button { Task { await model.refresh() } } label: { Label("刷新对话", systemImage: "arrow.clockwise") }
-                    Button { model.newConversation() } label: { Label("新对话", systemImage: "square.and.pencil") }
+                    if model.canHandoffToAgyCLI {
+                        Button { Task { await model.handoffToAntigravityCLI() } } label: { Label("用 Antigravity CLI 接力", systemImage: "arrow.triangle.branch") }
+                    }
+                    if !model.writableHarnesses.isEmpty {
+                        Button { model.newConversation() } label: { Label("新对话", systemImage: "square.and.pencil") }
+                    }
                 } label: { Image(systemName: "ellipsis.circle") }.accessibilityLabel("对话操作")
             }
         }
@@ -114,17 +180,63 @@ struct ConversationScreen: View {
         .sheet(isPresented: $files) { if let conversation { WorkspaceSheet(model: model, threadID: conversation.id) } }
         .sheet(isPresented: $phoneCapabilities) { PhoneCapabilitiesSheet(model: model) }
         .sheet(item: $preview) { item in FilePreview(file: item) }
+        .sheet(item: $model.expandedItemDetail) { detail in StepDetailSheet(detail: detail) }
     }
     private var newConversationContent: some View {
         VStack(alignment: .leading, spacing: 18) {
             Image(systemName: "sparkle").font(.system(size: 34, weight: .light)).padding(.top, 50)
             Text("接下来，做点什么？").font(.largeTitle.bold())
             Text("沿用电脑当前的工作环境。\n你可以发送说明，也可以附上材料。").font(.body).foregroundStyle(LinkTheme.muted).lineSpacing(5)
-            if !model.deviceName.isEmpty { Label(model.deviceName, systemImage: "desktopcomputer").font(.subheadline).foregroundStyle(LinkTheme.muted).padding(.top, 4) }
+            if !model.deviceName.isEmpty {
+                let labelText = if model.multiHarnessSupported, let harnessName = model.activeHarness?.name {
+                    "\(model.deviceName) · \(harnessName)"
+                } else {
+                    model.deviceName
+                }
+                Label(labelText, systemImage: "desktopcomputer")
+                    .font(.subheadline).foregroundStyle(LinkTheme.muted).padding(.top, 4)
+            }
         }.frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 48)
     }
+    @ViewBuilder private var composerArea: some View {
+        if model.isSelectedReadOnly {
+            readOnlyFooter
+        } else {
+            composer
+        }
+    }
+    private var readOnlyFooter: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: "eye").foregroundStyle(LinkTheme.muted)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Antigravity 桌面会话 · 只读监控").font(.subheadline.weight(.medium))
+                    Text("可实时查看进度与文件产物；发送消息请使用 Antigravity CLI。").font(.caption).foregroundStyle(LinkTheme.muted)
+                }
+                Spacer()
+                if model.canHandoffToAgyCLI {
+                    Button {
+                        Task { await model.handoffToAntigravityCLI() }
+                    } label: {
+                        if model.sending { ProgressView().controlSize(.small) }
+                        else { Text("CLI 接力").font(.subheadline.weight(.semibold)) }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .foregroundStyle(LinkTheme.onAccent)
+                    .disabled(model.sending)
+                    .accessibilityIdentifier("handoffToAgyCli")
+                }
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .frame(maxWidth: 760).frame(maxWidth: .infinity)
+        .background(.bar)
+    }
     private var composer: some View {
-        VStack(spacing: 8) {
+        let isRunning = conversation?.state == .running || conversation?.state == .waiting
+        let isSteer = conversation?.activeTurnID != nil && model.supportsSteer
+        let sendDisabled = !model.canSend || (isRunning && !isSteer && conversation?.activeTurnID != nil)
+        return VStack(spacing: 8) {
             if !model.online {
                 Label(model.reconnecting ? "正在重新连接，草稿已保留" : "离线时可编辑草稿，连接后再发送", systemImage: "wifi.slash").font(.caption).foregroundStyle(LinkTheme.muted)
             } else if let conversation, conversation.state == .running || conversation.state == .waiting {
@@ -149,7 +261,7 @@ struct ConversationScreen: View {
                     PhotosPicker(selection: $photoItems, maxSelectionCount: max(1, 5 - model.attachments.count), matching: .images) { Label("照片", systemImage: "photo") }
                     Button { fileImporter = true } label: { Label("文件", systemImage: "doc") }
                     Button { phoneCapabilities = true } label: { Label("手机能力", systemImage: "iphone.gen3") }
-                    if !model.models.isEmpty {
+                    if model.supportsModels && !model.models.isEmpty {
                         Menu("模型") {
                             Button("沿用电脑设置") { model.selectedModel = ""; model.reasoningEffort = "" }
                             ForEach(Array(model.models.enumerated()), id: \.offset) { _, entry in
@@ -158,7 +270,7 @@ struct ConversationScreen: View {
                             }
                         }
                     }
-                    if !model.supportedReasoningEfforts.isEmpty {
+                    if model.supportsModels && !model.supportedReasoningEfforts.isEmpty {
                         Menu("思考深度") {
                             Button("沿用电脑设置") { model.reasoningEffort = "" }
                             ForEach(Array(model.supportedReasoningEfforts.enumerated()), id: \.offset) { _, effort in
@@ -168,20 +280,26 @@ struct ConversationScreen: View {
                         }
                     }
                 } label: { Image(systemName: "plus").font(.title3).frame(width: 44, height: 44) }.accessibilityLabel("添加附件与选择模型")
-                TextField("给电脑上的 OPL App 发消息…", text: $model.draft, axis: .vertical)
+                TextField(composerPlaceholder, text: $model.draft, axis: .vertical)
                     .lineLimit(1...7).padding(.vertical, 10).accessibilityIdentifier("messageComposer")
                 Button {
                     following = true
-                    Task { await model.send(steer: conversation?.activeTurnID != nil) }
+                    Task { await model.send(steer: isSteer) }
                 } label: {
                     if model.sending { ProgressView().frame(width: 44, height: 44) }
-                    else { Image(systemName: conversation?.activeTurnID != nil ? "arrow.turn.up.right" : "arrow.up").font(.body.weight(.semibold)).foregroundStyle(model.canSend ? LinkTheme.onAccent : Color.secondary).frame(width: 44, height: 44).background(model.canSend ? LinkTheme.accent : LinkTheme.inset, in: Circle()) }
-                }.disabled(!model.canSend).accessibilityLabel(conversation?.activeTurnID != nil ? "立即补充要求" : "发送").accessibilityIdentifier("sendMessage")
+                    else { Image(systemName: isSteer ? "arrow.turn.up.right" : "arrow.up").font(.body.weight(.semibold)).foregroundStyle(!sendDisabled ? LinkTheme.onAccent : Color.secondary).frame(width: 44, height: 44).background(!sendDisabled ? LinkTheme.accent : LinkTheme.inset, in: Circle()) }
+                }.disabled(sendDisabled).accessibilityLabel(isSteer ? "立即补充要求" : "发送").accessibilityIdentifier("sendMessage")
             }.padding(.horizontal, 8).padding(.vertical, 6).background(LinkTheme.surface, in: RoundedRectangle(cornerRadius: 20))
             if !model.selectedModel.isEmpty { Text("本次使用 \(model.selectedModel)").font(.caption2).foregroundStyle(LinkTheme.muted) }
             if !model.reasoningEffort.isEmpty { Text("思考深度：\(model.reasoningEffort)").font(.caption2).foregroundStyle(LinkTheme.muted) }
             if let context = model.phoneContext { Label("本次消息将附带：\(context.module.title)", systemImage: "iphone.gen3").font(.caption2).foregroundStyle(LinkTheme.accent) }
         }.padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 8).frame(maxWidth: 760).frame(maxWidth: .infinity).background(.bar)
+    }
+    private var composerPlaceholder: String {
+        if model.multiHarnessSupported, let active = model.activeHarness, active.id != "codex" {
+            return "给电脑上的 \(active.name) 发消息…"
+        }
+        return "给电脑上的 OPL App 发消息…"
     }
     @ViewBuilder private func artifactList(for conversation: Conversation) -> some View {
         let artifacts = ArtifactReference.collect(conversation)
@@ -216,6 +334,9 @@ struct ConversationScreen: View {
 
 private struct TurnView: View {
     let turn: ConversationTurn
+    let expandingIDs: Set<String>
+    let canExpand: Bool
+    let onExpand: (TimelineItem) -> Void
     @State private var expanded = false
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -227,8 +348,33 @@ private struct TurnView: View {
                     VStack(alignment: .leading, spacing: 14) {
                         ForEach(turn.process) { step in
                             VStack(alignment: .leading, spacing: 7) {
-                                HStack { Image(systemName: step.kind == .reasoning ? "sparkle" : "terminal"); Text(step.title).font(.subheadline.weight(.medium)); Spacer(); if step.status == "inProgress" { ProgressView() } }
-                                if !step.text.isEmpty { Text(step.text).font(.system(.caption, design: step.kind == .tool ? .monospaced : .default)).foregroundStyle(LinkTheme.muted).lineLimit(12).textSelection(.enabled) }
+                                HStack {
+                                    Image(systemName: step.kind == .reasoning ? "sparkle" : "terminal")
+                                    Text(step.title).font(.subheadline.weight(.medium))
+                                    Spacer()
+                                    if step.status == "inProgress" { ProgressView() }
+                                }
+                                if !step.text.isEmpty {
+                                    Text(step.text)
+                                        .font(.system(.caption, design: step.kind == .tool ? .monospaced : .default))
+                                        .foregroundStyle(LinkTheme.muted)
+                                        .lineLimit(12)
+                                        .textSelection(.enabled)
+                                }
+                                if step.truncated {
+                                    if expandingIDs.contains(step.id) {
+                                        ProgressView("正在载入完整内容…").font(.caption)
+                                    } else if canExpand {
+                                        Button {
+                                            onExpand(step)
+                                        } label: {
+                                            let sizeNote = step.fullBytes.map { " (" + ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) + ")" } ?? ""
+                                            Label("查看完整内容\(sizeNote)", systemImage: "arrow.up.left.and.arrow.down.right")
+                                                .font(.caption.weight(.medium))
+                                        }
+                                        .buttonStyle(.bordered)
+                                    }
+                                }
                             }
                         }
                     }.padding(.top, 12).padding(.leading, 6)
@@ -239,6 +385,36 @@ private struct TurnView: View {
             }
             ForEach(turn.items.filter { $0.kind == .assistant }) { item in MarkdownText(text: item.text) }
             if turn.status == "failed" { Label("这次执行未完成，可查看过程或继续提问。", systemImage: "exclamationmark.circle").font(.subheadline).foregroundStyle(.red) }
+        }
+    }
+}
+
+private struct StepDetailSheet: View {
+    let detail: ExpandedStepDetail
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let fullBytes = detail.fullBytes {
+                        Text("完整大小：\(ByteCountFormatter.string(fromByteCount: Int64(fullBytes), countStyle: .file))\(detail.truncated ? "（已按服务端上限截断）" : "")")
+                            .font(.caption)
+                            .foregroundStyle(LinkTheme.muted)
+                    }
+                    Text(detail.text.isEmpty ? "（无文本输出）" : detail.text)
+                        .font(.system(.footnote, design: .monospaced))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(20)
+            }
+            .background(LinkTheme.canvas)
+            .navigationTitle(detail.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } }
+                ToolbarItem(placement: .primaryAction) { ShareLink(item: detail.text) { Image(systemName: "square.and.arrow.up") }.accessibilityLabel("分享内容") }
+            }
         }
     }
 }
