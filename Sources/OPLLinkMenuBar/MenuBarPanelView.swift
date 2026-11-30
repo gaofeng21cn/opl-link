@@ -11,9 +11,13 @@ private struct MenuBarContentHeightKey: PreferenceKey {
 private struct MenuBarScrollEdgeTreatment: ViewModifier {
     func body(content: Content) -> some View {
         if #available(macOS 26.0, *) {
+            #if compiler(>=6.2)
             content
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollEdgeEffectHidden(true, for: .vertical)
+            #else
+            content.scrollBounceBehavior(.basedOnSize)
+            #endif
         } else if #available(macOS 13.3, *) {
             content.scrollBounceBehavior(.basedOnSize)
         } else {
