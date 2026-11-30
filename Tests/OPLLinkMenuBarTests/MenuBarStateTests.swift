@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import SwiftUI
 import XCTest
 @testable import OPLLinkMenuBar
 
@@ -176,6 +177,16 @@ final class MenuBarStateTests: XCTestCase {
         XCTAssertTrue(parts.contains("/usr/local/bin"))
         XCTAssertEqual(parts.filter { $0 == "/usr/bin" }.count, 1)
         XCTAssertEqual(parts.filter { $0 == "/opt/homebrew/bin" }.count, 1)
+    }
+
+    @MainActor
+    func testMenuBarPanelViewHasNonCollapsedFittingSize() {
+        let store = MenuBarStore(autoStart: false)
+        let host = NSHostingView(rootView: MenuBarPanelView(store: store))
+        let size = host.fittingSize
+        XCTAssertGreaterThanOrEqual(size.width, 360)
+        XCTAssertGreaterThanOrEqual(size.height, 260)
+        XCTAssertLessThanOrEqual(size.height, 640)
     }
 }
 #endif
