@@ -64,6 +64,10 @@ npm ci --prefix host --ignore-scripts
 npm run check --prefix host
 npm test --prefix host
 node host/dist/cli.js status --json
+
+# macOS native menu bar assistant (OPLLinkMenuBar -> dist/OPL Link.app)
+swift build --product OPLLinkMenuBar
+./scripts/build-macos-app.sh
 ```
 
-See [the Relay service guide](../service/README.md) for container packaging, environment variables, API endpoints, and public qualification. Use `node host/dist/cli.js start` or `node host/dist/cli.js service install` to run the standalone background host for Codex, Antigravity CLI/Desktop, and OPL DSH.
+See [the Relay service guide](../service/README.md) for container packaging, environment variables, API endpoints, and public qualification. Use `./scripts/build-macos-app.sh --bundle-node` to produce a standalone signed macOS `OPL Link.app` bundle, or use `node host/dist/cli.js start` / `node host/dist/cli.js service install` on headless servers.

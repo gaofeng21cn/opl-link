@@ -77,9 +77,20 @@ When running the standalone **`opl-link-host`** daemon (`host/`), each computer 
 
 ## How It Works
 
-### Option 1: Standalone Background Host (Recommended for Always-On & Headless Hosts)
+### Option 1: macOS Menu Bar Assistant (`OPL Link.app`, Zero-Terminal Recommended)
 
-Keep remote access available even when One Person Lab App is closed or on headless Linux workstations:
+On macOS, launch **`OPL Link.app`** (packaged from `Sources/OPLLinkMenuBar` via `scripts/build-macos-app.sh`) for a lightweight menu bar icon that manages `opl-link-host` automatically without any terminal commands:
+
+- **One-click account & QR setup**: Reuse an existing local OPL session, sign in with your OPL account (with 2FA support), or pop open a 120-second QR code and fingerprint directly inside the menu bar card.
+- **Per-Harness toggles & Launch at Login**: Enable or pause remote access and toggle Codex, Antigravity CLI, Antigravity Desktop (read-only), or OPL DSH individually.
+- **Four-state single-icon cooperation with OPL App**:
+  - When **only OPL App** is used (without background Link), OPL App keeps its standard Electron tray and quits cleanly with zero background processes.
+  - When **only OPL Link** is active, the menu bar renders the clean interlocking Link rings (`connecting`, `paused`, and `attention` cues).
+  - When **both OPL App and OPL Link** run together, OPL App automatically yields its duplicate tray icon into a single unified icon (centering the OPL workbench core inside the Link rings), adds an inline One Person Lab quick bar to the popover, and keeps remote access online after you quit OPL App.
+
+### Option 2: Headless Linux / Server CLI (`opl-link-host`)
+
+For Linux workstations, GPU servers, or automated setups without a desktop GUI:
 
 ```sh
 cd host
@@ -87,20 +98,15 @@ npm ci --ignore-scripts
 npm run build
 node dist/cli.js status --json
 node dist/cli.js start
-```
-
-Install as an OS user background service (`LaunchAgent` on macOS, `systemd --user` on Linux) or generate a one-time QR pairing link anytime:
-
-```sh
 node dist/cli.js service install
 node dist/cli.js pair
 ```
 
-### Option 2: Built Into One Person Lab App
+### Option 3: Built Into One Person Lab App
 
-1. **Keep OPL App running on your computer**: Open [One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app) and sign in with your OPL Gateway account (Mobile Access is enabled by default).
-2. **Open OPL Link on iPhone or iPad**: Sign in with the **same OPL Gateway account** to connect automatically — or scan the 120-second one-time QR code.
-3. **Pick up work anywhere**: Open any project or temporary conversation, handle approvals, or bring the app to the foreground to sync immediately.
+1. **Open [One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app)** and sign in with your OPL Gateway account (Settings → **OPL Link**).
+2. Enable **"Keep phone online after closing OPL App"** anytime to hand off smoothly to the unified standalone daemon & menu bar icon, or stay in lightweight embedded mode while the app window is open.
+3. **Open OPL Link on iPhone or iPad** with the **same OPL Gateway account** — or scan the 120-second one-time QR code.
 
 > **Zero network setup**: OPL Link tries local-network or direct P2P (`WebRTC DataChannel`) first, falls back through TURN when needed, and drops seamlessly to encrypted WebSocket Relay — no VPN or router port forwarding required.
 

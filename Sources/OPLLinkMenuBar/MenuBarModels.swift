@@ -1,0 +1,238 @@
+#if os(macOS)
+import Foundation
+
+/// Visual state reflected in the macOS menu bar icon so the user can tell at a glance:
+/// - pure OPL App (handled by OPL App's own Electron tray when Link menu bar is not active)
+/// - OPL Link only (ready / connecting / paused / attention)
+/// - OPL App + OPL Link active together
+/// - OPL App active with OPL Link remote paused
+public enum MenuBarVisualMode: String, Equatable, Sendable {
+    case linkOnlyReady
+    case linkConnecting
+    case linkPaused
+    case linkAttention
+    case appAndLinkActive
+    case appActiveLinkPaused
+
+    public var isAppCooperating: Bool {
+        self == .appAndLinkActive || self == .appActiveLinkPaused
+    }
+}
+
+public struct HostRelayStatus: Codable, Equatable, Sendable {
+    public let origin: String
+    public let status: String
+    public let enabled: Bool?
+    public let reasonCode: String?
+    public let credentialFilePresent: Bool?
+}
+
+public struct HostConfigState: Codable, Equatable, Sendable {
+    public let remoteEnabled: Bool
+    public let enabledHarnesses: [String]
+    public let relayOrigin: String
+    public let singleIconCooperation: Bool
+    public let accountEmail: String?
+}
+
+public struct HostAccountStatus: Codable, Equatable, Sendable {
+    public let signedIn: Bool
+    public let email: String?
+    public let credentialFilePresent: Bool
+    public let oplCliAvailable: Bool
+}
+
+public struct HostHarnessItem: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let kind: String
+    public let name: String
+    public let mode: String
+    public let online: Bool
+    public let enabled: Bool?
+    public let statusDetail: String?
+    public let capabilities: [String]?
+
+    public var isEnabled: Bool { enabled ?? true }
+    public var isReadOnly: Bool { mode == "readonly" }
+}
+
+public struct HostServiceState: Codable, Equatable, Sendable {
+    public let installed: Bool
+    public let active: Bool
+}
+
+public struct HostMenuBarSummary: Codable, Equatable, Sendable {
+    public let active: Bool
+    public let singleIconCooperation: Bool
+    public let hidden: Bool?
+    public let pid: Int?
+}
+
+public struct HostRecentThread: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let title: String?
+    public let name: String?
+    public let status: String?
+
+    public var displayTitle: String {
+        for candidate in [title, name] {
+            if let text = candidate?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+                return text
+            }
+        }
+        return id
+    }
+}
+
+public struct HostOplAppSummary: Codable, Equatable, Sendable {
+    public let connected: Bool
+    public let runningCount: Int
+    public let windowVisible: Bool
+    public let recentThreads: [HostRecentThread]
+    public let pid: Int?
+}
+
+public struct HostPairedDevice: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let name: String
+    public let createdAt: String
+    public let lastSeenAt: String
+    public let expiresAt: String
+}
+
+public struct HostStatusSnapshot: Codable, Equatable, Sendable {
+    public let running: Bool
+    public let ready: Bool?
+    public let pid: Int?
+    public let dataDir: String
+    public let hostName: String?
+    public let direct: String?
+    public let remoteEnabled: Bool
+    public let relay: HostRelayStatus
+    public let config: HostConfigState
+    public let account: HostAccountStatus
+    public let pairedDevices: Int
+    public let devices: [HostPairedDevice]
+    public let harnesses: [HostHarnessItem]
+    public let service: HostServiceState
+    public let menuBar: HostMenuBarSummary?
+    public let oplApp: HostOplAppSummary?
+}
+
+public struct HostPairingPayload: Codable, Equatable, Sendable {
+    public let pairingURL: String
+    public let hostFingerprint: String?
+    public let expiresAt: String
+    public let code: String
+}
+
+public struct HostAccountAuthResult: Codable, Equatable, Sendable {
+    public let status: String
+    public let email: String?
+    public let tempToken: String?
+}
+
+public enum MenuBarStatusLogic {
+    public static func deriveVisualMode(
+        status: HostStatusSnapshot?,
+        isStarting: Bool,
+        lastError: String?
+    ) -> MenuBarVisualMode {
+        guard let status else {
+            if isStarting { return .linkConnecting }
+            return lastError == nil ? .linkPaused : .linkAttention
+        }
+        let appConnected = (status.oplApp?.connected == true) && status.config.singleIconCooperation
+        let relayStatus = status.relay.status
+
+        if !status.remoteEnabled || relayStatus == "disabled" {
+            return appConnected ? .appActiveLinkPaused : .linkPaused
+        }
+        if appConnected {
+            return .appAndLinkActive
+        }
+        if relayStatus == "account_required" || relayStatus == "error" {
+            return .linkAttention
+        }
+        if relayStatus == "connecting" || relayStatus == "reconnecting" || isStarting {
+            return .linkConnecting
+        }
+        return .linkOnlyReady
+    }
+
+    public static func menuBarToolTip(mode: MenuBarVisualMode, runningCount: Int) -> String {
+        switch mode {
+        case .linkOnlyReady:
+            return "OPL Link · 手机远程已就绪"
+        case .linkConnecting:
+            return "OPL Link · 正在建立远程连接"
+        case .linkPaused:
+            return "OPL Link · 手机远程已暂停"
+        case .linkAttention:
+            return "OPL Link · 需要登录或检查连接"
+        case .appAndLinkActive:
+            if runningCount > 0 {
+                return "One Person Lab + OPL Link · 手机远程就绪（\(runningCount) 个运行中任务）"
+            }
+            return "One Person Lab + OPL Link · 双端协同就绪"
+        case .appActiveLinkPaused:
+            if runningCount > 0 {
+                return "One Person Lab 运行中（\(runningCount) 项）· 手机远程已暂停"
+            }
+            return "One Person Lab 运行中 · 手机远程已暂停"
+        }
+    }
+
+    public static func statusSummary(status: HostStatusSnapshot?, isStarting: Bool) -> String {
+        guard let status else {
+            return isStarting ? "正在唤醒后台服务…" : "后台服务未启动"
+        }
+        if !status.remoteEnabled || status.relay.status == "disabled" {
+            return status.oplApp?.connected == true
+                ? "OPL App 运行中 · 手机远程已暂停"
+                : "手机远程已暂停"
+        }
+        if status.relay.status == "account_required" {
+            return "请先登录 OPL 账号，或直接使用扫码连接"
+        }
+        if status.relay.reasonCode == "CONNECTION_REPLACED" {
+            return "同身份连接已被另一进程接管，可点击重连"
+        }
+        if status.relay.status == "error" {
+            return "远程连接遇到异常，正在等待恢复"
+        }
+        if status.relay.status == "connecting" || status.relay.status == "reconnecting" {
+            return "正在连接 OPL Link 中继…"
+        }
+        let onlineHarnesses = status.harnesses.filter { $0.isEnabled && $0.online }.count
+        if status.oplApp?.connected == true {
+            return "OPL App 协同中 · \(onlineHarnesses) 个工具可远程控制"
+        }
+        return "手机远程已就绪 · \(onlineHarnesses) 个工具在线"
+    }
+
+    public static func harnessDisplayName(_ item: HostHarnessItem) -> String {
+        switch item.id {
+        case "codex": return "Codex"
+        case "antigravity-cli": return "Antigravity CLI"
+        case "antigravity-desktop": return "Antigravity 桌面"
+        case "dsh": return "OPL DSH"
+        default: return item.name
+        }
+    }
+
+    public static func harnessStatusLabel(_ item: HostHarnessItem) -> String {
+        if !item.isEnabled { return "已关闭" }
+        if item.online {
+            return item.isReadOnly ? "只读实时监听" : "可远程控制"
+        }
+        switch item.id {
+        case "codex": return "未检测到 Codex CLI 或服务"
+        case "antigravity-cli": return "未检测到 agy 命令"
+        case "antigravity-desktop": return "未检测到桌面会话目录"
+        case "dsh": return "未检测到 DSH 环境"
+        default: return item.statusDetail ?? "离线"
+        }
+    }
+}
+#endif

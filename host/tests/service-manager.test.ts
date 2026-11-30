@@ -19,10 +19,15 @@ test("launchd plist has correctly escaped arguments and can be parsed by plutil"
   assert.match(plist, /&lt;data&gt;/);
   assert.match(plist, /ProgramArguments/);
   assert.match(plist, /WorkingDirectory/);
+  assert.match(plist, /<key>StandardOutPath<\/key><string>\/Users\/test\/Link &lt;data&gt;\/host.log<\/string>/);
+  assert.match(plist, /<key>StandardErrorPath<\/key><string>\/Users\/test\/Link &lt;data&gt;\/host.log<\/string>/);
   await writeFile(target, plist);
   if (process.platform === "darwin") {
     const { stdout } = await run("/usr/bin/plutil", ["-convert", "json", "-o", "-", target]);
-    assert.deepEqual(JSON.parse(stdout).ProgramArguments, [options.node, options.cli, "start", "--data-dir", options.dataDir, ...options.args]);
+    const parsed = JSON.parse(stdout);
+    assert.deepEqual(parsed.ProgramArguments, [options.node, options.cli, "start", "--data-dir", options.dataDir, ...options.args]);
+    assert.equal(parsed.StandardOutPath, join(options.dataDir, "host.log"));
+    assert.equal(parsed.StandardErrorPath, parsed.StandardOutPath);
   }
 });
 

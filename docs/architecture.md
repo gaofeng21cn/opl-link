@@ -49,7 +49,7 @@ Keychain 使用 `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`。每 host transp
 1. **瘦身投影与按需展开**：`readThread` 支持 `slim: true`，裁剪已完成历史轮次中冗长的命令输出、工作区工具明细与大段推理内容（保留用户/助手对话正文、全部 turns 归纳生成的 `artifactsSummary` 以及活跃轮待审批且 `<= 65536` 字节的完整 `fileChange` diff）；点开某条截断过程步骤时调用 `readThreadItem` 按需读取全文。审批面板额外校验未截断标记，禁止对不完整 diff 盲目单次放行。
 2. **轮次窗口与活跃尾轮同步**：首屏拉取尾部 `tailTurns` 轮次，向上翻历史按 `beforeTurnId` 分页前插且保持阅读锚点；流式增量期间 `SessionProjection` 区分活跃轮刷新（`needsActiveTurnRefresh`）与目录刷新（`needsDirectoryRefresh`），仅带 `afterTurnId` / `ifRevision` 拉取活跃尾轮并在命中 `unchanged: true` 时跳过下载。
 3. **加密只读磁盘缓存**：`ThreadCache` 使用 `.completeFileProtection` 在 `Caches/OPLLinkThreadCache/` 按 `ownerKey` 哈希分区保存最近读取的瘦身快照（上限 50 MiB / 100 条对话、按修改时间 LRU 淘汰），供点击对话 0 ms 渲染并用 `ifRevision` 与电脑核对，撤销设备或退出账号即清除。该缓存是非权威只读加速层，不替代电脑权威状态。
-4. **独立后台与多 Harness 适配 (`host/`)**：除内置于 OPL Studio 外，本仓 `host/` 提供独立跨平台 Node.js 常驻后台 `opl-link-host`（复刻固定字节校验的 `ds-harness-remote` carrier，状态独立存于 `~/.opl-link-host`）。通过统一 `MultiHarnessRouter` 同时接入：
+4. **独立后台与多 Harness 适配 (`host/` 与 `Sources/OPLLinkMenuBar/`)**：除内置于 OPL Studio 外，本仓 `host/` 提供独立跨平台 Node.js 常驻后台 `opl-link-host`（复刻固定字节校验的 `ds-harness-remote` carrier，配置与状态独立存于 `0700`/`0600` 私密目录 `~/.opl-link-host`），并在 macOS 上由轻量原生 SwiftUI 菜单栏助手 `OPLLinkMenuBar` 托管控制面与四态单图标协同（通过 `control.sock` 与 OPL App `opl-app-bridge.sock` 协同避让，OPL App 运行且检测到独立后台时自动停用重复内置中继）。通过统一 `MultiHarnessRouter` 同时接入：
    - **Codex** (`readwrite`)：优先连接共享 `codex app-server daemon`（`proxy --sock`），缺失时平滑回退独立 `codex app-server --stdio`；
    - **Antigravity CLI** (`readwrite`)：对接官方 `agy acp --stdio`（`session/list` / `load` / `new` / `prompt` / `cancel`），并支持把只读桌面会话一键接力到新的 ACP 会话；
    - **Antigravity 桌面端** (`readonly`)：严格只读监听本地桌面会话 `transcript.jsonl` 日志提供实时进展与产物查看；

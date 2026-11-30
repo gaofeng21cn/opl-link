@@ -76,9 +76,20 @@ OPL Link 让你的 iPhone 和 iPad 随时接管自己电脑上的 AI 工作流�
 
 ## 快速开始
 
-### 方式一：独立轻量后台 `OPL Link Host`（推荐，不用常开 OPL App）
+### 方式一：macOS 原生菜单栏助手 `OPL Link.app`（推荐，零命令行）
 
-适合 macOS 日常后台待命，以及无图形界面的 Linux 工作站 / GPU 服务器：
+在 macOS 上直接打开轻量原生菜单栏助手 **`OPL Link.app`**（源码位于 `Sources/OPLLinkMenuBar/`，可通过 `scripts/build-macos-app.sh` 一键打包），自动拉起并托管唯一的 `opl-link-host` 后台，无需终端敲命令：
+
+- **点击即连**：一键复用本机 OPL 登录态、支持邮箱密码/2FA 直接登录 OPL 账号，或在弹窗内直接展示 120 秒配对二维码与安全指纹，管理已配对手机与开机自启。
+- **按引擎单独开关**：Codex、Antigravity CLI、Antigravity 桌面（只读）与 OPL DSH 状态一目了然、随时单独启停。
+- **与 OPL App 的“四态单图标协同”**：
+  - **只用 OPL App（不开常驻远程）**：保留 OPL App 原生托盘图标，退出即彻底退出、零残留后台；
+  - **只用 OPL Link（未开 OPL App）**：右上角只显示简洁双相接几何环（带连接中/已暂停/需登录徽标），弹窗无任何冗余内容；
+  - **两者都用（单图标智能合并）**：OPL App 自动让出重复托盘，右上角合成「环内实心核心」单一图标，点开顶部自带 OPL App 快捷操控条；退出 OPL App 后主程序立刻释放内存，同一图标原地切回远程图标继续保持手机在线。
+
+### 方式二：Linux 无界面工作站 / 服务器命令行（`opl-link-host`）
+
+适合 GPU 工作站或无图形界面的服务器环境：
 
 ```sh
 cd host
@@ -96,11 +107,11 @@ node dist/cli.js service install
 node dist/cli.js pair
 ```
 
-### 方式二：继续使用 One Person Lab App 内置入口
+### 方式三：从 One Person Lab App 设置页一键开启
 
-1. **电脑端保持 OPL App 运行**：在电脑打开 [One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app) 并登录 OPL Gateway 账号（默认开启「手机访问」）。
-2. **手机端登录同一账号**：在 iPhone 或 iPad 打开 OPL Link 登录**同一 OPL Gateway 账号**即可自动发现连接，也支持扫描 120 秒一次性配对二维码。
-3. **随时随地续接工作**：点开任意项目对话、处理审批或切换回前台自动增量同步。
+1. **在电脑打开 [One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app)** 并进入「设置 → **OPL Link**」。
+2. **随时无缝切换常驻**：可保持传统“随 App 启停”，或一键打开 **「退出 OPL App 后保持手机在线（状态栏常驻）」**，由同一个独立后台接管，手机不会看到两台重复电脑。
+3. **手机端登录同一账号**：在 iPhone 或 iPad 打开 OPL Link 登录同一 OPL 账号即可自动发现电脑，也可随时扫描 120 秒一次性配对二维码。
 
 > **免配置自动选路**：自动优先局域网或 P2P 直连（`WebRTC DataChannel`），必要时切至 TURN，再兜底加密 WSS Relay——无需配置 VPN、路由器端口映射或公网域名。
 

@@ -58,15 +58,19 @@ export class MultiHarnessRouter extends EventEmitter {
   private readonly adapters = new Map<string, HarnessAdapter>();
   private readonly owners = new Map<string, string>();
   private readonly requests = new Map<string, string>();
-  constructor(adapters: HarnessAdapter[] = [], readonly cwd = process.cwd()) {
+  private enabledIds?: Set<string>;
+  private lifecycle = Promise.resolve();
+  constructor(adapters: HarnessAdapter[] = [], readonly cwd = process.cwd(), enabledIds?: string[]) {
     super();
     for (const adapter of adapters) this.register(adapter);
+    if (enabledIds !== undefined) this.enabledIds = this.validateEnabledIds(enabledIds);
   }
   register(adapter: HarnessAdapter) {
     const { id } = adapter.descriptor();
     if (this.adapters.has(id)) throw new Error("Duplicate Harness: " + id);
     this.adapters.set(id, adapter);
     adapter.on("event", (event: OwnerEvent) => {
+      if (!this.isEnabled(id)) return;
       const threadId = event.params.threadId || string(fields(event.params.params).threadId);
       if (threadId) this.remember(threadId, id);
       if (event.method === "codex/server-request") this.rememberRequest(event.params.id, id);
@@ -80,46 +84,92 @@ export class MultiHarnessRouter extends EventEmitter {
   }
   private requestKey(id: unknown) { return typeof id + ":" + String(id); }
   private rememberRequest(id: unknown, owner: string) {
-    if (typeof id === "string" || typeof id === "number") this.requests.set(this.requestKey(id), owner);
+    if (this.isEnabled(owner) && (typeof id === "string" || typeof id === "number")) this.requests.set(this.requestKey(id), owner);
   }
   private ordered() {
     return [...this.adapters.values()].sort((a, b) => this.priority(a.descriptor().id) - this.priority(b.descriptor().id));
   }
   private priority(id: string) { const rank = ORDER.indexOf(id); return rank < 0 ? ORDER.length : rank; }
   private remember(id: string, owner: string) {
+    if (!this.isEnabled(owner)) return;
     const current = this.owners.get(id);
     if (current === undefined || this.priority(owner) < this.priority(current)) this.owners.set(id, owner);
     if (this.owners.size > 20_000) this.owners.delete(this.owners.keys().next().value!);
   }
-  harnesses() { return this.ordered().map(adapter => adapter.descriptor()); }
-  async start() { await Promise.allSettled(this.ordered().map(adapter => adapter.start())); }
-  async stop() { await Promise.allSettled(this.ordered().map(adapter => adapter.stop())); }
+  private isEnabled(id: string) { return this.enabledIds?.has(id) ?? true; }
+  private requireEnabled(id: string) {
+    if (!this.isEnabled(id)) throw new LinkError("link_harness_disabled", "Enable this Harness in OPL Link settings", 403);
+  }
+  private enabledAdapters() { return this.ordered().filter(adapter => this.isEnabled(adapter.descriptor().id)); }
+  private validateEnabledIds(ids: string[]) {
+    if (ids.some(id => !this.adapters.has(id))) throw new LinkError("invalid_link_harness", "Choose registered Harness IDs");
+    return new Set(ids);
+  }
+  private transition(run: () => Promise<void>) {
+    const result = this.lifecycle.then(run);
+    this.lifecycle = result.catch(() => {});
+    return result;
+  }
+  harnesses() {
+    return this.ordered().map(adapter => {
+      const descriptor = adapter.descriptor();
+      const enabled = this.isEnabled(descriptor.id);
+      return { ...descriptor, enabled, ...(!enabled ? { online: false, statusDetail: "Disabled in host settings" } : {}) };
+    });
+  }
+  start() {
+    return this.transition(async () => { await Promise.allSettled(this.enabledAdapters().map(adapter => adapter.start())); });
+  }
+  stop() {
+    return this.transition(async () => { await Promise.allSettled(this.enabledAdapters().map(adapter => adapter.stop())); });
+  }
+  async setEnabledHarnesses(ids: string[]): Promise<void> {
+    const next = this.validateEnabledIds(ids);
+    await this.transition(async () => {
+      const previous = new Set(this.enabledAdapters().map(adapter => adapter.descriptor().id));
+      this.enabledIds = next;
+      for (const [id, owner] of this.owners) if (!next.has(owner)) this.owners.delete(id);
+      for (const [id, owner] of this.requests) if (!next.has(owner)) this.requests.delete(id);
+      await Promise.allSettled(this.ordered().map(async adapter => {
+        const { id } = adapter.descriptor();
+        if (next.has(id) && !previous.has(id)) await adapter.start();
+        else if (!next.has(id) && previous.has(id)) await adapter.stop();
+      }));
+      this.emit("event", { method: "harnesses/changed", params: { harnesses: this.harnesses() } });
+    });
+  }
 
   private adapter(id: string): HarnessAdapter {
     const adapter = this.adapters.get(id);
     if (!adapter) throw new LinkError("link_harness_not_found", "Unknown Harness", 404);
+    this.requireEnabled(id);
     return adapter;
   }
   private online(adapter: HarnessAdapter) {
     const descriptor = adapter.descriptor();
+    this.requireEnabled(descriptor.id);
     if (!descriptor.online) throw new LinkError("link_harness_offline", descriptor.statusDetail ?? "Harness is offline", 503);
     return adapter;
   }
   private writable(adapter: HarnessAdapter) {
+    this.requireEnabled(adapter.descriptor().id);
     if (adapter.descriptor().mode === "readonly") throw new LinkError("link_harness_readonly", "This Harness is read-only", 403);
     return this.online(adapter);
   }
 
   async listThreads(query: ThreadQuery = {}) {
-    const adapters = query.harnessId ? [this.adapter(query.harnessId)] : this.ordered();
+    const adapters = query.harnessId ? [this.adapter(query.harnessId)] : this.enabledAdapters();
     const results = await Promise.allSettled(adapters.filter(adapter => adapter.descriptor().online)
       .map(async adapter => (await adapter.listThreads(query)).data.map(thread => this.tag(thread, adapter))));
-    const threads = results.flatMap(result => result.status === "fulfilled" ? result.value : []);
+    if (query.harnessId) this.requireEnabled(query.harnessId);
+    const threads = results.flatMap(result => result.status === "fulfilled" ? result.value : [])
+      .filter(thread => this.isEnabled(thread.harnessId));
     return { data: queryThreads(threads, query) };
   }
 
   private tag(thread: CanonicalThread, adapter: HarnessAdapter): CanonicalThread {
     const { id, kind, name, mode } = adapter.descriptor();
+    this.requireEnabled(id);
     this.remember(thread.id, id);
     return { ...thread, harnessId: id, harnessKind: kind, harnessName: name, readOnly: mode === "readonly" };
   }
@@ -129,11 +179,14 @@ export class MultiHarnessRouter extends EventEmitter {
     const cached = this.owners.get(threadId);
     if (cached) return { adapter: this.adapter(cached) };
     let failure: unknown;
-    for (const adapter of this.ordered().filter(adapter => adapter.descriptor().online)) {
+    for (const adapter of this.enabledAdapters()) {
+      if (!this.isEnabled(adapter.descriptor().id) || !adapter.descriptor().online) continue;
       try {
         const thread = this.tag(await adapter.readThread(threadId), adapter);
         return { adapter, thread };
-      } catch (error) { if (!NOT_FOUND.has(string(fields(error).code))) failure ??= error; }
+      } catch (error) {
+        if (this.isEnabled(adapter.descriptor().id) && !NOT_FOUND.has(string(fields(error).code))) failure ??= error;
+      }
     }
     if (failure) throw failure;
     throw threadNotFound();
@@ -141,6 +194,7 @@ export class MultiHarnessRouter extends EventEmitter {
 
   async readThread(threadId: string, harnessId?: string) {
     const { adapter, thread } = await this.resolveThread(threadId, harnessId);
+    this.requireEnabled(adapter.descriptor().id);
     return thread ?? this.tag(await this.online(adapter).readThread(threadId), adapter);
   }
   async workspace(threadId: string, harnessId?: string) {
@@ -150,6 +204,7 @@ export class MultiHarnessRouter extends EventEmitter {
   }
   async download(threadId: string, path: string, harnessId?: string) {
     const { adapter, workspace } = await this.workspace(threadId, harnessId);
+    this.requireEnabled(adapter.descriptor().id);
     return adapter.downloadWorkspaceFile ? adapter.downloadWorkspaceFile(threadId, path) : workspace.download(path);
   }
 
@@ -166,7 +221,7 @@ export class MultiHarnessRouter extends EventEmitter {
     if (harnessId) return this.writable(this.adapter(harnessId));
     if (threadId) return this.writable((await this.resolveThread(threadId)).adapter);
     if (method === "startTurn") {
-      const candidate = this.ordered().find(adapter => adapter.descriptor().online && adapter.descriptor().mode === "readwrite" && adapter.startTurn);
+      const candidate = this.enabledAdapters().find(adapter => adapter.descriptor().online && adapter.descriptor().mode === "readwrite" && adapter.startTurn);
       if (candidate) return candidate;
       throw unsupported();
     }
@@ -189,6 +244,7 @@ export class MultiHarnessRouter extends EventEmitter {
       .slice(-16).join("\n\n").slice(-24_000);
     const handoff = adapter.handoffFromReadOnly;
     if (!handoff) throw unsupported();
+    this.writable(adapter);
     const result = await handoff.call(adapter, { threadId: thread.id, title: thread.name, workspace: thread.workspace || thread.cwd, summary }, input);
     this.remember(result.threadId, adapter.descriptor().id);
     return { ...result, accepted: true };
@@ -197,6 +253,7 @@ export class MultiHarnessRouter extends EventEmitter {
   async invoke(method: LinkMethod, payload: Fields = {}, inputs?: Fields[], admitted?: HarnessAdapter): Promise<unknown> {
     validatePayload(method, payload);
     const harnessId = string(payload.harnessId) || undefined;
+    if (harnessId) this.adapter(harnessId);
     const threadId = () => required(payload.threadId, "threadId");
     switch (method) {
       case "listThreads": return this.listThreads(payload as ThreadQuery);
@@ -211,13 +268,16 @@ export class MultiHarnessRouter extends EventEmitter {
       case "readCodexModels": {
         const adapter = this.online(this.adapter(harnessId || "codex"));
         if (!adapter.readModels) throw unsupported();
-        return adapter.readModels();
+        const models = await adapter.readModels();
+        this.requireEnabled(adapter.descriptor().id);
+        return models;
       }
       case "listThreadWorkspace":
       case "readThreadWorkspaceFile":
       case "readThreadWorkspaceGit": {
         const id = threadId();
         const { adapter, workspace } = await this.workspace(id, harnessId);
+        this.requireEnabled(adapter.descriptor().id);
         if (method === "listThreadWorkspace") {
           const relativePath = string(payload.relativePath);
           return adapter.listWorkspace ? adapter.listWorkspace(id, relativePath) : workspace.list(relativePath);
@@ -229,7 +289,7 @@ export class MultiHarnessRouter extends EventEmitter {
         return adapter.readWorkspaceGit ? adapter.readWorkspaceGit(id) : workspace.git();
       }
     }
-    const adapter = admitted ? this.writable(admitted) : await this.approveTarget(method, payload);
+    const adapter = this.writable(admitted ?? await this.approveTarget(method, payload));
     const input: TurnInput = { threadId: string(payload.threadId) || undefined, cwd: string(payload.cwd) || this.cwd,
       prompt: string(payload.prompt), model: string(payload.model) || undefined, reasoningEffort: string(payload.reasoningEffort) || undefined, inputs };
     switch (method) {
@@ -261,14 +321,16 @@ export class MultiHarnessRouter extends EventEmitter {
   }
 
   private async pendingRequests(harnessId?: string) {
-    const candidates = harnessId ? [this.adapter(harnessId)] : this.ordered();
+    const candidates = harnessId ? [this.adapter(harnessId)] : this.enabledAdapters();
     const results = await Promise.allSettled(candidates.filter(adapter => adapter.descriptor().online && adapter.listPendingServerRequests)
       .map(async adapter => (await adapter.listPendingServerRequests!()).map(request => {
         const id = adapter.descriptor().id;
         this.rememberRequest(request.id, id);
         return { ...request, harnessId: id };
       })));
-    return results.flatMap(result => result.status === "fulfilled" ? result.value : []);
+    if (harnessId) this.requireEnabled(harnessId);
+    return results.flatMap(result => result.status === "fulfilled" ? result.value : [])
+      .filter(request => this.isEnabled(request.harnessId));
   }
   private async respond(adapter: HarnessAdapter, payload: Fields) {
     if (!adapter.listPendingServerRequests || !adapter.respondToServerRequest) throw unsupported();
@@ -288,6 +350,7 @@ export class MultiHarnessRouter extends EventEmitter {
         throw new LinkError("link_approval_diff_unavailable", "Review the full change in Codex before approving", 403);
       }
     }
+    this.writable(adapter);
     return adapter.respondToServerRequest(request.id, result);
   }
 
