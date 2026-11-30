@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { errorCode, privateDirectory } from "./runtime.js";
 import { LinkError } from "./types.js";
@@ -11,6 +11,32 @@ const LAUNCH_LABEL = "com.onepersonlab.link-host";
 const SYSTEMD_UNIT = "opl-link-host.service";
 export type ServiceAction = "install" | "uninstall" | "start" | "stop" | "restart" | "status";
 export interface ServiceOptions { node: string; cli: string; dataDir: string; args?: string[]; path?: string; cwd?: string }
+export interface ServiceBehavior { deferStart?: boolean }
+
+export function normalizeServicePath(
+  rawPath: string | undefined,
+  home = homedir(),
+  platform: NodeJS.Platform = process.platform
+): string | undefined {
+  if (platform === "win32") return rawPath;
+  const existing = (rawPath ?? "").split(delimiter).filter(Boolean);
+  const standard = [
+    join(home, ".local", "bin"),
+    ...(platform === "darwin" ? ["/opt/homebrew/bin"] : []),
+    "/usr/local/bin",
+    "/usr/bin",
+    "/bin",
+  ];
+  const seen = new Set<string>();
+  const merged: string[] = [];
+  for (const entry of [...existing, ...standard]) {
+    if (!seen.has(entry)) {
+      seen.add(entry);
+      merged.push(entry);
+    }
+  }
+  return merged.join(delimiter);
+}
 
 function argumentsFor(options: ServiceOptions) {
   return [options.node, options.cli, "start", "--data-dir", options.dataDir, ...options.args ?? []];
@@ -57,7 +83,13 @@ export function systemdServiceUnit(options: ServiceOptions) {
   ].join("\n");
 }
 
-export async function manageService(action: ServiceAction, options: ServiceOptions, platform = process.platform, home = homedir()) {
+export async function manageService(
+  action: ServiceAction,
+  options: ServiceOptions,
+  platform = process.platform,
+  home = homedir(),
+  behavior: ServiceBehavior = {}
+) {
   if (platform !== "darwin" && platform !== "linux") throw new LinkError("link_platform_unsupported", "Service management supports macOS and Linux");
   const mac = platform === "darwin";
   const file = mac ? join(home, "Library", "LaunchAgents", LAUNCH_LABEL + ".plist")
@@ -80,6 +112,13 @@ export async function manageService(action: ServiceAction, options: ServiceOptio
     if (mac) await privateDirectory(options.dataDir);
     await mkdir(dirname(file), { recursive: true });
     if (existing === undefined) await writeFile(file, value, { mode: 0o600, flag: "wx" });
+    if (behavior.deferStart) {
+      if (!mac) {
+        await control("daemon-reload");
+        await control("enable", SYSTEMD_UNIT);
+      }
+      return { file, installed: true, handoff: true };
+    }
     if (mac) await start();
     else { await control("daemon-reload"); await control("enable", "--now", SYSTEMD_UNIT); }
     return { file, installed: true };

@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { execFile } from "node:child_process";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { launchAgentPlist, systemdServiceUnit } from "../dist/service-manager.js";
+import { launchAgentPlist, manageService, normalizeServicePath, systemdServiceUnit } from "../dist/service-manager.js";
 import { temporary } from "./helpers.ts";
 
 const run = promisify(execFile);
@@ -39,5 +39,28 @@ test("systemd user unit quotes arguments and escapes expansion syntax", () => {
   assert.match(service, /^Environment="PATH=\/usr\/bin:\/usr\/local\/bin"$/m);
   assert.match(service, /^WantedBy=default\.target$/m);
   assert.match(service, /^UMask=0077$/m);
+});
+
+test("normalizeServicePath preserves existing PATH and appends local cli directories without duplicates", () => {
+  const normalized = normalizeServicePath("/usr/bin:/opt/homebrew/bin:/usr/bin", "/Users/example", "darwin");
+  assert.ok(normalized);
+  const parts = normalized.split(":");
+  assert.equal(parts[0], "/usr/bin");
+  assert.equal(parts[1], "/opt/homebrew/bin");
+  assert.ok(parts.includes("/Users/example/.local/bin"));
+  assert.ok(parts.includes("/usr/local/bin"));
+  assert.equal(parts.filter(p => p === "/usr/bin").length, 1);
+  assert.equal(parts.filter(p => p === "/opt/homebrew/bin").length, 1);
+});
+
+test("manageService install with deferStart writes darwin launchd plist without invoking launchctl", async t => {
+  const home = await temporary(t);
+  const dataDir = join(home, ".opl-link-host");
+  const result = await manageService("install", { ...options, dataDir }, "darwin", home, { deferStart: true });
+  assert.equal(result.installed, true);
+  assert.equal("handoff" in result ? result.handoff : false, true);
+  const written = await readFile(result.file, "utf8");
+  assert.match(written, /com\.onepersonlab\.link-host/);
+  assert.match(written, /ProgramArguments/);
 });
 

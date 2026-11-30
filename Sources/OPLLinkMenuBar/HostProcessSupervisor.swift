@@ -164,9 +164,8 @@ public enum HostProcessSupervisor {
         process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
         var env = ProcessInfo.processInfo.environment
         let nodeDir = URL(fileURLWithPath: node).deletingLastPathComponent().path
-        let basePath = env["PATH"] ?? "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
-        let extendedPath = "\(nodeDir):/opt/homebrew/bin:/usr/local/bin:\(basePath)"
-        env["PATH"] = extendedPath
+        env["PATH"] = buildDaemonPATH(nodeBinary: node, basePath: env["PATH"])
+        _ = nodeDir // keep explicit intent clear in buildDaemonPATH call
         if env["OPL_LINK_HOST_CLI"] == nil {
             env["OPL_LINK_HOST_CLI"] = cliURL.path
         }
@@ -189,6 +188,33 @@ public enum HostProcessSupervisor {
             try await Task.sleep(nanoseconds: 200_000_000)
         }
         throw ControlSocketError(code: "link_host_start_timeout", message: "后台服务启动超时，请点击「查看日志」排查。")
+    }
+
+    public static func buildDaemonPATH(
+        nodeBinary: String,
+        basePath: String?,
+        homeDirectory: String = FileManager.default.homeDirectoryForCurrentUser.path
+    ) -> String {
+        let nodeDir = URL(fileURLWithPath: nodeBinary).deletingLastPathComponent().path
+        let preferred = [
+            nodeDir,
+            URL(fileURLWithPath: homeDirectory).appendingPathComponent(".local/bin").path,
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+        ]
+        let inherited = (basePath ?? "")
+            .split(separator: ":")
+            .map(String.init)
+            .filter { !$0.isEmpty }
+        let systemFallback = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+        var seen = Set<String>()
+        var result: [String] = []
+        for entry in preferred + inherited + systemFallback where !entry.isEmpty {
+            if seen.insert(entry).inserted {
+                result.append(entry)
+            }
+        }
+        return result.joined(separator: ":")
     }
 }
 #endif
