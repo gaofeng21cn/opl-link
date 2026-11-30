@@ -2,6 +2,7 @@ import { x25519 } from "@noble/curves/ed25519";
 import { base64url, randomBytes, unbase64url, utf8 } from "./encoding.ts";
 import { LinkAPI } from "./link-api.ts";
 import { RelayTransport, type RelayTransportOptions } from "./relay-transport.ts";
+import type { TransportStats } from "./relay-transport.ts";
 import type {
   AccountHostSummary, AccountHosts, ClientDevice, EnrollmentCredentials, LoginResult, SessionRevocation, SignedInSession,
 } from "./types.ts";
@@ -53,6 +54,29 @@ export class BrowserSession {
   }
 
   get clientDeviceId() { return this.deviceId; }
+
+  transportStats(): TransportStats {
+    const stats = [...this.connections.values()].map(connection => connection.api?.transportStats()).filter(Boolean) as TransportStats[];
+    if (stats.length === 0) {
+      return {
+        mode: "relay", state: "idle", connectedAt: null,
+        connectionSentBytes: 0, connectionReceivedBytes: 0, connectionRelayBytes: 0,
+        sessionSentBytes: 0, sessionReceivedBytes: 0, sessionRelayBytes: 0,
+      };
+    }
+    const connected = stats.filter(value => value.state === "connected");
+    return {
+      mode: "relay",
+      state: connected.length ? "connected" : "connecting",
+      connectedAt: connected.map(value => value.connectedAt).filter((value): value is number => value !== null).sort((a, b) => a - b)[0] ?? null,
+      connectionSentBytes: stats.reduce((total, value) => total + value.connectionSentBytes, 0),
+      connectionReceivedBytes: stats.reduce((total, value) => total + value.connectionReceivedBytes, 0),
+      connectionRelayBytes: stats.reduce((total, value) => total + value.connectionRelayBytes, 0),
+      sessionSentBytes: stats.reduce((total, value) => total + value.sessionSentBytes, 0),
+      sessionReceivedBytes: stats.reduce((total, value) => total + value.sessionReceivedBytes, 0),
+      sessionRelayBytes: stats.reduce((total, value) => total + value.sessionRelayBytes, 0),
+    };
+  }
 
   login(email: string, password: string) {
     return this.request<LoginResult>("/api/auth/login", { email, password });

@@ -39,3 +39,9 @@ DSH Go 是主要视觉参考：中性阅读底色、克制蓝色操作、清晰�
 界面使用 SwiftUI 与系统组件，最低 iOS 17，适配 iPhone / iPad、浅色/深色、Dynamic Type 与 VoiceOver。折叠或展开时按照当前窗口可用空间调整单栏/双栏，沿用同一设备、对话、草稿和请求；iPhone Duo 内外屏由实际模拟器验证，布局不依赖机型或设备 idiom。具体视觉与交互规则见 [DESIGN.md](../DESIGN.md)。
 
 对话顶栏的文件按钮直接打开当前对话的工作区文件。前台 Wi-Fi／蜂窝网络路径变化后重建加密连接并重新同步；草稿保留，结果未知的业务动作不自动重发。
+
+## Cloud Web 目录与连接状态
+
+Cloud Web 当前使用浏览器到 `link.medopl.com` 的 Noise 加密 WSS 中转。界面在电脑名称旁显示“中转”，并显示本次连接、当前 Link 会话和中转流量的本地统计。浏览器端没有实现 WebRTC，因此不显示局域网直连、互联网直连或 TURN。原生客户端按实际 ICE 证据显示局域网直连、互联网直连、TURN 中继或兼容中转。
+
+对话目录的 Harness 筛选入口保留，AGY CLI 与 AGY Desktop 统一显示为“AGY”。对话行只显示标题、运行状态和相对时间。项目less 对话按 canonical Harness 分到各自的“临时对话”组，工作目录只用于识别临时会话，不能生成项目。最近和归档严格使用 `archived` 字段。DSH 没有原生归档字段时，Host 在私有元数据中保存 DSH thread ID 的 OPL Link 归档投影，不修改 DSH session 日志。

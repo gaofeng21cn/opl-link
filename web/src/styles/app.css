@@ -582,6 +582,14 @@ dialog::backdrop {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.host-trigger-path {
+  flex-shrink: 0;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--inset);
+  color: var(--muted);
+  font-size: 11px;
+}
 .host-trigger-caret {
   width: 14px;
   height: 14px;
@@ -942,6 +950,22 @@ dialog::backdrop {
   border-radius: 999px;
   font-size: 12px;
   color: var(--muted);
+}
+
+.transport-usage {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  background: var(--inset);
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.transport-usage strong {
+  color: var(--ink-secondary);
+  font-weight: 600;
 }
 
 /* Message stream & welcome hero */

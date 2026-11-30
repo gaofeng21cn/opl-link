@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import {
   BrowserSession, HostError, LinkAPI, type AccountHostSummary, type BootstrapResponse, type Fields,
   type HarnessDescriptor, type OwnerEvent, type PendingServerRequest, type ThreadItem, type ThreadSnapshot,
-  type ThreadSummary, type ThreadTurn,
+  type ThreadSummary, type ThreadTurn, type TransportStats,
 } from "./protocol/index.ts";
 import { ApprovalDialog } from "./components/ApprovalDialog.tsx";
 import { Composer } from "./components/Composer.tsx";
@@ -15,8 +15,8 @@ import { MarkdownView } from "./components/MarkdownView.tsx";
 import { SignInView } from "./components/SignInView.tsx";
 import { WorkspaceInspector } from "./components/WorkspaceInspector.tsx";
 import {
-  describeProcessItem, extractText, formatHarnessShortName, formatRelativeTime, groupThreads, groupTurnItems,
-  hostsEquivalent, normalizeDisplayHosts, normalizeModels, pickPreferredHost, prependOlderTurns,
+  describeProcessItem, extractText, formatRelativeTime, groupThreads, groupTurnItems,
+  harnessFilterOptions, hostsEquivalent, matchesHarnessFilter, normalizeDisplayHosts, normalizeModels, pickPreferredHost, prependOlderTurns,
   resolveEffortChoices, sanitizeDisplayText, supportsHarnessModels, syncNewHarnessWithFilter, threadDisplayInfo,
   type ModelChoice,
 } from "./ui-helpers.ts";
@@ -188,6 +188,16 @@ function connectionStatusText(state: ConnectionState, hasCachedData: boolean): {
   }
 }
 
+function transportLabel(mode: TransportStats["mode"]): string {
+  return mode === "relay" ? "中转" : mode;
+}
+
+function formatByteCount(value: number): string {
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(value < 10 * 1024 ? 1 : 0)} KB`;
+  return `${(value / (1024 * 1024)).toFixed(value < 10 * 1024 * 1024 ? 1 : 0)} MB`;
+}
+
 function hidePopoverSafe(el: HTMLDivElement | null) {
   if (!el) return;
   try {
@@ -214,6 +224,7 @@ export default function App() {
   const [selectedHostId, setSelectedHostId] = useState<string | null>(null);
 
   const [api, setApi] = useState<LinkAPI | null>(null);
+  const [transportStats, setTransportStats] = useState<TransportStats | null>(null);
   const [connectionState, setConnectionState] = useState<ConnectionState>("idle");
   const [bootstrap, setBootstrap] = useState<BootstrapResponse | null>(null);
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
@@ -504,6 +515,24 @@ export default function App() {
   }, [accountEmail, selectedHostId, activeHostOnline, activeHostName, session, ensureHostCache, refreshActiveTail, refreshDirectoryAndRequests]);
 
   const harnesses = bootstrap?.harnesses ?? [];
+  const harnessFilterEntries = useMemo(() => harnessFilterOptions(harnesses), [harnesses]);
+
+  useEffect(() => {
+    if (!api) {
+      setTransportStats(null);
+      return;
+    }
+    let active = true;
+    const refresh = () => {
+      if (active) setTransportStats(session.transportStats());
+    };
+    refresh();
+    const timer = setInterval(refresh, 1000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [api, connectionState, session]);
 
   const activeHarness: HarnessDescriptor | null = useMemo(() => {
     if (threadSnapshot) {
@@ -765,7 +794,7 @@ export default function App() {
     const q = searchTerm.trim().toLowerCase();
     return threads.filter(t => {
       if (Boolean(t.archived) !== showArchived) return false;
-      if (harnessFilter !== "all" && t.harnessId !== harnessFilter) return false;
+      if (!matchesHarnessFilter(t.harnessId, harnessFilter)) return false;
       if (!q) return true;
       return t.name.toLowerCase().includes(q)
         || t.preview.toLowerCase().includes(q)
@@ -827,6 +856,7 @@ export default function App() {
           >
             <IconMonitor className="host-trigger-icon" />
             <span className="host-trigger-name">{activeHost?.name ?? "未发现电脑"}</span>
+            {activeHost && transportStats && <span className="host-trigger-path">{transportLabel(transportStats.mode)}</span>}
             {activeHost && !activeHost.online && <span className="status-dot" aria-label="离线" />}
             <IconChevronDown className="host-trigger-caret" />
           </button>
@@ -935,16 +965,16 @@ export default function App() {
               >
                 全部
               </button>
-              {harnesses.map(h => (
+              {harnessFilterEntries.map(entry => (
                 <button
-                  key={h.id}
+                  key={entry.id}
                   type="button"
-                  className={`seg-item${harnessFilter === h.id ? " active" : ""}${h.online ? "" : " is-offline"}`}
-                  aria-pressed={harnessFilter === h.id}
-                  title={`${h.name}${h.mode === "readonly" ? "（只读）" : ""}${h.online ? "" : "（离线）"}`}
-                  onClick={() => handleSelectFilter(h.id)}
+                  className={`seg-item${harnessFilter === entry.id ? " active" : ""}${entry.online ? "" : " is-offline"}`}
+                  aria-pressed={harnessFilter === entry.id}
+                  title={`${entry.label}${entry.mode === "readonly" ? "（只读）" : ""}${entry.online ? "" : "（离线）"}`}
+                  onClick={() => handleSelectFilter(entry.id)}
                 >
-                  <span>{formatHarnessShortName(h)}</span>
+                  <span>{entry.label}</span>
                 </button>
               ))}
             </div>
@@ -1010,10 +1040,6 @@ export default function App() {
                               {item.status?.type === "active" && <span className="status-dot running" aria-label="运行中" />}
                             </div>
                             <div className="thread-item-meta">
-                              <span>
-                                {formatHarnessShortName({ id: item.harnessId, name: item.harnessName })}
-                                {item.readOnly ? " · 只读" : ""}
-                              </span>
                               <span className="tabular">{formatRelativeTime(item.updatedAt)}</span>
                             </div>
                           </button>
@@ -1077,6 +1103,13 @@ export default function App() {
               <span className="e2ee-pill" title="Noise IK 端到端加密隧道已建立">
                 <IconShieldLock />
                 <span className="e2ee-label">Noise E2EE</span>
+              </span>
+            )}
+            {transportStats && (
+              <span className="transport-usage" title="浏览器本地统计，不代表云端账单流量">
+                <strong>{transportLabel(transportStats.mode)}</strong>
+                <span>本次 {formatByteCount(transportStats.connectionRelayBytes)}</span>
+                <span>会话 {formatByteCount(transportStats.sessionRelayBytes)}</span>
               </span>
             )}
             {threadSnapshot && api && selectedHostId && (

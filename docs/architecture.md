@@ -87,3 +87,11 @@ SSE 复用原有 UTF-8 字节 parser，保留 LF/CRLF 空行边界。达到 64 M
 ### 上游 `f214c5a` Host-grant 适配边界
 
 固定的上游 `f214c5a` DSH Remote Gateway 尚未提供内置 Host-grant 授权回调，因此 `service/src/grant-control.ts` 组合了公开的 peer Map 注册点与 WebSocket `EventEmitter` 消息监听器：仅在 `connect.request` 前叠加精确的 OPL Host/client 授权检查，其余协议状态机与连接生命周期完全委托给原始监听器处理。若检测到监听注册顺序漂移会按 fail-closed 拒连；待上游提供原生授权回调时再替换该适配器。socket 替换、迟到帧、监听异常与撤销均有对应自动化测试，日志中抑制 socket 地址且不记录 SDP/ICE 凭据或内容。
+
+## Cloud Web 连接观测与目录投影
+
+`web/src/protocol/RelayTransport` 是当前 Cloud Web 的唯一数据通道，路径固定为 `relay`。它按 WebSocket envelope 和加密 relay frame 的 UTF-8 字节累计入站、出站以及连接建立时间，`LinkAPI.transportStats()` 向页面提供只读观测。`BrowserSession` 按 Host 聚合当前连接统计，并在登录、退出和新连接时按合同重置边界。统计只在浏览器内存中存在，不进入业务 wire、服务端账单或对话内容。
+
+Cloud Web 的 Harness 筛选将 `antigravity-cli` 和 `antigravity-desktop` 归一为同一个 AGY 入口。临时对话分组 key 同时包含 `scratch` 和 canonical Harness ID，所以顶部合并筛选不会把不同 Harness 的临时会话混在一起。每行不重复渲染 Harness 或只读标签。
+
+DSH session 日志没有归档字段。`DshAdapter` 使用 Host 私有目录中的 owner-only JSON 元数据保存已归档的 session ID，读取时把该集合映射成 canonical `archived` 字段，`setArchived` 只修改元数据并发布目录刷新事件。DSH 日志仍是历史和正文权威。损坏或缺失的元数据按空集合处理，写入采用现有原子 `readPrivateJson`／`writePrivateJson`。

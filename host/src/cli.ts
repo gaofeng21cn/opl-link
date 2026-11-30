@@ -50,12 +50,12 @@ function chooseHarnesses(value: string) {
   if (ids.some(id => !HARNESS_IDS.includes(id))) throw new LinkError("invalid_link_harness", "Choose supported Harness IDs");
   return [...new Set(ids)];
 }
-function makeHarnesses(ids: string[], cwd: string) {
+function makeHarnesses(ids: string[], cwd: string, dataDir?: string) {
   return ids.map(id => {
     if (id === "codex") return new CodexAdapter({ cwd });
     if (id === "antigravity-cli") return new AntigravityCliAdapter({ cwd });
     if (id === "antigravity-desktop") return new AntigravityDesktopAdapter();
-    return new DshAdapter({ cwd });
+    return new DshAdapter({ cwd, dataDir });
   });
 }
 async function detectedHarnesses(adapters: ReturnType<typeof makeHarnesses>, router: MultiHarnessRouter, offline = false) {
@@ -177,7 +177,7 @@ async function start(config: Config) {
   const buildInfo = await readBuildInfo();
   const cwd = process.cwd();
   let settings = { ...config.saved, ...config.overrides };
-  const adapters = makeHarnesses([...HARNESS_IDS], cwd);
+  const adapters = makeHarnesses([...HARNESS_IDS], cwd, config.directory);
   const router = new MultiHarnessRouter(adapters, cwd, settings.enabledHarnesses);
   const hostName = process.env.OPL_LINK_HOST_NAME || hostname();
   let menuBarState: MenuBarState | undefined;
@@ -405,7 +405,7 @@ async function status(config: Config, live: boolean) {
   }
   const cwd = process.cwd();
   const settings = { ...config.saved, ...config.overrides };
-  const adapters = makeHarnesses([...HARNESS_IDS], cwd);
+  const adapters = makeHarnesses([...HARNESS_IDS], cwd, config.directory);
   const router = new MultiHarnessRouter(adapters, cwd, settings.enabledHarnesses);
   const [state, harnesses, service, account, buildInfo] = await Promise.all([
     readDeviceState(config.directory), detectedHarnesses(adapters, router, true), serviceSummary(config.service),

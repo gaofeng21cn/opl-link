@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   describeHarnessModelBehavior, formatEffortLabel, formatHarnessShortName, groupThreads, groupTurnItems,
-  hasReadableApprovalScope, hostsEquivalent, normalizeDisplayHosts, normalizeModels, parseMarkdownBlocks,
+  harnessFilterOptions, hasReadableApprovalScope, hostsEquivalent, matchesHarnessFilter, normalizeDisplayHosts, normalizeModels, parseMarkdownBlocks,
   pickPreferredHost, prependOlderTurns, resolveEffortChoices, sanitizeDisplayText, sanitizeExternalUrl,
   supportsHarnessModels, syncNewHarnessWithFilter, threadDisplayInfo, tokenizeInline,
 } from "../src/ui-helpers.ts";
@@ -67,15 +67,17 @@ test("groupThreads puts real projects above temporary conversations and disambig
     { id: "3", name: "C", preview: "", cwd: "/Users/me/archive/proj", workspace: "/Users/me/archive/proj", createdAt: 1, updatedAt: 20, archived: false, status: { type: "idle" }, harnessId: "antigravity-desktop", harnessKind: "antigravity", harnessName: "Antigravity 桌面", readOnly: true },
   ];
   const groups = groupThreads(threads);
-  assert.equal(groups.length, 3);
+  assert.equal(groups.length, 4);
   assert.equal(groups[0].label, "proj");
   assert.equal(groups[0].path, "/Users/me/archive/proj");
   assert.equal(groups[0].subtitle, "/Users/me/archive/proj");
   assert.equal(groups[1].label, "proj");
   assert.equal(groups[1].subtitle, "/Users/me/work/proj");
-  assert.equal(groups[2].key, "__scratch__");
+  assert.equal(groups[2].key, "scratch:dsh");
   assert.equal(groups[2].isProjectless, true);
-  assert.equal(groups[2].items.length, 2);
+  assert.equal(groups[2].items.length, 1);
+  assert.equal(groups[3].key, "scratch:codex");
+  assert.equal(groups[3].items.length, 1);
 
   const current: ThreadSnapshot = { ...threads[0], revision: "r2", hasOlderTurns: true, oldestTurnId: "t2", turns: [{ id: "t2", status: "completed", items: [] }] };
   const older: ThreadSnapshot = { ...threads[0], revision: "r1", hasOlderTurns: false, oldestTurnId: "t1", turns: [{ id: "t1", status: "completed", items: [] }, { id: "t2", status: "completed", items: [] }] };
@@ -185,9 +187,14 @@ test("normalizeModels, supportsHarnessModels and resolveEffortChoices respect ha
 
   assert.equal(describeHarnessModelBehavior(harnesses[1]), "沿用本机 Antigravity 默认模型");
   assert.equal(describeHarnessModelBehavior(harnesses[3]), "沿用本机 OPL DSH 默认配置");
-  assert.equal(formatHarnessShortName(harnesses[1]), "AGY CLI");
+  assert.equal(formatHarnessShortName(harnesses[1]), "AGY");
 
+  assert.deepEqual(harnessFilterOptions(harnesses).map(option => option.id), ["codex", "antigravity", "dsh"]);
+  assert.equal(harnessFilterOptions(harnesses).find(option => option.id === "antigravity")?.label, "AGY");
+  assert.equal(matchesHarnessFilter("antigravity-desktop", "antigravity"), true);
+  assert.equal(matchesHarnessFilter("dsh", "antigravity"), false);
   assert.equal(syncNewHarnessWithFilter("antigravity-cli", harnesses, "codex"), "antigravity-cli");
+  assert.equal(syncNewHarnessWithFilter("antigravity", harnesses, "codex"), "antigravity-cli");
   assert.equal(syncNewHarnessWithFilter("antigravity-desktop", harnesses, "codex"), "codex");
   assert.equal(syncNewHarnessWithFilter("all", harnesses, "dsh"), "dsh");
 });

@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { promisify } from "node:util";
 import { zstdDecompressSync } from "node:zlib";
-import { errorCode, findBinary } from "../runtime.js";
+import { errorCode, findBinary, privateDirectory, readPrivateJson, writePrivateJson } from "../runtime.js";
 import { LinkError, array, fields, string, threadNotFound } from "../types.js";
 import type { CanonicalThread, ConversationTurn, Fields, HarnessDescriptor, TimelineItem, ThreadQuery, TurnInput, TurnReceipt } from "../types.js";
 import { isInside } from "../workspace.js";
@@ -17,7 +17,7 @@ import { lines, parseLine, stopProcess } from "./process.js";
 const run = promisify(execFile);
 const MAX_FILE = 128 * 1024 * 1024;
 const FORMAT = ["session.v4.jsonl.zstd", "session.v4.jsonl", "session.v3.jsonl.zstd", "session.v3.jsonl", "session.jsonl"];
-const CAPABILITIES = ["listThreads", "readThread", ...WORKSPACE_CAPABILITIES];
+const CAPABILITIES = ["listThreads", "readThread", "setArchived", ...WORKSPACE_CAPABILITIES];
 
 function turnStatus(reason: unknown) {
   const value = string(reason);
@@ -63,14 +63,44 @@ export class DshAdapter extends AdapterEvents {
   private readonly active = new Map<string, ActiveRun>();
   private readonly runs = new Set<ActiveRun>();
   private readonly starting = new Set<string>();
+  private readonly metadataPath?: string;
+  private readonly archived = new Set<string>();
+  private archiveMetadataLoaded = false;
+  private archiveWrite = Promise.resolve();
   private stopped = false;
 
-  constructor(private readonly options: { home?: string; cwd?: string; env?: NodeJS.ProcessEnv } = {}) {
+  constructor(private readonly options: { home?: string; cwd?: string; env?: NodeJS.ProcessEnv; dataDir?: string } = {}) {
     super();
     this.home = options.home ?? this.env.DSH_HOME ?? join(homedir(), ".dsh");
+    this.metadataPath = options.dataDir ? join(options.dataDir, "dsh-archive.json") : undefined;
   }
   private get env() { return this.options.env ?? process.env; }
   private get root() { return join(this.home, "sessions"); }
+  private async loadArchiveMetadata() {
+    if (this.archiveMetadataLoaded) return;
+    this.archiveMetadataLoaded = true;
+    if (!this.metadataPath) return;
+    const value = await readPrivateJson(this.metadataPath, 256 * 1024).catch(error => {
+      if (errorCode(error) === "ENOENT") return undefined;
+      return undefined;
+    });
+    const ids = fields(value).archivedThreadIds;
+    if (Array.isArray(ids)) {
+      for (const id of ids) if (typeof id === "string" && safeSessionId(id)) this.archived.add(id);
+    }
+  }
+  private async persistArchiveMetadata() {
+    if (!this.metadataPath) return;
+    await privateDirectory(this.options.dataDir!);
+    await writePrivateJson(this.metadataPath, {
+      schema: "opl_link_dsh_archive.v1",
+      archivedThreadIds: [...this.archived].sort(),
+    });
+  }
+  private async withArchiveState(thread: CanonicalThread): Promise<CanonicalThread> {
+    await this.loadArchiveMetadata();
+    return { ...thread, archived: this.archived.has(thread.id) };
+  }
   async detect() {
     this.binary = await findBinary(this.env.OPL_DSH_BIN || "dsh", this.env);
     this.hasSessions = (await stat(this.root).catch(() => undefined))?.isDirectory() === true;
@@ -200,14 +230,17 @@ export class DshAdapter extends AdapterEvents {
   }
 
   async listThreads(query: ThreadQuery = {}) {
+    await this.loadArchiveMetadata();
     const threads = new Map<string, CanonicalThread>();
-    if (query.archived) return { data: [] };
     for (const file of await this.catalog()) {
-      const thread = await this.parse(file, false, false).catch(() => undefined);
+      const parsed = await this.parse(file, false, false).catch(() => undefined);
+      const thread = parsed ? await this.withArchiveState(parsed) : undefined;
       if (thread && !threads.has(thread.id)) threads.set(thread.id, thread);
       if (queryThreads([...threads.values()], query).length >= (query.limit ?? 100)) break;
     }
-    for (const [id, active] of this.active) if (active.thread) threads.set(id, { ...active.thread, turns: [] });
+    for (const [id, active] of this.active) if (active.thread) {
+      threads.set(id, { ...active.thread, turns: [], archived: this.archived.has(id) });
+    }
     return { data: queryThreads([...threads.values()], query) };
   }
   async readThread(id: string) {
@@ -221,16 +254,29 @@ export class DshAdapter extends AdapterEvents {
         throw error;
       });
       if (thread?.id === id) {
+        const archived = await this.withArchiveState(thread);
         if (live) {
-          const turns = new Map(thread.turns.map(turn => [turn.id, turn]));
+          const turns = new Map(archived.turns.map(turn => [turn.id, turn]));
           for (const turn of live.turns) if (!turns.has(turn.id)) turns.set(turn.id, turn);
-          return { ...thread, status: live.status, turns: [...turns.values()] };
+          return { ...archived, status: live.status, turns: [...turns.values()] };
         }
-        return thread;
+        return archived;
       }
     }
-    if (live) return structuredClone(live);
+    if (live) return this.withArchiveState(structuredClone(live));
     throw threadNotFound();
+  }
+
+  async setArchived(threadId: string, archived: boolean) {
+    if (!safeSessionId(threadId)) throw threadNotFound();
+    await this.readThread(threadId);
+    await this.loadArchiveMetadata();
+    if (archived) this.archived.add(threadId);
+    else this.archived.delete(threadId);
+    this.archiveWrite = this.archiveWrite.catch(() => {}).then(() => this.persistArchiveMetadata());
+    await this.archiveWrite;
+    this.publish(archived ? "thread/archived" : "thread/unarchived", { threadId });
+    return { threadId, archived };
   }
 
   async startTurn(input: TurnInput): Promise<TurnReceipt> {
