@@ -82,10 +82,19 @@ final class HostSession {
     var deviceName: String { connection?.displayName ?? (demo ? "演示 MacBook Pro" : "尚未连接") }
     var connectionStatus: String {
         if demo { return "示例数据，未连接电脑" }
-        if online { return "已连接" }
+        if online { return "已连接 · \(transportPathLabel)" }
         if connecting { return "正在连接…" }
         if reconnecting { return "正在重新连接…" }
         return "尚未连接"
+    }
+    var transportPathLabel: String {
+        switch transportEvidence?.selectedTransport {
+        case "lan": return "局域网直连"
+        case "p2p": return "互联网直连"
+        case "turn": return "TURN 中继"
+        case "relay": return "兼容中转"
+        default: return "正在确认连接方式"
+        }
     }
     var online: Bool { demo || projection.isSynchronized }
     var windowingSupported: Bool { capabilities.contains("readThreadWindow") || capabilities.contains("readThreadSlim") }

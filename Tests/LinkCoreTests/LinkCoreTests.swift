@@ -134,11 +134,20 @@ final class LinkCoreTests: XCTestCase {
         let groups = WorkspaceGroup.grouped(Conversation.directory(value))
         XCTAssertEqual(groups.count, 3)
         let recent = try XCTUnwrap(groups.first { $0.isProjectless })
-        XCTAssertEqual(recent.title, "临时对话")
+        XCTAssertEqual(recent.title, "临时对话 · Codex")
         XCTAssertEqual(Set(recent.conversations.map(\.id)), Set(["mac", "windows", "wsl", "explicit", "app", "none"]))
         let project = try XCTUnwrap(groups.first { $0.id == "project:project-123" })
         XCTAssertEqual(project.title, "Real project")
-        XCTAssertEqual(groups.last?.id, "projectless")
+        XCTAssertEqual(groups.last?.id, "projectless:codex")
+    }
+    func testTemporaryConversationsStaySeparatedByCanonicalHarness() throws {
+        let value = try JSONValue.decode(Data(#"{"data":[
+          {"id":"codex-temp","cwd":"/Users/test/Documents/Codex/one","harnessId":"codex","harnessKind":"codex"},
+          {"id":"dsh-temp","cwd":"/Users/test/Documents/Codex/two","harnessId":"dsh","harnessKind":"dsh","harnessName":"DSH"}
+        ]}"#.utf8))
+        let groups = WorkspaceGroup.grouped(Conversation.directory(value))
+        XCTAssertEqual(groups.map(\.id), ["projectless:codex", "projectless:dsh"])
+        XCTAssertEqual(groups.map(\.title), ["临时对话 · Codex", "临时对话 · DSH"])
     }
     func testApprovalDecisionsRespectOwnerAvailability() {
         func request(_ decisions: [String]) -> PendingRequest {

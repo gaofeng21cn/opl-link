@@ -65,8 +65,26 @@ public struct Conversation: Identifiable, Equatable, Codable, Sendable {
     public var harnessName: String?
     public var readOnly: Bool
     public var isProjectless: Bool { canonicalProjectID == nil && (isTemporaryWorkspace || workspace.isEmpty || Self.isManagedScratch(workspace)) }
-    public var projectKey: String { canonicalProjectID.map { "project:\($0)" } ?? (isProjectless ? "projectless" : "workspace:\(workspace)") }
-    public var projectName: String { isProjectless ? "临时对话" : projectLabel ?? URL(fileURLWithPath: canonicalProjectID ?? workspace).lastPathComponent }
+    public var projectKey: String {
+        if let canonicalProjectID { return "project:\(canonicalProjectID)" }
+        if isProjectless { return "projectless:\(harnessID ?? harnessKind ?? "codex")" }
+        return "workspace:\(workspace)"
+    }
+    public var projectName: String {
+        guard isProjectless else { return projectLabel ?? URL(fileURLWithPath: canonicalProjectID ?? workspace).lastPathComponent }
+        let harness = temporaryHarnessLabel
+        return harness.isEmpty ? "临时对话" : "临时对话 · \(harness)"
+    }
+    private var temporaryHarnessLabel: String {
+        switch harnessKind {
+        case "antigravity": return "AGY"
+        case "codex": return "Codex"
+        case "dsh": return "DSH"
+        default:
+            let name = harnessName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return name.isEmpty ? (harnessID ?? "Codex") : name
+        }
+    }
     public init(_ value: JSONValue) throws {
         guard let id = value["id"].string ?? value["threadId"].string else { throw LinkError.invalidResponse }
         self.id = id

@@ -231,7 +231,6 @@ struct RootView: View {
 
     @ViewBuilder private func directory(_ session: HostSession, groups suppliedGroups: [WorkspaceGroup]? = nil) -> some View {
         let groups = suppliedGroups ?? session.groups(matching: model.search, harnessKindFilter: model.harnessFilter)
-        let showBadges = session.multiHarnessSupported || model.availableHarnessKinds.count > 1
         if session === model.pairedSession, !session.demo {
             Section {
                 Label(session.connectionStatus, systemImage: session.online ? "link" : "wifi.slash")
@@ -250,8 +249,7 @@ struct RootView: View {
                     } label: {
                         ConversationRow(
                             conversation: conversation,
-                            pinned: session.isPinned(conversation.id),
-                            harnessLabel: showBadges ? badgeText(for: conversation, on: session) : nil
+                            pinned: session.isPinned(conversation.id)
                         )
                         .foregroundStyle(LinkTheme.ink)
                     }
@@ -280,11 +278,6 @@ struct RootView: View {
             ContentUnavailableView(model.showArchived ? "暂无归档对话" : "还没有对话", systemImage: "bubble.left.and.bubble.right")
                 .listRowSeparator(.hidden)
         }
-    }
-
-    private func badgeText(for conversation: Conversation, on session: HostSession) -> String {
-        let base = conversation.harnessName ?? session.harness(for: conversation)?.name ?? "Codex"
-        return conversation.readOnly ? "\(base) · 只读" : base
     }
 
     private var deviceSection: some View {
@@ -345,7 +338,6 @@ private struct OwnedRequest: Identifiable {
 struct ConversationRow: View {
     let conversation: Conversation
     let pinned: Bool
-    var harnessLabel: String? = nil
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 5) {
@@ -353,17 +345,11 @@ struct ConversationRow: View {
                     Text(conversation.title).font(.body.weight(.medium)).lineLimit(2)
                     if pinned { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(LinkTheme.muted) }
                 }
-                Text(conversation.preview.isEmpty ? conversation.state.label : conversation.preview).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                HStack(spacing: 6) {
-                    if let harnessLabel, !harnessLabel.isEmpty {
-                        Text(harnessLabel)
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(LinkTheme.muted)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(LinkTheme.inset, in: Capsule())
-                    }
+                HStack(spacing: 8) {
                     if conversation.state != .idle { RunStatusLabel(state: conversation.state).font(.caption.weight(.medium)) }
+                    Text(conversation.updatedAt, style: .relative)
+                        .font(.caption)
+                        .foregroundStyle(LinkTheme.muted)
                 }
             }
         }.padding(.vertical, 5)

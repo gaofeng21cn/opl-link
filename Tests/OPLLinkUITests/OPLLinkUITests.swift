@@ -196,7 +196,7 @@ final class OPLLinkUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts.matching(identifier: "结直肠癌多组学研究汇报").count, 1)
         XCTAssertFalse(app.staticTexts["过时研究标题"].exists)
         for _ in 0..<3 { if app.staticTexts["临时旅行查询"].isHittable { break }; app.swipeUp() }
-        XCTAssertTrue(app.staticTexts["临时对话"].exists)
+        XCTAssertTrue(app.staticTexts["临时对话 · Codex"].exists)
         XCTAssertTrue(app.staticTexts["临时旅行查询"].exists)
         XCTAssertTrue(app.staticTexts["临时资料查询"].exists)
         XCTAssertFalse(app.staticTexts["travel"].exists)

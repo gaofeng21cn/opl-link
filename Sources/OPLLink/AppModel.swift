@@ -98,7 +98,7 @@ final class AppModel {
     func computerStatus(_ host: GatewayHost) -> String {
         if isPaused(host) { return "此手机已撤销连接" }
         if !host.online { return "电脑离线" }
-        if let session = sessions[host.id], session.online { return "已连接" }
+        if let session = sessions[host.id], session.online { return session.connectionStatus }
         if connecting(to: host) { return "正在连接…" }
         if sessions[host.id]?.reconnecting == true { return "正在重新连接…" }
         if connectionError(for: host) != nil { return "连接失败" }
