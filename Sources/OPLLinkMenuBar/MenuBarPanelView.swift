@@ -1,72 +1,30 @@
 #if os(macOS)
 import SwiftUI
 
-private struct MenuBarContentHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = max(value, nextValue())
-    }
-}
-
-private struct MenuBarScrollEdgeTreatment: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(macOS 26.0, *) {
-            #if compiler(>=6.2)
-            content
-                .scrollBounceBehavior(.basedOnSize)
-                .scrollEdgeEffectHidden(true, for: .vertical)
-            #else
-            content.scrollBounceBehavior(.basedOnSize)
-            #endif
-        } else if #available(macOS 13.3, *) {
-            content.scrollBounceBehavior(.basedOnSize)
-        } else {
-            content
-        }
-    }
-}
-
 struct MenuBarPanelView: View {
     @ObservedObject var store: MenuBarStore
-    @State private var measuredContentHeight: CGFloat = 480
-
-    private var resolvedHeight: CGFloat {
-        min(max(measuredContentHeight, 260), 620)
-    }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                headerSection
+        VStack(alignment: .leading, spacing: 12) {
+            headerSection
 
-                if let error = store.errorMessage, !error.isEmpty {
-                    errorBanner(error)
-                }
-
-                if let oplApp = store.status?.oplApp, oplApp.connected {
-                    oplAppSection(oplApp)
-                }
-
-                accountSection
-                harnessesSection
-                pairingAndDevicesSection
-                footerSection
+            if let error = store.errorMessage, !error.isEmpty {
+                errorBanner(error)
             }
-            .padding(14)
-            .background(
-                GeometryReader { proxy in
-                    Color.clear.preference(key: MenuBarContentHeightKey.self, value: proxy.size.height)
-                }
-            )
+
+            if let oplApp = store.status?.oplApp, oplApp.connected {
+                oplAppSection(oplApp)
+            }
+
+            accountSection
+            harnessesSection
+            pairingAndDevicesSection
+            footerSection
         }
-        .modifier(MenuBarScrollEdgeTreatment())
-        .frame(width: 368, height: resolvedHeight)
+        .padding(14)
+        .frame(width: 368, alignment: .topLeading)
+        .fixedSize(horizontal: false, vertical: true)
         .background(MacLinkTheme.canvas)
-        .onPreferenceChange(MenuBarContentHeightKey.self) { height in
-            if height > 0, abs(height - measuredContentHeight) > 1 {
-                measuredContentHeight = height
-            }
-        }
     }
 
     private var headerSection: some View {
@@ -422,28 +380,39 @@ struct MenuBarPanelView: View {
 
             if let devices = store.status?.devices, !devices.isEmpty {
                 Divider()
-                VStack(spacing: 6) {
-                    ForEach(devices) { device in
-                        HStack(spacing: 8) {
-                            Image(systemName: "iphone")
-                                .foregroundStyle(MacLinkTheme.muted)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(device.name)
-                                    .font(.caption.weight(.medium))
-                                    .lineLimit(1)
-                                Text("上次连接：" + Self.relativeDate(device.lastSeenAt))
-                                    .font(.caption2)
-                                    .foregroundStyle(MacLinkTheme.muted)
-                            }
-                            Spacer()
-                            Button("断开") {
-                                store.revokeDevice(device.id)
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.mini)
-                            .disabled(store.isMutating)
-                        }
+                if devices.count > 5 {
+                    ScrollView {
+                        deviceRows(devices)
                     }
+                    .frame(height: 220)
+                } else {
+                    deviceRows(devices)
+                }
+            }
+        }
+    }
+
+    private func deviceRows(_ devices: [HostPairedDevice]) -> some View {
+        VStack(spacing: 6) {
+            ForEach(devices) { device in
+                HStack(spacing: 8) {
+                    Image(systemName: "iphone")
+                        .foregroundStyle(MacLinkTheme.muted)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(device.name)
+                            .font(.caption.weight(.medium))
+                            .lineLimit(1)
+                        Text("上次连接：" + Self.relativeDate(device.lastSeenAt))
+                            .font(.caption2)
+                            .foregroundStyle(MacLinkTheme.muted)
+                    }
+                    Spacer()
+                    Button("断开") {
+                        store.revokeDevice(device.id)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .disabled(store.isMutating)
                 }
             }
         }
