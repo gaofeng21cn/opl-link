@@ -1,19 +1,27 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   BrowserSession, HostError, LinkAPI, type AccountHostSummary, type BootstrapResponse, type Fields,
   type HarnessDescriptor, type OwnerEvent, type PendingServerRequest, type ThreadItem, type ThreadSnapshot,
   type ThreadSummary, type ThreadTurn,
 } from "./protocol/index.ts";
 import { ApprovalDialog } from "./components/ApprovalDialog.tsx";
+import { Composer } from "./components/Composer.tsx";
+import {
+  IconArchive, IconCheck, IconChevronDown, IconChevronRight, IconFolder, IconFolderOpen, IconInbox, IconLogOut,
+  IconMenu, IconMonitor, IconPanelRight, IconRefresh, IconSearch, IconShieldLock, IconSparkles, IconSquarePen,
+  IconX,
+} from "./components/Icons.tsx";
 import { MarkdownView } from "./components/MarkdownView.tsx";
 import { SignInView } from "./components/SignInView.tsx";
 import { WorkspaceInspector } from "./components/WorkspaceInspector.tsx";
 import {
-  describeProcessItem, extractText, formatRelativeTime, groupThreads, hostsEquivalent, normalizeDisplayHosts,
-  normalizeModels, pickPreferredHost, prependOlderTurns, sanitizeDisplayText, threadDisplayInfo, type ModelChoice,
+  describeProcessItem, extractText, formatHarnessShortName, formatRelativeTime, groupThreads, groupTurnItems,
+  hostsEquivalent, normalizeDisplayHosts, normalizeModels, pickPreferredHost, prependOlderTurns,
+  resolveEffortChoices, sanitizeDisplayText, supportsHarnessModels, syncNewHarnessWithFilter, threadDisplayInfo,
+  type ModelChoice,
 } from "./ui-helpers.ts";
 
-function ProcessCard({
+function ProcessStepCard({
   item,
   busy,
   onExpand,
@@ -22,38 +30,74 @@ function ProcessCard({
   busy: boolean;
   onExpand: () => void;
 }) {
-  const [open, setOpen] = useState(false);
   const info = describeProcessItem(item);
   const truncated = item.truncated === true;
 
   return (
-    <div className="process-card">
-      <button type="button" className="process-summary" onClick={() => setOpen(v => !v)}>
+    <details className="process-step">
+      <summary className="process-step-summary">
         <span className="process-title">
           <span className="badge">{info.badge}</span>
-          <span>{info.title}</span>
+          <span className="process-step-title">{info.title}</span>
         </span>
-        <span className="conv-subtitle">
-          {truncated ? "摘要" : item.status === "inProgress" ? "进行中" : open ? "收起" : "展开"}
+        <span className="process-step-state">
+          {truncated ? "摘要" : item.status === "inProgress" ? "进行中" : "详情"}
         </span>
-      </button>
-      {open && (
-        <div className="process-body">
-          {info.detail ? (
-            <pre className="code-pre scroller">{info.detail}</pre>
-          ) : (
-            <span className="conv-subtitle">暂无输出正文</span>
-          )}
-          {truncated && (
-            <div>
-              <button type="button" className="btn btn-sm" disabled={busy} onClick={onExpand}>
-                {busy ? "正在加载完整内容…" : "查看完整内容"}
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-    </div>
+      </summary>
+      <div className="process-body">
+        {info.detail ? (
+          <pre className="code-pre scroller">{info.detail}</pre>
+        ) : (
+          <span className="conv-subtitle">暂无输出正文</span>
+        )}
+        {truncated && (
+          <div>
+            <button type="button" className="btn btn-sm" disabled={busy} onClick={onExpand}>
+              {busy ? "正在加载完整内容…" : "查看完整内容"}
+            </button>
+          </div>
+        )}
+      </div>
+    </details>
+  );
+}
+
+function ProcessGroup({
+  items,
+  expandingId,
+  onExpandItem,
+}: {
+  items: ThreadItem[];
+  expandingId: string | null;
+  onExpandItem: (itemId: string) => void;
+}) {
+  const activeItem = items.find(it => it.status === "inProgress");
+  const hasActive = Boolean(activeItem);
+  const summaryLabel = hasActive
+    ? `正在执行 · ${describeProcessItem(activeItem!).badge}`
+    : `思考与执行 · ${items.length} 步`;
+
+  return (
+    <details className="process-group" open={hasActive}>
+      <summary className="process-group-summary">
+        <span className="process-group-main">
+          <IconSparkles className="process-group-icon" />
+          <span>{summaryLabel}</span>
+          {hasActive && <span className="status-dot running" />}
+        </span>
+        <IconChevronRight className="process-group-chevron" />
+      </summary>
+      <div className="process-group-list">
+        {items.map(item => (
+          <ProcessStepCard
+            key={item.id}
+            item={item}
+            busy={expandingId === item.id}
+            onExpand={() => onExpandItem(item.id)}
+          />
+        ))}
+      </div>
+    </details>
   );
 }
 
@@ -66,30 +110,32 @@ function TurnRow({
   expandingId: string | null;
   onExpandItem: (turnId: string, itemId: string) => void;
 }) {
+  const segments = useMemo(() => groupTurnItems(turn.items), [turn.items]);
+
   return (
     <div className="turn-block">
-      {turn.items.map(item => {
-        if (item.type === "userMessage") {
+      {segments.map(seg => {
+        if (seg.kind === "user") {
           return (
-            <div key={item.id} className="msg-user">
-              {extractText(item)}
+            <div key={seg.id} className="msg-user">
+              {extractText(seg.item)}
             </div>
           );
         }
-        if (item.type === "agentMessage") {
-          const text = extractText(item);
+        if (seg.kind === "assistant") {
+          const text = extractText(seg.item);
           return text ? (
-            <div key={item.id} className="msg-assistant">
+            <div key={seg.id} className="msg-assistant">
               <MarkdownView text={text} />
             </div>
           ) : null;
         }
         return (
-          <ProcessCard
-            key={item.id}
-            item={item}
-            busy={expandingId === item.id}
-            onExpand={() => onExpandItem(turn.id, item.id)}
+          <ProcessGroup
+            key={seg.id}
+            items={seg.items}
+            expandingId={expandingId}
+            onExpandItem={itemId => onExpandItem(turn.id, itemId)}
           />
         );
       })}
@@ -127,20 +173,40 @@ function emptyHostCache(): HostCacheEntry {
   };
 }
 
-function connectionBadgeText(state: ConnectionState, hasCachedData: boolean): { label: string; tone: string } {
+function connectionStatusText(state: ConnectionState, hasCachedData: boolean): { label: string; tone: "neutral" | "amber" } | null {
   switch (state) {
-    case "connected": return { label: "Noise E2EE", tone: "badge-accent" };
-    case "connecting": return { label: hasCachedData ? "正在重连…" : "正在握手…", tone: "badge-accent" };
-    case "reconnecting": return { label: hasCachedData ? "重连中 · 缓存" : "正在重连…", tone: "badge-amber" };
-    case "offline": return { label: hasCachedData ? "已离线 · 缓存" : "电脑离线", tone: "badge-amber" };
-    default: return { label: "未连接", tone: "" };
+    case "connected":
+      return null;
+    case "connecting":
+      return { label: hasCachedData ? "正在重连…" : "正在握手…", tone: "neutral" };
+    case "reconnecting":
+      return { label: hasCachedData ? "重连中 · 已保留缓存" : "正在重连…", tone: "amber" };
+    case "offline":
+      return { label: hasCachedData ? "电脑已离线 · 缓存" : "电脑离线", tone: "amber" };
+    default:
+      return { label: "未连接", tone: "neutral" };
   }
+}
+
+function hidePopoverSafe(el: HTMLDivElement | null) {
+  if (!el) return;
+  try {
+    el.hidePopover?.();
+  } catch { /* ignore when closed or unsupported */ }
+}
+
+function pathBasename(raw: string | undefined): string {
+  if (!raw) return "";
+  return raw.replace(/\/+$/, "").split(/[\\/]/).filter(Boolean).pop() || raw;
 }
 
 export default function App() {
   const sessionRef = useRef<BrowserSession | null>(null);
   if (!sessionRef.current) sessionRef.current = new BrowserSession();
   const session = sessionRef.current;
+
+  const hostPopId = useId();
+  const hostPopRef = useRef<HTMLDivElement | null>(null);
 
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [accountEmail, setAccountEmail] = useState<string | null>(null);
@@ -167,6 +233,7 @@ export default function App() {
   const [draft, setDraft] = useState("");
   const [newHarnessId, setNewHarnessId] = useState("codex");
   const [selectedModel, setSelectedModel] = useState("");
+  const [selectedEffort, setSelectedEffort] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   const [activeRequest, setActiveRequest] = useState<PendingServerRequest | null>(null);
@@ -367,7 +434,6 @@ export default function App() {
           const normalized = normalizeModels(raw);
           ensureHostCache(hostId).models = normalized;
           setModels(normalized);
-          setSelectedModel(prev => prev || normalized[0]?.id || "");
         }).catch(() => {});
 
         void client.openEvents(
@@ -375,10 +441,10 @@ export default function App() {
             if (cancelled) return;
             setHostError(null);
             if (event.method === "host/ready") {
-              const harnesses = (event.params as Fields).harnesses;
-              if (Array.isArray(harnesses)) {
+              const nextHarnesses = (event.params as Fields).harnesses;
+              if (Array.isArray(nextHarnesses)) {
                 setBootstrap(prev => {
-                  const next = prev ? { ...prev, harnesses: harnesses as HarnessDescriptor[] } : prev;
+                  const next = prev ? { ...prev, harnesses: nextHarnesses as HarnessDescriptor[] } : prev;
                   ensureHostCache(hostId).bootstrap = next;
                   return next;
                 });
@@ -436,6 +502,32 @@ export default function App() {
       if (dirTimer) clearTimeout(dirTimer);
     };
   }, [accountEmail, selectedHostId, activeHostOnline, activeHostName, session, ensureHostCache, refreshActiveTail, refreshDirectoryAndRequests]);
+
+  const harnesses = bootstrap?.harnesses ?? [];
+
+  const activeHarness: HarnessDescriptor | null = useMemo(() => {
+    if (threadSnapshot) {
+      return harnesses.find(h => h.id === threadSnapshot.harnessId) ?? {
+        id: threadSnapshot.harnessId,
+        kind: threadSnapshot.harnessKind,
+        name: threadSnapshot.harnessName,
+        mode: threadSnapshot.readOnly ? "readonly" : "readwrite",
+        online: true,
+        capabilities: threadSnapshot.harnessKind === "codex" && !threadSnapshot.readOnly ? ["readCodexModels"] : [],
+      };
+    }
+    return harnesses.find(h => h.id === newHarnessId)
+      ?? harnesses.find(h => h.online && h.mode === "readwrite")
+      ?? null;
+  }, [harnesses, newHarnessId, threadSnapshot]);
+
+  const canPickModels = supportsHarnessModels(activeHarness);
+
+  const handleSelectModel = useCallback((nextModel: string) => {
+    setSelectedModel(nextModel);
+    const nextEfforts = resolveEffortChoices(models, nextModel).efforts;
+    setSelectedEffort(prev => (prev && nextEfforts.some(e => e.value === prev) ? prev : ""));
+  }, [models]);
 
   const openThread = useCallback(async (summary: ThreadSummary) => {
     const hostId = selectedHostIdRef.current;
@@ -546,6 +638,26 @@ export default function App() {
     }
   };
 
+  const handleSelectFilter = (nextId: string) => {
+    setHarnessFilter(nextId);
+    if (!snapshotRef.current) {
+      setNewHarnessId(prev => syncNewHarnessWithFilter(nextId, harnesses, prev));
+    }
+  };
+
+  const handleStartNewChat = () => {
+    if (selectedHostId) {
+      const cached = ensureHostCache(selectedHostId);
+      cached.selectedThreadId = null;
+      cached.threadSnapshot = null;
+    }
+    setSelectedThreadId(null);
+    setThreadSnapshot(null);
+    setInspectorOpen(false);
+    setSidebarOpen(false);
+    setNewHarnessId(prev => syncNewHarnessWithFilter(harnessFilter, harnesses, prev));
+  };
+
   const handleSend = async () => {
     const client = apiRef.current;
     const text = draft.trim();
@@ -556,26 +668,36 @@ export default function App() {
     try {
       const current = snapshotRef.current;
       const inProgress = current?.turns.find(t => t.status === "inProgress");
+      const activeEffortChoices = resolveEffortChoices(models, selectedModel).efforts;
+      const validEffort = selectedEffort && activeEffortChoices.some(e => e.value === selectedEffort) ? selectedEffort : "";
+      const modelOptions = canPickModels
+        ? {
+          ...(selectedModel ? { model: selectedModel } : {}),
+          ...(validEffort ? { reasoningEffort: validEffort } : {}),
+        }
+        : {};
+
       if (current && inProgress) {
         await client.steerTurn(current.id, { prompt: text, expectedTurnId: inProgress.id, harnessId: current.harnessId });
       } else if (current) {
         await client.startTurn(current.id, {
           prompt: text,
           harnessId: current.harnessId,
-          ...(selectedModel ? { model: selectedModel } : {}),
+          ...modelOptions,
         });
       } else {
+        const targetHarnessId = activeHarness?.id ?? newHarnessId;
         const created = await client.startThread({
           prompt: text,
-          harnessId: newHarnessId,
+          harnessId: targetHarnessId,
           cwd: bootstrap?.cwd,
-          ...(selectedModel ? { model: selectedModel } : {}),
+          ...modelOptions,
         });
         const cached = ensureHostCache(hostId);
         cached.selectedThreadId = created.threadId;
         setSelectedThreadId(created.threadId);
         await refreshDirectoryAndRequests(client, hostId, showArchivedRef.current);
-        const snap = await client.readThread(created.threadId, { slim: true, tailTurns: 15, harnessId: newHarnessId });
+        const snap = await client.readThread(created.threadId, { slim: true, tailTurns: 15, harnessId: targetHarnessId });
         if (!snap.unchanged) {
           cached.snapshots.set(created.threadId, snap);
           cached.threadSnapshot = snap;
@@ -639,23 +761,29 @@ export default function App() {
     }
   };
 
-  const harnesses = bootstrap?.harnesses ?? [];
   const filteredThreads = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return threads.filter(t => {
       if (harnessFilter !== "all" && t.harnessId !== harnessFilter) return false;
       if (!q) return true;
-      return t.name.toLowerCase().includes(q) || t.preview.toLowerCase().includes(q) || (t.workspace || "").toLowerCase().includes(q);
+      return t.name.toLowerCase().includes(q)
+        || t.preview.toLowerCase().includes(q)
+        || (t.workspace || "").toLowerCase().includes(q)
+        || (typeof t.projectLabel === "string" && t.projectLabel.toLowerCase().includes(q));
     });
   }, [threads, harnessFilter, searchTerm]);
+
   const groups = useMemo(() => groupThreads(filteredThreads), [filteredThreads]);
 
-  const statusBadge = connectionBadgeText(connectionState, threads.length > 0 || threadSnapshot !== null);
+  const connNotice = connectionStatusText(connectionState, threads.length > 0 || threadSnapshot !== null);
   const currentRequests = requests.filter(r => !selectedThreadId || r.params.threadId === selectedThreadId || !r.params.threadId);
   const activeTurnRunning = threadSnapshot?.turns.some(t => t.status === "inProgress") ?? false;
   const agyCliOnline = harnesses.some(h => h.id === "antigravity-cli" && h.online && h.mode === "readwrite");
   const isReadOnlyThread = threadSnapshot?.readOnly === true;
   const displayConvTitle = threadSnapshot ? (sanitizeDisplayText(threadSnapshot.name) || "未命名对话") : "新对话";
+  const threadProjectName = threadSnapshot ? pathBasename(threadSnapshot.workspace || threadSnapshot.cwd) : "";
+  const defaultWorkspaceName = pathBasename(bootstrap?.cwd);
+  const showWelcomeHero = Boolean(activeHost && api && !threadSnapshot && !selectedThreadId);
 
   if (checkingAuth) {
     return (
@@ -678,352 +806,442 @@ export default function App() {
 
   return (
     <div className="workbench">
-      <header className="topbar">
-        <div className="topbar-left">
-          <button
-            type="button"
-            className="btn btn-sm mobile-only"
-            onClick={() => { setSidebarOpen(v => !v); setInspectorOpen(false); }}
-          >
-            目录
-          </button>
+      <div
+        className={`drawer-scrim${sidebarOpen || inspectorOpen ? " open" : ""}`}
+        onClick={() => { setSidebarOpen(false); setInspectorOpen(false); }}
+      />
+
+      <aside className={`sidebar${sidebarOpen ? " open" : ""}`} aria-label="项目与对话目录">
+        <div className="sidebar-brand-bar">
           <div className="brand-chip">
             <img src="/favicon.svg" width={20} height={20} alt="" />
             <span>OPL Link</span>
           </div>
-          <select
-            aria-label="选择在线电脑"
-            className="host-select"
-            value={selectedHostId ?? ""}
-            onChange={e => setSelectedHostId(e.target.value || null)}
-          >
-            {hosts.length === 0 ? (
-              <option value="">暂无已登记电脑</option>
-            ) : (
-              hosts.map(h => (
-                <option key={h.deviceId} value={h.deviceId}>
-                  {h.name}{h.online ? " · 在线" : " · 离线"}
-                </option>
-              ))
-            )}
-          </select>
-          <span className={`badge${statusBadge.tone ? ` ${statusBadge.tone}` : ""}`}>
-            {statusBadge.label}
-          </span>
-        </div>
 
-        <div className="topbar-right">
-          <span className="conv-subtitle">{accountEmail}</span>
           <button
             type="button"
-            className="btn btn-sm"
-            disabled={!threadSnapshot}
-            onClick={() => { setInspectorOpen(v => !v); setSidebarOpen(false); }}
+            className="host-trigger"
+            popoverTarget={hostPopId}
+            title={activeHost ? `${activeHost.name}（点击切换电脑）` : "选择在线电脑"}
           >
-            工作区
+            <IconMonitor className="host-trigger-icon" />
+            <span className="host-trigger-name">{activeHost?.name ?? "未发现电脑"}</span>
+            {activeHost && !activeHost.online && <span className="status-dot" aria-label="离线" />}
+            <IconChevronDown className="host-trigger-caret" />
           </button>
-          <button type="button" className="btn btn-sm" onClick={() => void handleLogout()}>
-            退出
-          </button>
-        </div>
-      </header>
 
-      <div className="workbench-body">
-        <div
-          className={`drawer-scrim${sidebarOpen || inspectorOpen ? " open" : ""}`}
-          onClick={() => { setSidebarOpen(false); setInspectorOpen(false); }}
-        />
-
-        <aside className={`sidebar${sidebarOpen ? " open" : ""}`} aria-label="对话目录">
-          <div className="sidebar-head">
-            <div className="sidebar-actions">
-              <input
-                type="search"
-                className="search-input"
-                aria-label="搜索对话"
-                placeholder="搜索对话或目录…"
-                value={searchTerm}
-                onChange={e => setSearchTerm(e.target.value)}
-              />
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={!activeHost}
-                onClick={() => void handleToggleArchived()}
-              >
-                {showArchived ? "最近" : "归档"}
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                disabled={!api}
-                onClick={() => {
-                  if (selectedHostId) {
-                    const cached = ensureHostCache(selectedHostId);
-                    cached.selectedThreadId = null;
-                    cached.threadSnapshot = null;
-                  }
-                  setSelectedThreadId(null);
-                  setThreadSnapshot(null);
-                  setSidebarOpen(false);
-                }}
-              >
-                + 新建
-              </button>
-            </div>
-
-            {harnesses.length > 0 && (
-              <div className="harness-pills">
-                <button
-                  type="button"
-                  className={`pill${harnessFilter === "all" ? " active" : ""}`}
-                  onClick={() => setHarnessFilter("all")}
-                >
-                  全部
-                </button>
-                {harnesses.map(h => (
-                  <button
-                    key={h.id}
-                    type="button"
-                    className={`pill${harnessFilter === h.id ? " active" : ""}`}
-                    onClick={() => setHarnessFilter(h.id)}
-                  >
-                    <span className={`status-dot${h.online ? " online" : ""}`} />
-                    <span>{h.name}</span>
-                    {h.mode === "readonly" && <span className="conv-subtitle">只读</span>}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="thread-list scroller">
-            {groups.length === 0 ? (
-              <p className="conv-subtitle">
-                {activeHost ? (activeHost.online ? "暂无符合条件的对话" : "选中电脑当前离线") : "请先在电脑启动 OPL Link"}
-              </p>
+          <div
+            id={hostPopId}
+            ref={hostPopRef}
+            popover="auto"
+            className="popover-panel popover-down"
+          >
+            <div className="popover-heading">切换在线电脑</div>
+            {hosts.length === 0 ? (
+              <div className="popover-empty">暂无已登记电脑</div>
             ) : (
-              groups.map(group => {
-                const collapsed = Boolean(collapsedGroups[group.key]);
+              hosts.map(h => {
+                const chosen = h.deviceId === selectedHostId;
                 return (
-                  <section key={group.key} className="group-section">
-                    <button
-                      type="button"
-                      className="group-toggle"
-                      aria-expanded={!collapsed}
-                      onClick={() => setCollapsedGroups(prev => ({ ...prev, [group.key]: !prev[group.key] }))}
-                    >
-                      <span className="group-toggle-main">
-                        <span className="group-chevron">{collapsed ? "▸" : "▾"}</span>
-                        <span className="group-name-wrap">
-                          <span className="group-path" title={group.path || group.label}>{group.label}</span>
-                          {group.subtitle && <span className="group-subtitle" title={group.subtitle}>{group.subtitle}</span>}
-                        </span>
-                      </span>
-                      <span className="group-count">{group.items.length}</span>
-                    </button>
-                    {!collapsed && group.items.map(item => {
-                      const display = threadDisplayInfo(item);
-                      return (
-                        <button
-                          key={`${item.harnessId}:${item.id}`}
-                          type="button"
-                          className={`thread-item${selectedThreadId === item.id ? " selected" : ""}`}
-                          onClick={() => void openThread(item)}
-                        >
-                          <div className="thread-item-top">
-                            <span className="thread-item-name">{display.title}</span>
-                            {item.status?.type === "active" && <span className="status-dot running" />}
-                          </div>
-                          {display.preview && <div className="thread-item-preview">{display.preview}</div>}
-                          <div className="thread-item-meta">
-                            <span>{item.harnessName}{item.readOnly ? " · 只读" : ""}</span>
-                            <span>{formatRelativeTime(item.updatedAt)}</span>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </section>
+                  <button
+                    key={h.deviceId}
+                    type="button"
+                    className={`popover-item${chosen ? " selected" : ""}`}
+                    onClick={() => {
+                      setSelectedHostId(h.deviceId);
+                      hidePopoverSafe(hostPopRef.current);
+                    }}
+                  >
+                    <span className="popover-item-check">{chosen ? <IconCheck /> : null}</span>
+                    <span className="popover-item-body">
+                      <span className="popover-item-title">{h.name}</span>
+                      <span className="popover-item-desc">{h.online ? "在线 · 可端到端直连" : "当前离线"}</span>
+                    </span>
+                  </button>
                 );
               })
             )}
+            <hr className="popover-sep" />
+            <button
+              type="button"
+              className="popover-item"
+              onClick={() => {
+                void refreshHosts();
+                hidePopoverSafe(hostPopRef.current);
+              }}
+            >
+              <span className="popover-item-check"><IconRefresh /></span>
+              <span className="popover-item-body">
+                <span className="popover-item-title">重新扫描在线电脑</span>
+              </span>
+            </button>
           </div>
-        </aside>
+        </div>
 
-        <main className="main-pane">
-          <div className="conv-header">
-            <div className="conv-title-wrap">
-              <h2 className="conv-title">{displayConvTitle}</h2>
-              <p className="conv-subtitle">
-                {activeHost?.name ?? "未选择电脑"}
-                {threadSnapshot ? ` · ${threadSnapshot.harnessName}${isReadOnlyThread ? "（只读）" : ""}` : ""}
-              </p>
-            </div>
-            <div className="conv-actions">
-              {threadSnapshot && api && selectedHostId && (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  disabled={loadingThread}
-                  onClick={() => void refreshActiveTail(api, selectedHostId, threadSnapshot.id)}
-                >
-                  刷新
-                </button>
-              )}
-              <button type="button" className="btn btn-sm" onClick={() => void refreshHosts()}>
-                重扫电脑
+        <div className="sidebar-head">
+          <div className="sidebar-primary-row">
+            <button
+              type="button"
+              className="new-chat-btn"
+              disabled={!api}
+              onClick={handleStartNewChat}
+            >
+              <IconSquarePen />
+              <span>新建对话</span>
+            </button>
+            <button
+              type="button"
+              className={`icon-btn${showArchived ? " active" : ""}`}
+              aria-pressed={showArchived}
+              aria-label={showArchived ? "查看最近对话" : "查看已归档对话"}
+              title={showArchived ? "返回最近对话" : "查看已归档对话"}
+              disabled={!activeHost}
+              onClick={() => void handleToggleArchived()}
+            >
+              <IconArchive />
+            </button>
+          </div>
+
+          <div className="search-box">
+            <IconSearch className="search-icon" />
+            <input
+              type="search"
+              className="search-input"
+              aria-label="搜索项目或对话"
+              placeholder="搜索项目或对话…"
+              value={searchTerm}
+              onChange={e => setSearchTerm(e.target.value)}
+            />
+            {searchTerm && (
+              <button
+                type="button"
+                className="search-clear-btn"
+                aria-label="清除搜索"
+                onClick={() => setSearchTerm("")}
+              >
+                <IconX />
               </button>
-            </div>
-          </div>
-
-          <div className="messages-scroll scroller">
-            {!activeHost ? (
-              <div className="empty-center">
-                <h2>尚未发现可连接的电脑</h2>
-                <p>在你的 Mac 或 Linux 工作站登录同一个 OPL 账号并启用 OPL Link，页面会自动刷新出现。</p>
-                <button type="button" className="btn btn-primary" onClick={() => void refreshHosts()}>
-                  立即检查在线电脑
-                </button>
-              </div>
-            ) : !api && !threadSnapshot && threads.length === 0 ? (
-              <div className="empty-center">
-                <h2>{connectionState === "connecting" || connectionState === "reconnecting" ? `正在与 ${activeHost.name} 建立 Noise 加密隧道…` : `${activeHost.name} 暂未连接`}</h2>
-                {hostError && <div className="error-banner">{hostError}</div>}
-              </div>
-            ) : !threadSnapshot ? (
-              <div className="empty-center">
-                {hostError && <div className="error-banner">{hostError}</div>}
-                <h2>{loadingThread ? "正在同步对话内容…" : selectedThreadId && !api ? "此对话正文暂未缓存" : "发起新任务或从左侧选择对话"}</h2>
-                <p>{selectedThreadId && !api ? "当前处于离线或重连状态；等待电脑恢复连接后将自动同步此对话记录。" : "默认启用过程瘦身、gzip 压缩与尾部轮次分页，长对话也能快速打开。"}</p>
-              </div>
-            ) : (
-              <div className="messages-column">
-                {hostError && <div className="error-banner">{hostError}</div>}
-
-                {threadSnapshot.hasOlderTurns && (
-                  <div className="older-bar">
-                    <button type="button" className="btn btn-sm" disabled={loadingOlder} onClick={() => void loadOlder()}>
-                      {loadingOlder ? "正在载入…" : "加载更早的消息"}
-                    </button>
-                  </div>
-                )}
-
-                {threadSnapshot.turns.map(turn => (
-                  <TurnRow
-                    key={turn.id}
-                    turn={turn}
-                    expandingId={expandingItemId}
-                    onExpandItem={(turnId, itemId) => { void expandItem(turnId, itemId); }}
-                  />
-                ))}
-
-                {currentRequests.map(req => (
-                  <button
-                    key={String(req.id)}
-                    type="button"
-                    className="request-banner"
-                    onClick={() => setActiveRequest(req)}
-                  >
-                    <div>
-                      <strong>
-                        {req.method === "item/tool/requestUserInput" ? "需要你的确认与输入" : "电脑正在等待操作审批"}
-                      </strong>
-                      <div className="conv-subtitle">
-                        {typeof req.params.reason === "string" ? req.params.reason : req.method}
-                      </div>
-                    </div>
-                    <span className="badge badge-amber">点击处理 →</span>
-                  </button>
-                ))}
-              </div>
             )}
           </div>
 
-          {api && (
-            <div className="composer-dock">
-              {isReadOnlyThread ? (
-                <div className="readonly-bar">
-                  <span className="conv-subtitle">当前为 Antigravity 桌面端只读会话，只可查看实时进展。</span>
-                  {agyCliOnline && (
-                    <button type="button" className="btn btn-primary btn-sm" disabled={submitting} onClick={() => void handleHandoff()}>
-                      {submitting ? "正在接力…" : "用 Antigravity CLI 接力继续"}
-                    </button>
-                  )}
-                </div>
-              ) : (
-                <div className="composer-inner">
-                  <textarea
-                    className="composer-textarea"
-                    aria-label="输入消息"
-                    placeholder={activeTurnRunning ? "任务进行中，可输入补充指令（Steer）…" : "向电脑上的引擎发送指令…（Cmd/Ctrl + Enter 发送）"}
-                    value={draft}
-                    onChange={e => setDraft(e.target.value)}
-                    onKeyDown={e => {
-                      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                        e.preventDefault();
-                        void handleSend();
-                      }
-                    }}
-                    disabled={submitting}
-                  />
-                  <div className="composer-bar">
-                    <div className="composer-controls">
-                      {!threadSnapshot && (
-                        <select
-                          aria-label="选择新建引擎"
-                          className="host-select"
-                          value={newHarnessId}
-                          onChange={e => setNewHarnessId(e.target.value)}
-                        >
-                          {harnesses.filter(h => h.online && h.mode === "readwrite").map(h => (
-                            <option key={h.id} value={h.id}>{h.name}</option>
-                          ))}
-                        </select>
-                      )}
-                      {models.length > 0 && (
-                        <select
-                          aria-label="选择模型"
-                          className="host-select"
-                          value={selectedModel}
-                          onChange={e => setSelectedModel(e.target.value)}
-                        >
-                          {models.map(m => (
-                            <option key={m.id} value={m.id}>{m.label}</option>
-                          ))}
-                        </select>
-                      )}
-                    </div>
-                    <div className="composer-controls">
-                      {activeTurnRunning && (
-                        <button type="button" className="btn btn-danger btn-sm" onClick={() => void handleInterrupt()}>
-                          停止当前轮次
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-sm"
-                        disabled={submitting || !draft.trim()}
-                        onClick={() => void handleSend()}
-                      >
-                        {submitting ? "发送中…" : activeTurnRunning ? "补充指令" : "发送"}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              )}
+          {harnesses.length > 0 && (
+            <div className="segmented-control harness-segmented" role="group" aria-label="按引擎筛选">
+              <button
+                type="button"
+                className={`seg-item${harnessFilter === "all" ? " active" : ""}`}
+                aria-pressed={harnessFilter === "all"}
+                onClick={() => handleSelectFilter("all")}
+              >
+                全部
+              </button>
+              {harnesses.map(h => (
+                <button
+                  key={h.id}
+                  type="button"
+                  className={`seg-item${harnessFilter === h.id ? " active" : ""}${h.online ? "" : " is-offline"}`}
+                  aria-pressed={harnessFilter === h.id}
+                  title={`${h.name}${h.mode === "readonly" ? "（只读）" : ""}${h.online ? "" : "（离线）"}`}
+                  onClick={() => handleSelectFilter(h.id)}
+                >
+                  <span>{formatHarnessShortName(h)}</span>
+                </button>
+              ))}
             </div>
           )}
-        </main>
+        </div>
 
-        <WorkspaceInspector
-          open={inspectorOpen}
-          api={api}
-          threadId={threadSnapshot?.id ?? null}
-          harnessId={threadSnapshot?.harnessId}
-          artifacts={threadSnapshot?.artifactsSummary ?? []}
-          onClose={() => setInspectorOpen(false)}
-        />
-      </div>
+        <div className="thread-list scroller">
+          {groups.length === 0 ? (
+            <p className="sidebar-empty">
+              {activeHost ? (activeHost.online ? "暂无符合条件的项目或对话" : "选中电脑当前离线") : "请先在电脑启动 OPL Link"}
+            </p>
+          ) : (
+            groups.map(group => {
+              const collapsed = Boolean(collapsedGroups[group.key]);
+              return (
+                <section key={group.key} className={`group-section${group.isProjectless ? " is-projectless" : ""}`}>
+                  <button
+                    type="button"
+                    className="group-toggle"
+                    aria-expanded={!collapsed}
+                    onClick={() => setCollapsedGroups(prev => ({ ...prev, [group.key]: !prev[group.key] }))}
+                  >
+                    <span className="group-toggle-main">
+                      <IconChevronRight className={`group-chevron-icon${collapsed ? "" : " open"}`} />
+                      {group.isProjectless ? (
+                        <IconInbox className="group-folder-icon muted-icon" />
+                      ) : collapsed ? (
+                        <IconFolder className="group-folder-icon" />
+                      ) : (
+                        <IconFolderOpen className="group-folder-icon" />
+                      )}
+                      <span className="group-name-wrap">
+                        <span className="group-title" title={group.path || group.label}>{group.label}</span>
+                        {group.subtitle && <span className="group-subtitle" title={group.subtitle}>{group.subtitle}</span>}
+                      </span>
+                    </span>
+                    <span className="group-count tabular">{group.items.length}</span>
+                  </button>
+
+                  {!collapsed && (
+                    <div className="group-threads">
+                      {group.items.map(item => {
+                        const display = threadDisplayInfo(item);
+                        const selected = selectedThreadId === item.id;
+                        return (
+                          <button
+                            key={`${item.harnessId}:${item.id}`}
+                            type="button"
+                            className={`thread-item${selected ? " selected" : ""}`}
+                            title={display.preview ? `${display.title}\n${display.preview}` : display.title}
+                            onClick={() => void openThread(item)}
+                          >
+                            <div className="thread-item-top">
+                              <span className="thread-item-name">{display.title}</span>
+                              {item.status?.type === "active" && <span className="status-dot running" aria-label="运行中" />}
+                            </div>
+                            <div className="thread-item-meta">
+                              <span>
+                                {formatHarnessShortName({ id: item.harnessId, name: item.harnessName })}
+                                {item.readOnly ? " · 只读" : ""}
+                              </span>
+                              <span className="tabular">{formatRelativeTime(item.updatedAt)}</span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              );
+            })
+          )}
+        </div>
+
+        <div className="sidebar-footer">
+          <div className="sidebar-user" title={`${accountEmail} · Noise IK 端到端加密`}>
+            <IconShieldLock className="muted-icon" />
+            <span className="sidebar-user-email">{accountEmail}</span>
+          </div>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="退出登录"
+            title="退出登录"
+            onClick={() => void handleLogout()}
+          >
+            <IconLogOut />
+          </button>
+        </div>
+      </aside>
+
+      <main className="main-pane">
+        <header className="stage-header">
+          <div className="stage-header-left">
+            <button
+              type="button"
+              className="icon-btn mobile-only"
+              aria-label="打开项目与对话目录"
+              onClick={() => { setSidebarOpen(v => !v); setInspectorOpen(false); }}
+            >
+              <IconMenu />
+            </button>
+            <div className="conv-title-wrap">
+              <h1 className="conv-title">{threadSnapshot ? displayConvTitle : activeHost?.name ?? "OPL Link"}</h1>
+              <p className="conv-subtitle">
+                {threadSnapshot
+                  ? [activeHost?.name, threadProjectName, threadSnapshot.harnessName + (isReadOnlyThread ? "（只读）" : "")].filter(Boolean).join(" · ")
+                  : activeHost
+                    ? (bootstrap?.cwd ? `工作区 · ${bootstrap.cwd}` : "已准备好开始新对话")
+                    : "等待电脑端 OPL Link 上线"}
+              </p>
+            </div>
+          </div>
+
+          <div className="stage-header-right">
+            {connNotice && (
+              <span className={`badge${connNotice.tone === "amber" ? " badge-amber" : ""}`}>
+                {connNotice.label}
+              </span>
+            )}
+            {connectionState === "connected" && (
+              <span className="e2ee-pill" title="Noise IK 端到端加密隧道已建立">
+                <IconShieldLock />
+                <span className="e2ee-label">Noise E2EE</span>
+              </span>
+            )}
+            {threadSnapshot && api && selectedHostId && (
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="刷新当前对话"
+                title="刷新当前对话"
+                disabled={loadingThread}
+                onClick={() => void refreshActiveTail(api, selectedHostId, threadSnapshot.id)}
+              >
+                <IconRefresh />
+              </button>
+            )}
+            {threadSnapshot && (
+              <button
+                type="button"
+                className={`btn btn-sm btn-subtle${inspectorOpen ? " active" : ""}`}
+                aria-pressed={inspectorOpen}
+                onClick={() => { setInspectorOpen(v => !v); setSidebarOpen(false); }}
+              >
+                <IconPanelRight />
+                <span>工作区</span>
+              </button>
+            )}
+          </div>
+        </header>
+
+        <div className="messages-scroll scroller">
+          {!activeHost ? (
+            <div className="empty-center">
+              <h2>尚未发现可连接的电脑</h2>
+              <p>在你的 Mac 或 Linux 工作站登录同一个 OPL 账号并启用 OPL Link，电脑上线后会自动出现。</p>
+              <button type="button" className="btn btn-primary" onClick={() => void refreshHosts()}>
+                立即检查在线电脑
+              </button>
+            </div>
+          ) : !api && !threadSnapshot && threads.length === 0 ? (
+            <div className="empty-center">
+              <h2>
+                {connectionState === "connecting" || connectionState === "reconnecting"
+                  ? `正在与 ${activeHost.name} 建立 Noise 加密隧道…`
+                  : `${activeHost.name} 暂未连接`}
+              </h2>
+              {hostError && <div className="error-banner">{hostError}</div>}
+            </div>
+          ) : showWelcomeHero ? (
+            <div className="welcome-stage">
+              <div className="welcome-hero">
+                <div className="welcome-mark">
+                  <img src="/favicon.svg" width={28} height={28} alt="" />
+                </div>
+                <h2 className="welcome-title">接下来，做点什么？</h2>
+                <p className="welcome-subtitle">
+                  {[
+                    activeHost.name,
+                    defaultWorkspaceName ? `默认目录 ${defaultWorkspaceName}` : "",
+                    activeHarness ? `当前引擎 ${activeHarness.name}` : "",
+                  ].filter(Boolean).join(" · ")}
+                </p>
+              </div>
+              {hostError && <div className="error-banner">{hostError}</div>}
+              <Composer
+                mode="centered"
+                isReadOnlyThread={false}
+                agyCliOnline={agyCliOnline}
+                isNewThread
+                harnesses={harnesses}
+                activeHarness={activeHarness}
+                newHarnessId={newHarnessId}
+                onSelectNewHarness={setNewHarnessId}
+                models={models}
+                selectedModel={selectedModel}
+                onSelectModel={handleSelectModel}
+                selectedEffort={selectedEffort}
+                onSelectEffort={setSelectedEffort}
+                draft={draft}
+                onDraftChange={setDraft}
+                activeTurnRunning={false}
+                submitting={submitting}
+                onSend={() => void handleSend()}
+                onInterrupt={() => void handleInterrupt()}
+                onHandoff={() => void handleHandoff()}
+              />
+            </div>
+          ) : !threadSnapshot ? (
+            <div className="empty-center">
+              {hostError && <div className="error-banner">{hostError}</div>}
+              <h2>{loadingThread ? "正在同步对话内容…" : selectedThreadId && !api ? "此对话正文暂未缓存" : "从左侧项目选择对话"}</h2>
+              <p>
+                {selectedThreadId && !api
+                  ? "当前处于离线或重连状态；等待电脑恢复连接后将自动同步此对话记录。"
+                  : "按项目目录收拢历史记录，点击新建对话即可在电脑上发起新任务。"}
+              </p>
+            </div>
+          ) : (
+            <div className="messages-column">
+              {hostError && <div className="error-banner">{hostError}</div>}
+
+              {threadSnapshot.hasOlderTurns && (
+                <div className="older-bar">
+                  <button type="button" className="btn btn-sm" disabled={loadingOlder} onClick={() => void loadOlder()}>
+                    {loadingOlder ? "正在载入…" : "加载更早的消息"}
+                  </button>
+                </div>
+              )}
+
+              {threadSnapshot.turns.map(turn => (
+                <TurnRow
+                  key={turn.id}
+                  turn={turn}
+                  expandingId={expandingItemId}
+                  onExpandItem={(turnId, itemId) => { void expandItem(turnId, itemId); }}
+                />
+              ))}
+
+              {currentRequests.map(req => (
+                <button
+                  key={String(req.id)}
+                  type="button"
+                  className="request-banner"
+                  onClick={() => setActiveRequest(req)}
+                >
+                  <div>
+                    <strong>
+                      {req.method === "item/tool/requestUserInput" ? "需要你的确认与输入" : "电脑正在等待操作审批"}
+                    </strong>
+                    <div className="conv-subtitle">
+                      {typeof req.params.reason === "string" ? req.params.reason : req.method}
+                    </div>
+                  </div>
+                  <span className="badge badge-amber">点击处理 →</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {api && threadSnapshot && (
+          <div className="composer-dock">
+            <Composer
+              mode="docked"
+              isReadOnlyThread={isReadOnlyThread}
+              agyCliOnline={agyCliOnline}
+              isNewThread={false}
+              harnesses={harnesses}
+              activeHarness={activeHarness}
+              newHarnessId={newHarnessId}
+              onSelectNewHarness={setNewHarnessId}
+              models={models}
+              selectedModel={selectedModel}
+              onSelectModel={handleSelectModel}
+              selectedEffort={selectedEffort}
+              onSelectEffort={setSelectedEffort}
+              draft={draft}
+              onDraftChange={setDraft}
+              activeTurnRunning={activeTurnRunning}
+              submitting={submitting}
+              onSend={() => void handleSend()}
+              onInterrupt={() => void handleInterrupt()}
+              onHandoff={() => void handleHandoff()}
+            />
+          </div>
+        )}
+      </main>
+
+      <WorkspaceInspector
+        open={inspectorOpen && Boolean(threadSnapshot)}
+        api={api}
+        threadId={threadSnapshot?.id ?? null}
+        harnessId={threadSnapshot?.harnessId}
+        artifacts={threadSnapshot?.artifactsSummary ?? []}
+        onClose={() => setInspectorOpen(false)}
+      />
 
       <ApprovalDialog
         api={api}

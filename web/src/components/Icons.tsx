@@ -1,0 +1,287 @@
+import type { ReactNode } from "react";
+
+interface IconProps {
+  className?: string;
+}
+
+function Svg({ className, children }: { className?: string; children: ReactNode }) {
+  return (
+    <svg
+      className={className ? `ui-icon ${className}` : "ui-icon"}
+      width={16}
+      height={16}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {children}
+    </svg>
+  );
+}
+
+export function IconFolder({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <path d="M3 7a2 2 0 0 1 2-2h4.2l2 2.2H19a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
+    </Svg>
+  );
+}
+
+export function IconFolderOpen({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <path d="M3 7a2 2 0 0 1 2-2h4l2 2.2H18a2 2 0 0 1 2 2v1.3" />
+      <path d="M3.2 19 5.6 11.6a1.5 1.5 0 0 1 1.4-1H20.5a1.2 1.2 0 0 1 1.1 1.6L19.4 19a1.5 1.5 0 0 1-1.4 1H4.4A1.2 1.2 0 0 1 3.2 19Z" />
+    </Svg>
+  );
+}
+
+export function IconInbox({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <path d="M4 13V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v7" />
+      <path d="M4 13h4.5l1.5 2.5h4L15.5 13H20v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-5Z" />
+    </Svg>
+  );
+}
+
+export function IconFile({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z" />
+      <path d="M14 3v5h5" />
+    </Svg>
+  );
+}
+
+export function IconChevronRight({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <path d="m9 6 6 6-6 6" />
+    </Svg>
+  );
+}
+
+export function IconChevronDown({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <path d="m6 9 6 6 6-6" />
+    </Svg>
+  );
+}
+
+export function IconSearch({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <circle cx="11" cy="11" r="7" />
+      <path d="m20 20-3.5-3.5" />
+    </Svg>
+  );
+}
+
+export function IconX({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <path d="M18 6 6 18" />
+      <path d="m6 6 12 12" />
+    </Svg>
+  );
+}
+
+export function IconSquarePen({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6" />
+      <path d="M18.4 3.6a2.1 2.1 0 0 1 3 3L12 16l-4 1 1-4 9.4-9.4Z" />
+    </Svg>
+  );
+}
+
+export function IconArchive({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <rect x="3" y="4" width="18" height="4" rx="1" />
+      <path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8" />
+      <path d="M10 12h4" />
+    </Svg>
+  );
+}
+
+export function IconArrowUp({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <path d="M12 19V5" />
+      <path d="m6 11 6-6 6 6" />
+    </Svg>
+  );
+}
+
+export function IconStop({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none" />
+    </Svg>
+  );
+}
+
+export function IconCpu({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <rect x="6" y="6" width="12" height="12" rx="2" />
+      <rect x="9.5" y="9.5" width="5" height="5" rx="0.5" />
+      <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3" />
+    </Svg>
+  );
+}
+
+export function IconBrain({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <path d="M12 5a3.5 3.5 0 0 0-6.4 1.9A3.5 3.5 0 0 0 4 10a3.5 3.5 0 0 0 1.4 2.8A3.5 3.5 0 0 0 9 18.5c1.3 0 2.4-.7 3-1.8" />
+      <path d="M12 5a3.5 3.5 0 0 1 6.4 1.9A3.5 3.5 0 0 1 20 10a3.5 3.5 0 0 1-1.4 2.8A3.5 3.5 0 0 1 15 18.5c-1.3 0-2.4-.7-3-1.8" />
+      <path d="M12 5v14" />
+    </Svg>
+  );
+}
+
+export function IconTerminal({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <rect x="3" y="4" width="18" height="16" rx="2.5" />
+      <path d="m7.5 10 3 2.5-3 2.5" />
+      <path d="M12.5 15h4" />
+    </Svg>
+  );
+}
+
+export function IconSliders({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <path d="M4 7h16M4 17h16" />
+      <circle cx="9" cy="7" r="2.2" fill="var(--surface)" />
+      <circle cx="15" cy="17" r="2.2" fill="var(--surface)" />
+    </Svg>
+  );
+}
+
+export function IconMonitor({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <rect x="3" y="4" width="18" height="12" rx="2" />
+      <path d="M8 20h8M12 16v4" />
+    </Svg>
+  );
+}
+
+export function IconShieldLock({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <path d="M12 3 5 6v5.5c0 4.6 3 8.5 7 9.5 4-1 7-4.9 7-9.5V6l-7-3Z" />
+      <path d="m9.5 12 1.8 1.8 3.5-3.6" />
+    </Svg>
+  );
+}
+
+export function IconPanelRight({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <rect x="3" y="4" width="18" height="16" rx="2.5" />
+      <path d="M15 4v16" />
+    </Svg>
+  );
+}
+
+export function IconRefresh({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <path d="M20 5v5h-5" />
+      <path d="M19.3 14.5A7.5 7.5 0 1 1 18.6 7L20 10" />
+    </Svg>
+  );
+}
+
+export function IconLogOut({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+      <path d="m16 17 5-5-5-5" />
+      <path d="M21 12H9" />
+    </Svg>
+  );
+}
+
+export function IconMenu({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <path d="M4 7h16M4 12h16M4 17h16" />
+    </Svg>
+  );
+}
+
+export function IconEye({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" />
+      <circle cx="12" cy="12" r="2.8" />
+    </Svg>
+  );
+}
+
+export function IconEyeOff({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <path d="M3 3l18 18" />
+      <path d="M10.6 5.7A9.4 9.4 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a16.4 16.4 0 0 1-3.3 4.2" />
+      <path d="M6.4 7.7A16.5 16.5 0 0 0 2.5 12S6 18.5 12 18.5c1.5 0 2.9-.4 4.1-1" />
+    </Svg>
+  );
+}
+
+export function IconSparkles({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <path d="m12 3 1.7 4.8L18.5 9.5l-4.8 1.7L12 16l-1.7-4.8L5.5 9.5l4.8-1.7L12 3Z" />
+      <path d="m19 16 .8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2Z" />
+    </Svg>
+  );
+}
+
+export function IconCheck({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <path d="m5 12.5 4.2 4.2L19 7" />
+    </Svg>
+  );
+}
+
+export function IconCopy({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <rect x="9" y="9" width="11" height="11" rx="2" />
+      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+    </Svg>
+  );
+}
+
+export function IconAlertTriangle({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <path d="M10.3 4.4 2.8 17.5A2 2 0 0 0 4.5 20.5h15a2 2 0 0 0 1.7-3L13.7 4.4a2 2 0 0 0-3.4 0Z" />
+      <path d="M12 9.5v4" />
+      <circle cx="12" cy="16.5" r="0.7" fill="currentColor" stroke="none" />
+    </Svg>
+  );
+}
+
+export function IconArrowLeft({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <path d="M19 12H5" />
+      <path d="m11 6-6 6 6 6" />
+    </Svg>
+  );
+}

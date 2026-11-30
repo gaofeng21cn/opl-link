@@ -1,5 +1,6 @@
 import type {
-  AccountHostSummary, Fields, PendingServerRequest, ThreadItem, ThreadSnapshot, ThreadSummary, ThreadTurn,
+  AccountHostSummary, Fields, HarnessDescriptor, PendingServerRequest, ThreadItem, ThreadSnapshot, ThreadSummary,
+  ThreadTurn,
 } from "./protocol/index.ts";
 
 export interface ThreadGroup {
@@ -11,11 +12,24 @@ export interface ThreadGroup {
   items: ThreadSummary[];
 }
 
+export interface EffortChoice {
+  value: string;
+  label: string;
+  description?: string;
+}
+
 export interface ModelChoice {
   id: string;
   label: string;
-  efforts: string[];
+  isDefault?: boolean;
+  defaultEffort?: string;
+  efforts: EffortChoice[];
 }
+
+export type TurnDisplaySegment =
+  | { kind: "user"; id: string; item: ThreadItem }
+  | { kind: "assistant"; id: string; item: ThreadItem }
+  | { kind: "processGroup"; id: string; items: ThreadItem[] };
 
 export type MarkdownBlock =
   | { kind: "heading"; level: 1 | 2 | 3 | 4; text: string }
@@ -323,6 +337,20 @@ export function groupThreads(threads: ThreadSummary[]): ThreadGroup[] {
   });
 }
 
+const EFFORT_LABELS: Record<string, string> = {
+  none: "关闭",
+  minimal: "极低",
+  low: "低",
+  medium: "中",
+  high: "高",
+  xhigh: "极高",
+};
+
+export function formatEffortLabel(effort: string): string {
+  const key = effort.trim().toLowerCase();
+  return EFFORT_LABELS[key] ?? effort;
+}
+
 export function normalizeModels(raw: unknown): ModelChoice[] {
   const list = Array.isArray(raw) ? raw : (raw && typeof raw === "object" && Array.isArray((raw as Fields).data) ? (raw as Fields).data as unknown[] : []);
   const models: ModelChoice[] = [];
@@ -333,12 +361,108 @@ export function normalizeModels(raw: unknown): ModelChoice[] {
     if (!id) continue;
     const label = typeof obj.displayName === "string" && obj.displayName ? obj.displayName : id;
     const rawEfforts = Array.isArray(obj.supportedReasoningEfforts) ? obj.supportedReasoningEfforts : [];
-    const efforts = rawEfforts
-      .map(e => (typeof e === "string" ? e : e && typeof e === "object" ? String((e as Fields).reasoningEffort ?? "") : ""))
-      .filter(Boolean);
-    models.push({ id, label, efforts });
+    const efforts: EffortChoice[] = [];
+    for (const e of rawEfforts) {
+      if (typeof e === "string" && e.trim()) {
+        const value = e.trim();
+        efforts.push({ value, label: formatEffortLabel(value) });
+      } else if (e && typeof e === "object") {
+        const efObj = e as Fields;
+        const value = typeof efObj.reasoningEffort === "string" ? efObj.reasoningEffort.trim() : "";
+        if (!value) continue;
+        const description = typeof efObj.description === "string" && efObj.description.trim() ? efObj.description.trim() : undefined;
+        efforts.push({ value, label: formatEffortLabel(value), description });
+      }
+    }
+    const defaultEffort = typeof obj.defaultReasoningEffort === "string" && obj.defaultReasoningEffort.trim()
+      ? obj.defaultReasoningEffort.trim()
+      : undefined;
+    models.push({
+      id,
+      label,
+      ...(obj.isDefault === true ? { isDefault: true } : {}),
+      ...(defaultEffort ? { defaultEffort } : {}),
+      efforts,
+    });
   }
   return models;
+}
+
+export function supportsHarnessModels(harness: HarnessDescriptor | null | undefined): boolean {
+  return Boolean(
+    harness
+    && harness.mode === "readwrite"
+    && (harness.capabilities.includes("readCodexModels") || harness.capabilities.includes("readModels")),
+  );
+}
+
+export function getDefaultModelChoice(models: ModelChoice[]): ModelChoice | null {
+  return models.find(m => m.isDefault) ?? models[0] ?? null;
+}
+
+export function resolveEffortChoices(
+  models: ModelChoice[],
+  selectedModelId: string,
+): { efforts: EffortChoice[]; defaultEffort?: string } {
+  const target = selectedModelId ? models.find(m => m.id === selectedModelId) : getDefaultModelChoice(models);
+  return {
+    efforts: target?.efforts ?? [],
+    defaultEffort: target?.defaultEffort,
+  };
+}
+
+export function describeHarnessModelBehavior(harness: HarnessDescriptor | null | undefined): string {
+  if (harness?.id === "antigravity-cli") return "沿用本机 Antigravity 默认模型";
+  if (harness?.kind === "dsh") return "沿用本机 OPL DSH 默认配置";
+  return "沿用本机默认模型";
+}
+
+export function formatHarnessShortName(harness: Pick<HarnessDescriptor, "id" | "name">): string {
+  switch (harness.id) {
+    case "codex": return "Codex";
+    case "antigravity-cli": return "AGY CLI";
+    case "antigravity-desktop": return "AGY 桌面";
+    case "dsh": return "DSH";
+    default: return harness.name;
+  }
+}
+
+export function syncNewHarnessWithFilter(
+  filterId: string,
+  harnesses: HarnessDescriptor[],
+  currentHarnessId: string,
+): string {
+  if (filterId === "all") return currentHarnessId;
+  const matched = harnesses.find(h => h.id === filterId);
+  if (matched && matched.online && matched.mode === "readwrite") return matched.id;
+  return currentHarnessId;
+}
+
+export function groupTurnItems(items: ThreadItem[]): TurnDisplaySegment[] {
+  const segments: TurnDisplaySegment[] = [];
+  let pendingProcess: ThreadItem[] = [];
+  const flushProcess = () => {
+    if (pendingProcess.length === 0) return;
+    segments.push({
+      kind: "processGroup",
+      id: `proc:${pendingProcess[0].id}`,
+      items: pendingProcess,
+    });
+    pendingProcess = [];
+  };
+  for (const item of items) {
+    if (item.type === "userMessage") {
+      flushProcess();
+      segments.push({ kind: "user", id: item.id, item });
+    } else if (item.type === "agentMessage") {
+      flushProcess();
+      segments.push({ kind: "assistant", id: item.id, item });
+    } else {
+      pendingProcess.push(item);
+    }
+  }
+  flushProcess();
+  return segments;
 }
 
 export function formatRelativeTime(timestampSecondsOrMs: number | null | undefined): string {

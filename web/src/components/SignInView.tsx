@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { SessionError, type BrowserSession } from "../protocol/index.ts";
+import { IconEye, IconEyeOff, IconShieldLock } from "./Icons.tsx";
 
 interface SignInViewProps {
   session: BrowserSession;
@@ -113,6 +114,7 @@ export function SignInView({ session, onSignedIn }: SignInViewProps) {
                   onChange={e => setPassword(e.target.value)}
                   required
                   disabled={busy}
+                  placeholder="输入账号密码"
                 />
                 <button
                   type="button"
@@ -120,7 +122,7 @@ export function SignInView({ session, onSignedIn }: SignInViewProps) {
                   onClick={() => setShowPassword(v => !v)}
                   aria-label={showPassword ? "隐藏密码" : "显示密码"}
                 >
-                  {showPassword ? "隐藏" : "显示"}
+                  {showPassword ? <IconEyeOff /> : <IconEye />}
                 </button>
               </div>
             </div>
@@ -155,7 +157,7 @@ export function SignInView({ session, onSignedIn }: SignInViewProps) {
 
             {error && <p className="field-error" role="alert">{error}</p>}
 
-            <div className="composer-controls">
+            <div className="auth-actions">
               <button
                 type="button"
                 className="btn"
@@ -176,14 +178,17 @@ export function SignInView({ session, onSignedIn }: SignInViewProps) {
         )}
 
         <div className="privacy-note">
-          浏览器端直接运行 <strong>Noise IK 端到端加密</strong>。云端中继与 Web 网关仅透传加密分片，不会接触或保存任何对话内容与本地密钥；关闭标签页或退出时自动吊销本次临时设备授权。
+          <IconShieldLock className="privacy-note-icon" />
+          <span>
+            浏览器端直接运行 <strong>Noise IK 端到端加密</strong>。云端中继与 Web 网关仅透传加密分片，不会接触或保存任何对话内容与本地密钥；关闭标签页或退出时自动吊销本次临时设备授权。
+          </span>
         </div>
 
         <div className="auth-footer">
           <a href="https://gateway.medopl.com" target="_blank" rel="noopener noreferrer">
             前往 OPL Gateway 账号中心
           </a>
-          <span>零知识端到端加密</span>
+          <span>会话关闭自动失效</span>
         </div>
       </section>
     </main>
