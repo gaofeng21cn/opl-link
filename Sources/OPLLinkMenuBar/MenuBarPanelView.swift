@@ -429,6 +429,15 @@ struct MenuBarPanelView: View {
             .font(.caption)
             .disabled(store.isMutating)
 
+            if let label = updater.availableUpdateDisplayLabel {
+                Button("有新版本 \(label)") {
+                    updater.checkForUpdates()
+                }
+                .buttonStyle(.borderless)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(MacLinkTheme.accent)
+            }
+
             Spacer()
 
             if store.isOplAppInstalled && store.status?.oplApp?.connected != true {
@@ -457,6 +466,12 @@ struct MenuBarPanelView: View {
                 }
                 Button("隐藏状态栏图标（后台继续运行）") {
                     store.hideMenuBarIcon()
+                }
+                if updater.isConfigured {
+                    Button("检查更新…") {
+                        updater.checkForUpdates()
+                    }
+                    .disabled(!updater.canCheckForUpdates)
                 }
                 Button("查看诊断日志") {
                     store.openHostLogs()
