@@ -188,5 +188,16 @@ final class MenuBarStateTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(size.height, 260)
         XCTAssertLessThanOrEqual(size.height, 640)
     }
+
+    @MainActor
+    func testMenuBarPanelViewHeightTracksContentWithoutFixedFrame() {
+        let store = MenuBarStore(autoStart: false)
+        let host = NSHostingView(rootView: MenuBarPanelView(store: store))
+        let fittingHeight = host.fittingSize.height
+        let intrinsicHeight = host.intrinsicContentSize.height
+        XCTAssertGreaterThan(fittingHeight, 0)
+        XCTAssertGreaterThan(intrinsicHeight, 0)
+        XCTAssertLessThanOrEqual(abs(fittingHeight - intrinsicHeight), 1)
+    }
 }
 #endif
