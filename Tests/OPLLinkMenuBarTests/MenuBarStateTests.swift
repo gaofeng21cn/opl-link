@@ -28,6 +28,8 @@ final class MenuBarStateTests: XCTestCase {
                 ready: true,
                 pid: 123,
                 dataDir: "/tmp/opl-link-test",
+                appVersion: nil,
+                appBuild: nil,
                 hostName: "Mac mini",
                 direct: nil,
                 remoteEnabled: remoteEnabled,
@@ -97,6 +99,8 @@ final class MenuBarStateTests: XCTestCase {
           "running": true,
           "ready": true,
           "pid": 19054,
+          "appVersion": "0.2.0",
+          "appBuild": "2",
           "dataDir": "/tmp/opl-link-e2e",
           "cwd": "/Users/gaofeng/workspace/opl-link",
           "hostName": "Test MacBook",
@@ -124,6 +128,8 @@ final class MenuBarStateTests: XCTestCase {
         """.data(using: .utf8)!
         let live = try JSONDecoder().decode(HostStatusSnapshot.self, from: liveJSON)
         XCTAssertTrue(live.running)
+        XCTAssertEqual(live.appVersion, "0.2.0")
+        XCTAssertEqual(live.appBuild, "2")
         XCTAssertEqual(live.hostName, "Test MacBook")
         XCTAssertTrue(live.config.singleIconCooperation)
         XCTAssertEqual(live.harnesses.count, 2)
@@ -160,8 +166,37 @@ final class MenuBarStateTests: XCTestCase {
         """.data(using: .utf8)!
         let offline = try JSONDecoder().decode(HostStatusSnapshot.self, from: offlineJSON)
         XCTAssertFalse(offline.running)
+        XCTAssertNil(offline.appVersion)
+        XCTAssertNil(offline.appBuild)
         XCTAssertNil(offline.oplApp)
         XCTAssertEqual(offline.relay.status, "stopped")
+    }
+
+    func testHostUpdateRestartUsesReportedVersionAndBuild() throws {
+        func decision(
+            version: String?, build: String?, installed: Bool = false, running: Bool = true,
+            bundleVersion: String? = "0.2.0", bundleBuild: String? = "2"
+        ) throws -> HostProcessSupervisor.UpdateRestart? {
+            let json: [String: Any] = [
+                "running": running, "dataDir": "/tmp/opl-link-test", "remoteEnabled": false,
+                "appVersion": (version as Any?) ?? NSNull(), "appBuild": (build as Any?) ?? NSNull(),
+                "relay": ["origin": "https://link.medopl.com", "status": "disabled"],
+                "config": ["remoteEnabled": false, "enabledHarnesses": [], "relayOrigin": "https://link.medopl.com",
+                           "singleIconCooperation": true],
+                "account": ["signedIn": false, "credentialFilePresent": false, "oplCliAvailable": true],
+                "pairedDevices": 0, "devices": [], "harnesses": [],
+                "service": ["installed": installed, "active": installed],
+            ]
+            let status = try JSONDecoder().decode(HostStatusSnapshot.self, from: JSONSerialization.data(withJSONObject: json))
+            return HostProcessSupervisor.updateRestart(for: status, appVersion: bundleVersion, appBuild: bundleBuild)
+        }
+
+        XCTAssertNil(try decision(version: "0.2.0", build: "2"))
+        XCTAssertNil(try decision(version: nil, build: nil))
+        XCTAssertNil(try decision(version: "0.1.0", build: "1", running: false))
+        XCTAssertNil(try decision(version: "0.1.0", build: "1", bundleVersion: nil))
+        XCTAssertEqual(try decision(version: "0.2.0", build: "1"), .standalone)
+        XCTAssertEqual(try decision(version: "0.1.0", build: nil, installed: true), .service)
     }
 
     func testBuildDaemonPATHIncludesLocalBinAndDeduplicates() {
@@ -182,7 +217,7 @@ final class MenuBarStateTests: XCTestCase {
     @MainActor
     func testMenuBarPanelViewHasNonCollapsedFittingSize() {
         let store = MenuBarStore(autoStart: false)
-        let host = NSHostingView(rootView: MenuBarPanelView(store: store))
+        let host = NSHostingView(rootView: MenuBarPanelView(store: store, updater: AppUpdater(isConfigured: false, canCheckForUpdates: false)))
         let size = host.fittingSize
         XCTAssertGreaterThanOrEqual(size.width, 360)
         XCTAssertGreaterThanOrEqual(size.height, 260)
@@ -192,7 +227,7 @@ final class MenuBarStateTests: XCTestCase {
     @MainActor
     func testMenuBarPanelViewHeightTracksContentWithoutFixedFrame() {
         let store = MenuBarStore(autoStart: false)
-        let host = NSHostingView(rootView: MenuBarPanelView(store: store))
+        let host = NSHostingView(rootView: MenuBarPanelView(store: store, updater: AppUpdater(isConfigured: false, canCheckForUpdates: false)))
         let fittingHeight = host.fittingSize.height
         let intrinsicHeight = host.intrinsicContentSize.height
         XCTAssertGreaterThan(fittingHeight, 0)

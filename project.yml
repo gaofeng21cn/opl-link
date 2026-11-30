@@ -23,7 +23,9 @@ targets:
     platform: iOS
     sources:
       - Sources/OPLLink
-      - Resources
+      - path: Resources
+        excludes:
+          - OPLLinkMenuBar
     dependencies:
       - package: LinkCore
         product: LinkCore

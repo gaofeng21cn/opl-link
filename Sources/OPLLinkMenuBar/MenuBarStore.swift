@@ -41,7 +41,7 @@ public final class MenuBarStore: ObservableObject {
         pollTask = Task { [weak self] in
             guard let self else { return }
             if self.autoStart {
-                await self.bootDaemon()
+                await self.bootDaemon(checkForUpdate: true)
             }
             while !Task.isCancelled {
                 await self.refreshOnce(sendHeartbeat: true)
@@ -70,7 +70,8 @@ public final class MenuBarStore: ObservableObject {
         Task { await sendHeartbeatOnly() }
     }
 
-    public func bootDaemon() async {
+    public func bootDaemon(checkForUpdate: Bool = false) async {
+        guard !isStartingHost else { return }
         isStartingHost = true
         updateVisualMode()
         defer {
@@ -78,7 +79,10 @@ public final class MenuBarStore: ObservableObject {
             updateVisualMode()
         }
         do {
-            try await HostProcessSupervisor.ensureDaemonRunning(client: client)
+            let snapshot = try await HostProcessSupervisor.ensureDaemonRunning(client: client)
+            if checkForUpdate {
+                try await HostProcessSupervisor.restartAfterUpdateIfNeeded(snapshot: snapshot, client: client)
+            }
             errorMessage = nil
             await refreshOnce(sendHeartbeat: true)
         } catch {

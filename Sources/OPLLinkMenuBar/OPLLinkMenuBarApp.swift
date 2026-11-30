@@ -36,6 +36,7 @@ final class MenuBarAppDelegate: NSObject, NSApplicationDelegate {
 struct OPLLinkMenuBarApp: App {
     @NSApplicationDelegateAdaptor(MenuBarAppDelegate.self) private var delegate
     @StateObject private var store: MenuBarStore
+    @StateObject private var updater = AppUpdater()
 
     init() {
         let store = MenuBarStore()
@@ -71,10 +72,10 @@ struct OPLLinkMenuBarApp: App {
     @ViewBuilder
     private var menuBarPanel: some View {
         if #available(macOS 15.0, *) {
-            MenuBarPanelView(store: store)
+            MenuBarPanelView(store: store, updater: updater)
                 .containerBackground(MacLinkTheme.canvas, for: .window)
         } else {
-            MenuBarPanelView(store: store)
+            MenuBarPanelView(store: store, updater: updater)
                 .background(MacLinkTheme.canvas)
         }
     }
