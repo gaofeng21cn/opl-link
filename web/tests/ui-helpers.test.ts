@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  groupThreads, hasReadableApprovalScope, hostsEquivalent, normalizeDisplayHosts, parseMarkdownBlocks,
-  pickPreferredHost, prependOlderTurns, sanitizeDisplayText, sanitizeExternalUrl, threadDisplayInfo, tokenizeInline,
+  describeHarnessModelBehavior, formatEffortLabel, formatHarnessShortName, groupThreads, groupTurnItems,
+  hasReadableApprovalScope, hostsEquivalent, normalizeDisplayHosts, normalizeModels, parseMarkdownBlocks,
+  pickPreferredHost, prependOlderTurns, resolveEffortChoices, sanitizeDisplayText, sanitizeExternalUrl,
+  supportsHarnessModels, syncNewHarnessWithFilter, threadDisplayInfo, tokenizeInline,
 } from "../src/ui-helpers.ts";
-import type { AccountHostSummary, PendingServerRequest, ThreadSnapshot, ThreadSummary } from "../src/protocol/types.ts";
+import type {
+  AccountHostSummary, HarnessDescriptor, PendingServerRequest, ThreadItem, ThreadSnapshot, ThreadSummary,
+} from "../src/protocol/types.ts";
 
 test("Markdown sanitizer rejects javascript/data links while preserving https links", () => {
   assert.equal(sanitizeExternalUrl("javascript:alert(1)"), null);
@@ -112,4 +116,81 @@ test("sanitizeDisplayText and threadDisplayInfo strip Antigravity wrapper boiler
   });
   assert.equal(info.title, "优化路由");
   assert.equal(info.preview, "");
+});
+
+test("normalizeModels, supportsHarnessModels and resolveEffortChoices respect harness model capability", () => {
+  const models = normalizeModels({
+    data: [
+      {
+        id: "gpt-5-codex",
+        displayName: "GPT-5 Codex",
+        isDefault: true,
+        defaultReasoningEffort: "medium",
+        supportedReasoningEfforts: [
+          { reasoningEffort: "low", description: "Fast replies" },
+          { reasoningEffort: "medium", description: "Balanced" },
+          "high",
+        ],
+      },
+      {
+        model: "gpt-5-mini",
+        displayName: "GPT-5 Mini",
+        supportedReasoningEfforts: ["minimal", "low"],
+      },
+    ],
+  });
+
+  assert.equal(models.length, 2);
+  assert.equal(models[0].isDefault, true);
+  assert.equal(models[0].defaultEffort, "medium");
+  assert.deepEqual(models[0].efforts, [
+    { value: "low", label: "低", description: "Fast replies" },
+    { value: "medium", label: "中", description: "Balanced" },
+    { value: "high", label: "高" },
+  ]);
+  assert.equal(formatEffortLabel("xhigh"), "极高");
+
+  const defaultEfforts = resolveEffortChoices(models, "");
+  assert.equal(defaultEfforts.defaultEffort, "medium");
+  assert.equal(defaultEfforts.efforts.length, 3);
+  assert.equal(resolveEffortChoices(models, "gpt-5-mini").efforts[0].label, "极低");
+
+  const harnesses: HarnessDescriptor[] = [
+    { id: "codex", kind: "codex", name: "Codex", mode: "readwrite", online: true, capabilities: ["readCodexModels", "startTurn"] },
+    { id: "antigravity-cli", kind: "antigravity", name: "Antigravity CLI", mode: "readwrite", online: true, capabilities: ["startTurn"] },
+    { id: "antigravity-desktop", kind: "antigravity", name: "Antigravity Desktop", mode: "readonly", online: true, capabilities: ["listThreads"] },
+    { id: "dsh", kind: "dsh", name: "OPL DSH", mode: "readwrite", online: true, capabilities: ["startTurn"] },
+  ];
+
+  assert.equal(supportsHarnessModels(harnesses[0]), true);
+  assert.equal(supportsHarnessModels(harnesses[1]), false);
+  assert.equal(supportsHarnessModels(harnesses[2]), false);
+  assert.equal(supportsHarnessModels(harnesses[3]), false);
+
+  assert.equal(describeHarnessModelBehavior(harnesses[1]), "沿用本机 Antigravity 默认模型");
+  assert.equal(describeHarnessModelBehavior(harnesses[3]), "沿用本机 OPL DSH 默认配置");
+  assert.equal(formatHarnessShortName(harnesses[1]), "AGY CLI");
+
+  assert.equal(syncNewHarnessWithFilter("antigravity-cli", harnesses, "codex"), "antigravity-cli");
+  assert.equal(syncNewHarnessWithFilter("antigravity-desktop", harnesses, "codex"), "codex");
+  assert.equal(syncNewHarnessWithFilter("all", harnesses, "dsh"), "dsh");
+});
+
+test("groupTurnItems collapses consecutive reasoning and tool items without reordering messages", () => {
+  const items: ThreadItem[] = [
+    { id: "u1", type: "userMessage", text: "Fix build" },
+    { id: "r1", type: "reasoning", text: "Checking logs" },
+    { id: "c1", type: "commandExecution", command: "npm test", status: "completed" },
+    { id: "f1", type: "fileChange", changes: [{ path: "src/app.ts", diff: "+ok" }] },
+    { id: "a1", type: "agentMessage", text: "Fixed the issue." },
+  ];
+
+  const segments = groupTurnItems(items);
+  assert.equal(segments.length, 3);
+  assert.equal(segments[0].kind, "user");
+  assert.equal(segments[1].kind, "processGroup");
+  if (segments[1].kind === "processGroup") {
+    assert.deepEqual(segments[1].items.map(i => i.id), ["r1", "c1", "f1"]);
+  }
+  assert.equal(segments[2].kind, "assistant");
 });

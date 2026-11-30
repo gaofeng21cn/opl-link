@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Fields, LinkAPI, PendingServerRequest, ThreadSnapshot } from "../protocol/index.ts";
 import { hasReadableApprovalScope } from "../ui-helpers.ts";
+import { IconX } from "./Icons.tsx";
 
 interface ApprovalDialogProps {
   api: LinkAPI | null;
@@ -154,7 +155,8 @@ export function ApprovalDialog({
         <h1 id="approval-dialog-title" className="dialog-title">{title}</h1>
         <form method="dialog">
           <button type="submit" value="cancel" className="btn btn-ghost btn-sm" autoFocus>
-            稍后
+            <IconX />
+            <span>稍后</span>
           </button>
         </form>
       </div>

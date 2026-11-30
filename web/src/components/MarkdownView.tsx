@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { parseMarkdownBlocks, tokenizeInline, type MarkdownBlock } from "../ui-helpers.ts";
+import { IconCheck, IconCopy } from "./Icons.tsx";
 
 function renderInline(text: string): ReactNode[] {
   return tokenizeInline(text).map((tok, idx) => {
@@ -29,7 +30,8 @@ function CodeFence({ lang, code }: { lang: string; code: string }) {
       <div className="md-code-head">
         <span>{lang || "text"}</span>
         <button type="button" className="btn btn-ghost btn-sm" onClick={copy}>
-          {copied ? "已复制" : "复制"}
+          {copied ? <IconCheck /> : <IconCopy />}
+          <span>{copied ? "已复制" : "复制"}</span>
         </button>
       </div>
       <pre className="code-pre scroller">{code}</pre>
