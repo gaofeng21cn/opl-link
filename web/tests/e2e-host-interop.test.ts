@@ -1,0 +1,180 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { EventEmitter, once } from "node:events";
+import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { createServer } from "node:https";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { getCACertificates, setDefaultCACertificates } from "node:tls";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { build } from "esbuild";
+import WebSocket from "ws";
+import { createWebServer, readConfig } from "../dist/server/index.js";
+import { BrowserSession, type SocketFactory, type OwnerEvent } from "../src/protocol/index.ts";
+import { eventually, listen, mockUpstream, respond } from "./helpers.ts";
+
+const repo = fileURLToPath(new URL("../../", import.meta.url));
+const email = "interop@example.test";
+const accountToken = "fixture-interop-account-token";
+
+test("browser authenticates, claims and uses the real Host through the real account-scoped Relay", { timeout: 30_000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), "opl-link-web-interop-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const output = join(directory, "dist", "interop.mjs");
+  await mkdir(join(directory, "vendor"));
+  await cp(join(repo, "host/vendor/dsh-remote"), join(directory, "vendor/dsh-remote"), { recursive: true });
+  await symlink(join(repo, "web/node_modules"), join(directory, "node_modules"), "dir");
+  await build({
+    entryPoints: [fileURLToPath(new URL("./host-interop-entry.ts", import.meta.url))],
+    bundle: true, platform: "node", target: "node24", format: "esm", outfile: output,
+    nodePaths: [join(repo, "web/node_modules")],
+    alias: { "@dsh-remote/protocol": join(repo, "service/vendor/dsh-remote/packages/protocol/src/index.ts") },
+    // Keep Node's runtime require available to the bundled ws package.
+    banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' },
+  });
+  const { createLinkCompanion, createLinkInternet, MultiHarnessRouter, createRelayService } =
+    await import(pathToFileURL(output).href);
+
+  const keyFile = join(directory, "key.pem");
+  const certFile = join(directory, "cert.pem");
+  execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+    "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", keyFile, "-out", certFile],
+  { stdio: "ignore" });
+  const [key, cert] = await Promise.all([readFile(keyFile), readFile(certFile, "utf8")]);
+  const priorCAs = getCACertificates("default");
+  setDefaultCACertificates([...priorCAs, cert]);
+  t.after(() => setDefaultCACertificates(priorCAs));
+  const relayListener = createServer({ key, cert });
+  const relayOrigin = await listen(t, relayListener, "https");
+  const gatewayOrigin = await listen(t, mockUpstream((req, res) => {
+    if (req.url === "/api/v1/auth/login") {
+      return respond(res, 200, { code: 0, data: { access_token: accountToken } });
+    }
+    assert.equal(req.url, "/api/v1/auth/me");
+    assert.equal(req.headers.authorization, "Bearer " + accountToken);
+    respond(res, 200, { code: 0, data: { id: 42, email, status: "active", role: "user" } });
+  }));
+  const relay = createRelayService({
+    publicOrigin: relayOrigin, gatewayOrigin, allowInsecureLoopbackForTests: true,
+    dataDir: join(directory, "relay"), serverSecret: randomBytes(32), logLevel: "silent",
+  });
+  t.after(() => relay.close());
+  relayListener.on("request", (...args) => relay.server.emit("request", ...args));
+  relayListener.on("upgrade", (...args) => relay.server.emit("upgrade", ...args));
+
+  const threadId = "fixture-thread";
+  const turnId = "fixture-turn";
+  const outputText = randomBytes(90_000).toString("base64");
+  const thread = {
+    id: threadId, name: "Host interop", preview: "Fixture", cwd: directory, workspace: directory,
+    createdAt: 1, updatedAt: 2, archived: false, status: { type: "idle" },
+    turns: [{ id: turnId, status: "completed", items: [{ id: "fixture-item", type: "commandExecution", command: "fixture", aggregatedOutput: outputText }] }],
+  };
+  let starts = 0;
+  const adapter = Object.assign(new EventEmitter(), {
+    descriptor: () => ({ id: "codex", kind: "codex", name: "Fixture Codex", mode: "readwrite", online: true, capabilities: [] }),
+    start: async () => {}, stop: async () => {},
+    listThreads: async () => ({ data: [thread] }),
+    readThread: async (id: string) => { assert.equal(id, threadId); return thread; },
+    startTurn: async (input: unknown) => {
+      assert.deepEqual(input, { threadId, prompt: "继续", cwd: undefined, model: undefined, reasoningEffort: undefined, inputs: undefined });
+      starts++;
+      return { threadId, turnId: "new-turn", accepted: true };
+    },
+  });
+  const router = new MultiHarnessRouter([adapter], directory);
+  let companion: Awaited<ReturnType<typeof createLinkCompanion>>;
+  const hostData = join(directory, "host");
+  const internet = await createLinkInternet({
+    dataDir: hostData, origin: relayOrigin, hostName: "Interop Host",
+    rtcFactoryProvider: async () => undefined,
+    handle: (...args: unknown[]) => companion.handle(...args),
+  });
+  t.after(() => internet.close());
+  companion = await createLinkCompanion({ hostCore: router, dataDir: hostData, internet, heartbeatMs: 100 });
+  t.after(() => companion.close());
+  // Custom origins consume the Host's normal credential-file entry point.
+  const identity = JSON.parse(await readFile(join(hostData, "remote", "device.json"), "utf8"));
+  const persisted = await (async () => {
+    const registration = await fetch(relayOrigin + "/api/v1/devices/register", {
+      method: "POST", headers: { authorization: "Bearer " + accountToken, "content-type": "application/json" },
+      body: JSON.stringify({ v: 1, device: { deviceId: identity.deviceId, name: "Interop Host", identityKey: identity.publicKey,
+        role: "host", platform: process.platform, clientVersion: "0.1.0" } }),
+    });
+    assert.equal(registration.status, 200, await registration.clone().text());
+    return { ...await registration.json(), schema: "opl_link_remote_credentials.v1", role: "host",
+      deviceId: identity.deviceId, identityKey: identity.publicKey };
+  })();
+  await writeFile(join(hostData, "link-host-credentials.json"), JSON.stringify(persisted), { mode: 0o600 });
+  await internet.start();
+
+  const cloudOrigin = await listen(t, mockUpstream((req, res, body) => {
+    assert.equal(req.url, "/api/v2/client/service-grant");
+    assert.deepEqual(body, { service: "link_relay", scope: "device:enroll" });
+    respond(res, 200, { service: "link_relay", enabled: true, actor_id: "42", origin: relayOrigin, grant_token: accountToken,
+      expires_at: new Date(Date.now() + 120_000).toISOString() });
+  }));
+  const bff = await listen(t, createWebServer(readConfig({ NODE_ENV: "test", OPL_WEB_ALLOW_LOOPBACK_UPSTREAMS: "1",
+    OPL_LINK_RELAY_ORIGIN: relayOrigin, OPL_GATEWAY_ORIGIN: gatewayOrigin, OPL_CLOUD_ORIGIN: cloudOrigin })));
+  let cookie = "";
+  let wireCount = 0;
+  const socketFactory: SocketFactory = (url, protocols) => {
+    assert.deepEqual(protocols, ["opl-link.v1", "opl-account." + persisted.accountScope]);
+    const socket = new WebSocket(url, { headers: { "X-OPL-Account": persisted.accountScope }, perMessageDeflate: false });
+    socket.on("message", bytes => {
+      if (JSON.parse(bytes.toString()).type === "relay") wireCount++;
+    });
+    return socket as unknown as ReturnType<SocketFactory>;
+  };
+  const session = new BrowserSession({
+    fetchImplementation: async (path, init) => {
+      const headers = new Headers(init?.headers);
+      if (cookie) headers.set("cookie", cookie);
+      const response = await fetch(bff + path, { ...init, headers });
+      const issued = response.headers.getSetCookie()[0];
+      if (issued) cookie = issued.split(";")[0];
+      return response;
+    },
+    socketFactory,
+  });
+  t.after(() => session.logout().catch(() => {}));
+  assert.equal((await session.login(email, "fixture-password")).status, "signed_in");
+  const host = await eventually(async () => (await session.fetchHosts()).items.find(item => item.online));
+  assert.equal(host.deviceId, identity.deviceId);
+  const credentials = await session.enrollHost(host.deviceId);
+  const api = await session.connectHost(host.deviceId);
+  t.after(() => api.close());
+  assert.equal((await api.bootstrap()).schema, "opl_link_studio_wire.v2");
+  assert.equal((await api.listThreads({ limit: 2 })).data[0].id, threadId);
+  const snapshot = await api.readThread(threadId, { slim: true });
+  assert.ok(!snapshot.unchanged);
+  assert.ok(String(snapshot.turns[0].items[0].aggregatedOutput).length < outputText.length);
+  assert.deepEqual(await api.readThread(threadId, { ifRevision: snapshot.revision }), {
+    id: threadId, threadId, revision: snapshot.revision, unchanged: true, totalTurns: 1,
+  });
+  const item = await api.readThreadItem(threadId, "fixture-item");
+  assert.equal(item.item.aggregatedOutput, outputText);
+  assert.deepEqual(await api.startTurn(threadId, { prompt: "继续" }), { threadId, turnId: "new-turn", accepted: true });
+  assert.equal(starts, 1);
+
+  const abort = new AbortController();
+  const events = new EventEmitter();
+  const stream = api.openEvents(event => events.emit(event.method, event), error => events.emit("error", error), abort.signal);
+  try {
+    await once(events, "host/ready", { signal: AbortSignal.timeout(3000) });
+    const next = once(events, "turn/started", { signal: AbortSignal.timeout(3000) });
+    adapter.emit("event", { method: "turn/started", params: { threadId } });
+    const [event] = await next as [OwnerEvent];
+    assert.deepEqual(event, { method: "turn/started", params: { threadId, harnessId: "codex" } });
+  } finally { abort.abort(); await stream; }
+  assert.ok(wireCount > 10);
+  await session.revokeClientSession(host.deviceId);
+  const revoked = await fetch(relayOrigin + "/api/v1/me", {
+    headers: { authorization: "Bearer " + credentials.accessToken, "x-opl-account": credentials.accountScope },
+  });
+  assert.equal(revoked.status, 401);
+  await revoked.body?.cancel();
+  await assert.rejects(() => api.bootstrap(), { code: "TRANSPORT_CLOSED" });
+});

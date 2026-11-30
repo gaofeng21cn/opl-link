@@ -1,0 +1,277 @@
+import { x25519 } from "@noble/curves/ed25519";
+import { base64url, randomBytes, unbase64url, utf8 } from "./encoding.ts";
+import { LinkAPI } from "./link-api.ts";
+import { RelayTransport, type RelayTransportOptions } from "./relay-transport.ts";
+import type {
+  AccountHostSummary, AccountHosts, ClientDevice, EnrollmentCredentials, LoginResult, SessionRevocation, SignedInSession,
+} from "./types.ts";
+
+export class SessionError extends Error {
+  readonly status: number;
+  readonly code: string;
+  constructor(status: number, code: string) {
+    super(code);
+    this.name = "SessionError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+interface HostConnection {
+  credentials: EnrollmentCredentials;
+  api?: LinkAPI;
+}
+
+export interface BrowserSessionOptions {
+  fetchImplementation?: typeof fetch;
+  socketFactory?: RelayTransportOptions["socketFactory"];
+  allowLoopbackHTTP?: boolean;
+  deviceName?: string;
+}
+
+export class BrowserSession {
+  private privateKey = randomBytes(32);
+  private deviceId = crypto.randomUUID();
+  private directory?: AccountHosts;
+  private generation = 0;
+  private readonly deviceIds = new Map<string, string>();
+  private readonly pinnedKeys = new Map<string, string>();
+  private readonly connecting = new Map<string, Promise<LinkAPI>>();
+  private readonly revoking = new Map<string, Promise<void>>();
+  private readonly connections = new Map<string, HostConnection>();
+  private readonly enrolling = new Map<string, Promise<EnrollmentCredentials>>();
+  private readonly fetcher: typeof fetch;
+
+  private readonly options: BrowserSessionOptions;
+  private readonly deviceName: string;
+
+  constructor(options: BrowserSessionOptions = {}) {
+    this.options = options;
+    const name = options.deviceName?.trim() || "OPL Link Web";
+    this.deviceName = new TextDecoder().decode(utf8(name).slice(0, 80), { stream: true });
+    this.fetcher = options.fetchImplementation ?? globalThis.fetch.bind(globalThis);
+  }
+
+  get clientDeviceId() { return this.deviceId; }
+
+  login(email: string, password: string) {
+    return this.request<LoginResult>("/api/auth/login", { email, password });
+  }
+
+  verify2fa(tempToken: string, totpCode: string) {
+    return this.request<Extract<LoginResult, { status: "signed_in" }>>("/api/auth/login/2fa", { tempToken, totpCode });
+  }
+
+  async checkSession(): Promise<SignedInSession | { signedIn: false }> {
+    try { return await this.request<SignedInSession>("/api/auth/me"); }
+    catch (error) {
+      if (error instanceof SessionError && error.status === 401) return { signedIn: false };
+      throw error;
+    }
+  }
+
+  async fetchHosts(): Promise<AccountHosts> {
+    const generation = this.generation;
+    const hosts = await this.request<AccountHosts>("/api/hosts");
+    this.assertGeneration(generation);
+    const ids = new Set<string>();
+    if (unbase64url(hosts.accountScope).length !== 32 || !Array.isArray(hosts.items)) throw new Error("Invalid Host directory");
+    const origin = new URL(hosts.relayOrigin);
+    if (origin.origin !== hosts.relayOrigin ||
+        (origin.protocol !== "https:" && !(this.options.allowLoopbackHTTP && origin.protocol === "http:" &&
+          ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname)))) throw new Error("Invalid Relay origin");
+    for (const host of hosts.items) {
+      if (!host.deviceId || ids.has(host.deviceId) || typeof host.name !== "string" || typeof host.online !== "boolean" ||
+          unbase64url(host.identityKey).length !== 32) throw new Error("Invalid Host identity");
+      ids.add(host.deviceId);
+    }
+    if (this.directory && (this.directory.accountScope !== hosts.accountScope || this.directory.relayOrigin !== hosts.relayOrigin)) {
+      throw new Error("Link account changed");
+    }
+    for (const host of hosts.items) {
+      const previous = this.pinnedKeys.get(host.deviceId);
+      if (previous && previous !== host.identityKey) throw new Error("Host identity changed");
+    }
+    for (const host of hosts.items) this.pinnedKeys.set(host.deviceId, host.identityKey);
+    this.directory = structuredClone(hosts);
+    return hosts;
+  }
+
+  enrollHost(hostDeviceId: string): Promise<EnrollmentCredentials> {
+    if (this.revoking.has(hostDeviceId)) return Promise.reject(new Error("Host disconnection in progress"));
+    const pending = this.enrolling.get(hostDeviceId);
+    if (pending) return pending;
+    const operation = this.enroll(hostDeviceId).finally(() => {
+      if (this.enrolling.get(hostDeviceId) === operation) this.enrolling.delete(hostDeviceId);
+    });
+    this.enrolling.set(hostDeviceId, operation);
+    return operation;
+  }
+
+  connectHost(hostDeviceId: string): Promise<LinkAPI> {
+    if (this.revoking.has(hostDeviceId)) return Promise.reject(new Error("Host disconnection in progress"));
+    const pending = this.connecting.get(hostDeviceId);
+    if (pending) return pending;
+    const operation = this.connect(hostDeviceId).finally(() => {
+      if (this.connecting.get(hostDeviceId) === operation) this.connecting.delete(hostDeviceId);
+    });
+    this.connecting.set(hostDeviceId, operation);
+    return operation;
+  }
+
+  private async connect(hostDeviceId: string): Promise<LinkAPI> {
+    const generation = this.generation;
+    const credentials = await this.enrollHost(hostDeviceId);
+    this.assertGeneration(generation);
+    if (this.revoking.has(hostDeviceId)) throw new Error("Host disconnection in progress");
+    const host = this.requireHost(hostDeviceId);
+    const connection = this.connections.get(hostDeviceId)!;
+    if (connection.api) return connection.api;
+    const api = new LinkAPI(new RelayTransport({
+      peer: { relayOrigin: credentials.serverUrl, accountScope: credentials.accountScope,
+        hostDeviceId, hostIdentityKey: host.identityKey },
+      identity: { deviceId: credentials.deviceId, privateKey: this.privateKey, accessToken: credentials.accessToken },
+      socketFactory: this.options.socketFactory, allowLoopbackHTTP: this.options.allowLoopbackHTTP,
+    }));
+    try {
+      await api.claimAccount(this.deviceName);
+      this.assertGeneration(generation);
+      if (connection !== this.connections.get(hostDeviceId) || this.revoking.has(hostDeviceId)) throw new Error("Host connection changed");
+      connection.api = api;
+      return api;
+    } catch (error) { api.close(); throw error; }
+  }
+
+  async revokeClientSession(hostDeviceId?: string): Promise<void> {
+    const hosts = hostDeviceId === undefined
+      ? new Set([...this.connections.keys(), ...this.enrolling.keys(), ...this.revoking.keys()])
+      : [hostDeviceId];
+    const results = await Promise.allSettled([...hosts].map(id => this.revokeHost(id)));
+    const failure = results.find(result => result.status === "rejected");
+    if (failure) throw failure.reason;
+  }
+
+  private revokeHost(hostDeviceId: string): Promise<void> {
+    const pending = this.revoking.get(hostDeviceId);
+    if (pending) return pending;
+    const generation = this.generation;
+    const entry = this.connections.get(hostDeviceId);
+    entry?.api?.close();
+    if (entry) entry.api = undefined;
+    const operation = (async () => {
+      await this.enrolling.get(hostDeviceId)?.catch(() => {});
+      if (generation !== this.generation) return;
+      const current = this.connections.get(hostDeviceId);
+      if (!current) return;
+      await this.request("/api/session/revoke", revocation(current.credentials), true);
+      if (this.connections.get(hostDeviceId) === current) this.connections.delete(hostDeviceId);
+    })().finally(() => {
+      if (this.revoking.get(hostDeviceId) === operation) this.revoking.delete(hostDeviceId);
+    });
+    this.revoking.set(hostDeviceId, operation);
+    return operation;
+  }
+
+  /** Register once for a page. A persisted page is suspended in the back/forward cache. */
+  installPagehideRevocation(): () => void {
+    const listener = (event: PageTransitionEvent) => {
+      if (event.persisted) return;
+      for (const { credentials, api } of this.connections.values()) {
+        api?.close();
+        const body = JSON.stringify(revocation(credentials));
+        if (!navigator.sendBeacon("/api/session/revoke", body)) {
+          void this.request("/api/session/revoke", revocation(credentials), true).catch(() => {});
+        }
+      }
+      this.reset();
+    };
+    globalThis.addEventListener("pagehide", listener);
+    return () => globalThis.removeEventListener("pagehide", listener);
+  }
+
+  async logout(): Promise<void> {
+    const credentials = [...this.connections.values()].map(connection => connection.credentials);
+    this.reset();
+    const [first, ...rest] = credentials;
+    await Promise.all([
+      this.request("/api/auth/logout", first ? revocation(first) : {}, true),
+      ...rest.map(value => this.request("/api/session/revoke", revocation(value), true).catch(() => {})),
+    ]);
+  }
+
+  private async enroll(hostDeviceId: string): Promise<EnrollmentCredentials> {
+    const generation = this.generation;
+    if (!this.directory) await this.fetchHosts();
+    this.assertGeneration(generation);
+    this.requireHost(hostDeviceId);
+    const directory = this.directory!;
+    const previous = this.connections.get(hostDeviceId);
+    if (previous && previous.credentials.accessTokenExpiresAt > Date.now() + 30_000) return { ...previous.credentials };
+    // Relay enrollments are bound to one Host, so every additional Host gets a distinct ID.
+    let deviceId = this.deviceIds.get(hostDeviceId);
+    if (!deviceId) {
+      deviceId = this.deviceIds.size === 0 ? this.deviceId : crypto.randomUUID();
+      this.deviceIds.set(hostDeviceId, deviceId);
+    }
+    const device: ClientDevice = {
+      deviceId,
+      name: this.deviceName,
+      role: "client", platform: "web", identityKey: base64url(x25519.getPublicKey(this.privateKey)), clientVersion: "0.1.0",
+    };
+    const credentials = await this.request<EnrollmentCredentials>("/api/enroll", { hostDeviceId, device });
+    if (credentials.deviceId !== device.deviceId || credentials.hostDeviceId !== hostDeviceId ||
+        credentials.serverUrl !== directory.relayOrigin || credentials.accountScope !== directory.accountScope ||
+        typeof credentials.accessToken !== "string" || typeof credentials.refreshToken !== "string" ||
+        !Number.isSafeInteger(credentials.accessTokenExpiresAt) || credentials.accessTokenExpiresAt <= Date.now() ||
+        !Number.isSafeInteger(credentials.refreshTokenExpiresAt) || credentials.refreshTokenExpiresAt <= credentials.accessTokenExpiresAt) {
+      throw new Error("Relay credentials do not match the enrolled Host");
+    }
+    if (generation !== this.generation) {
+      await this.request("/api/session/revoke", revocation(credentials), true).catch(() => {});
+      this.assertGeneration(generation);
+    }
+    previous?.api?.close();
+    this.connections.set(hostDeviceId, { credentials });
+    return { ...credentials };
+  }
+
+  private requireHost(hostDeviceId: string): AccountHostSummary {
+    const host = this.directory?.items.find(item => item.deviceId === hostDeviceId);
+    if (!host) throw new Error("Host is absent from the account directory");
+    return host;
+  }
+
+  private assertGeneration(generation: number) {
+    if (generation !== this.generation) throw new Error("Browser session changed");
+  }
+
+  private reset() {
+    this.generation++;
+    for (const { api } of this.connections.values()) api?.close();
+    this.connections.clear();
+    this.enrolling.clear();
+    this.connecting.clear();
+    this.revoking.clear();
+    this.deviceIds.clear();
+    this.pinnedKeys.clear();
+    this.directory = undefined;
+    this.privateKey.fill(0);
+    this.privateKey = randomBytes(32);
+    this.deviceId = crypto.randomUUID();
+  }
+
+  private async request<T = unknown>(path: string, body?: unknown, keepalive = false): Promise<T> {
+    const response = await this.fetcher(path, {
+      method: body === undefined ? "GET" : "POST", cache: "no-store", credentials: "same-origin",
+      redirect: "error", keepalive,
+      ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { "content-type": "application/json" } }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new SessionError(response.status, typeof data?.error === "string" ? data.error : "request_failed");
+    return data as T;
+  }
+}
+
+function revocation(credentials: EnrollmentCredentials): SessionRevocation {
+  return { accountScope: credentials.accountScope, clientDeviceId: credentials.deviceId, accessToken: credentials.accessToken };
+}

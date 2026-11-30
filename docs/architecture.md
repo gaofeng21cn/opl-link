@@ -78,6 +78,12 @@ SSE 复用原有 UTF-8 字节 parser，保留 LF/CRLF 空行边界。达到 64 M
 
 原生目录使用 canonical project identity，显式 temporary 标记和 Studio 同源的旧 scratch 目录规则将无项目会话投影到单独的临时对话分组；同一 thread ID 的重叠列表记录仅保留最新 owner 快照。NWPathMonitor 监听前台路由变化，通过原有 connectSelected epoch／Noise 重建路径恢复；不重放业务 mutation。
 
+### 浏览器云端工作台 (`web/`)
+
+`web/` 为 OPL Link 提供任意浏览器可用的无状态云端入口（容器可部署至 `min-instances=0` Serverless 环境）。架构采用「控制鉴权 BFF 与密文数据面分离」设计：
+- **无状态 BFF（`web/server/`）**：仅处理 OPL Gateway 账号/2FA 登录与 `cloud.medopl.com` `service-grant` 换票，使用 AES-256-GCM 加密 `HttpOnly; Secure; SameSite=Lax` Cookie，不落地数据库，不接触任何对话内容；通过强 CSP、`Sec-Fetch-Site` 检查与退出时 `Clear-Site-Data` 隔离风险。
+- **浏览器端直连 Relay + Noise IK E2EE（`web/src/protocol/`）**：前端在内存生成临时 X25519 密钥对（不写入 `localStorage`），通过带 Origin 白名单的 `wss://link.medopl.com/ws/v1/connect`（`Sec-WebSocket-Protocol: opl-link.v1, opl-account.<scope>`）直连中继并端到端完成 `Noise_IK_25519_ChaChaPoly_SHA256`、`DSHF` 分片与 `loopback.call`，并在标签页关闭或退出时调用 `/api/session/revoke` 吊销临时设备授权。
+
 ### 上游 `f214c5a` Host-grant 适配边界
 
 固定的上游 `f214c5a` DSH Remote Gateway 尚未提供内置 Host-grant 授权回调，因此 `service/src/grant-control.ts` 组合了公开的 peer Map 注册点与 WebSocket `EventEmitter` 消息监听器：仅在 `connect.request` 前叠加精确的 OPL Host/client 授权检查，其余协议状态机与连接生命周期完全委托给原始监听器处理。若检测到监听注册顺序漂移会按 fail-closed 拒连；待上游提供原生授权回调时再替换该适配器。socket 替换、迟到帧、监听异常与撤销均有对应自动化测试，日志中抑制 socket 地址且不记录 SDP/ICE 凭据或内容。
