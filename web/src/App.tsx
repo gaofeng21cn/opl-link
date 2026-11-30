@@ -764,6 +764,7 @@ export default function App() {
   const filteredThreads = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return threads.filter(t => {
+      if (Boolean(t.archived) !== showArchived) return false;
       if (harnessFilter !== "all" && t.harnessId !== harnessFilter) return false;
       if (!q) return true;
       return t.name.toLowerCase().includes(q)
@@ -771,7 +772,7 @@ export default function App() {
         || (t.workspace || "").toLowerCase().includes(q)
         || (typeof t.projectLabel === "string" && t.projectLabel.toLowerCase().includes(q));
     });
-  }, [threads, harnessFilter, searchTerm]);
+  }, [threads, showArchived, harnessFilter, searchTerm]);
 
   const groups = useMemo(() => groupThreads(filteredThreads), [filteredThreads]);
 
@@ -951,6 +952,14 @@ export default function App() {
         </div>
 
         <div className="thread-list scroller">
+          {showArchived && (
+            <div className="archived-view-banner">
+              <span>正在查看已归档对话</span>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => void handleToggleArchived()}>
+                返回最近
+              </button>
+            </div>
+          )}
           {groups.length === 0 ? (
             <p className="sidebar-empty">
               {activeHost ? (activeHost.online ? "暂无符合条件的项目或对话" : "选中电脑当前离线") : "请先在电脑启动 OPL Link"}

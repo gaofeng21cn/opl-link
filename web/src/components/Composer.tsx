@@ -111,7 +111,7 @@ export function Composer({
 
   const harnessShort = activeHarness ? formatHarnessShortName(activeHarness) : "选择引擎";
   const placeholder = activeTurnRunning
-    ? "任务进行中，输入补充指令（Steer）…"
+    ? "任务进行中，输入补充指令…"
     : `向 ${activeHarness?.name ?? "电脑引擎"} 发送指令…`;
 
   return (
@@ -261,7 +261,7 @@ export function Composer({
                     popover="auto"
                     className={`popover-panel ${popDirClass}`}
                   >
-                    <div className="popover-heading">深度思考（Reasoning Effort）</div>
+                    <div className="popover-heading">深度思考</div>
                     <button
                       type="button"
                       className={`popover-item${!activeEffortValue ? " selected" : ""}`}
@@ -332,7 +332,7 @@ export function Composer({
             type="button"
             className="icon-cta primary"
             aria-label={submitting ? "正在发送" : activeTurnRunning ? "发送补充指令" : "发送消息"}
-            title={activeTurnRunning ? "发送补充指令（Steer）" : "发送（Cmd/Ctrl + Enter）"}
+            title={activeTurnRunning ? "发送补充指令" : "发送（Cmd/Ctrl + Enter）"}
             disabled={submitting || !draft.trim()}
             onClick={onSend}
           >

@@ -263,7 +263,7 @@ struct ConversationScreen: View {
                     Button { phoneCapabilities = true } label: { Label("手机能力", systemImage: "iphone.gen3") }
                     if model.supportsModels && !model.models.isEmpty {
                         Menu("模型") {
-                            Button("沿用电脑设置") { model.selectedModel = ""; model.reasoningEffort = "" }
+                            Button(model.defaultModelDisplayName.map { "沿用电脑默认（\($0)）" } ?? "沿用电脑默认") { model.selectedModel = ""; model.reasoningEffort = "" }
                             ForEach(Array(model.models.enumerated()), id: \.offset) { _, entry in
                                 let id = entry["id"].string ?? entry["model"].string ?? ""
                                 Button(entry["displayName"].string ?? entry["name"].string ?? id) { model.selectedModel = id; model.reasoningEffort = "" }
@@ -272,10 +272,10 @@ struct ConversationScreen: View {
                     }
                     if model.supportsModels && !model.supportedReasoningEfforts.isEmpty {
                         Menu("思考深度") {
-                            Button("沿用电脑设置") { model.reasoningEffort = "" }
+                            Button(model.effectiveDefaultReasoningEffort.map { "沿用电脑默认（\(HostSession.reasoningEffortLabel($0))）" } ?? "沿用电脑默认") { model.reasoningEffort = "" }
                             ForEach(Array(model.supportedReasoningEfforts.enumerated()), id: \.offset) { _, effort in
                                 let value = effort["reasoningEffort"].string ?? effort["effort"].string ?? effort.string ?? ""
-                                Button(effort["description"].string ?? value) { model.reasoningEffort = value }
+                                Button(HostSession.reasoningEffortLabel(value)) { model.reasoningEffort = value }
                             }
                         }
                     }
@@ -291,7 +291,7 @@ struct ConversationScreen: View {
                 }.disabled(sendDisabled).accessibilityLabel(isSteer ? "立即补充要求" : "发送").accessibilityIdentifier("sendMessage")
             }.padding(.horizontal, 8).padding(.vertical, 6).background(LinkTheme.surface, in: RoundedRectangle(cornerRadius: 20))
             if !model.selectedModel.isEmpty { Text("本次使用 \(model.selectedModel)").font(.caption2).foregroundStyle(LinkTheme.muted) }
-            if !model.reasoningEffort.isEmpty { Text("思考深度：\(model.reasoningEffort)").font(.caption2).foregroundStyle(LinkTheme.muted) }
+            if !model.reasoningEffort.isEmpty { Text("思考深度：\(HostSession.reasoningEffortLabel(model.reasoningEffort))").font(.caption2).foregroundStyle(LinkTheme.muted) }
             if let context = model.phoneContext { Label("本次消息将附带：\(context.module.title)", systemImage: "iphone.gen3").font(.caption2).foregroundStyle(LinkTheme.accent) }
         }.padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 8).frame(maxWidth: 760).frame(maxWidth: .infinity).background(.bar)
     }

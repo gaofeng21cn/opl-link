@@ -65,7 +65,7 @@ final class OPLLinkUITests: XCTestCase {
     }
     // Start Tests/Fixtures/large-conversation.mjs on the Mac
     // and pass OPL_LINK_LARGE_FIXTURE_PORT to the UI test runner.
-    func testLargeConversationAndSwitchWhenConfigured() throws {
+    private func launchConversationFixture() throws -> XCUIApplication {
         guard let port = ProcessInfo.processInfo.environment["OPL_LINK_LARGE_FIXTURE_PORT"].flatMap(UInt16.init), port > 0 else {
             throw XCTSkip("Requires a local Link conversation fixture")
         }
@@ -80,6 +80,34 @@ final class OPLLinkUITests: XCTestCase {
         app.launchEnvironment["OPL_LINK_ALLOW_LOOPBACK_HTTP"] = "1"
         app.launchEnvironment["OPL_LINK_PAIRING_URL"] = try XCTUnwrap(pairing.string)
         app.launch()
+        return app
+    }
+    func testArchiveAndConfiguredDefaultsWhenConfigured() throws {
+        let app = try launchConversationFixture()
+        let small = app.descendants(matching: .any)["thread-small-fixture"].firstMatch
+        let archived = app.descendants(matching: .any)["thread-archived-fixture"].firstMatch
+        XCTAssertTrue(small.waitForExistence(timeout: 15))
+        XCTAssertFalse(archived.exists)
+        app.buttons["已归档"].tap()
+        XCTAssertTrue(archived.waitForExistence(timeout: 10))
+        XCTAssertFalse(small.exists)
+        app.buttons["最近对话"].tap()
+        XCTAssertTrue(small.waitForExistence(timeout: 10))
+        small.tap()
+        XCTAssertTrue(app.staticTexts["SMALL_CONVERSATION_BODY"].waitForExistence(timeout: 10))
+        app.buttons["添加附件与选择模型"].firstMatch.tap()
+        app.buttons["模型"].firstMatch.tap()
+        let defaultModel = app.buttons["沿用电脑默认（Astra）"].firstMatch
+        XCTAssertTrue(defaultModel.waitForExistence(timeout: 5))
+        defaultModel.tap()
+        app.buttons["添加附件与选择模型"].firstMatch.tap()
+        app.buttons["思考深度"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["沿用电脑默认（极高）"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["极限"].firstMatch.exists)
+        capture(app, "configured-reasoning-on-duo")
+    }
+    func testLargeConversationAndSwitchWhenConfigured() throws {
+        let app = try launchConversationFixture()
         let large = app.descendants(matching: .any)["thread-large-fixture"].firstMatch
         let small = app.descendants(matching: .any)["thread-small-fixture"].firstMatch
         let unavailable = app.descendants(matching: .any)["thread-unavailable-fixture"].firstMatch

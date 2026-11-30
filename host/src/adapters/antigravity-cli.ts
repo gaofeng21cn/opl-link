@@ -117,9 +117,10 @@ export class AntigravityCliAdapter extends AdapterEvents {
         const id = string(value.sessionId ?? value.id);
         if (!safeSessionId(id)) continue;
         const previous = merged.get(id);
+        const archived = previous ? previous.archived : await this.brain.isArchived(id);
         const rawTitle = sanitizeAntigravityText(string(value.title)).split("\n")[0]?.trim().slice(0, 120) ?? "";
         const mergedCwd = previous?.cwd || string(value.cwd);
-        merged.set(id, threadFields({ ...value, ...previous, id,
+        merged.set(id, threadFields({ ...value, ...previous, id, archived,
           name: previous?.name && previous.name !== "Antigravity session" ? previous.name : (rawTitle || previous?.name),
           cwd: mergedCwd,
           ...(isTemporaryWorkspacePath(mergedCwd) ? { isTemporaryWorkspace: true } : {}),
@@ -127,7 +128,11 @@ export class AntigravityCliAdapter extends AdapterEvents {
         }, this.descriptor()));
       }
     }
-    for (const [id, session] of this.sessions) if (session.active || !merged.has(id)) merged.set(id, { ...session.thread, turns: [] });
+    for (const [id, session] of this.sessions) {
+      if (!session.active && merged.has(id)) continue;
+      const archived = merged.get(id)?.archived ?? await this.brain.isArchived(id);
+      merged.set(id, { ...session.thread, archived, turns: [] });
+    }
     return { data: queryThreads([...merged.values()], query) };
   }
 

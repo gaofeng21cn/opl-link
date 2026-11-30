@@ -344,6 +344,19 @@ const EFFORT_LABELS: Record<string, string> = {
   medium: "中",
   high: "高",
   xhigh: "极高",
+  max: "最高",
+  ultra: "极限",
+};
+
+const EFFORT_DESCRIPTIONS: Record<string, string> = {
+  none: "不开启额外深度思考，响应最快",
+  minimal: "极轻量推理，适合简单问答",
+  low: "轻量推理，响应更快",
+  medium: "兼顾速度与推理深度，适合日常任务",
+  high: "更深入推理，适合复杂问题与排障",
+  xhigh: "超高深度推理，适合高难度工程任务",
+  max: "使用最高思考强度",
+  ultra: "使用极限思考强度",
 };
 
 export function formatEffortLabel(effort: string): string {
@@ -351,8 +364,18 @@ export function formatEffortLabel(effort: string): string {
   return EFFORT_LABELS[key] ?? effort;
 }
 
+export function formatEffortDescription(effort: string, fallback?: string): string | undefined {
+  const key = effort.trim().toLowerCase();
+  if (EFFORT_DESCRIPTIONS[key]) return EFFORT_DESCRIPTIONS[key];
+  const cleaned = fallback?.trim();
+  return cleaned || undefined;
+}
+
 export function normalizeModels(raw: unknown): ModelChoice[] {
-  const list = Array.isArray(raw) ? raw : (raw && typeof raw === "object" && Array.isArray((raw as Fields).data) ? (raw as Fields).data as unknown[] : []);
+  const root = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Fields) : undefined;
+  const list = Array.isArray(raw) ? raw : (root && Array.isArray(root.data) ? root.data as unknown[] : []);
+  const rootDefaultModel = typeof root?.defaultModel === "string" ? root.defaultModel.trim() : "";
+  const rootDefaultEffort = typeof root?.defaultReasoningEffort === "string" ? root.defaultReasoningEffort.trim() : "";
   const models: ModelChoice[] = [];
   for (const entry of list) {
     if (!entry || typeof entry !== "object") continue;
@@ -365,22 +388,27 @@ export function normalizeModels(raw: unknown): ModelChoice[] {
     for (const e of rawEfforts) {
       if (typeof e === "string" && e.trim()) {
         const value = e.trim();
-        efforts.push({ value, label: formatEffortLabel(value) });
+        efforts.push({ value, label: formatEffortLabel(value), description: formatEffortDescription(value) });
       } else if (e && typeof e === "object") {
         const efObj = e as Fields;
         const value = typeof efObj.reasoningEffort === "string" ? efObj.reasoningEffort.trim() : "";
         if (!value) continue;
-        const description = typeof efObj.description === "string" && efObj.description.trim() ? efObj.description.trim() : undefined;
-        efforts.push({ value, label: formatEffortLabel(value), description });
+        const rawDesc = typeof efObj.description === "string" ? efObj.description : undefined;
+        efforts.push({ value, label: formatEffortLabel(value), description: formatEffortDescription(value, rawDesc) });
       }
     }
-    const defaultEffort = typeof obj.defaultReasoningEffort === "string" && obj.defaultReasoningEffort.trim()
+    const rawDefaultEffort = typeof obj.defaultReasoningEffort === "string" && obj.defaultReasoningEffort.trim()
       ? obj.defaultReasoningEffort.trim()
       : undefined;
+    const rootEffortSupported = Boolean(
+      rootDefaultEffort && (efforts.length === 0 || efforts.some(ef => ef.value === rootDefaultEffort)),
+    );
+    const defaultEffort = (rootEffortSupported ? rootDefaultEffort : undefined) ?? rawDefaultEffort;
+    const isDefault = rootDefaultModel ? (id === rootDefaultModel || obj.id === rootDefaultModel) : obj.isDefault === true;
     models.push({
       id,
       label,
-      ...(obj.isDefault === true ? { isDefault: true } : {}),
+      ...(isDefault ? { isDefault: true } : {}),
       ...(defaultEffort ? { defaultEffort } : {}),
       efforts,
     });
@@ -397,7 +425,7 @@ export function supportsHarnessModels(harness: HarnessDescriptor | null | undefi
 }
 
 export function getDefaultModelChoice(models: ModelChoice[]): ModelChoice | null {
-  return models.find(m => m.isDefault) ?? models[0] ?? null;
+  return models.find(m => m.isDefault) ?? null;
 }
 
 export function resolveEffortChoices(

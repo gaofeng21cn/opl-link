@@ -4,7 +4,7 @@ import { mkdir } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import test from "node:test";
-import { CodexAdapter } from "../dist/adapters/codex.js";
+import { applyConfiguredModelDefaults, CodexAdapter } from "../dist/adapters/codex.js";
 import { mockBinary, temporary } from "./helpers.ts";
 
 const server = [
@@ -79,5 +79,44 @@ test("an absent Codex binary is a degraded adapter", async t => {
   await adapter.start();
   assert.equal(adapter.descriptor().online, false);
   assert.equal(adapter.descriptor().statusDetail, "codex CLI not found");
+});
+
+test("Codex readModels overlays config/read default model and reasoning effort onto model/list", async t => {
+  const richServer = [
+    'const { createInterface } = require("node:readline");',
+    'const send = value => process.stdout.write(JSON.stringify(value) + "\\n");',
+    'createInterface({ input: process.stdin }).on("line", line => {',
+    ' const p = JSON.parse(line);',
+    ' if (p.method === "initialized") return;',
+    ' let result = {};',
+    ' if (p.method === "model/list") result = { data: [',
+    '  { id: "gpt-6.2-sol", displayName: "GPT-6.2-Sol", isDefault: true, defaultReasoningEffort: "low", supportedReasoningEfforts: [{ reasoningEffort: "low" }, { reasoningEffort: "xhigh" }] },',
+    '  { id: "gpt-6.2-astra", displayName: "GPT-6.2-Astra", isDefault: false, defaultReasoningEffort: "low", supportedReasoningEfforts: [{ reasoningEffort: "low" }, { reasoningEffort: "xhigh" }, { reasoningEffort: "ultra" }] }',
+    ' ] };',
+    ' if (p.method === "config/read") result = { config: { model: "gpt-6.2-astra", model_reasoning_effort: "xhigh" } };',
+    ' if (p.id !== undefined) send({ id: p.id, result });',
+    '});',
+  ].join("\n");
+
+  const home = await temporary(t);
+  const binary = await mockBinary(home, "codex", richServer);
+  const adapter = new CodexAdapter({ home, cwd: home, env: { ...process.env, OPL_CODEX_BIN: binary } });
+  t.after(() => adapter.stop());
+  await adapter.start();
+
+  const models = await adapter.readModels() as {
+    defaultModel: string;
+    defaultReasoningEffort: string;
+    data: { id: string; isDefault?: boolean; defaultReasoningEffort?: string }[];
+  };
+  assert.equal(models.defaultModel, "gpt-6.2-astra");
+  assert.equal(models.defaultReasoningEffort, "xhigh");
+  assert.equal(models.data.find(m => m.id === "gpt-6.2-sol")?.isDefault, false);
+  const astra = models.data.find(m => m.id === "gpt-6.2-astra")!;
+  assert.equal(astra.isDefault, true);
+  assert.equal(astra.defaultReasoningEffort, "xhigh");
+
+  const untouched = applyConfiguredModelDefaults({ data: [{ id: "m1" }] }, null);
+  assert.deepEqual(untouched, { data: [{ id: "m1" }] });
 });
 

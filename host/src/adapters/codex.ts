@@ -11,6 +11,40 @@ import { OwnerRpc } from "./process.js";
 const CAPABILITIES = ["listThreads", "readThread", "startTurn", "steerTurn", "interruptTurn",
   "readCodexModels", "listPendingServerRequests", "respondToServerRequest", "renameThread", "setArchived", ...WORKSPACE_CAPABILITIES];
 
+function supportsEffort(entry: Fields, targetEffort: string): boolean {
+  const list = array(entry.supportedReasoningEfforts);
+  if (list.length === 0) return true;
+  return list.some(item => (typeof item === "string" ? item : string(fields(item).reasoningEffort ?? fields(item).effort)) === targetEffort);
+}
+
+export function applyConfiguredModelDefaults(rawModels: unknown, rawConfig: unknown): unknown {
+  const rootCfg = fields(rawConfig);
+  const nestedCfg = fields(rootCfg.config);
+  const cfg = Object.keys(nestedCfg).length > 0 ? nestedCfg : rootCfg;
+  const configuredModel = string(cfg.model);
+  const configuredEffort = string(cfg.model_reasoning_effort ?? cfg.modelReasoningEffort);
+  if (!configuredModel && !configuredEffort) return rawModels;
+
+  const result = fields(rawModels);
+  const list = array(result.data).map(fields);
+  const matchedModel = Boolean(configuredModel && list.some(m => string(m.model) === configuredModel || string(m.id) === configuredModel));
+  const patchedData = list.map(entry => {
+    const isMatch = Boolean(configuredModel && (string(entry.model) === configuredModel || string(entry.id) === configuredModel));
+    const applyEffort = Boolean(configuredEffort && supportsEffort(entry, configuredEffort));
+    return {
+      ...entry,
+      ...(matchedModel ? { isDefault: isMatch } : {}),
+      ...(applyEffort ? { defaultReasoningEffort: configuredEffort } : {}),
+    };
+  });
+  return {
+    ...result,
+    data: patchedData,
+    ...(configuredModel ? { defaultModel: configuredModel } : {}),
+    ...(configuredEffort ? { defaultReasoningEffort: configuredEffort } : {}),
+  };
+}
+
 export async function isLiveSocket(path: string): Promise<boolean> {
   if (!(await stat(path).catch(() => undefined))?.isSocket()) return false;
   return new Promise(resolve => {
@@ -190,7 +224,13 @@ export class CodexAdapter extends AdapterEvents {
     return this.request("turn/steer", { threadId: input.threadId, expectedTurnId: input.expectedTurnId, input: this.inputs(input) });
   }
   interruptTurn(threadId: string, turnId: string) { return this.request("turn/interrupt", { threadId, turnId }); }
-  readModels() { return this.request("model/list", { limit: 100 }); }
+  async readModels() {
+    const [models, config] = await Promise.all([
+      this.request("model/list", { limit: 100 }),
+      this.request("config/read", {}).catch(() => null),
+    ]);
+    return applyConfiguredModelDefaults(models, config);
+  }
   async renameThread(threadId: string, name: string) {
     await this.request("thread/name/set", { threadId, name }); return { threadId, name };
   }

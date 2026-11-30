@@ -120,17 +120,28 @@ test("sanitizeDisplayText and threadDisplayInfo strip Antigravity wrapper boiler
 
 test("normalizeModels, supportsHarnessModels and resolveEffortChoices respect harness model capability", () => {
   const models = normalizeModels({
+    defaultModel: "gpt-6.2-astra",
+    defaultReasoningEffort: "xhigh",
     data: [
       {
-        id: "gpt-5-codex",
-        displayName: "GPT-5 Codex",
+        id: "gpt-6.2-sol",
+        displayName: "GPT-6.2-Sol",
         isDefault: true,
-        defaultReasoningEffort: "medium",
+        defaultReasoningEffort: "low",
         supportedReasoningEfforts: [
-          { reasoningEffort: "low", description: "Fast replies" },
+          { reasoningEffort: "low", description: "Fast responses with lighter reasoning" },
           { reasoningEffort: "medium", description: "Balanced" },
-          "high",
+          "xhigh",
+          "max",
+          "ultra",
         ],
+      },
+      {
+        id: "gpt-6.2-astra",
+        displayName: "GPT-6.2-Astra",
+        isDefault: false,
+        defaultReasoningEffort: "low",
+        supportedReasoningEfforts: ["low", "medium", "high", "xhigh"],
       },
       {
         model: "gpt-5-mini",
@@ -140,19 +151,24 @@ test("normalizeModels, supportsHarnessModels and resolveEffortChoices respect ha
     ],
   });
 
-  assert.equal(models.length, 2);
-  assert.equal(models[0].isDefault, true);
-  assert.equal(models[0].defaultEffort, "medium");
+  assert.equal(models.length, 3);
+  assert.equal(Boolean(models[0].isDefault), false);
+  assert.equal(models[1].isDefault, true);
+  assert.equal(models[1].defaultEffort, "xhigh");
   assert.deepEqual(models[0].efforts, [
-    { value: "low", label: "低", description: "Fast replies" },
-    { value: "medium", label: "中", description: "Balanced" },
-    { value: "high", label: "高" },
+    { value: "low", label: "低", description: "轻量推理，响应更快" },
+    { value: "medium", label: "中", description: "兼顾速度与推理深度，适合日常任务" },
+    { value: "xhigh", label: "极高", description: "超高深度推理，适合高难度工程任务" },
+    { value: "max", label: "最高", description: "使用最高思考强度" },
+    { value: "ultra", label: "极限", description: "使用极限思考强度" },
   ]);
   assert.equal(formatEffortLabel("xhigh"), "极高");
+  assert.equal(formatEffortLabel("max"), "最高");
+  assert.equal(formatEffortLabel("ultra"), "极限");
 
   const defaultEfforts = resolveEffortChoices(models, "");
-  assert.equal(defaultEfforts.defaultEffort, "medium");
-  assert.equal(defaultEfforts.efforts.length, 3);
+  assert.equal(defaultEfforts.defaultEffort, "xhigh");
+  assert.equal(defaultEfforts.efforts.length, 4);
   assert.equal(resolveEffortChoices(models, "gpt-5-mini").efforts[0].label, "极低");
 
   const harnesses: HarnessDescriptor[] = [
