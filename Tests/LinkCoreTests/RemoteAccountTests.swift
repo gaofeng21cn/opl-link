@@ -2,6 +2,14 @@ import XCTest
 @testable import LinkCore
 
 private enum TestStoreError: Error { case locked }
+private struct GatewayCredentialFixture: GatewaySessionStore {
+    func loadGatewaySession() async throws -> GatewaySession? {
+        GatewaySession(profile: .init(id: "42", email: "iphone@example.test"),
+                       accessToken: "gateway-access-fixture", refreshToken: "gateway-refresh-fixture", expiresAt: nil)
+    }
+    func saveGatewaySession(_ session: GatewaySession) async throws {}
+    func removeGatewaySession() async throws {}
+}
 private final class CredentialMemory: RemoteCredentialStore, @unchecked Sendable {
     private let lock = NSLock()
     private var value: RemoteAccount?
@@ -38,6 +46,52 @@ final class RemoteAccountTests: XCTestCase {
         return .object(["accessToken": .string("access-token-public-test-value"), "refreshToken": .string("refresh-token-public-test-value"), "accessTokenExpiresAt": .number((now + (expired ? -1 : 3600000)).rounded()), "refreshTokenExpiresAt": .number((now + 7200000).rounded())])
     }
     override func tearDown() { AccountURLProtocol.handler = nil }
+
+    func testGatewayHostDiscoveryUsesCloudGrantAndReusesIt() async throws {
+        let client = GatewayAccountClient(store: GatewayCredentialFixture(), session: session())
+        let target = try peer
+        var exchanges = 0
+        AccountURLProtocol.handler = { request in
+            switch request.url?.absoluteString {
+            case "https://cloud.medopl.com/api/v2/client/service-grant":
+                exchanges += 1
+                XCTAssertEqual(request.httpMethod, "POST")
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer gateway-access-fixture")
+                return (200, .object([
+                    "enabled": .bool(true), "actor_id": .string("42"), "service": .string("link_relay"),
+                    "origin": .string(RemoteServiceOrigin.production), "grant_token": .string("fixture.link.service-grant"),
+                    "expires_at": .string(ISO8601DateFormatter().string(from: Date().addingTimeInterval(300)))
+                ]))
+            case "https://link.medopl.com/api/v1/link/account/hosts":
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture.link.service-grant")
+                return (200, .object(["accountScope": .string(target.accountScope), "items": .array([])]))
+            default:
+                XCTFail("Unexpected credential destination")
+                throw LinkError.invalidResponse
+            }
+        }
+        _ = try await client.restore()
+        _ = try await client.hosts()
+        _ = try await client.hosts()
+        XCTAssertEqual(exchanges, 1)
+    }
+
+    func testCloudDenialCannotFallBackToGatewayCredentialsAtRelay() async throws {
+        let client = GatewayAccountClient(store: GatewayCredentialFixture(), session: session())
+        AccountURLProtocol.handler = { request in
+            XCTAssertEqual(request.url?.host, "cloud.medopl.com")
+            return (403, .object(["error": .string("service_not_entitled")]))
+        }
+        _ = try await client.restore()
+        do {
+            _ = try await client.hosts()
+            XCTFail("An account denied by Cloud must not discover computers")
+        } catch LinkError.server(let status, let code, _) {
+            XCTAssertEqual(status, 403)
+            XCTAssertEqual(code, "service_not_entitled")
+        }
+    }
+
     func testClosedRelayCannotCreateAWebSocketOnInvalidatedSession() async throws {
         var initial = RemoteAccount()
         initial.credentials = try RemoteCredentials(pair())
