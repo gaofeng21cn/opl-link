@@ -38,6 +38,7 @@ const cloudGrant = (cloudOrigin || grantPublicKeyRaw || grantPublicKeyFile || jw
   : undefined;
 const app = createRelayService({
   publicOrigin: process.env.OPL_LINK_PUBLIC_ORIGIN ?? 'https://link.medopl.com',
+  allowedWebOrigins: (process.env.OPL_LINK_ALLOWED_WEB_ORIGINS ?? '').split(',').map(value => value.trim()).filter(Boolean),
   gatewayOrigin: process.env.OPL_LINK_GATEWAY_ORIGIN ?? 'https://gateway.medopl.com',
   dataDir: process.env.OPL_LINK_DATA_DIR ?? '/data', serverSecret: secret,
   ice,
