@@ -15,6 +15,8 @@ interface IdentityStore {
 interface CredentialStore {
   load(origin: string, id: string): Promise<RemoteCredentials | undefined>;
   save(credentials: RemoteCredentials): Promise<RemoteCredentials>;
+  clear(): Promise<void>;
+  withRefreshLock<T>(operation: () => Promise<T>): Promise<T>;
 }
 interface HostApi {
   bindIdentity(identity: RemoteIdentity): void;

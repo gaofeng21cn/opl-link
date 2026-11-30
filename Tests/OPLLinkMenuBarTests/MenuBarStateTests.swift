@@ -1,0 +1,166 @@
+#if os(macOS)
+import AppKit
+import XCTest
+@testable import OPLLinkMenuBar
+
+final class MenuBarStateTests: XCTestCase {
+    func testVisualModeDistinguishesStandalonePausedAttentionAndAppCooperation() {
+        let baseConfig = HostConfigState(
+            remoteEnabled: true,
+            enabledHarnesses: ["codex"],
+            relayOrigin: "https://link.medopl.com",
+            singleIconCooperation: true,
+            accountEmail: "dev@medopl.com"
+        )
+        let baseAccount = HostAccountStatus(signedIn: true, email: "dev@medopl.com", credentialFilePresent: true, oplCliAvailable: false)
+        let service = HostServiceState(installed: false, active: false)
+
+        func makeStatus(
+            remoteEnabled: Bool = true,
+            relayStatus: String = "ready",
+            singleIcon: Bool = true,
+            appConnected: Bool = false,
+            runningCount: Int = 0
+        ) -> HostStatusSnapshot {
+            HostStatusSnapshot(
+                running: true,
+                ready: true,
+                pid: 123,
+                dataDir: "/tmp/opl-link-test",
+                hostName: "Mac mini",
+                direct: nil,
+                remoteEnabled: remoteEnabled,
+                relay: HostRelayStatus(origin: "https://link.medopl.com", status: relayStatus, enabled: remoteEnabled, reasonCode: nil, credentialFilePresent: true),
+                config: HostConfigState(
+                    remoteEnabled: remoteEnabled,
+                    enabledHarnesses: baseConfig.enabledHarnesses,
+                    relayOrigin: baseConfig.relayOrigin,
+                    singleIconCooperation: singleIcon,
+                    accountEmail: baseConfig.accountEmail
+                ),
+                account: baseAccount,
+                pairedDevices: 1,
+                devices: [],
+                harnesses: [],
+                service: service,
+                menuBar: nil,
+                oplApp: HostOplAppSummary(connected: appConnected, runningCount: runningCount, windowVisible: true, recentThreads: [], pid: appConnected ? 456 : nil)
+            )
+        }
+
+        XCTAssertEqual(MenuBarStatusLogic.deriveVisualMode(status: nil, isStarting: true, lastError: nil), .linkConnecting)
+        XCTAssertEqual(MenuBarStatusLogic.deriveVisualMode(status: nil, isStarting: false, lastError: "failed"), .linkAttention)
+        XCTAssertEqual(MenuBarStatusLogic.deriveVisualMode(status: makeStatus(), isStarting: false, lastError: nil), .linkOnlyReady)
+        XCTAssertEqual(MenuBarStatusLogic.deriveVisualMode(status: makeStatus(relayStatus: "account_required"), isStarting: false, lastError: nil), .linkAttention)
+        XCTAssertEqual(MenuBarStatusLogic.deriveVisualMode(status: makeStatus(remoteEnabled: false, relayStatus: "disabled"), isStarting: false, lastError: nil), .linkPaused)
+        XCTAssertEqual(MenuBarStatusLogic.deriveVisualMode(status: makeStatus(appConnected: true, runningCount: 2), isStarting: false, lastError: nil), .appAndLinkActive)
+        XCTAssertEqual(MenuBarStatusLogic.deriveVisualMode(status: makeStatus(remoteEnabled: false, relayStatus: "disabled", appConnected: true), isStarting: false, lastError: nil), .appActiveLinkPaused)
+        // When user disables singleIconCooperation, OPL Link keeps Link-only icon even if OPL App is open.
+        XCTAssertEqual(MenuBarStatusLogic.deriveVisualMode(status: makeStatus(singleIcon: false, appConnected: true), isStarting: false, lastError: nil), .linkOnlyReady)
+    }
+
+    func testMenuBarIconRendererProducesCrispTemplateImagesForAllModes() {
+        let modes: [MenuBarVisualMode] = [
+            .linkOnlyReady,
+            .linkConnecting,
+            .linkPaused,
+            .linkAttention,
+            .appAndLinkActive,
+            .appActiveLinkPaused,
+        ]
+        for mode in modes {
+            let image = MenuBarIconRenderer.render(mode: mode)
+            XCTAssertTrue(image.isTemplate)
+            XCTAssertEqual(image.size, NSSize(width: 18, height: 18))
+            XCTAssertNotNil(image.tiffRepresentation)
+        }
+    }
+
+    func testRecentThreadDisplayTitleFallsBackBetweenTitleAndName() throws {
+        let json = """
+        [
+          { "id": "t1", "title": "Primary Title", "status": "running" },
+          { "id": "t2", "name": "Studio Name", "status": "idle" },
+          { "id": "t3", "status": "idle" }
+        ]
+        """.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode([HostRecentThread].self, from: json)
+        XCTAssertEqual(decoded[0].displayTitle, "Primary Title")
+        XCTAssertEqual(decoded[1].displayTitle, "Studio Name")
+        XCTAssertEqual(decoded[2].displayTitle, "t3")
+    }
+
+    func testDecodesLiveAndOfflineHostStatusSnapshots() throws {
+        let liveJSON = """
+        {
+          "running": true,
+          "ready": true,
+          "pid": 19054,
+          "dataDir": "/tmp/opl-link-e2e",
+          "cwd": "/Users/gaofeng/workspace/opl-link",
+          "hostName": "Test MacBook",
+          "direct": "http://127.0.0.1:57849/",
+          "remoteEnabled": false,
+          "relay": {"origin": "https://link.medopl.com", "status": "disabled", "enabled": false},
+          "config": {
+            "schema": "opl_link_host_config.v1",
+            "relayOrigin": "https://link.medopl.com",
+            "enabledHarnesses": ["codex", "dsh"],
+            "remoteEnabled": true,
+            "singleIconCooperation": true
+          },
+          "account": {"signedIn": false, "credentialFilePresent": false, "oplCliAvailable": true},
+          "pairedDevices": 0,
+          "devices": [],
+          "harnesses": [
+            {"id": "codex", "kind": "codex", "name": "Codex", "mode": "readwrite", "online": true, "statusDetail": "App-server stdio", "capabilities": ["listThreads"], "enabled": true},
+            {"id": "antigravity-desktop", "kind": "antigravity", "name": "Antigravity 桌面", "mode": "readonly", "online": false, "statusDetail": "Disabled in host settings", "capabilities": ["listThreads"], "enabled": false}
+          ],
+          "service": {"file": "/Users/example/Library/LaunchAgents/com.onepersonlab.link-host.plist", "installed": false, "active": false},
+          "menuBar": {"active": true, "singleIconCooperation": true, "hidden": false, "pid": 19053},
+          "oplApp": {"connected": true, "runningCount": 2, "windowVisible": true, "recentThreads": [{"id": "th-1", "title": "Live App Task", "name": "Live App Task", "status": "running"}], "pid": 19053}
+        }
+        """.data(using: .utf8)!
+        let live = try JSONDecoder().decode(HostStatusSnapshot.self, from: liveJSON)
+        XCTAssertTrue(live.running)
+        XCTAssertEqual(live.hostName, "Test MacBook")
+        XCTAssertTrue(live.config.singleIconCooperation)
+        XCTAssertEqual(live.harnesses.count, 2)
+        XCTAssertFalse(live.harnesses[1].isEnabled)
+        XCTAssertEqual(live.menuBar?.active, true)
+        XCTAssertEqual(live.oplApp?.connected, true)
+        XCTAssertEqual(live.oplApp?.recentThreads.first?.displayTitle, "Live App Task")
+        XCTAssertEqual(
+            MenuBarStatusLogic.deriveVisualMode(status: live, isStarting: false, lastError: nil),
+            .appActiveLinkPaused
+        )
+
+        let offlineJSON = """
+        {
+          "running": false,
+          "ready": false,
+          "dataDir": "/tmp/opl-link-offline",
+          "hostName": "Mac mini",
+          "direct": null,
+          "remoteEnabled": true,
+          "config": {
+            "relayOrigin": "https://link.medopl.com",
+            "enabledHarnesses": ["codex"],
+            "remoteEnabled": true,
+            "singleIconCooperation": true
+          },
+          "service": {"installed": false, "active": false},
+          "account": {"signedIn": false, "credentialFilePresent": false, "oplCliAvailable": false},
+          "relay": {"origin": "https://link.medopl.com", "status": "stopped", "enabled": true, "credentialFilePresent": false},
+          "pairedDevices": 0,
+          "devices": [],
+          "harnesses": []
+        }
+        """.data(using: .utf8)!
+        let offline = try JSONDecoder().decode(HostStatusSnapshot.self, from: offlineJSON)
+        XCTAssertFalse(offline.running)
+        XCTAssertNil(offline.oplApp)
+        XCTAssertEqual(offline.relay.status, "stopped")
+    }
+}
+#endif

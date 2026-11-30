@@ -3,7 +3,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { errorCode } from "./runtime.js";
+import { errorCode, privateDirectory } from "./runtime.js";
 import { LinkError } from "./types.js";
 
 const run = promisify(execFile);
@@ -26,6 +26,7 @@ function unit(value: string) {
 
 export function launchAgentPlist(options: ServiceOptions) {
   const args = argumentsFor(options).map(value => "    <string>" + xml(value) + "</string>").join("\n");
+  const log = xml(join(options.dataDir, "host.log"));
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
@@ -34,6 +35,8 @@ export function launchAgentPlist(options: ServiceOptions) {
     "  <key>ProgramArguments</key>", "  <array>", args, "  </array>",
     ...(options.path ? ["  <key>EnvironmentVariables</key>", "  <dict><key>PATH</key><string>" + xml(options.path) + "</string></dict>"] : []),
     ...(options.cwd ? ["  <key>WorkingDirectory</key><string>" + xml(options.cwd) + "</string>"] : []),
+    "  <key>StandardOutPath</key><string>" + log + "</string>",
+    "  <key>StandardErrorPath</key><string>" + log + "</string>",
     "  <key>RunAtLoad</key><true/>", "  <key>KeepAlive</key><true/>",
     "  <key>ProcessType</key><string>Background</string>",
     "</dict>", "</plist>", ""
@@ -74,6 +77,7 @@ export async function manageService(action: ServiceAction, options: ServiceOptio
     const value = mac ? launchAgentPlist(options) : systemdServiceUnit(options);
     const existing = await present();
     if (existing !== undefined && existing !== value) throw new LinkError("link_service_config_conflict", "Uninstall the existing service before changing its configuration", 409);
+    if (mac) await privateDirectory(options.dataDir);
     await mkdir(dirname(file), { recursive: true });
     if (existing === undefined) await writeFile(file, value, { mode: 0o600, flag: "wx" });
     if (mac) await start();

@@ -44,7 +44,7 @@ export async function readPrivateJson(path: string, maxBytes = 4 * 1024 * 1024):
   try {
     const info = await file.stat();
     if (!info.isFile() || info.size > maxBytes || (process.platform !== "win32" &&
-        (info.uid !== process.getuid?.() || (info.mode & 0o777) !== 0o600))) {
+        (info.uid !== process.getuid?.() || (info.mode & 0o7777) !== 0o600))) {
       throw new LinkError("link_private_file_required", "Invalid private data file");
     }
     return JSON.parse(await file.readFile("utf8"));

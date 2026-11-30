@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { errorCode, privateDirectory } from "./runtime.js";
 import { fields, LinkError, string, type Fields } from "./types.js";
 
-type Handler = (request: Fields) => Promise<unknown>;
+type Handler = (request: Fields, afterReply: (callback: () => void) => void) => Promise<unknown>;
 export const CONTROL_SOCKET = "control.sock";
 const START_CONFLICT = () => new LinkError("link_daemon_running", "Host daemon already owns this data directory", 409);
 
@@ -16,30 +16,55 @@ async function socketPath(directory: string) {
 }
 
 export async function invokeControl(directory: string, request: Fields, timeout = 12_000): Promise<unknown> {
-  const path = await socketPath(directory);
-  const info = await lstat(path);
-  if (!info.isSocket() || info.uid !== process.getuid?.() || (info.mode & 0o777) !== 0o600) {
+  return invokePrivateSocket(await socketPath(directory), request, timeout);
+}
+
+export async function invokePrivateSocket(socketFile: string, request: Fields, timeout = 8_000): Promise<unknown> {
+  const info = await lstat(socketFile);
+  if (!info.isSocket() || (info.mode & 0o7777) !== 0o600 ||
+      (process.platform !== "win32" && info.uid !== process.getuid?.())) {
     throw new LinkError("link_control_socket_invalid", "Private daemon control socket is unavailable", 503);
   }
+  const message = JSON.stringify(request) + "\n";
   return new Promise((resolve, reject) => {
-    const socket = connect(path);
+    const socket = connect(socketFile);
     let data = "";
+    let bytes = 0;
+    let settled = false;
     const timer = setTimeout(() => socket.destroy(new LinkError("link_control_timeout", "Host control request timed out", 504)), timeout);
-    socket.once("connect", () => socket.write(JSON.stringify(request) + "\n"));
+    socket.once("connect", () => socket.write(message));
     socket.setEncoding("utf8");
-    socket.on("data", chunk => {
-      data += chunk;
-      if (data.length > 1024 * 1024) socket.destroy(new Error("Control response exceeds limit"));
-    });
-    socket.on("error", reject);
-    socket.on("close", () => {
-      clearTimeout(timer);
+    const readReply = () => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
       if (!data) { reject(new LinkError("link_control_unavailable", "Host control socket closed", 503)); return; }
       try {
         const reply = fields(JSON.parse(data));
         if (reply.ok === true) resolve(reply.value);
-        else reject(new LinkError(string(reply.code) || "link_control_failed", string(reply.message) || "Host control request failed"));
-      } catch (error) { reject(error); }
+        else if (reply.ok === false) {
+          const status = reply.httpStatus;
+          reject(new LinkError(string(reply.code) || "link_control_failed", string(reply.message) || "Host control request failed",
+            typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599 ? status : 400));
+        }
+        else throw new Error("Invalid response envelope");
+      } catch { reject(new LinkError("link_control_response_invalid", "Invalid Host control response", 502)); }
+    };
+    socket.on("data", (chunk: string) => {
+      const newline = chunk.indexOf("\n");
+      const part = newline < 0 ? chunk : chunk.slice(0, newline);
+      bytes += Buffer.byteLength(part);
+      if (bytes > 1024 * 1024) {
+        socket.destroy(new LinkError("link_control_response_invalid", "Control response exceeds limit", 502));
+        return;
+      }
+      data += part;
+      if (newline >= 0) readReply();
+    });
+    socket.on("error", error => { settled = true; reject(error); });
+    socket.once("close", () => {
+      clearTimeout(timer);
+      readReply();
     });
   });
 }
@@ -68,6 +93,13 @@ export async function createControlServer(directory: string, handle: Handler) {
     socket.on("error", () => {});
     socket.once("close", () => clients.delete(socket));
     let data = "";
+    let replied: (() => void) | undefined;
+    const finishReply = () => {
+      const callback = replied;
+      replied = undefined;
+      callback?.();
+    };
+    socket.once("close", finishReply);
     const read = (chunk: string) => {
       data += chunk;
       if (data.length > 16 * 1024) { socket.destroy(); return; }
@@ -76,11 +108,17 @@ export async function createControlServer(directory: string, handle: Handler) {
       socket.off("data", read);
       void Promise.resolve().then(() => {
         if (!ready) throw new LinkError("link_control_starting", "Host control is starting", 503);
-        return handle(fields(JSON.parse(data.slice(0, newline))));
-      }).then(value => socket.end(JSON.stringify({ ok: true, value })))
+        const request = fields(JSON.parse(data.slice(0, newline)));
+        if (request.command === "authorizeAccount") socket.setTimeout(75_000);
+        return handle(request, callback => {
+          if (socket.destroyed) callback();
+          else replied = callback;
+        });
+      }).then(value => socket.end(JSON.stringify({ ok: true, value }), finishReply))
         .catch(error => socket.end(JSON.stringify({ ok: false,
           code: error instanceof LinkError ? error.code : "link_control_failed",
-          message: error instanceof LinkError ? error.message : "Host control request failed" })));
+          message: error instanceof LinkError ? error.message : "Host control request failed",
+          ...(error instanceof LinkError ? { httpStatus: error.httpStatus } : {}) }), finishReply));
     };
     socket.on("data", read);
   });

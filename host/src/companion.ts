@@ -24,7 +24,7 @@ const compress = promisify(gzip);
 const MUTATION_METHODS = new Set<string>(MUTATIONS);
 const unauthenticated = () => new LinkError("link_device_unauthorized", "Pair this phone again", 401);
 export interface LinkInternet {
-  status(): { status: string; reasonCode?: string };
+  status(): { status: string; reasonCode?: string; enabled?: boolean };
   isRemoteAccessEnabled(): boolean;
   createInvitation(): Promise<{ serverUrl: string; accountScope: string; hostDeviceId: string; hostIdentityKey: string; enrollmentToken: string; expiresAt: number }>;
   verifyAccountGrant(context: PeerContext): Promise<void>;
@@ -39,7 +39,7 @@ interface Stream { device: Device; timer?: NodeJS.Timeout; bytes: number; events
 interface Pairing { expiresAt: number; remote: boolean }
 interface State { schema: "opl_link_host_devices.v1"; hostId: string; devices: Device[]; operations: { key: string; hash: string }[] }
 
-const projectDevice = ({ tokenHash: _, remotePeerKey: __, ...device }: Device) => device;
+export const projectDevice = ({ tokenHash: _, remotePeerKey: __, ...device }: Device) => device;
 
 async function readJson(req: LinkRequest, max = 16 * 1024): Promise<Fields> {
   const chunks: Buffer[] = [];
@@ -221,7 +221,7 @@ export async function createLinkCompanion({ hostCore, dataDir, now = Date.now, h
     return { id, revoked: true };
   }
   function readDevices() {
-    return { schema: LINK_SCHEMA, host, endpoint: endpoint?.href ?? null, internet: internet?.status() ?? { status: "disabled" },
+    return { schema: LINK_SCHEMA, host, endpoint: endpoint?.href ?? null, internet: internet?.status() ?? { status: "disabled", enabled: false },
       devices: [...devices.values()].filter(device => deviceActive(device)).map(projectDevice) };
   }
 

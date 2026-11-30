@@ -23,6 +23,8 @@ const internet: LinkInternet = {
 class Harness extends EventEmitter {
   reads: string[] = [];
   mutations = 0;
+  starts = 0;
+  stops = 0;
   lastInput?: Record<string, unknown>;
   readonly id: string;
   readonly items: ReturnType<typeof thread>[];
@@ -37,8 +39,8 @@ class Harness extends EventEmitter {
   }
   descriptor = () => ({ id: this.id, kind: this.id.startsWith("antigravity") ? "antigravity" : this.id,
     name: this.id, mode: this.readonly ? "readonly" : "readwrite", online: true, capabilities: [] });
-  async start() {}
-  async stop() {}
+  async start() { this.starts++; }
+  async stop() { this.stops++; }
   async listThreads() {
     if (this.degraded) throw Error("fixture offline");
     return { data: this.items };
@@ -53,6 +55,42 @@ class Harness extends EventEmitter {
   async startTurn(input: Record<string, unknown>) { this.lastInput = input; this.mutations++; return { threadId: "new", turnId: "turn", accepted: true }; }
   async handoffFromReadOnly(input: Record<string, unknown>) { this.lastInput = input; return { threadId: "handed-off", turnId: "agy-turn" }; }
 }
+
+test("Harness selection controls adapter lifecycle, cached reads, requests, and events", async t => {
+  const cwd = await temporary(t);
+  const codex = new Harness("codex", [thread("codex-1", cwd, 1)]);
+  const dsh = new Harness("dsh", [thread("dsh-1", cwd, 2)]);
+  const router = new MultiHarnessRouter([codex, dsh], cwd, ["codex"]);
+  await router.start();
+  assert.equal(codex.starts, 1);
+  assert.equal(dsh.starts, 0);
+  assert.equal((await router.readThread("codex-1")).harnessId, "codex");
+  codex.emit("event", { method: "codex/server-request", params: { id: "approval", threadId: "codex-1" } });
+  const events: unknown[] = [];
+  router.on("event", event => events.push(event));
+  await assert.rejects(router.setEnabledHarnesses(["unknown"]), { code: "invalid_link_harness" });
+  await router.setEnabledHarnesses(["dsh"]);
+  assert.equal(codex.stops, 1);
+  assert.equal(dsh.starts, 1);
+  assert.deepEqual(router.harnesses()[0], { ...codex.descriptor(), enabled: false, online: false, statusDetail: "Disabled in host settings" });
+  codex.emit("event", { method: "turn/completed", params: { threadId: "codex-1" } });
+  assert.deepEqual(events, [{ method: "harnesses/changed", params: { harnesses: router.harnesses() } }]);
+  assert.deepEqual((await router.listThreads()).data.map(item => item.id), ["dsh-1"]);
+  await assert.rejects(router.readThread("codex-1"), { code: "link_thread_not_found" });
+  const disabled = { code: "link_harness_disabled", httpStatus: 403 };
+  await assert.rejects(router.readThread("codex-1", "codex"), disabled);
+  await assert.rejects(router.listThreads({ harnessId: "codex" }), disabled);
+  await assert.rejects(router.invoke("readCodexModels"), disabled);
+  await assert.rejects(router.invoke("listPendingServerRequests", { harnessId: "codex" }), disabled);
+  await assert.rejects(router.approveTarget("renameThread", { harnessId: "codex" }), disabled);
+  await router.setEnabledHarnesses([]);
+  assert.equal(dsh.stops, 1);
+  assert.deepEqual((await router.listThreads()).data, []);
+  await router.setEnabledHarnesses(["codex"]);
+  assert.equal(codex.starts, 2);
+  assert.equal((await router.readThread("codex-1")).harnessId, "codex");
+  await router.stop();
+});
 
 async function http(loop: LinkLoopback, method: string, path: string, payload?: unknown, token?: string, encoding?: string) {
   const id = randomUUID();

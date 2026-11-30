@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { readFile, realpath, stat } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { lstat, readFile, realpath } from "node:fs/promises";
 import { createServer as http, type Server } from "node:http";
 import { createServer as https } from "node:https";
 import { hostname, homedir } from "node:os";
@@ -11,17 +12,21 @@ import { AntigravityCliAdapter } from "./adapters/antigravity-cli.js";
 import { AntigravityDesktopAdapter } from "./adapters/antigravity-desktop.js";
 import { CodexAdapter } from "./adapters/codex.js";
 import { DshAdapter } from "./adapters/dsh.js";
-import { createLinkCompanion, readDeviceState } from "./companion.js";
-import { createControlServer, invokeControl } from "./control.js";
-import { CREDENTIAL_FILE, createLinkInternet, LINK_SERVICE_ORIGIN, relayOrigin } from "./internet.js";
+import { createLinkCompanion, projectDevice, readDeviceState } from "./companion.js";
+import { HOST_HARNESS_IDS, loadHostConfig, normalizeHostConfig, saveHostConfig, type HostConfig } from "./config.js";
+import { createControlServer, invokeControl, invokePrivateSocket } from "./control.js";
+import { authorizeLinkHost, CREDENTIAL_FILE, createLinkInternet, loginGatewayForHost, relayOrigin } from "./internet.js";
 import type { LinkHandler } from "./loopback.js";
 import { MultiHarnessRouter } from "./router.js";
-import { errorCode } from "./runtime.js";
-import { manageService, type ServiceAction } from "./service-manager.js";
-import { fields, LinkError, required } from "./types.js";
+import { errorCode, findBinary } from "./runtime.js";
+import { manageService, type ServiceAction, type ServiceOptions } from "./service-manager.js";
+import { fields, LinkError, required, string, type Fields } from "./types.js";
 
-const HARNESS_IDS = ["codex", "antigravity-cli", "antigravity-desktop", "dsh"];
+const HARNESS_IDS: readonly string[] = HOST_HARNESS_IDS;
 const SERVICE_ACTIONS = ["install", "uninstall", "start", "stop", "restart", "status"];
+const OPL_APP_ACTIONS = ["showWindow", "hideWindow", "newTask", "openRuntime", "openThread", "checkForUpdates",
+  "restart", "quit", "openLinkSettings"];
+const HEARTBEAT_TTL = 10_000;
 const isOffline = (error: unknown) => ["ENOENT", "ECONNREFUSED"].includes(errorCode(error) ?? "");
 
 const help = [
@@ -40,8 +45,8 @@ const help = [
   "For direct HTTPS, set OPL_LINK_DIRECT_CERT, OPL_LINK_DIRECT_KEY and OPL_LINK_DIRECT_ORIGIN."
 ].join("\n");
 
-function chooseHarnesses(value: string | undefined) {
-  const ids = value ? value.split(",").map(id => id.trim()) : HARNESS_IDS;
+function chooseHarnesses(value: string) {
+  const ids = value === "" ? [] : value.split(",").map(id => id.trim());
   if (ids.some(id => !HARNESS_IDS.includes(id))) throw new LinkError("invalid_link_harness", "Choose supported Harness IDs");
   return [...new Set(ids)];
 }
@@ -53,14 +58,19 @@ function makeHarnesses(ids: string[], cwd: string) {
     return new DshAdapter({ cwd });
   });
 }
-async function detectors(adapters: ReturnType<typeof makeHarnesses>) {
-  return Promise.all(adapters.map(async adapter => {
-    const detected = await adapter.detect();
-    const descriptor = adapter.descriptor();
-    const statusDetail = descriptor.id === "antigravity-desktop" && "found" in detected && detected.found
-      ? "Desktop transcript directory detected" : descriptor.statusDetail;
-    return { ...descriptor, ...detected, statusDetail };
+async function detectedHarnesses(adapters: ReturnType<typeof makeHarnesses>, router: MultiHarnessRouter, offline = false) {
+  const enabled = new Set(router.harnesses().filter(item => item.enabled).map(item => item.id));
+  const found = await Promise.all(adapters.map(async adapter => {
+    const { id } = adapter.descriptor();
+    return [id, enabled.has(id) ? await adapter.detect() : {}] as const;
   }));
+  const byId = new Map(found);
+  return router.harnesses().map(item => {
+    const detected = byId.get(item.id) ?? {};
+    return item.enabled ? { ...item, ...detected, ...(offline ? { online: false } : {}),
+      ...(offline && item.id === "antigravity-desktop" && "found" in detected && detected.found
+        ? { statusDetail: "Desktop transcript directory detected" } : {}) } : item;
+  });
 }
 function portNumber(value: string | undefined) {
   if (value === undefined) return undefined;
@@ -104,16 +114,72 @@ async function directListener(port: number | undefined, localOnly: boolean, hand
   };
 }
 
-interface Config { directory: string; ids: string[]; origin: string; localOnly: boolean; port?: number }
+interface Config {
+  directory: string; saved: HostConfig; overrides: Partial<HostConfig>; localOnly: boolean; port?: number;
+  service: ServiceOptions;
+}
+interface Heartbeat { pid: number; lastSeenAt: number }
+interface MenuBarState extends Heartbeat { singleIconCooperation: boolean; hidden: boolean }
+interface RecentThread { id: string; title: string; name: string; status?: string }
+interface OplAppState extends Heartbeat {
+  runningCount: number; windowVisible: boolean; recentThreads: RecentThread[]; bridgeSocket?: string;
+}
+function isAlive(state: Heartbeat | undefined): boolean {
+  if (!state || Date.now() - state.lastSeenAt > HEARTBEAT_TTL) return false;
+  try { process.kill(state.pid, 0); } catch (error) { return errorCode(error) !== "ESRCH"; }
+  return true;
+}
+function heartbeatPid(value: unknown) {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 0x7fffffff) {
+    throw new LinkError("invalid_link_request", "pid is invalid");
+  }
+  return value;
+}
+function recentThreads(value: unknown): RecentThread[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new LinkError("invalid_link_request", "recentThreads is invalid");
+  return value.map(raw => {
+    const entry = fields(raw);
+    const id = required(entry.id, "threadId");
+    const title = string(entry.title) || string(entry.name);
+    const name = string(entry.name) || title;
+    const status = string(entry.status);
+    return { id, title, name, ...(status ? { status } : {}) };
+  });
+}
+async function validateBridgeSocket(directory: string, value: unknown) {
+  if (value === undefined || value === "") return;
+  const socket = required(value, "bridgeSocket", 4096);
+  const expected = join(await realpath(directory), "opl-app-bridge.sock");
+  if (await realpath(socket).catch(() => undefined) !== expected) {
+    throw new LinkError("link_opl_app_bridge_invalid", "Use the OPL App bridge socket in the Host data directory", 403);
+  }
+  return expected;
+}
+async function serviceSummary(options: ServiceOptions) {
+  if (process.platform !== "darwin" && process.platform !== "linux") return { installed: false, active: false };
+  return manageService("status", options);
+}
+async function offlineAccountStatus(directory: string) {
+  const credential = await lstat(join(directory, CREDENTIAL_FILE)).catch(() => undefined);
+  return { signedIn: false, credentialFilePresent: credential?.isFile() === true,
+    oplCliAvailable: Boolean(await findBinary(process.env.OPL_LINK_OPL_BIN || "opl")) };
+}
+
 async function start(config: Config) {
   const cwd = process.cwd();
-  const adapters = makeHarnesses(config.ids, cwd);
-  const router = new MultiHarnessRouter(adapters, cwd);
+  let settings = { ...config.saved, ...config.overrides };
+  const adapters = makeHarnesses([...HARNESS_IDS], cwd);
+  const router = new MultiHarnessRouter(adapters, cwd, settings.enabledHarnesses);
+  const hostName = process.env.OPL_LINK_HOST_NAME || hostname();
+  let menuBarState: MenuBarState | undefined;
+  let oplAppState: OplAppState | undefined;
   let companion: Awaited<ReturnType<typeof createLinkCompanion>> | undefined;
   let direct: Awaited<ReturnType<typeof directListener>>;
   let internet: Awaited<ReturnType<typeof createLinkInternet>> | undefined;
   let stopping = false;
   let live = false;
+  let mutations = Promise.resolve();
   let wake!: () => void;
   const finished = new Promise<void>(resolve => { wake = resolve; });
   const signal = () => { stopping = true; wake(); };
@@ -123,29 +189,170 @@ async function start(config: Config) {
     if (!companion || stopping) { res.writeHead(503); res.end(); return; }
     await companion.handle(req, res, peer);
   };
+  const remoteEnabled = () => !config.localOnly && settings.remoteEnabled;
+  const relayStatus = () => ({ origin: settings.relayOrigin, ...(internet?.status() ?? { status: "disabled", enabled: false }) });
+  const accountStatus = async () => ({ ...(await (internet?.accountStatus() ?? offlineAccountStatus(config.directory))),
+    ...(settings.accountEmail ? { email: settings.accountEmail } : {}) });
+  const menuBarSummary = () => {
+    if (!isAlive(menuBarState)) menuBarState = undefined;
+    return { active: Boolean(menuBarState), singleIconCooperation: menuBarState?.singleIconCooperation ?? settings.singleIconCooperation,
+      hidden: menuBarState?.hidden ?? false, ...(menuBarState ? { pid: menuBarState.pid } : {}) };
+  };
+  const oplAppSummary = () => {
+    if (!isAlive(oplAppState)) oplAppState = undefined;
+    return { connected: Boolean(oplAppState), runningCount: oplAppState?.runningCount ?? 0,
+      windowVisible: oplAppState?.windowVisible ?? false, recentThreads: oplAppState?.recentThreads ?? [],
+      ...(oplAppState ? { pid: oplAppState.pid } : {}) };
+  };
+  async function updateSettings(patch: Partial<HostConfig>) {
+    config.saved = await saveHostConfig(config.directory, { ...config.saved, ...patch });
+    settings = normalizeHostConfig({ ...settings, ...patch });
+  }
+  function mutate(work: () => Promise<unknown>) {
+    const result = mutations.then(() => {
+      if (stopping) throw new LinkError("link_control_starting", "Host control is stopping", 503);
+      return work();
+    });
+    mutations = result.then(() => {}, () => {});
+    return result;
+  }
+  async function authorizeAccount(request: Fields) {
+    if (request.mode === "sign_out") {
+      await internet?.signOut();
+      await updateSettings({ accountEmail: undefined });
+      return { status: "signed_out" };
+    }
+    if (!internet) throw new LinkError("link_remote_disabled", "Restart the Host without local-only mode to authorize an account", 503);
+    const descriptor = internet.identityDescriptor();
+    const identity = { deviceId: descriptor.deviceId, name: descriptor.name, publicKey: descriptor.identityKey };
+    if (request.mode === "reuse_opl") {
+      await internet.installEnrollment(await authorizeLinkHost(identity));
+      await updateSettings({ remoteEnabled: true, accountEmail: undefined });
+      await internet.enable();
+      return { status: "signed_in", account: await accountStatus(), relay: relayStatus(), remoteEnabled: remoteEnabled() };
+    }
+    if (request.mode !== "gateway_login" && request.mode !== "gateway_2fa") {
+      throw new LinkError("invalid_link_control", "Choose an account authorization mode");
+    }
+    const login = await loginGatewayForHost({ identity, relayOrigin: settings.relayOrigin,
+      ...(request.mode === "gateway_login" ? { email: string(request.email), password: string(request.password) } :
+        { tempToken: string(request.tempToken), totpCode: string(request.totpCode) }) });
+    if (login.status === "verification_required") return login;
+    await internet.installEnrollment(login.credentials);
+    await updateSettings({ remoteEnabled: true, accountEmail: login.email });
+    await internet.enable();
+    return { status: "signed_in", email: login.email };
+  }
   let control: Awaited<ReturnType<typeof createControlServer>> | undefined;
   try {
-    control = await createControlServer(config.directory, async request => {
+    control = await createControlServer(config.directory, async (request, afterReply) => {
       if (!companion || stopping) throw new LinkError("link_control_starting", "Host control is starting", 503);
-      if (request.command === "status") {
-        const found = await detectors(adapters);
-        return { running: true, ready: live, pid: process.pid, dataDir: config.directory, cwd,
-          direct: direct?.endpoint ?? null, relay: { origin: config.origin, ...(internet?.status() ?? { status: "disabled" }) },
-          pairedDevices: companion.readDevices().devices.length, harnesses: found };
+      switch (request.command) {
+        case "status": {
+          const [harnesses, account, service] = await Promise.all([
+            detectedHarnesses(adapters, router), accountStatus(), serviceSummary(config.service)
+          ]);
+          const { devices } = companion.readDevices();
+          return { running: true, ready: live, pid: process.pid, dataDir: config.directory, cwd, hostName,
+            direct: direct?.endpoint ?? null, remoteEnabled: remoteEnabled(), relay: relayStatus(), config: settings,
+            account, pairedDevices: devices.length, devices, harnesses, service, menuBar: menuBarSummary(), oplApp: oplAppSummary() };
+        }
+        case "pair": return companion.createPairing();
+        case "devices": return companion.readDevices();
+        case "revoke": return companion.revokeDevice(required(request.id, "deviceId"));
+        case "enableRemote": return mutate(async () => {
+          await updateSettings({ remoteEnabled: true });
+          await internet?.enable();
+          return { relay: relayStatus(), remoteEnabled: remoteEnabled() };
+        });
+        case "disableRemote": return mutate(async () => {
+          await updateSettings({ remoteEnabled: false });
+          await internet?.disable();
+          return { relay: relayStatus(), remoteEnabled: remoteEnabled() };
+        });
+        case "reconnectRemote": return mutate(async () => {
+          if (!settings.remoteEnabled) {
+            await updateSettings({ remoteEnabled: true });
+            await internet?.enable();
+          } else await internet?.reconnect();
+          return { relay: relayStatus() };
+        });
+        case "setHarnesses": return mutate(async () => {
+          const list = request.harnesses;
+          if (!Array.isArray(list) || list.some(id => typeof id !== "string" || !HARNESS_IDS.includes(id))) {
+            throw new LinkError("invalid_link_harness", "Choose an array of supported Harness IDs");
+          }
+          const ids: string[] = [...new Set(list)];
+          await updateSettings({ enabledHarnesses: ids });
+          await router.setEnabledHarnesses(ids);
+          return { harnesses: router.harnesses(), enabledHarnesses: settings.enabledHarnesses };
+        });
+        case "setPreferences": return mutate(async () => {
+          const value = request.singleIconCooperation;
+          if (value !== undefined && typeof value !== "boolean") throw new LinkError("invalid_link_request", "singleIconCooperation is invalid");
+          if (value !== undefined) await updateSettings({ singleIconCooperation: value });
+          return { config: settings };
+        });
+        case "authorizeAccount": return mutate(() => authorizeAccount(request));
+        case "serviceAction": {
+          const action = string(request.action) as ServiceAction;
+          if (!SERVICE_ACTIONS.includes(action)) throw new LinkError("invalid_link_control", "Choose a service action");
+          if (["stop", "restart", "uninstall"].includes(action) && (await serviceSummary(config.service)).active) {
+            // A managed daemon cannot report the result of an action that stops its own process.
+            afterReply(() => {
+              const child = spawn(config.service.node, [config.service.cli, "service", action, "--data-dir", config.directory],
+                { detached: true, stdio: "ignore" });
+              child.on("error", () => console.error("Could not start the OPL Link service command"));
+              child.unref();
+            });
+            return { action, accepted: true };
+          }
+          return manageService(action, config.service);
+        }
+        case "menubarHeartbeat":
+          menuBarState = { pid: heartbeatPid(request.pid), lastSeenAt: Date.now(),
+            singleIconCooperation: typeof request.singleIconCooperation === "boolean" ? request.singleIconCooperation : settings.singleIconCooperation,
+            hidden: request.hidden === true };
+          return { ok: true, config: settings, oplApp: oplAppSummary() };
+        case "oplAppHeartbeat": {
+          const pid = heartbeatPid(request.pid);
+          const bridgeSocket = await validateBridgeSocket(config.directory, request.bridgeSocket);
+          oplAppState = { pid, bridgeSocket, lastSeenAt: Date.now(), windowVisible: request.windowVisible === true,
+            runningCount: typeof request.runningCount === "number" && Number.isSafeInteger(request.runningCount) && request.runningCount >= 0
+              ? request.runningCount : 0, recentThreads: recentThreads(request.recentThreads) };
+          return { ok: true, config: settings, menuBar: menuBarSummary() };
+        }
+        case "oplAppDisconnect":
+          oplAppState = undefined;
+          return { ok: true };
+        case "oplAppAction": {
+          const action = string(request.action);
+          if (!OPL_APP_ACTIONS.includes(action)) throw new LinkError("invalid_link_control", "Unknown OPL App action");
+          const threadId = request.threadId === undefined ? undefined : required(request.threadId, "threadId");
+          const app = oplAppSummary().connected ? oplAppState : undefined;
+          const offline = () => new LinkError("link_opl_app_offline", "Open OPL App to perform this action", 503);
+          if (!app?.bridgeSocket) throw offline();
+          const socket = await validateBridgeSocket(config.directory, app.bridgeSocket).catch(() => { throw offline(); });
+          if (!socket || !isAlive(oplAppState) || oplAppState?.pid !== app.pid || oplAppState.bridgeSocket !== socket) throw offline();
+          return invokePrivateSocket(socket, { action, ...(threadId ? { threadId } : {}) }).catch(error => {
+            if (isOffline(error)) throw offline();
+            throw error;
+          });
+        }
+        case "shutdown":
+          stopping = true;
+          afterReply(wake);
+          return { ok: true, stopping: true };
+        default: throw new LinkError("invalid_link_control", "Unknown control command");
       }
-      if (request.command === "pair") return companion.createPairing();
-      if (request.command === "devices") return companion.readDevices();
-      if (request.command === "revoke") return companion.revokeDevice(required(request.id, "deviceId"));
-      throw new LinkError("invalid_link_control", "Unknown control command");
     });
     direct = await directListener(config.port, config.localOnly, handle);
-    if (!config.localOnly) internet = await createLinkInternet({ dataDir: config.directory, origin: config.origin, handle,
-      hostName: process.env.OPL_LINK_HOST_NAME || hostname() });
-    companion = await createLinkCompanion({ hostCore: router, dataDir: config.directory, direct,
-      internet, hostName: process.env.OPL_LINK_HOST_NAME || hostname() });
+    if (!config.localOnly) internet = await createLinkInternet({ dataDir: config.directory, origin: settings.relayOrigin, handle,
+      hostName, enabled: remoteEnabled() });
+    companion = await createLinkCompanion({ hostCore: router, dataDir: config.directory, direct, internet, hostName });
     if (stopping) return;
     await direct?.listen();
-    void internet?.start();
+    void internet?.start().catch(() => {});
     await router.start();
     live = true;
     if (!stopping) console.log("OPL Link Host is running. Owner control socket: " + control.path);
@@ -169,13 +376,21 @@ async function status(config: Config, live: boolean) {
       if (live) throw new LinkError("link_daemon_not_running", "No running Host daemon was found", 503);
     }
   }
-  const state = await readDeviceState(config.directory);
-  const found = await detectors(makeHarnesses(config.ids, process.cwd()));
-  const credential = await stat(join(config.directory, CREDENTIAL_FILE)).catch(() => undefined);
-  return { running: false, dataDir: config.directory, relay: { origin: config.origin,
-    status: config.localOnly ? "disabled" : "stopped", credentialFilePresent: credential?.isFile() === true },
-  pairedDevices: state?.devices.filter(device => !device.revokedAt && Date.parse(device.expiresAt) > Date.now()).length ?? 0,
-  harnesses: found.map(item => ({ ...item, online: false })) };
+  const cwd = process.cwd();
+  const settings = { ...config.saved, ...config.overrides };
+  const adapters = makeHarnesses([...HARNESS_IDS], cwd);
+  const router = new MultiHarnessRouter(adapters, cwd, settings.enabledHarnesses);
+  const [state, harnesses, service, account] = await Promise.all([
+    readDeviceState(config.directory), detectedHarnesses(adapters, router, true), serviceSummary(config.service), offlineAccountStatus(config.directory)
+  ]);
+  const remoteEnabled = !config.localOnly && settings.remoteEnabled;
+  const devices = state?.devices.filter(device => !device.revokedAt && Date.parse(device.expiresAt) > Date.now()).map(projectDevice) ?? [];
+  return { running: false, ready: false, dataDir: config.directory, cwd, hostName: process.env.OPL_LINK_HOST_NAME || hostname(),
+    direct: null, remoteEnabled, config: settings, service, account: {
+    ...account, ...(settings.accountEmail ? { email: settings.accountEmail } : {})
+  }, relay: { origin: settings.relayOrigin, status: remoteEnabled ? "stopped" : "disabled",
+    enabled: remoteEnabled, credentialFilePresent: account.credentialFilePresent },
+  pairedDevices: devices.length, devices, harnesses };
 }
 
 export async function main(args = process.argv.slice(2)) {
@@ -187,20 +402,26 @@ export async function main(args = process.argv.slice(2)) {
   const [command, argument, ...extra] = positionals;
   if (!command || command === "help" || values.help) { console.log(help); return; }
   if (extra.length || (argument && command !== "service" && command !== "revoke")) throw new LinkError("invalid_link_cli", "Unexpected argument");
-  const config: Config = {
-    directory: resolve(values["data-dir"] ?? process.env.OPL_LINK_HOST_DATA_DIR ?? join(homedir(), ".opl-link-host")),
-    ids: chooseHarnesses(values.harnesses), origin: relayOrigin(values.relay ?? LINK_SERVICE_ORIGIN),
-    localOnly: Boolean(values["local-only"]), port: portNumber(values["direct-port"])
-  };
+  const directory = resolve(values["data-dir"] ?? process.env.OPL_LINK_HOST_DATA_DIR ?? join(homedir(), ".opl-link-host"));
+  const localOnly = Boolean(values["local-only"]);
+  const port = portNumber(values["direct-port"]);
+  const enabledHarnesses = values.harnesses === undefined ? undefined : chooseHarnesses(values.harnesses);
+  const origin = values.relay === undefined ? undefined : relayOrigin(values.relay);
+  const overrides = { ...(enabledHarnesses ? { enabledHarnesses } : {}), ...(origin ? { relayOrigin: origin } : {}) };
+  const service: ServiceOptions = { node: process.execPath, cli: fileURLToPath(import.meta.url), dataDir: directory,
+    cwd: process.cwd(), path: process.env.PATH, args: [
+      ...(enabledHarnesses ? ["--harnesses", enabledHarnesses.join(",")] : []), ...(origin ? ["--relay", origin] : []),
+      ...(localOnly ? ["--local-only"] : []), ...(port === undefined ? [] : ["--direct-port", String(port)])
+    ] };
   const json = (value: unknown) => console.log(JSON.stringify(value, null, 2));
-  const control = (command: string, data = {}) => invokeControl(config.directory, { command, ...data }).catch(error => {
+  const control = (command: string, data = {}) => invokeControl(directory, { command, ...data }).catch(error => {
     if (isOffline(error)) throw new LinkError("link_daemon_not_running", "Start the OPL Link Host daemon first", 503);
     throw error;
   });
   switch (command) {
-    case "start": await start(config); return;
+    case "start": await start({ directory, saved: await loadHostConfig(directory), overrides, localOnly, port, service }); return;
     case "status": {
-      const result = fields(await status(config, Boolean(values.live)));
+      const result = fields(await status({ directory, saved: await loadHostConfig(directory), overrides, localOnly, port, service }, Boolean(values.live)));
       if (values.json) json(result);
       else {
         console.log("OPL Link Host " + (result.running ? "running" : "stopped"));
@@ -230,14 +451,7 @@ export async function main(args = process.argv.slice(2)) {
     case "revoke": json(await control("revoke", { id: required(argument, "deviceId") })); return;
     case "service": {
       if (!argument || !SERVICE_ACTIONS.includes(argument)) throw new LinkError("invalid_link_cli", "Choose a service action");
-      const serviceArgs = [
-        ...(values.harnesses ? ["--harnesses", config.ids.join(",")] : []),
-        ...(values.relay ? ["--relay", config.origin] : []),
-        ...(config.localOnly ? ["--local-only"] : []),
-        ...(config.port === undefined ? [] : ["--direct-port", String(config.port)])
-      ];
-      json(await manageService(argument as ServiceAction, { node: process.execPath, cli: fileURLToPath(import.meta.url),
-        dataDir: config.directory, cwd: process.cwd(), path: process.env.PATH, args: serviceArgs }));
+      json(await manageService(argument as ServiceAction, service));
       return;
     }
     default: throw new LinkError("invalid_link_cli", "Unknown command. Use --help.");
