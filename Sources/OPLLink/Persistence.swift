@@ -59,6 +59,7 @@ struct LocalPreferences: Codable {
     var transportUsage: TransportUsage?
     var gatewayLogoutPending: Bool?
     var pausedComputers: Set<String>?
+    var hiddenGatewayHostKeys: Set<String>?
     static var fileURL: URL {
         let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         return root.appendingPathComponent("LinkPreferences.json")

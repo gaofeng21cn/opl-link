@@ -224,7 +224,7 @@ struct RootView: View {
                 } else if host.online, model.connectionError(for: host) != nil {
                     Button("重新连接") { model.retryComputer(host) }.disabled(model.connecting(to: host))
                 }
-            } header: { Text(host.displayName) }
+            } header: { Text(model.gatewayHostDisplayName(host)) }
         }
         if let session { directory(session, groups: groups) }
     }
@@ -294,7 +294,7 @@ struct RootView: View {
                     Button { model.filterComputers(nil) } label: { Label("全部电脑", systemImage: model.computerFilter == nil ? "checkmark" : "rectangle.2.swap") }
                     ForEach(model.gatewayHosts) { host in
                         Button { model.filterComputers(host.id) } label: {
-                            Label(host.displayName, systemImage: host.id == model.computerFilter ? "checkmark" : "desktopcomputer")
+                            Label(model.gatewayHostDisplayName(host), systemImage: host.id == model.computerFilter ? "checkmark" : "desktopcomputer")
                         }.accessibilityIdentifier("filter-computer-\(host.id)")
                     }
                     Divider()
@@ -313,7 +313,7 @@ struct RootView: View {
                     Image(systemName: "desktopcomputer").font(.title3)
                     VStack(alignment: .leading, spacing: 4) {
                         if let filtered = model.gatewayHosts.first(where: { $0.id == model.computerFilter }) {
-                            Text(filtered.displayName).font(.headline)
+                            Text(model.gatewayHostDisplayName(filtered)).font(.headline)
                             Text(model.computerStatus(filtered)).font(.caption).foregroundStyle(LinkTheme.muted)
                         } else if model.gatewayProfile != nil {
                             Text("全部电脑").font(.headline)
@@ -429,24 +429,64 @@ private struct GatewayComputers: View {
                     .font(.subheadline).foregroundStyle(LinkTheme.muted)
             }
         }
-        ForEach(model.gatewayHosts) { host in
-            Button { model.connectGatewayHost(host) } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "desktopcomputer").accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(host.displayName).font(.headline).foregroundStyle(LinkTheme.ink)
-                        Text(model.computerStatus(host)).font(.caption).foregroundStyle(LinkTheme.muted)
+        Section("电脑") {
+            ForEach(model.gatewayHosts) { host in
+                HStack(spacing: 8) {
+                    Button { model.connectGatewayHost(host) } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "desktopcomputer").accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(model.gatewayHostDisplayName(host)).font(.headline).foregroundStyle(LinkTheme.ink)
+                                if let error = model.connectionError(for: host) {
+                                    Text("连接失败").font(.caption.weight(.medium)).foregroundStyle(.red)
+                                    Text(error).font(.caption2).foregroundStyle(.red).lineLimit(3)
+                                } else {
+                                    Text(model.computerStatus(host)).font(.caption).foregroundStyle(LinkTheme.muted)
+                                }
+                            }
+                            Spacer()
+                            if model.connecting(to: host) { ProgressView().accessibilityLabel("正在连接") }
+                            else if model.computerFilter == host.id { Image(systemName: "checkmark").accessibilityLabel("当前电脑") }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
                     }
-                    Spacer()
-                    if model.connecting(to: host) { ProgressView().accessibilityLabel("正在连接") }
-                    else if model.computerFilter == host.id { Image(systemName: "checkmark").accessibilityLabel("当前电脑") }
+                    .buttonStyle(.plain)
+                    .disabled(model.gatewaySigningOut)
+                    .accessibilityIdentifier("gatewayHost-\(host.id)")
+
+                    Menu {
+                        if host.online {
+                            Button("重新连接", systemImage: "arrow.clockwise") { model.retryComputer(host) }
+                                .disabled(model.connecting(to: host))
+                        }
+                        Button("从此 iPhone 移除", systemImage: "eye.slash", role: .destructive) {
+                            model.removeGatewayHostFromThisPhone(host)
+                        }
+                        .accessibilityIdentifier("hideGatewayHost-\(host.id)")
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                            .font(.title3)
+                            .foregroundStyle(LinkTheme.muted)
+                            .padding(.horizontal, 4)
+                    }
+                    .accessibilityLabel("管理 \(model.gatewayHostDisplayName(host))")
+                    .accessibilityIdentifier("manageGatewayHost-\(host.id)")
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 4)
-                .contentShape(Rectangle())
             }
-            .disabled(model.gatewaySigningOut)
-            .accessibilityIdentifier("gatewayHost-\(host.id)")
+        }
+        if !model.hiddenGatewayHosts.isEmpty {
+            Section("已从此 iPhone 移除") {
+                Text("这些电脑只从本机列表隐藏，不会关闭电脑或更改 OPL Gateway 登记。")
+                    .font(.caption).foregroundStyle(LinkTheme.muted)
+                ForEach(model.hiddenGatewayHosts) { host in
+                    Button { model.restoreGatewayHostOnThisPhone(host) } label: {
+                        Label(model.gatewayHostDisplayName(host), systemImage: "arrow.uturn.backward")
+                    }
+                    .accessibilityIdentifier("restoreGatewayHost-\(host.id)")
+                }
+            }
         }
         Button("刷新电脑", systemImage: "arrow.clockwise") { Task { await model.refreshGatewayHosts() } }
             .disabled(model.gatewayRefreshing || model.gatewaySigningOut)
