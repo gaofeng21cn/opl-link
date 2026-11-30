@@ -48,6 +48,7 @@ export class RelayError extends Error {
 
 const CONTROL_MAX = 64 * 1024;
 const RELAY_MAX = 1024 * 1024;
+const KEEPALIVE_MS = 25_000;
 const WATCHDOG_MS = 75_000;
 const disconnected = () => new RelayError("TRANSPORT_CLOSED", "Relay connection closed");
 
@@ -62,6 +63,7 @@ interface Connection {
   handshakeTimer: ReturnType<typeof setTimeout>;
   watchdog: ReturnType<typeof setInterval>;
   lastReceived: number;
+  lastSent: number;
   ready: Promise<TransportEpoch>;
   resolve: (epoch: TransportEpoch) => void;
   reject: (reason: unknown) => void;
@@ -112,13 +114,18 @@ export class RelayTransport {
     let resolve!: Connection["resolve"];
     let reject!: Connection["reject"];
     const promise = new Promise<TransportEpoch>((ok, fail) => { resolve = ok; reject = fail; });
+    const now = performance.now();
     const connection: Connection = {
       epoch, socket, phase: "opening", ready: promise, resolve, reject, codec: new SecureMessageCodec(),
-      pending: new Map(), lastReceived: performance.now(), controlMax: CONTROL_MAX, relayMax: RELAY_MAX,
+      pending: new Map(), lastReceived: now, lastSent: now, controlMax: CONTROL_MAX, relayMax: RELAY_MAX,
       incoming: 0, outgoing: 0,
       handshakeTimer: setTimeout(() => this.fail(connection, new RelayError("RELAY_TIMEOUT", "Relay handshake timed out")), 15_000),
       watchdog: setInterval(() => this.guard(connection, () => {
-        if (performance.now() - connection.lastReceived >= WATCHDOG_MS) throw disconnected();
+        const current = performance.now();
+        if (current - connection.lastReceived >= WATCHDOG_MS) throw disconnected();
+        if (connection.phase === "ready" && current - Math.max(connection.lastReceived, connection.lastSent) >= KEEPALIVE_MS) {
+          this.send(connection, "ping", { nonce: crypto.randomUUID() });
+        }
         connection.codec.checkTimeout();
       }), 1000),
     };
@@ -245,6 +252,7 @@ export class RelayTransport {
         connection.socket.readyState !== 1 || connection.socket.bufferedAmount + length > 8 * 1024 * 1024) {
       throw new Error("Relay send limit exceeded");
     }
+    connection.lastSent = performance.now();
     connection.socket.send(text);
   }
 

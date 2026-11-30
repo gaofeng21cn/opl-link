@@ -379,19 +379,63 @@ dialog::backdrop {
   flex-direction: column;
   gap: 14px;
 }
-.group-title {
-  padding: 0 8px 4px;
+.group-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.group-toggle {
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 4px 8px;
+  border-radius: 7px;
   font-size: 11px;
   font-weight: 600;
   color: var(--muted);
   display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
+  cursor: pointer;
+  text-align: left;
+}
+.group-toggle:hover {
+  background: var(--inset);
+  color: var(--ink);
+}
+.group-toggle-main {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.group-chevron {
+  font-size: 10px;
+  flex-shrink: 0;
+  width: 10px;
+}
+.group-name-wrap {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
 }
 .group-path {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.group-subtitle {
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.group-count {
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
 }
 .thread-item {
   width: 100%;
