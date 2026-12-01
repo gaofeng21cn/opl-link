@@ -141,10 +141,12 @@ final class LinkCoreTests: XCTestCase {
         XCTAssertEqual(groups.last?.id, "projectless:codex")
     }
     func testTemporaryConversationsStaySeparatedByCanonicalHarness() throws {
-        let value = try JSONValue.decode(Data(#"{"data":[
+        let value = try JSONValue.decode(Data(#"""
+        {"data":[
           {"id":"codex-temp","cwd":"/Users/test/Documents/Codex/one","harnessId":"codex","harnessKind":"codex"},
           {"id":"dsh-temp","cwd":"/Users/test/Documents/Codex/two","harnessId":"dsh","harnessKind":"dsh","harnessName":"DSH"}
-        ]}"#.utf8))
+        ]}
+        """#.utf8))
         let groups = WorkspaceGroup.grouped(Conversation.directory(value))
         XCTAssertEqual(groups.map(\.id), ["projectless:codex", "projectless:dsh"])
         XCTAssertEqual(groups.map(\.title), ["临时对话 · Codex", "临时对话 · DSH"])
