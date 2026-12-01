@@ -171,8 +171,8 @@ struct RootView: View {
     private func harnessKindLabel(_ kind: String) -> String {
         switch kind {
         case "codex": "Codex"
-        case "antigravity": "Antigravity"
-        case "dsh": "OPL DSH"
+        case "antigravity": "AGY"
+        case "dsh": "DSH"
         default: kind
         }
     }
@@ -259,6 +259,8 @@ struct RootView: View {
                         Button { session.togglePin(conversation.id) } label: { Label(session.isPinned(conversation.id) ? "取消置顶" : "置顶", systemImage: "pin") }
                         if !conversation.readOnly {
                             Button { renamed = OwnedConversation(session: session, conversation: conversation); renameText = conversation.title } label: { Label("重命名", systemImage: "pencil") }.disabled(!session.online || session.demo)
+                        }
+                        if session.canArchive(conversation) {
                             Button { archived = OwnedConversation(session: session, conversation: conversation) } label: { Label(conversation.archived ? "恢复对话" : "归档对话", systemImage: "archivebox") }.disabled(!session.online || session.demo)
                         }
                     }

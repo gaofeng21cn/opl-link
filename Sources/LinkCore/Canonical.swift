@@ -65,17 +65,33 @@ public struct Conversation: Identifiable, Equatable, Codable, Sendable {
     public var harnessName: String?
     public var readOnly: Bool
     public var isProjectless: Bool { canonicalProjectID == nil && (isTemporaryWorkspace || workspace.isEmpty || Self.isManagedScratch(workspace)) }
+    public var isSecondaryHarnessGroup: Bool { !isProjectless && harnessID == "antigravity-cli" }
+    private var normalizedScratchHarnessKey: String {
+        if let kind = harnessKind, !kind.isEmpty { return kind }
+        if harnessID == "antigravity-cli" || harnessID == "antigravity-desktop" { return "antigravity" }
+        return harnessID ?? "codex"
+    }
     public var projectKey: String {
+        if isProjectless { return "projectless:\(normalizedScratchHarnessKey)" }
+        if isSecondaryHarnessGroup { return "harness:antigravity-cli" }
         if let canonicalProjectID { return "project:\(canonicalProjectID)" }
-        if isProjectless { return "projectless:\(harnessID ?? harnessKind ?? "codex")" }
         return "workspace:\(workspace)"
     }
     public var projectName: String {
-        guard isProjectless else { return projectLabel ?? URL(fileURLWithPath: canonicalProjectID ?? workspace).lastPathComponent }
-        let harness = temporaryHarnessLabel
-        return harness.isEmpty ? "临时对话" : "临时对话 · \(harness)"
+        if isProjectless {
+            let harness = temporaryHarnessLabel
+            return harness.isEmpty ? "临时对话" : "临时对话 · \(harness)"
+        }
+        if isSecondaryHarnessGroup { return "AGY CLI" }
+        return projectLabel ?? URL(fileURLWithPath: canonicalProjectID ?? workspace).lastPathComponent
     }
     private var temporaryHarnessLabel: String {
+        switch harnessID {
+        case "antigravity-cli", "antigravity-desktop", "antigravity": return "AGY"
+        case "codex": return "Codex"
+        case "dsh": return "DSH"
+        default: break
+        }
         switch harnessKind {
         case "antigravity": return "AGY"
         case "codex": return "Codex"
@@ -494,12 +510,14 @@ public struct WorkspaceGroup: Identifiable, Sendable {
     public static func grouped(_ conversations: [Conversation], pinned: Set<String> = []) -> [WorkspaceGroup] {
         Dictionary(grouping: conversations, by: \.projectKey).map { key, rows in
             let first = rows[0]
-            return WorkspaceGroup(workspace: first.isProjectless ? "" : first.workspace, conversations: rows.sorted { a, b in
+            return WorkspaceGroup(workspace: (first.isProjectless || first.isSecondaryHarnessGroup) ? "" : first.workspace, conversations: rows.sorted { a, b in
                 let ap = pinned.contains(a.id), bp = pinned.contains(b.id)
                 return ap == bp ? (a.updatedAt == b.updatedAt ? a.id < b.id : a.updatedAt > b.updatedAt) : ap
             }, id: key, title: first.projectName, isProjectless: first.isProjectless)
         }.sorted { a, b in
-            if a.isProjectless != b.isProjectless { return !a.isProjectless }
+            let rank: (WorkspaceGroup) -> Int = { $0.isProjectless ? 2 : ($0.id == "harness:antigravity-cli" ? 1 : 0) }
+            let ar = rank(a), br = rank(b)
+            if ar != br { return ar < br }
             let ad = a.conversations.map(\.updatedAt).max() ?? .distantPast, bd = b.conversations.map(\.updatedAt).max() ?? .distantPast
             return ad == bd ? a.id < b.id : ad > bd
         }

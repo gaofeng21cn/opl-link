@@ -42,6 +42,6 @@ DSH Go 是主要视觉参考：中性阅读底色、克制蓝色操作、清晰�
 
 ## Cloud Web 目录与连接状态
 
-Cloud Web 当前使用浏览器到 `link.medopl.com` 的 Noise 加密 WSS 中转。界面在电脑名称旁显示“中转”，并显示本次连接、当前 Link 会话和中转流量的本地统计。浏览器端没有实现 WebRTC，因此不显示局域网直连、互联网直连或 TURN。原生客户端按实际 ICE 证据显示局域网直连、互联网直连、TURN 中继或兼容中转。
+Cloud Web 当前使用浏览器到 `link.medopl.com` 的 Noise 加密 WSS 中转。主机按钮、主机选择列表和顶栏均明确标注“中转”（浏览器端未实现 WebRTC，不显示直连或 TURN）。顶栏显示本次浏览器会话（登录期间各台电脑中转字节的合计）和浏览器本地累计的加密中转业务字节估算，累计值可手动清零；统计只覆盖浏览器观察到的 Relay WebSocket 帧，不含 TLS/TCP 等协议开销，也不代表云端账单。归档与恢复使用同一套原生对话框确认。原生 iOS 客户端在连接就绪后自动采样实际 ICE/中继证据，即时显示局域网直连、互联网直连、TURN 中继或兼容中转。
 
-对话目录的 Harness 筛选入口保留，AGY CLI 与 AGY Desktop 统一显示为“AGY”。对话行只显示标题、运行状态和相对时间。项目less 对话按 canonical Harness 分到各自的“临时对话”组，工作目录只用于识别临时会话，不能生成项目。最近和归档严格使用 `archived` 字段。DSH 没有原生归档字段时，Host 在私有元数据中保存 DSH thread ID 的 OPL Link 归档投影，不修改 DSH session 日志。
+对话目录的 Harness 筛选统一展示 `Codex`、`AGY`、`DSH`，不再在顶部单列 `AGY CLI`。经架构评估，`AGY CLI` 会话保留独立管理，但在目录中统一折叠归入项目对话下方的 `AGY CLI` 次级分组（与“临时对话”同处下半区），避免与日常项目对话混杂。Cloud Web 对话行采用单行紧凑布局（左侧标题单行截断，右侧显示运行状态、相对时间与归档/恢复操作），不重复渲染 Harness 或只读标签。无项目会话按归并后的 Harness 分组（`临时对话 · Codex`、`临时对话 · AGY`、`临时对话 · DSH`），避免产生同名重复分组。最近和归档严格使用 `archived` 字段；Cloud Web 与 iOS 按 Harness 的 `setArchived` 能力开放归档/恢复，并兼容未声明能力的旧 Codex Host。DSH 没有原生归档字段时，Host 在私有元数据中保存 DSH thread ID 的 OPL Link 归档投影，不修改 DSH session 日志。

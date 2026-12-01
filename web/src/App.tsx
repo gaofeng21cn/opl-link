@@ -5,6 +5,7 @@ import {
   type ThreadSummary, type ThreadTurn, type TransportStats,
 } from "./protocol/index.ts";
 import { ApprovalDialog } from "./components/ApprovalDialog.tsx";
+import { ConfirmActionDialog } from "./components/ConfirmActionDialog.tsx";
 import { Composer } from "./components/Composer.tsx";
 import {
   IconArchive, IconCheck, IconChevronDown, IconChevronRight, IconFolder, IconFolderOpen, IconInbox, IconLogOut,
@@ -15,10 +16,10 @@ import { MarkdownView } from "./components/MarkdownView.tsx";
 import { SignInView } from "./components/SignInView.tsx";
 import { WorkspaceInspector } from "./components/WorkspaceInspector.tsx";
 import {
-  describeProcessItem, extractText, formatRelativeTime, groupThreads, groupTurnItems,
+  canArchiveThread, describeProcessItem, extractText, formatHarnessShortName, formatRelativeTime, groupThreads, groupTurnItems,
   harnessFilterOptions, hostsEquivalent, matchesHarnessFilter, normalizeDisplayHosts, normalizeModels, pickPreferredHost, prependOlderTurns,
-  resolveEffortChoices, sanitizeDisplayText, supportsHarnessModels, syncNewHarnessWithFilter, threadDisplayInfo,
-  type ModelChoice,
+  readCumulativeRelayBytes, resolveEffortChoices, sanitizeDisplayText, supportsHarnessModels, syncNewHarnessWithFilter, threadDisplayInfo,
+  writeCumulativeRelayBytes, type ModelChoice,
 } from "./ui-helpers.ts";
 
 function ProcessStepCard({
@@ -225,6 +226,8 @@ export default function App() {
 
   const [api, setApi] = useState<LinkAPI | null>(null);
   const [transportStats, setTransportStats] = useState<TransportStats | null>(null);
+  const [cumulativeRelayBytes, setCumulativeRelayBytes] = useState<number>(() => readCumulativeRelayBytes());
+  const [archivingThreadId, setArchivingThreadId] = useState<string | null>(null);
   const [connectionState, setConnectionState] = useState<ConnectionState>("idle");
   const [bootstrap, setBootstrap] = useState<BootstrapResponse | null>(null);
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
@@ -251,6 +254,11 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [hostError, setHostError] = useState<string | null>(null);
+  const [pendingConfirmation, setPendingConfirmation] = useState<
+    | { kind: "archive"; api: LinkAPI; hostId: string; item: ThreadSummary }
+    | { kind: "reset-relay-usage" }
+    | null
+  >(null);
 
   const selectedThreadRef = useRef<string | null>(null);
   const snapshotRef = useRef<ThreadSnapshot | null>(null);
@@ -258,11 +266,16 @@ export default function App() {
   const showArchivedRef = useRef(false);
   const selectedHostIdRef = useRef<string | null>(null);
   const hostCacheRef = useRef(new Map<string, HostCacheEntry>());
+  const lastSessionRelayBytesRef = useRef(0);
   selectedThreadRef.current = selectedThreadId;
   snapshotRef.current = threadSnapshot;
   apiRef.current = api;
   showArchivedRef.current = showArchived;
   selectedHostIdRef.current = selectedHostId;
+
+  useEffect(() => {
+    lastSessionRelayBytesRef.current = 0;
+  }, [accountEmail]);
 
   const ensureHostCache = useCallback((hostId: string): HostCacheEntry => {
     let entry = hostCacheRef.current.get(hostId);
@@ -518,13 +531,27 @@ export default function App() {
   const harnessFilterEntries = useMemo(() => harnessFilterOptions(harnesses), [harnesses]);
 
   useEffect(() => {
-    if (!api) {
+    if (!accountEmail) {
       setTransportStats(null);
       return;
     }
     let active = true;
     const refresh = () => {
-      if (active) setTransportStats(session.transportStats());
+      if (!active) return;
+      const next = session.transportStats();
+      setTransportStats(next.state === "idle" ? null : next);
+      const current = next.sessionRelayBytes;
+      const prev = lastSessionRelayBytesRef.current;
+      if (current < prev) {
+        lastSessionRelayBytesRef.current = current;
+        if (current > 0) {
+          setCumulativeRelayBytes(total => writeCumulativeRelayBytes(total + current));
+        }
+      } else if (current > prev) {
+        const delta = current - prev;
+        lastSessionRelayBytesRef.current = current;
+        setCumulativeRelayBytes(total => writeCumulativeRelayBytes(total + delta));
+      }
     };
     refresh();
     const timer = setInterval(refresh, 1000);
@@ -532,7 +559,7 @@ export default function App() {
       active = false;
       clearInterval(timer);
     };
-  }, [api, connectionState, session]);
+  }, [accountEmail, session]);
 
   const activeHarness: HarnessDescriptor | null = useMemo(() => {
     if (threadSnapshot) {
@@ -664,6 +691,46 @@ export default function App() {
       await refreshDirectoryAndRequests(client, hostId, nextArchived).catch(err => {
         setHostError(err instanceof Error ? err.message : "切换列表失败");
       });
+    }
+  };
+
+  const handleArchiveThread = (item: ThreadSummary) => {
+    if (!api || !selectedHostId || archivingThreadId) return;
+    setPendingConfirmation({ kind: "archive", api, hostId: selectedHostId, item });
+  };
+
+  const archiveThread = async (client: LinkAPI, hostId: string, item: ThreadSummary) => {
+    const nextArchived = !item.archived;
+    setArchivingThreadId(item.id);
+    setHostError(null);
+    try {
+      await client.setArchived(item.id, nextArchived, item.harnessId);
+      if (selectedThreadRef.current === item.id) {
+        const cached = ensureHostCache(hostId);
+        cached.selectedThreadId = null;
+        cached.threadSnapshot = null;
+        setSelectedThreadId(null);
+        setThreadSnapshot(null);
+      }
+      await refreshDirectoryAndRequests(client, hostId, showArchivedRef.current);
+    } catch (err) {
+      setHostError(err instanceof Error ? err.message : "更新归档状态失败");
+    } finally {
+      setArchivingThreadId(null);
+    }
+  };
+
+  const handleResetCumulativeRelay = () => {
+    setPendingConfirmation({ kind: "reset-relay-usage" });
+  };
+
+  const confirmPendingAction = () => {
+    const action = pendingConfirmation;
+    setPendingConfirmation(null);
+    if (action?.kind === "archive") {
+      void archiveThread(action.api, action.hostId, action.item);
+    } else if (action?.kind === "reset-relay-usage") {
+      setCumulativeRelayBytes(writeCumulativeRelayBytes(0));
     }
   };
 
@@ -886,7 +953,7 @@ export default function App() {
                     <span className="popover-item-check">{chosen ? <IconCheck /> : null}</span>
                     <span className="popover-item-body">
                       <span className="popover-item-title">{h.name}</span>
-                      <span className="popover-item-desc">{h.online ? "在线 · 可端到端直连" : "当前离线"}</span>
+                      <span className="popover-item-desc">{h.online ? "在线 · Noise 加密中转" : "当前离线"}</span>
                     </span>
                   </button>
                 );
@@ -997,8 +1064,9 @@ export default function App() {
           ) : (
             groups.map(group => {
               const collapsed = Boolean(collapsedGroups[group.key]);
+              const sectionClass = `group-section${group.isProjectless ? " is-projectless" : ""}${group.isSecondary ? " is-secondary" : ""}`;
               return (
-                <section key={group.key} className={`group-section${group.isProjectless ? " is-projectless" : ""}`}>
+                <section key={group.key} className={sectionClass}>
                   <button
                     type="button"
                     className="group-toggle"
@@ -1007,7 +1075,7 @@ export default function App() {
                   >
                     <span className="group-toggle-main">
                       <IconChevronRight className={`group-chevron-icon${collapsed ? "" : " open"}`} />
-                      {group.isProjectless ? (
+                      {group.isProjectless || group.isSecondary ? (
                         <IconInbox className="group-folder-icon muted-icon" />
                       ) : collapsed ? (
                         <IconFolder className="group-folder-icon" />
@@ -1027,22 +1095,40 @@ export default function App() {
                       {group.items.map(item => {
                         const display = threadDisplayInfo(item);
                         const selected = selectedThreadId === item.id;
+                        const archivable = Boolean(api) && canArchiveThread(item, harnesses);
                         return (
-                          <button
+                          <div
                             key={`${item.harnessId}:${item.id}`}
-                            type="button"
-                            className={`thread-item${selected ? " selected" : ""}`}
-                            title={display.preview ? `${display.title}\n${display.preview}` : display.title}
-                            onClick={() => void openThread(item)}
+                            className={`thread-row${selected ? " selected" : ""}`}
                           >
-                            <div className="thread-item-top">
+                            <button
+                              type="button"
+                              className={`thread-item${selected ? " selected" : ""}`}
+                              title={display.preview ? `${display.title}\n${display.preview}` : display.title}
+                              onClick={() => void openThread(item)}
+                            >
                               <span className="thread-item-name">{display.title}</span>
-                              {item.status?.type === "active" && <span className="status-dot running" aria-label="运行中" />}
-                            </div>
-                            <div className="thread-item-meta">
-                              <span className="tabular">{formatRelativeTime(item.updatedAt)}</span>
-                            </div>
-                          </button>
+                              <span className="thread-item-trailing">
+                                {item.status?.type === "active" && <span className="status-dot running" aria-label="运行中" />}
+                                <span className="thread-item-time tabular">{formatRelativeTime(item.updatedAt)}</span>
+                              </span>
+                            </button>
+                            {archivable && (
+                              <button
+                                type="button"
+                                className="thread-archive-btn"
+                                aria-label={(item.archived ? "恢复对话" : "归档对话") + "：" + display.title}
+                                title={(item.archived ? "恢复对话" : "归档对话") + "：" + display.title}
+                                disabled={archivingThreadId === item.id || !activeHostOnline || connectionState !== "connected"}
+                                onClick={e => {
+                                  e.stopPropagation();
+                                  void handleArchiveThread(item);
+                                }}
+                              >
+                                <IconArchive />
+                              </button>
+                            )}
+                          </div>
                         );
                       })}
                     </div>
@@ -1085,7 +1171,11 @@ export default function App() {
               <h1 className="conv-title">{threadSnapshot ? displayConvTitle : activeHost?.name ?? "OPL Link"}</h1>
               <p className="conv-subtitle">
                 {threadSnapshot
-                  ? [activeHost?.name, threadProjectName, threadSnapshot.harnessName + (isReadOnlyThread ? "（只读）" : "")].filter(Boolean).join(" · ")
+                  ? [
+                      activeHost?.name,
+                      threadProjectName,
+                      formatHarnessShortName({ id: threadSnapshot.harnessId, name: threadSnapshot.harnessName }) + (isReadOnlyThread ? "（只读）" : ""),
+                    ].filter(Boolean).join(" · ")
                   : activeHost
                     ? (bootstrap?.cwd ? `工作区 · ${bootstrap.cwd}` : "已准备好开始新对话")
                     : "等待电脑端 OPL Link 上线"}
@@ -1106,11 +1196,17 @@ export default function App() {
               </span>
             )}
             {transportStats && (
-              <span className="transport-usage" title="浏览器本地统计，不代表云端账单流量">
+              <button
+                type="button"
+                className="transport-usage"
+                title="浏览器本地估算的加密中转业务字节。本次会话汇总所有电脑，累计保存在当前浏览器；不含 TLS/TCP 等协议开销，也不代表云端账单。点击可清零累计。"
+                aria-label={`中转，本次会话 ${formatByteCount(transportStats.sessionRelayBytes)}，浏览器累计 ${formatByteCount(cumulativeRelayBytes)}，点击清零累计中转流量`}
+                onClick={handleResetCumulativeRelay}
+              >
                 <strong>{transportLabel(transportStats.mode)}</strong>
-                <span>本次 {formatByteCount(transportStats.connectionRelayBytes)}</span>
-                <span>会话 {formatByteCount(transportStats.sessionRelayBytes)}</span>
-              </span>
+                <span className="tabular">本次会话 {formatByteCount(transportStats.sessionRelayBytes)}</span>
+                <span className="tabular">累计 {formatByteCount(cumulativeRelayBytes)}</span>
+              </button>
             )}
             {threadSnapshot && api && selectedHostId && (
               <button
@@ -1292,6 +1388,23 @@ export default function App() {
         onExpandTruncatedItem={expandItem}
         onClose={() => setActiveRequest(null)}
         onResponded={id => setRequests(prev => prev.filter(r => r.id !== id))}
+      />
+      <ConfirmActionDialog
+        open={pendingConfirmation !== null}
+        title={pendingConfirmation?.kind === "archive"
+          ? pendingConfirmation.item.archived ? "恢复对话" : "归档对话"
+          : "清零中转流量统计"}
+        description={pendingConfirmation?.kind === "archive"
+          ? pendingConfirmation.item.archived
+            ? "将这段对话恢复到最近列表。"
+            : "这段对话会移入归档列表，文件和内容仍保留在电脑上。"
+          : "清除当前浏览器保存的累计中转流量记录。"}
+        confirmLabel={pendingConfirmation?.kind === "archive"
+          ? pendingConfirmation.item.archived ? "恢复对话" : "归档对话"
+          : "清零累计"}
+        confirmStyle={pendingConfirmation?.kind === "reset-relay-usage" ? "danger" : "primary"}
+        onCancel={() => setPendingConfirmation(null)}
+        onConfirm={confirmPendingAction}
       />
     </div>
   );

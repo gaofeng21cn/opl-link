@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  describeHarnessModelBehavior, formatEffortLabel, formatHarnessShortName, groupThreads, groupTurnItems,
+  canArchiveThread, describeHarnessModelBehavior, formatEffortLabel, formatHarnessShortName, groupThreads, groupTurnItems,
   harnessFilterOptions, hasReadableApprovalScope, hostsEquivalent, matchesHarnessFilter, normalizeDisplayHosts, normalizeModels, parseMarkdownBlocks,
-  pickPreferredHost, prependOlderTurns, resolveEffortChoices, sanitizeDisplayText, sanitizeExternalUrl,
-  supportsHarnessModels, syncNewHarnessWithFilter, threadDisplayInfo, tokenizeInline,
+  pickPreferredHost, prependOlderTurns, readCumulativeRelayBytes, resolveEffortChoices, sanitizeDisplayText, sanitizeExternalUrl,
+  supportsHarnessModels, syncNewHarnessWithFilter, threadDisplayInfo, tokenizeInline, writeCumulativeRelayBytes,
 } from "../src/ui-helpers.ts";
 import type {
   AccountHostSummary, HarnessDescriptor, PendingServerRequest, ThreadItem, ThreadSnapshot, ThreadSummary,
@@ -216,4 +216,59 @@ test("groupTurnItems collapses consecutive reasoning and tool items without reor
     assert.deepEqual(segments[1].items.map(i => i.id), ["r1", "c1", "f1"]);
   }
   assert.equal(segments[2].kind, "assistant");
+});
+
+test("groupThreads places AGY CLI below projects and merges AGY temporary conversations", () => {
+  const threads: ThreadSummary[] = [
+    { id: "desk-proj", name: "Desktop Project", preview: "", cwd: "/work/app", workspace: "/work/app", createdAt: 1, updatedAt: 10, archived: false, status: { type: "idle" }, harnessId: "antigravity-desktop", harnessKind: "antigravity", harnessName: "Antigravity 桌面", readOnly: true },
+    { id: "cli-proj", name: "CLI Task", preview: "", cwd: "/work/app", workspace: "/work/app", createdAt: 1, updatedAt: 90, archived: false, status: { type: "idle" }, harnessId: "antigravity-cli", harnessKind: "antigravity", harnessName: "Antigravity CLI", readOnly: false },
+    { id: "desk-tmp", name: "Desk Temp", preview: "", cwd: "", workspace: "", createdAt: 1, updatedAt: 50, archived: false, status: { type: "idle" }, harnessId: "antigravity-desktop", harnessKind: "antigravity", harnessName: "Antigravity 桌面", readOnly: true },
+    { id: "cli-tmp", name: "CLI Temp", preview: "", cwd: "/tmp/probe", workspace: "/tmp/probe", createdAt: 1, updatedAt: 80, archived: false, status: { type: "idle" }, harnessId: "antigravity-cli", harnessKind: "antigravity", harnessName: "Antigravity CLI", readOnly: false },
+  ];
+  const groups = groupThreads(threads);
+  assert.deepEqual(groups.map(g => g.key), ["workspace:/work/app", "harness:antigravity-cli", "scratch:antigravity"]);
+  assert.equal(groups[1].label, "AGY CLI");
+  assert.equal(groups[1].isSecondary, true);
+  assert.equal(groups[2].label, "临时对话 · AGY");
+  assert.deepEqual(groups[2].items.map(t => t.id), ["cli-tmp", "desk-tmp"]);
+});
+
+test("canArchiveThread allows Codex and readonly DSH with setArchived capability", () => {
+  const harnesses: HarnessDescriptor[] = [
+    { id: "codex", kind: "codex", name: "Codex", mode: "readwrite", online: true, capabilities: ["listThreads", "setArchived"] },
+    { id: "dsh", kind: "dsh", name: "OPL DSH", mode: "readonly", online: true, capabilities: ["listThreads", "readThread", "setArchived"] },
+    { id: "antigravity-desktop", kind: "antigravity", name: "Antigravity 桌面", mode: "readonly", online: true, capabilities: ["listThreads", "readThread"] },
+  ];
+  assert.equal(canArchiveThread({ harnessId: "codex", readOnly: false }, harnesses), true);
+  assert.equal(canArchiveThread({ harnessId: "dsh", readOnly: true }, harnesses), true);
+  assert.equal(canArchiveThread({ harnessId: "dsh", readOnly: true }, [
+    { ...harnesses[1], online: false },
+  ]), false);
+  assert.equal(canArchiveThread({ harnessId: "antigravity-desktop", readOnly: true }, harnesses), false);
+});
+
+test("canArchiveThread keeps the Codex compatibility path and rejects unknown Harnesses without capability", () => {
+  const harnesses: HarnessDescriptor[] = [
+    { id: "codex", kind: "codex", name: "Codex", mode: "readwrite", online: true, capabilities: [] },
+    { id: "custom", kind: "dsh", name: "Custom", mode: "readwrite", online: true, capabilities: ["listThreads"] },
+  ];
+  assert.equal(canArchiveThread({ harnessId: "codex", readOnly: false }, harnesses), true);
+  assert.equal(canArchiveThread({ harnessId: "codex", readOnly: false }, []), true);
+  assert.equal(canArchiveThread({ harnessId: "custom", readOnly: false }, harnesses), false);
+  assert.equal(canArchiveThread({ harnessId: "unknown", readOnly: false }, []), false);
+});
+
+test("cumulative relay byte helpers persist and sanitize stored values", () => {
+  const backing = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => backing.get(key) ?? null,
+    setItem: (key: string, value: string) => { backing.set(key, value); },
+  };
+  assert.equal(readCumulativeRelayBytes(storage), 0);
+  assert.equal(writeCumulativeRelayBytes(4096.8, storage), 4096);
+  assert.equal(readCumulativeRelayBytes(storage), 4096);
+  assert.equal(writeCumulativeRelayBytes(-10, storage), 0);
+  assert.equal(readCumulativeRelayBytes(storage), 0);
+  assert.equal(readCumulativeRelayBytes({ getItem: () => { throw new Error("storage unavailable"); } }), 0);
+  assert.equal(writeCumulativeRelayBytes(128, { setItem: () => { throw new Error("storage unavailable"); } }), 128);
 });

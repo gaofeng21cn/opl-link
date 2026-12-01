@@ -9,6 +9,7 @@ export interface ThreadGroup {
   path: string;
   subtitle?: string;
   isProjectless: boolean;
+  isSecondary?: boolean;
   items: ThreadSummary[];
 }
 
@@ -346,12 +347,31 @@ export function groupThreads(threads: ThreadSummary[]): ThreadGroup[] {
     const explicitTemp = [t.isTemporaryWorkspace, t.is_temporary_workspace, extra?.isTemporaryWorkspace, extra?.is_temporary_workspace].includes(true);
     const rawPath = firstString([t.workspace, t.cwd]).replace(/\/+$/, "") || "";
     const isProjectless = !canonicalProjectId && (explicitTemp || !rawPath || SCRATCH_PATH_RE.test(rawPath));
-    const harnessLabel = temporaryHarnessLabel(t.harnessId);
-    const key = canonicalProjectId ? `project:${canonicalProjectId}` : isProjectless ? `scratch:${t.harnessId}` : `workspace:${rawPath}`;
+    const isAgyCli = !isProjectless && t.harnessId === "antigravity-cli";
+    const scratchFilterId = harnessFilterID(t.harnessId);
+    const harnessLabel = temporaryHarnessLabel(scratchFilterId);
+    const key = isProjectless
+      ? `scratch:${scratchFilterId}`
+      : isAgyCli
+        ? "harness:antigravity-cli"
+        : canonicalProjectId
+          ? `project:${canonicalProjectId}`
+          : `workspace:${rawPath}`;
     let group = map.get(key);
     if (!group) {
-      const label = isProjectless ? `临时对话 · ${harnessLabel}` : (projectLabel || pathBase(canonicalProjectId || rawPath) || "临时对话");
-      group = { key, label, path: isProjectless ? "" : rawPath, isProjectless, items: [] };
+      const label = isProjectless
+        ? `临时对话 · ${harnessLabel}`
+        : isAgyCli
+          ? "AGY CLI"
+          : (projectLabel || pathBase(canonicalProjectId || rawPath) || "临时对话");
+      group = {
+        key,
+        label,
+        path: isProjectless || isAgyCli ? "" : rawPath,
+        isProjectless,
+        ...(isAgyCli ? { isSecondary: true } : {}),
+        items: [],
+      };
       map.set(key, group);
       latestByGroup.set(key, t.updatedAt ?? 0);
     } else {
@@ -362,15 +382,17 @@ export function groupThreads(threads: ThreadSummary[]): ThreadGroup[] {
   const groups = [...map.values()];
   const labelCounts = new Map<string, number>();
   for (const g of groups) {
-    if (!g.isProjectless) labelCounts.set(g.label, (labelCounts.get(g.label) ?? 0) + 1);
+    if (!g.isProjectless && !g.isSecondary) labelCounts.set(g.label, (labelCounts.get(g.label) ?? 0) + 1);
   }
   for (const g of groups) {
-    if (!g.isProjectless && (labelCounts.get(g.label) ?? 0) > 1 && g.path) {
+    if (!g.isProjectless && !g.isSecondary && (labelCounts.get(g.label) ?? 0) > 1 && g.path) {
       g.subtitle = g.path;
     }
   }
+  const rank = (g: ThreadGroup) => (g.isProjectless ? 2 : g.isSecondary ? 1 : 0);
   return groups.sort((a, b) => {
-    if (a.isProjectless !== b.isProjectless) return a.isProjectless ? 1 : -1;
+    const rankDiff = rank(a) - rank(b);
+    if (rankDiff !== 0) return rankDiff;
     const diff = (latestByGroup.get(b.key) ?? 0) - (latestByGroup.get(a.key) ?? 0);
     return diff || a.key.localeCompare(b.key);
   });
@@ -378,12 +400,53 @@ export function groupThreads(threads: ThreadSummary[]): ThreadGroup[] {
 
 function temporaryHarnessLabel(harnessID: string): string {
   switch (harnessID) {
-    case "antigravity-cli": return "AGY CLI";
-    case "antigravity-desktop": return "AGY 桌面";
+    case "antigravity":
+    case "antigravity-cli":
+    case "antigravity-desktop": return "AGY";
     case "dsh": return "DSH";
     case "codex": return "Codex";
     default: return harnessID || "未知引擎";
   }
+}
+
+export function canArchiveThread(thread: Pick<ThreadSummary, "harnessId" | "readOnly">, harnesses: HarnessDescriptor[]): boolean {
+  const descriptor = harnesses.find(h => h.id === thread.harnessId);
+  if (descriptor?.capabilities.includes("setArchived")) return descriptor.online;
+  return thread.harnessId === "codex" && !thread.readOnly
+    && (!descriptor || (descriptor.mode === "readwrite" && descriptor.online));
+}
+
+const CUMULATIVE_RELAY_STORAGE_KEY = "opl_link_web_relay_usage_v1";
+
+function availableLocalStorage(): Storage | undefined {
+  try { return globalThis.localStorage; }
+  catch { return undefined; }
+}
+
+export function readCumulativeRelayBytes(storage: Pick<Storage, "getItem"> | undefined = availableLocalStorage()): number {
+  if (!storage) return 0;
+  try {
+    const raw = storage.getItem(CUMULATIVE_RELAY_STORAGE_KEY);
+    if (!raw) return 0;
+    const parsed = JSON.parse(raw) as { relayBytes?: unknown };
+    return typeof parsed?.relayBytes === "number" && Number.isFinite(parsed.relayBytes) && parsed.relayBytes >= 0
+      ? Math.floor(parsed.relayBytes)
+      : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function writeCumulativeRelayBytes(
+  relayBytes: number,
+  storage: Pick<Storage, "setItem"> | undefined = availableLocalStorage(),
+): number {
+  const safe = Number.isFinite(relayBytes) && relayBytes >= 0 ? Math.floor(relayBytes) : 0;
+  if (!storage) return safe;
+  try {
+    storage.setItem(CUMULATIVE_RELAY_STORAGE_KEY, JSON.stringify({ relayBytes: safe, updatedAt: Date.now() }));
+  } catch { /* ignore quota or private mode errors */ }
+  return safe;
 }
 
 const EFFORT_LABELS: Record<string, string> = {

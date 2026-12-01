@@ -174,7 +174,9 @@ test("browser authenticates, claims and uses the real Host through the real acco
   assert.equal(stats.mode, "relay");
   assert.ok(stats.sessionRelayBytes > 0);
   assert.ok(stats.connectionRelayBytes > 0);
+  const sessionRelayBytesBeforeRevoke = session.transportStats().sessionRelayBytes;
   await session.revokeClientSession(host.deviceId);
+  assert.equal(session.transportStats().sessionRelayBytes, sessionRelayBytesBeforeRevoke);
   const revoked = await fetch(relayOrigin + "/api/v1/me", {
     headers: { authorization: "Bearer " + credentials.accessToken, "x-opl-account": credentials.accountScope },
   });

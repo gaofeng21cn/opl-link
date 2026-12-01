@@ -90,8 +90,8 @@ SSE 复用原有 UTF-8 字节 parser，保留 LF/CRLF 空行边界。达到 64 M
 
 ## Cloud Web 连接观测与目录投影
 
-`web/src/protocol/RelayTransport` 是当前 Cloud Web 的唯一数据通道，路径固定为 `relay`。它按 WebSocket envelope 和加密 relay frame 的 UTF-8 字节累计入站、出站以及连接建立时间，`LinkAPI.transportStats()` 向页面提供只读观测。`BrowserSession` 按 Host 聚合当前连接统计，并在登录、退出和新连接时按合同重置边界。统计只在浏览器内存中存在，不进入业务 wire、服务端账单或对话内容。
+`web/src/protocol/RelayTransport` 是当前 Cloud Web 的唯一数据通道，路径固定为 `relay`。它按浏览器可观察到的 WebSocket envelope 与加密 relay frame 的 UTF-8 字节累计业务中转数据，`LinkAPI.transportStats()` 向页面提供只读观测。`BrowserSession` 按 Host 汇总本次登录期间的中转字节（覆盖连接重建和 Host 撤销）；页面层将增量持久化到浏览器 `localStorage`，仅保存聚合计数与重置时间，不存凭据或对话内容，可一键清零。该数据不计 TLS/TCP 等协议开销，不等于服务端账单统计，也不进入业务 wire 或对话内容。
 
-Cloud Web 的 Harness 筛选将 `antigravity-cli` 和 `antigravity-desktop` 归一为同一个 AGY 入口。临时对话分组 key 同时包含 `scratch` 和 canonical Harness ID，所以顶部合并筛选不会把不同 Harness 的临时会话混在一起。每行不重复渲染 Harness 或只读标签。
+Cloud Web 与 iOS 的 Harness 筛选统一把 `antigravity-cli` 和 `antigravity-desktop` 归一为 `AGY`。目录分组采用三段排序：1）非 `antigravity-cli` 的真实项目分组；2）`AGY CLI` 独立次级分组（`harness:antigravity-cli`，位于项目分组之下、临时对话之上，满足独立管理需求而不占顶部筛选位）；3）临时对话分组（按归并后的 Harness key 划分，防止同名重复分组；Cloud Web 使用 `scratch:antigravity` / `scratch:codex` / `scratch:dsh`，iOS 使用 `projectless:antigravity` / `projectless:codex` / `projectless:dsh`）。Cloud Web 对话行采用单行紧凑结构并接入 `LinkAPI.setArchived`。归档操作按 Harness `capabilities` 中的 `setArchived` 开放，保留旧 Codex Host 的兼容路径，未知 Harness 没有能力声明时不显示操作（包括只读模式下明确声明能力的 DSH）。
 
 DSH session 日志没有归档字段。`DshAdapter` 使用 Host 私有目录中的 owner-only JSON 元数据保存已归档的 session ID，读取时把该集合映射成 canonical `archived` 字段，`setArchived` 只修改元数据并发布目录刷新事件。DSH 日志仍是历史和正文权威。损坏或缺失的元数据按空集合处理，写入采用现有原子 `readPrivateJson`／`writePrivateJson`。

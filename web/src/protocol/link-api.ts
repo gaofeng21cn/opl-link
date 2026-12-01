@@ -141,6 +141,9 @@ export class LinkAPI {
   handoffReadOnlyThread(threadId: string, targetHarness = "antigravity-cli") {
     return this.invoke<HandoffReceipt>("startTurn", { harnessId: targetHarness, handoffFrom: { threadId, harnessId: "antigravity-desktop" } });
   }
+  setArchived(threadId: string, archived: boolean, harnessId?: string) {
+    return this.invoke<{ threadId: string; archived: boolean }>("setArchived", { threadId, archived, confirmed: true, harnessId });
+  }
   listModels(harnessId?: string) { return this.invoke("readCodexModels", { harnessId }); }
   listWorkspace(threadId: string, relativePath?: string, harnessId?: string) {
     return this.invoke<WorkspaceListing>("listThreadWorkspace", { threadId, relativePath, harnessId });

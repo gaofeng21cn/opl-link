@@ -138,6 +138,17 @@ final class HostSession {
         }
         return harnesses.first(where: { $0.id == "codex" }) ?? harnesses.first
     }
+    func canArchive(_ conversation: Conversation) -> Bool {
+        if let harnessID = conversation.harnessID,
+           let harness = harnesses.first(where: { $0.id == harnessID }) {
+            if harness.capabilities.contains("setArchived") { return harness.online }
+            return harnessID == "codex" && harness.online && !harness.isReadOnly && !conversation.readOnly
+        }
+        guard conversation.harnessID == nil || conversation.harnessID == "codex",
+              conversation.harnessKind == nil || conversation.harnessKind == "codex" else { return false }
+        let codex = harnesses.first(where: { $0.id == "codex" })
+        return !conversation.readOnly && codex?.isReadOnly != true && codex?.online != false
+    }
     var canSend: Bool {
         online && !isSelectedReadOnly && !sending && !operationUncertain
             && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty)
@@ -348,6 +359,7 @@ final class HostSession {
                             if !self.operationUncertain { self.error = nil }
                             self.connectionLog.notice("SSE canonical ready")
                             self.refreshModels(client, generation: current)
+                            Task { await self.sampleTransport() }
                         } else {
                             self.projection.apply(event)
                             if self.projection.needsDirectoryRefresh || self.projection.needsActiveTurnRefresh {
@@ -783,7 +795,7 @@ final class HostSession {
         } catch { if isCurrent(current, api), selection == request.threadID { pendingRequest = nil; self.error = operationUncertain ? LinkError.unknownOutcome.localizedDescription : error.localizedDescription; await refresh() }; return false }
     }
     func archive(_ conversation: Conversation) async {
-        guard online, let api, !demo, !conversation.readOnly else { return }
+        guard online, let api, !demo, canArchive(conversation) else { return }
         let current = generation
         var payload: [String: JSONValue] = ["threadId": .string(conversation.id), "archived": .bool(!conversation.archived), "confirmed": .bool(true)]
         if let harnessID = conversation.harnessID, multiHarnessSupported { payload["harnessId"] = .string(harnessID) }

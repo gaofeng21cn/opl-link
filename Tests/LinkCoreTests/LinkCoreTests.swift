@@ -144,12 +144,39 @@ final class LinkCoreTests: XCTestCase {
         let value = try JSONValue.decode(Data(#"""
         {"data":[
           {"id":"codex-temp","cwd":"/Users/test/Documents/Codex/one","harnessId":"codex","harnessKind":"codex"},
-          {"id":"dsh-temp","cwd":"/Users/test/Documents/Codex/two","harnessId":"dsh","harnessKind":"dsh","harnessName":"DSH"}
+          {"id":"dsh-temp","cwd":"/Users/test/Documents/Codex/two","harnessId":"dsh","harnessKind":"dsh","harnessName":"DSH"},
+          {"id":"agy-desk-temp","cwd":"","harnessId":"antigravity-desktop","harnessKind":"antigravity","harnessName":"Antigravity 桌面"},
+          {"id":"agy-cli-temp","cwd":"","harnessId":"antigravity-cli","harnessKind":"antigravity","harnessName":"Antigravity CLI"}
         ]}
         """#.utf8))
         let groups = WorkspaceGroup.grouped(Conversation.directory(value))
-        XCTAssertEqual(groups.map(\.id), ["projectless:codex", "projectless:dsh"])
-        XCTAssertEqual(groups.map(\.title), ["临时对话 · Codex", "临时对话 · DSH"])
+        XCTAssertEqual(groups.map(\.id), ["projectless:antigravity", "projectless:codex", "projectless:dsh"])
+        XCTAssertEqual(groups.map(\.title), ["临时对话 · AGY", "临时对话 · Codex", "临时对话 · DSH"])
+        XCTAssertEqual(groups[0].conversations.count, 2)
+    }
+    func testAgyCliConversationsGroupBelowProjectsAndAboveTemporary() throws {
+        let value = try JSONValue.decode(Data(#"""
+        {"data":[
+          {"id":"desk-proj","cwd":"/work/app","updatedAt":10,"harnessId":"antigravity-desktop","harnessKind":"antigravity"},
+          {"id":"cli-proj","cwd":"/work/app","updatedAt":90,"harnessId":"antigravity-cli","harnessKind":"antigravity"},
+          {"id":"temp","cwd":"","updatedAt":100,"harnessId":"antigravity-desktop","harnessKind":"antigravity"}
+        ]}
+        """#.utf8))
+        let groups = WorkspaceGroup.grouped(Conversation.directory(value))
+        XCTAssertEqual(groups.map(\.id), ["workspace:/work/app", "harness:antigravity-cli", "projectless:antigravity"])
+        XCTAssertEqual(groups.map(\.title), ["app", "AGY CLI", "临时对话 · AGY"])
+    }
+    func testProjectlessAgyLabelUsesHarnessIDWhenKindIsMissing() throws {
+        let value = try JSONValue.decode(Data(#"""
+        {"data":[
+          {"id":"agy-cli-temp","cwd":"","harnessId":"antigravity-cli","harnessName":"Antigravity CLI"},
+          {"id":"agy-desktop-temp","cwd":"","harnessId":"antigravity-desktop","harnessName":"Antigravity Desktop"}
+        ]}
+        """#.utf8))
+        let groups = WorkspaceGroup.grouped(Conversation.directory(value))
+        XCTAssertEqual(groups.map(\.id), ["projectless:antigravity"])
+        XCTAssertEqual(groups.map(\.title), ["临时对话 · AGY"])
+        XCTAssertEqual(groups.first?.conversations.count, 2)
     }
     func testApprovalDecisionsRespectOwnerAvailability() {
         func request(_ decisions: [String]) -> PendingRequest {

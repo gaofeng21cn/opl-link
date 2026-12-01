@@ -723,9 +723,10 @@ dialog::backdrop {
   flex-direction: column;
   gap: 2px;
 }
+.group-section.is-secondary,
 .group-section.is-projectless {
   margin-top: 6px;
-  padding-top: 10px;
+  padding-top: 8px;
   border-top: 1px solid var(--border-subtle);
 }
 
@@ -734,9 +735,9 @@ dialog::backdrop {
   width: 100%;
   border: none;
   background: transparent;
-  padding: 7px 8px;
+  padding: 6px 8px;
   border-radius: 9px;
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--ink);
   display: flex;
@@ -750,6 +751,7 @@ dialog::backdrop {
 .group-toggle:hover {
   background: var(--hover-bg);
 }
+.group-section.is-secondary .group-toggle,
 .group-section.is-projectless .group-toggle {
   color: var(--muted);
   font-weight: 500;
@@ -810,43 +812,53 @@ dialog::backdrop {
 
 /* Conversations sit quietly indented beneath their project folder */
 .group-threads {
-  margin: 2px 0 2px 15px;
-  padding-left: 10px;
+  margin: 1px 0 2px 14px;
+  padding-left: 8px;
   border-left: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
+}
+
+.thread-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-radius: 8px;
+  transition: background-color 140ms var(--ease-out);
+}
+.thread-row:hover {
+  background: var(--hover-bg);
+}
+.thread-row.selected {
+  background: var(--accent-soft);
 }
 
 .thread-item {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   text-align: left;
   border: none;
   background: transparent;
   border-radius: 8px;
-  padding: 7px 10px;
+  padding: 5px 8px;
   cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  color: var(--ink-secondary);
-  transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out);
-}
-.thread-item:hover {
-  background: var(--hover-bg);
-  color: var(--ink);
-}
-.thread-item.selected {
-  background: var(--accent-soft);
-  color: var(--ink);
-}
-.thread-item-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  color: var(--ink-secondary);
+  transition: color 140ms var(--ease-out);
+}
+.thread-row:hover .thread-item {
+  color: var(--ink);
+}
+.thread-item.selected {
+  color: var(--ink);
 }
 .thread-item-name {
+  flex: 1;
+  min-width: 0;
   font-weight: 450;
   font-size: 13px;
   line-height: 1.35;
@@ -858,13 +870,59 @@ dialog::backdrop {
   font-weight: 600;
   color: var(--accent);
 }
-.thread-item-meta {
-  display: flex;
+.thread-item-trailing {
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  font-size: 12px;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.thread-item-time {
+  font-size: 11px;
   color: var(--muted);
+  white-space: nowrap;
+}
+.thread-archive-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin-right: 4px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity 120ms var(--ease-out), background-color 120ms var(--ease-out), color 120ms var(--ease-out);
+}
+.thread-row:hover .thread-archive-btn,
+.thread-row:focus-within .thread-archive-btn {
+  opacity: 1;
+}
+.thread-archive-btn:hover:not(:disabled) {
+  background: var(--inset);
+  color: var(--ink);
+}
+.thread-archive-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.thread-archive-btn .ui-icon {
+  width: 13px;
+  height: 13px;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .thread-archive-btn {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    opacity: 0.72;
+  }
 }
 
 .sidebar-footer {
@@ -957,15 +1015,28 @@ dialog::backdrop {
   align-items: center;
   gap: 6px;
   padding: 3px 8px;
+  border: 1px solid transparent;
   border-radius: 7px;
   background: var(--inset);
   color: var(--muted);
   font-size: 11px;
   white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms var(--ease-out), border-color 140ms var(--ease-out);
+}
+.transport-usage:hover {
+  background: var(--hover-bg);
+  border-color: var(--border);
 }
 .transport-usage strong {
   color: var(--ink-secondary);
   font-weight: 600;
+}
+@media (pointer: coarse) {
+  .transport-usage {
+    min-height: 44px;
+    padding-block: 7px;
+  }
 }
 
 /* Message stream & welcome hero */

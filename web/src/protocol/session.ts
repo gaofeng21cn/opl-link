@@ -40,6 +40,7 @@ export class BrowserSession {
   private readonly connecting = new Map<string, Promise<LinkAPI>>();
   private readonly revoking = new Map<string, Promise<void>>();
   private readonly connections = new Map<string, HostConnection>();
+  private retiredSessionRelayBytes = 0;
   private readonly enrolling = new Map<string, Promise<EnrollmentCredentials>>();
   private readonly fetcher: typeof fetch;
 
@@ -61,7 +62,7 @@ export class BrowserSession {
       return {
         mode: "relay", state: "idle", connectedAt: null,
         connectionSentBytes: 0, connectionReceivedBytes: 0, connectionRelayBytes: 0,
-        sessionSentBytes: 0, sessionReceivedBytes: 0, sessionRelayBytes: 0,
+        sessionSentBytes: 0, sessionReceivedBytes: 0, sessionRelayBytes: this.retiredSessionRelayBytes,
       };
     }
     const connected = stats.filter(value => value.state === "connected");
@@ -74,7 +75,8 @@ export class BrowserSession {
       connectionRelayBytes: stats.reduce((total, value) => total + value.connectionRelayBytes, 0),
       sessionSentBytes: stats.reduce((total, value) => total + value.sessionSentBytes, 0),
       sessionReceivedBytes: stats.reduce((total, value) => total + value.sessionReceivedBytes, 0),
-      sessionRelayBytes: stats.reduce((total, value) => total + value.sessionRelayBytes, 0),
+      sessionRelayBytes: this.retiredSessionRelayBytes
+        + stats.reduce((total, value) => total + value.sessionRelayBytes, 0),
     };
   }
 
@@ -180,6 +182,7 @@ export class BrowserSession {
     if (pending) return pending;
     const generation = this.generation;
     const entry = this.connections.get(hostDeviceId);
+    this.retiredSessionRelayBytes += entry?.api?.transportStats().sessionRelayBytes ?? 0;
     entry?.api?.close();
     if (entry) entry.api = undefined;
     const operation = (async () => {
@@ -254,6 +257,7 @@ export class BrowserSession {
       await this.request("/api/session/revoke", revocation(credentials), true).catch(() => {});
       this.assertGeneration(generation);
     }
+    this.retiredSessionRelayBytes += previous?.api?.transportStats().sessionRelayBytes ?? 0;
     previous?.api?.close();
     this.connections.set(hostDeviceId, { credentials });
     return { ...credentials };
@@ -273,6 +277,7 @@ export class BrowserSession {
     this.generation++;
     for (const { api } of this.connections.values()) api?.close();
     this.connections.clear();
+    this.retiredSessionRelayBytes = 0;
     this.enrolling.clear();
     this.connecting.clear();
     this.revoking.clear();
