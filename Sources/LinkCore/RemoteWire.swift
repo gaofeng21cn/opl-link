@@ -42,16 +42,27 @@ public enum RemoteWire {
 
 private struct JSONScanner {
     let bytes: [UInt8]
+    let decoder = JSONDecoder()
     var offset = 0
     mutating func whitespace() { while offset < bytes.count && [9, 10, 13, 32].contains(bytes[offset]) { offset += 1 } }
     mutating func take(_ byte: UInt8) throws { guard offset < bytes.count, bytes[offset] == byte else { throw LinkError.invalidResponse }; offset += 1 }
     mutating func string() throws -> String {
         let start = offset; try take(34)
+        var hasEscape = false
         while offset < bytes.count {
             let byte = bytes[offset]; offset += 1
-            if byte == 34 { return try JSONDecoder().decode(String.self, from: Data(bytes[start..<offset])) }
+            if byte == 34 {
+                if !hasEscape {
+                    return String(decoding: bytes[(start + 1)..<(offset - 1)], as: UTF8.self)
+                }
+                return try decoder.decode(String.self, from: Data(bytes[start..<offset]))
+            }
             guard byte >= 32 else { throw LinkError.invalidResponse }
-            if byte == 92 { guard offset < bytes.count else { throw LinkError.invalidResponse }; offset += 1 }
+            if byte == 92 {
+                hasEscape = true
+                guard offset < bytes.count else { throw LinkError.invalidResponse }
+                offset += 1
+            }
         }
         throw LinkError.invalidResponse
     }
@@ -76,7 +87,7 @@ private struct JSONScanner {
             let start = offset
             while offset < bytes.count && ![9,10,13,32,44,93,125].contains(bytes[offset]) { offset += 1 }
             guard start < offset else { throw LinkError.invalidResponse }
-            _ = try JSONDecoder().decode(JSONValue.self, from: Data(bytes[start..<offset]))
+            _ = try decoder.decode(JSONValue.self, from: Data(bytes[start..<offset]))
         }
     }
 }

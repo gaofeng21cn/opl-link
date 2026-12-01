@@ -128,13 +128,28 @@ final class NativeRTCConnection: NSObject, @unchecked Sendable {
         }
         queue.asyncAfter(deadline: .now() + 0.25) { finish(nil) }
         peer.statistics { report in
-            // Keep only standard candidate/transport stats in memory. No raw
-            // address, candidate ID or session description enters diagnostics.
+            // Extract only the exact candidate/transport fields needed by RTCSelectedPath
+            // without passing raw libwebrtc NSNumber/NaN/Infinity values into JSONSerialization
+            // (which throws an uncatchable NSInvalidArgumentException on iOS).
             let entries: [JSONValue] = report.statistics.values.compactMap { entry in
                 guard ["local-candidate", "remote-candidate", "candidate-pair", "transport"].contains(entry.type) else { return nil }
-                var raw: [String: Any] = entry.values; raw["id"] = entry.id; raw["type"] = entry.type
-                guard let data = try? JSONSerialization.data(withJSONObject: raw) else { return nil }
-                return try? JSONValue.decode(data)
+                var fields: [String: JSONValue] = [
+                    "id": .string(entry.id),
+                    "type": .string(entry.type),
+                ]
+                for key in ["selectedCandidatePairId", "state", "localCandidateId", "remoteCandidateId", "candidateType", "address", "ip"] {
+                    if let string = entry.values[key] as? String {
+                        fields[key] = .string(string)
+                    }
+                }
+                for key in ["nominated", "selected"] {
+                    if let flag = entry.values[key] as? Bool {
+                        fields[key] = .bool(flag)
+                    } else if let number = entry.values[key] as? NSNumber {
+                        fields[key] = .bool(number.boolValue)
+                    }
+                }
+                return .object(fields)
             }
             self.queue.async { finish(self.closed ? nil : RTCSelectedPath.inspect(entries)) }
         }
