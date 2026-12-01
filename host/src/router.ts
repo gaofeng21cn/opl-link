@@ -1,5 +1,7 @@
 import { EventEmitter } from "node:events";
+import { realpath, stat } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
+import { isTemporaryWorkspacePath } from "./adapters/antigravity-desktop.js";
 import { queryThreads } from "./adapters/common.js";
 import { projectThreadForLink, readSingleThreadItem, validateThreadProjectionOptions } from "./projection.js";
 import { LinkError, array, fields, isRecord, required, string, threadNotFound } from "./types.js";
@@ -8,6 +10,10 @@ import { Workspace } from "./workspace.js";
 
 const ORDER = ["codex", "antigravity-cli", "antigravity-desktop", "dsh"];
 const NOT_FOUND = new Set(["link_thread_not_found", "thread_not_found"]);
+const DISALLOWED_WORKSPACES = new Set([
+  "/", "/etc", "/private", "/private/etc", "/private/var", "/system", "/usr", "/bin", "/sbin", "/var",
+  "/dev", "/proc", "/sys", "/library", "/applications", "/volumes",
+]);
 export const READ_METHODS = ["listThreads", "readThread", "readThreadItem", "listPendingServerRequests", "readCodexModels",
   "listThreadWorkspace", "readThreadWorkspaceFile", "readThreadWorkspaceGit"] as const;
 export const MUTATIONS = ["startTurn", "steerTurn", "interruptTurn", "respondToServerRequest", "renameThread", "setArchived"] as const;
@@ -58,10 +64,20 @@ export class MultiHarnessRouter extends EventEmitter {
   private readonly adapters = new Map<string, HarnessAdapter>();
   private readonly owners = new Map<string, string>();
   private readonly requests = new Map<string, string>();
+  private readonly knownWorkspaces = new Set<string>();
+  private readonly resolvedWorkspaces = new Map<string, string | null>();
+  private readonly isTemporaryWorkspace: (path: string) => boolean;
+  private workspacesBootstrapped = false;
   private enabledIds?: Set<string>;
   private lifecycle = Promise.resolve();
-  constructor(adapters: HarnessAdapter[] = [], readonly cwd = process.cwd(), enabledIds?: string[]) {
+  constructor(
+    adapters: HarnessAdapter[] = [],
+    readonly cwd = process.cwd(),
+    enabledIds?: string[],
+    options: { isTemporaryWorkspace?: (path: string) => boolean } = {},
+  ) {
     super();
+    this.isTemporaryWorkspace = options.isTemporaryWorkspace ?? isTemporaryWorkspacePath;
     for (const adapter of adapters) this.register(adapter);
     if (enabledIds !== undefined) this.enabledIds = this.validateEnabledIds(enabledIds);
   }
@@ -157,11 +173,39 @@ export class MultiHarnessRouter extends EventEmitter {
     return this.online(adapter);
   }
   private archivable(adapter: HarnessAdapter) {
-    this.requireEnabled(adapter.descriptor().id);
-    // DSH archive state is an OPL Link display projection and remains available
-    // when the optional DSH writer binary is absent.
-    if (adapter.descriptor().id === "dsh") return this.online(adapter);
+    const descriptor = adapter.descriptor();
+    this.requireEnabled(descriptor.id);
+    if (descriptor.capabilities.includes("setArchived") || descriptor.id === "dsh") return this.online(adapter);
     return this.writable(adapter);
+  }
+  private async recordKnownWorkspace(raw: string, markedTemp = false) {
+    if (!raw || !isAbsolute(raw) || markedTemp || this.isTemporaryWorkspace(raw)) return;
+    let resolved = this.resolvedWorkspaces.get(raw);
+    if (resolved === undefined) {
+      const candidate = await realpath(raw).catch(() => "");
+      const ok = Boolean(
+        candidate
+        && !DISALLOWED_WORKSPACES.has(candidate.toLowerCase())
+        && !this.isTemporaryWorkspace(candidate)
+        && (await stat(candidate).catch(() => undefined))?.isDirectory()
+      );
+      resolved = ok ? candidate : null;
+      if (this.resolvedWorkspaces.size > 4096) this.resolvedWorkspaces.clear();
+      this.resolvedWorkspaces.set(raw, resolved);
+    }
+    if (resolved) this.knownWorkspaces.add(resolved);
+  }
+  async isAllowedWorkspace(candidate: string): Promise<string | null> {
+    if (!candidate || !isAbsolute(candidate)) return null;
+    const realCandidate = await realpath(candidate).catch(() => "");
+    if (!realCandidate || !(await stat(realCandidate).catch(() => undefined))?.isDirectory()) return null;
+    const hostRoot = await realpath(this.cwd).catch(() => resolve(this.cwd));
+    if (realCandidate === hostRoot) return realCandidate;
+    if (DISALLOWED_WORKSPACES.has(realCandidate.toLowerCase()) || this.isTemporaryWorkspace(realCandidate)) return null;
+    if (!this.knownWorkspaces.has(realCandidate) && !this.workspacesBootstrapped) {
+      await this.listThreads({ archived: false, limit: 150 }).catch(() => undefined);
+    }
+    return this.knownWorkspaces.has(realCandidate) ? realCandidate : null;
   }
 
   async listThreads(query: ThreadQuery = {}) {
@@ -171,6 +215,15 @@ export class MultiHarnessRouter extends EventEmitter {
     if (query.harnessId) this.requireEnabled(query.harnessId);
     const threads = results.flatMap(result => result.status === "fulfilled" ? result.value : [])
       .filter(thread => this.isEnabled(thread.harnessId));
+    const uniquePaths = new Map<string, boolean>();
+    for (const thread of threads) {
+      const raw = thread.workspace || thread.cwd;
+      if (!raw) continue;
+      const markedTemp = thread.isTemporaryWorkspace === true;
+      uniquePaths.set(raw, (uniquePaths.get(raw) ?? false) || markedTemp);
+    }
+    await Promise.all([...uniquePaths.entries()].map(([raw, markedTemp]) => this.recordKnownWorkspace(raw, markedTemp)));
+    if (!query.harnessId && !query.workspace && !query.searchTerm) this.workspacesBootstrapped = true;
     return { data: queryThreads(threads, query) };
   }
 
@@ -304,7 +357,11 @@ export class MultiHarnessRouter extends EventEmitter {
       case "startTurn": {
         if (payload.handoffFrom !== undefined) return this.handoff(adapter, payload.handoffFrom, input);
         if (!adapter.startTurn) throw unsupported();
-        if (!input.threadId && resolve(input.cwd ?? this.cwd) !== resolve(this.cwd)) throw new LinkError("invalid_link_workspace", "Choose the host workspace", 403);
+        if (!input.threadId) {
+          const allowedCwd = await this.isAllowedWorkspace(input.cwd ?? this.cwd);
+          if (!allowedCwd) throw new LinkError("invalid_link_workspace", "Choose an existing project workspace or the host workspace", 403);
+          input.cwd = allowedCwd;
+        }
         if (input.threadId) input.cwd = undefined;
         const result = await adapter.startTurn(input);
         this.remember(result.threadId, adapter.descriptor().id);

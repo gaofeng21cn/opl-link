@@ -216,4 +216,35 @@ final class LinkCoreTests: XCTestCase {
         let file = try Attachment(name: "/tmp/photo.png", mimeType: "image/png", data: Data([1,2]))
         XCTAssertEqual(file.name, "photo.png")
     }
+    func testSanitizeDisplayTextAndAgyScratchPatterns() throws {
+        let noisy = """
+        <USER_REQUEST>
+        Browser time zone for this request: Asia/Shanghai.
+        <system-reminder>
+        If the user names a skill:
+        <available_skills>
+        - demo
+        </available_skills>
+        </system-reminder>
+        当前用户请求：
+        理解这个目录的现状、进度
+        </USER_REQUEST>
+        """
+        XCTAssertEqual(Conversation.sanitizeDisplayText(noisy), "理解这个目录的现状、进度")
+
+        let data = Data(#"""
+        {"data":[
+          {"id":"desk","name":"<USER_REQUEST>\n<system-reminder>x</system-reminder>\n桌面任务\n</USER_REQUEST>","cwd":"/tmp/antigravity-chain-smoke-1","harnessId":"antigravity-desktop","harnessKind":"antigravity"},
+          {"id":"cli","name":"user: [model changed: gemini]\n修复回归","cwd":"/Users/me/agy-route-check-9","harnessId":"antigravity-cli","harnessKind":"antigravity"}
+        ]}
+        """#.utf8)
+        let threads = Conversation.directory(try JSONValue.decode(data))
+        XCTAssertEqual(threads.map(\.title), ["桌面任务", "修复回归"])
+        XCTAssertEqual(threads[0].sourceBadge(harnessFilter: "antigravity"), "桌面")
+        XCTAssertEqual(threads[1].sourceBadge(harnessFilter: nil), "AGY CLI")
+        let groups = WorkspaceGroup.grouped(threads)
+        XCTAssertEqual(groups.count, 1)
+        XCTAssertEqual(Set(groups[0].conversations.map(\.title)), Set(["桌面任务", "修复回归"]))
+        XCTAssertTrue(groups[0].isProjectless)
+    }
 }

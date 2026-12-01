@@ -1,8 +1,8 @@
 import { x25519 } from "@noble/curves/ed25519";
 import { base64url, randomBytes, unbase64url, utf8 } from "./encoding.ts";
 import { LinkAPI } from "./link-api.ts";
-import { RelayTransport, type RelayTransportOptions } from "./relay-transport.ts";
-import type { TransportStats } from "./relay-transport.ts";
+import { RelayTransport, type RelayTransportOptions, type TransportStats } from "./relay-transport.ts";
+import type { BrowserRtcClientOptions } from "./browser-rtc.ts";
 import type {
   AccountHostSummary, AccountHosts, ClientDevice, EnrollmentCredentials, LoginResult, SessionRevocation, SignedInSession,
 } from "./types.ts";
@@ -25,8 +25,11 @@ interface HostConnection {
 
 export interface BrowserSessionOptions {
   fetchImplementation?: typeof fetch;
+  relayFetchImplementation?: typeof fetch;
   socketFactory?: RelayTransportOptions["socketFactory"];
   allowLoopbackHTTP?: boolean;
+  allowWebRTC?: boolean;
+  peerFactory?: BrowserRtcClientOptions["peerFactory"];
   deviceName?: string;
 }
 
@@ -66,8 +69,9 @@ export class BrowserSession {
       };
     }
     const connected = stats.filter(value => value.state === "connected");
+    const primaryMode = connected[0]?.mode ?? stats[0]?.mode ?? "relay";
     return {
-      mode: "relay",
+      mode: primaryMode,
       state: connected.length ? "connected" : "connecting",
       connectedAt: connected.map(value => value.connectedAt).filter((value): value is number => value !== null).sort((a, b) => a - b)[0] ?? null,
       connectionSentBytes: stats.reduce((total, value) => total + value.connectionSentBytes, 0),
@@ -123,11 +127,11 @@ export class BrowserSession {
     return hosts;
   }
 
-  enrollHost(hostDeviceId: string): Promise<EnrollmentCredentials> {
+  enrollHost(hostDeviceId: string, options: { forceRefresh?: boolean } = {}): Promise<EnrollmentCredentials> {
     if (this.revoking.has(hostDeviceId)) return Promise.reject(new Error("Host disconnection in progress"));
     const pending = this.enrolling.get(hostDeviceId);
     if (pending) return pending;
-    const operation = this.enroll(hostDeviceId).finally(() => {
+    const operation = this.enroll(hostDeviceId, options.forceRefresh === true).finally(() => {
       if (this.enrolling.get(hostDeviceId) === operation) this.enrolling.delete(hostDeviceId);
     });
     this.enrolling.set(hostDeviceId, operation);
@@ -156,8 +160,21 @@ export class BrowserSession {
     const api = new LinkAPI(new RelayTransport({
       peer: { relayOrigin: credentials.serverUrl, accountScope: credentials.accountScope,
         hostDeviceId, hostIdentityKey: host.identityKey },
-      identity: { deviceId: credentials.deviceId, privateKey: this.privateKey, accessToken: credentials.accessToken },
-      socketFactory: this.options.socketFactory, allowLoopbackHTTP: this.options.allowLoopbackHTTP,
+      identity: {
+        deviceId: credentials.deviceId,
+        privateKey: this.privateKey,
+        accessToken: credentials.accessToken,
+        accessTokenExpiresAt: credentials.accessTokenExpiresAt,
+      },
+      socketFactory: this.options.socketFactory,
+      allowLoopbackHTTP: this.options.allowLoopbackHTTP,
+      allowWebRTC: this.options.allowWebRTC,
+      peerFactory: this.options.peerFactory,
+      ...(this.options.relayFetchImplementation ? { fetchImplementation: this.options.relayFetchImplementation } : {}),
+      refreshAccessToken: async () => {
+        const renewed = await this.enrollHost(hostDeviceId, { forceRefresh: true });
+        return { accessToken: renewed.accessToken, accessTokenExpiresAt: renewed.accessTokenExpiresAt };
+      },
     }));
     try {
       await api.claimAccount(this.deviceName);
@@ -226,14 +243,16 @@ export class BrowserSession {
     ]);
   }
 
-  private async enroll(hostDeviceId: string): Promise<EnrollmentCredentials> {
+  private async enroll(hostDeviceId: string, forceRefresh = false): Promise<EnrollmentCredentials> {
     const generation = this.generation;
     if (!this.directory) await this.fetchHosts();
     this.assertGeneration(generation);
     this.requireHost(hostDeviceId);
     const directory = this.directory!;
     const previous = this.connections.get(hostDeviceId);
-    if (previous && previous.credentials.accessTokenExpiresAt > Date.now() + 30_000) return { ...previous.credentials };
+    if (!forceRefresh && previous && previous.credentials.accessTokenExpiresAt > Date.now() + 30_000) {
+      return { ...previous.credentials };
+    }
     // Relay enrollments are bound to one Host, so every additional Host gets a distinct ID.
     let deviceId = this.deviceIds.get(hostDeviceId);
     if (!deviceId) {
@@ -257,9 +276,13 @@ export class BrowserSession {
       await this.request("/api/session/revoke", revocation(credentials), true).catch(() => {});
       this.assertGeneration(generation);
     }
-    this.retiredSessionRelayBytes += previous?.api?.transportStats().sessionRelayBytes ?? 0;
-    previous?.api?.close();
-    this.connections.set(hostDeviceId, { credentials });
+    if (forceRefresh && previous?.api) {
+      previous.credentials = credentials;
+    } else {
+      this.retiredSessionRelayBytes += previous?.api?.transportStats().sessionRelayBytes ?? 0;
+      previous?.api?.close();
+      this.connections.set(hostDeviceId, { credentials });
+    }
     return { ...credentials };
   }
 

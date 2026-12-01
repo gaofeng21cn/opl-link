@@ -67,10 +67,10 @@ async function fixture(t: TestContext, { secure = false, grantSoon = false, lega
     OPL_WEB_SESSION_SECRET: randomBytes(32).toString("hex"), ...(secure ? { OPL_WEB_PUBLIC_ORIGIN: publicOrigin } : {}) });
   const options = { staticRoot };
   const base = await listen(t, createWebServer(config, options));
-  function request(path: string, body?: unknown, headers: Record<string, string> = {}, origin = base) {
+  function request(path: string, body?: unknown, headers: Record<string, string> = {}, origin = base, method?: string) {
     return new Promise<Response>((resolve, reject) => {
       const req = httpRequest(origin + path, {
-        method: body === undefined ? "GET" : "POST",
+        method: method ?? (body === undefined ? "GET" : "POST"),
         headers: {
           ...(secure ? { host: new URL(publicOrigin).host, origin: publicOrigin, "x-forwarded-proto": "https" } : {}),
           ...(body === undefined ? {} : { "content-type": "application/json" }), ...headers,
@@ -165,6 +165,12 @@ test("BFF rejects cross-site API requests before auth, validates Origin and Host
   assert.equal((await request("/assets/fixture.js")).headers.get("cache-control"), "public, max-age=31536000, immutable");
   for (const path of ["/assets/missing", "/missing.js", "/api/missing"]) assert.equal((await request(path)).status, 404);
   for (const path of ["/healthz", "/readyz"]) assert.deepEqual(await (await request(path)).json(), { status: "ok" });
+  for (const path of ["/", "/hosts/example", "/healthz", "/readyz"]) {
+    const headRes = await request(path, undefined, {}, undefined, "HEAD");
+    assert.equal(headRes.status, 200);
+    assert.equal((await headRes.text()).length, 0);
+  }
+  assert.equal((await request("/missing.js", undefined, {}, undefined, "HEAD")).status, 404);
 });
 
 test("BFF legacy Cloud fallback is limited to the canonical Relay", async t => {

@@ -253,8 +253,19 @@ export function describeProcessItem(item: ThreadItem): { title: string; badge: s
   return { title: tool || "工具调用", badge: "工具", detail: parts.filter(Boolean).join("\n\n") || extractText(item) };
 }
 
-const SCRATCH_PATH_RE = /(?:^\/(?:private\/)?tmp(?:\/|$)|^\/(?:private\/)?var\/folders\/|\/\.opl-scratch(?:\/|$)|\/scratch(?:\/|$)|^\/Users\/[^/]+\/Documents\/Codex(?:\/|$)|^\/home\/[^/]+\/Documents\/Codex(?:\/|$)|\/(?:Library\/Application Support\/One Person Lab\/opl-data|\.opl-app-data)\/conversations(?:\/[^/]+)*\/codex-temp-[^/]+$|antigravity-probe-|antigravity-real-chain-)/i;
-const WRAPPER_LINE_RE = /^(?:#{1,6}\s*)?(?:user\s+prompt|user\s+request|会话上下文|context\s+summary)\s*[:：]?$/i;
+const SCRATCH_PATH_RE = /(?:^\/(?:private\/)?tmp(?:\/|$)|^\/(?:private\/)?var\/folders\/|\/\.opl-scratch(?:\/|$)|\/scratch(?:\/|$)|^\/Users\/[^/]+\/Documents\/Codex(?:\/|$)|^\/home\/[^/]+\/Documents\/Codex(?:\/|$)|\/(?:Library\/Application Support\/One Person Lab\/opl-data|\.opl-app-data)\/conversations(?:\/[^/]+)*\/codex-temp-[^/]+$|antigravity-probe-|antigravity-real-chain-|antigravity-chain-smoke-|antigravity-installed-recovery-|agy-route-check)/i;
+const WRAPPER_LINE_RE = /^(?:#{1,6}\s*)?(?:user\s+prompt|user\s+request|会话上下文|context\s+summary|当前用户请求|current\s+user\s+request)\s*[:：]?$/i;
+const HIDDEN_TAG_NAMES = [
+  "system-reminder",
+  "available_skills",
+  "skill_content",
+  "ADDITIONAL_METADATA",
+  "USER_SETTINGS_CHANGE",
+  "CONTEXT_SUMMARY",
+  "SYSTEM_MESSAGE",
+  "proposed_plan",
+  "task_notification",
+];
 
 export function normalizeDisplayHosts(hosts: AccountHostSummary[]): AccountHostSummary[] {
   const sorted = [...hosts].sort((a, b) => (
@@ -299,18 +310,29 @@ export function hostsEquivalent(a: AccountHostSummary[], b: AccountHostSummary[]
   });
 }
 
+export function disambiguateHostLabel(host: Pick<AccountHostSummary, "deviceId" | "name">, allHosts: Pick<AccountHostSummary, "name">[]): string {
+  const base = host.name.trim() || host.deviceId;
+  const duplicates = allHosts.filter(entry => (entry.name.trim() || "") === host.name.trim()).length;
+  return duplicates > 1 ? `${base} (${host.deviceId.slice(0, 6)})` : base;
+}
+
 export function sanitizeDisplayText(raw: string | undefined): string {
   if (!raw) return "";
   let text = raw.replace(/\r\n?/g, "\n");
   const requestMatch = /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/i.exec(text);
   if (requestMatch) text = requestMatch[1];
-  else text = text.replace(/<\/?(?:USER_REQUEST|ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|CONTEXT_SUMMARY|SYSTEM_MESSAGE|system-reminder)[^>]*>/gi, "");
+  for (const tag of HIDDEN_TAG_NAMES) {
+    text = text
+      .replace(new RegExp(`<${tag}\\b[^>]*>[\\s\\S]*?<\\/${tag}>`, "gi"), "")
+      .replace(new RegExp(`<${tag}\\b[^>]*>[\\s\\S]*$`, "gi"), "");
+  }
   text = text
-    .replace(/<(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|CONTEXT_SUMMARY|SYSTEM_MESSAGE|system-reminder)\b[^>]*>[\s\S]*?<\/(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|CONTEXT_SUMMARY|SYSTEM_MESSAGE|system-reminder)>/gi, "")
-    .replace(/<(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|CONTEXT_SUMMARY|SYSTEM_MESSAGE|system-reminder)\b[^>]*>[\s\S]*$/gi, "")
-    .replace(/^.*(?:The current local time is:|The user changed setting\b|Time sampled while preparing turn\b)[^\n]*$/gim, "");
+    .replace(new RegExp(`<\\/?(?:USER_REQUEST|${HIDDEN_TAG_NAMES.join("|")})[^>]*>`, "gi"), "")
+    .replace(/^.*(?:The current local time is:|The user changed setting\b|Time sampled while preparing turn\b|Browser time zone for this request:|Elapsed since the preceding model-visible message:)[^\n]*$/gim, "")
+    .replace(/^(?:(?:user|用户)\s*[:：]\s*)?\[model changed:[^\]]*\]\s*$/gim, "")
+    .replace(/^(?:以下是先前会话记录.*|The following information describes your current session:.*|Current working directory:.*|Current DSH .*|Current DeepSeek Harness .*|Approval prompts are disabled.*|You are the root agent.*|To message other agents.*|Use list_agents.*|Instructions from:.*|A skill is a reusable set of.*)$/gim, "");
   for (const rawLine of text.split("\n")) {
-    const cleaned = rawLine.replace(/^(?:user|用户)\s*[:：]\s*/i, "").replace(/^#+\s*/, "").replace(/\s+/g, " ").trim();
+    const cleaned = rawLine.replace(/^(?:user|assistant|用户)\s*[:：]\s*/i, "").replace(/^#+\s*/, "").replace(/\s+/g, " ").trim();
     if (!cleaned || WRAPPER_LINE_RE.test(cleaned) || /^["'“”‘’.,:;!?-]+$/.test(cleaned)) continue;
     return cleaned;
   }
@@ -401,6 +423,20 @@ function temporaryHarnessLabel(harnessID: string): string {
     case "codex": return "Codex";
     default: return harnessID || "未知引擎";
   }
+}
+
+export function threadSourceBadge(thread: Pick<ThreadSummary, "harnessId">, harnessFilter: string): string {
+  if (thread.harnessId === "antigravity-desktop") return harnessFilter === "antigravity" ? "桌面" : "AGY 桌面";
+  if (thread.harnessId === "antigravity-cli") return harnessFilter === "antigravity" ? "CLI" : "AGY CLI";
+  return "";
+}
+
+export function canRenameThread(thread: Pick<ThreadSummary, "harnessId" | "readOnly">, harnesses: HarnessDescriptor[]): boolean {
+  const descriptor = harnesses.find(h => h.id === thread.harnessId);
+  if (descriptor) {
+    return descriptor.online && descriptor.mode === "readwrite" && descriptor.capabilities.includes("renameThread");
+  }
+  return thread.harnessId === "codex" && !thread.readOnly;
 }
 
 export function canArchiveThread(thread: Pick<ThreadSummary, "harnessId" | "readOnly">, harnesses: HarnessDescriptor[]): boolean {

@@ -299,9 +299,16 @@ export async function createLinkCompanion({ hostCore, dataDir, now = Date.now, h
       ? await hostCore.readThread(threadId, harnessId)
       : payload.handoffFrom !== undefined ? await hostCore.readThread(required(fields(payload.handoffFrom).threadId, "threadId"),
         required(fields(payload.handoffFrom).harnessId, "harnessId")) : undefined;
-    const cwd = await realpath(canonical ? canonical.workspace || canonical.cwd : hostCore.cwd).catch(() => "");
-    if (!cwd || (!canonical && payload.cwd !== undefined && await realpath(required(payload.cwd, "cwd", 4096)).catch(() => "") !== cwd)) {
-      throw new LinkError("invalid_link_workspace", "Choose the host workspace", 403);
+    let cwd = "";
+    if (canonical) {
+      cwd = await realpath(canonical.workspace || canonical.cwd).catch(() => "");
+    } else if (payload.cwd !== undefined) {
+      cwd = (await hostCore.isAllowedWorkspace(required(payload.cwd, "cwd", 4096))) ?? "";
+    } else {
+      cwd = await realpath(hostCore.cwd).catch(() => "");
+    }
+    if (!cwd) {
+      throw new LinkError("invalid_link_workspace", "Choose an existing project workspace or the host workspace", 403);
     }
     return { harnessId, threadId: threadId || undefined, cwd };
   }

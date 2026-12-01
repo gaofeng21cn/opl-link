@@ -278,3 +278,61 @@ test("ephemeral Web sessions track live connection state and auto-prune after di
   assert.equal(companion.readDevices().devices.length, 0);
 });
 
+test("router admits readonly setArchived by capability and restricts new-thread cwd to host or known non-temp projects", async t => {
+  const root = await temporary(t);
+  const hostCwd = join(root, "host-root");
+  const knownProject = join(root, "proj-alpha");
+  const unknownDir = join(root, "other-dir");
+  const probeTemp = join(root, "antigravity-probe-xyz");
+  const dataDir = join(root, "data");
+  await Promise.all([
+    mkdir(hostCwd, { recursive: true }),
+    mkdir(knownProject, { recursive: true }),
+    mkdir(unknownDir, { recursive: true }),
+    mkdir(probeTemp, { recursive: true }),
+    mkdir(dataDir, { mode: 0o700 }),
+  ]);
+
+  let archivedState = false;
+  const readonlyWithArchive = Object.assign(new Harness("antigravity-desktop", [thread("desk-arch", knownProject, 4)], true), {
+    descriptor: () => ({ id: "antigravity-desktop", kind: "antigravity" as const, name: "Antigravity", mode: "readonly" as const, online: true, capabilities: ["listThreads", "readThread", "setArchived"] }),
+    async setArchived(id: string, archived: boolean) { archivedState = archived; return { threadId: id, archived }; },
+  });
+  const readonlyNoArchive = new Harness("custom-ro", [thread("ro-1", hostCwd, 2)], true);
+  const codex = new Harness("codex", [thread("codex-proj", knownProject, 3), thread("codex-temp", probeTemp, 1)]);
+  const router = new MultiHarnessRouter([codex, readonlyWithArchive, readonlyNoArchive], hostCwd, undefined, {
+    // Allow synthetic non-probe dirs in the test tempdir while still enforcing probe/system blocks.
+    isTemporaryWorkspace: path => path.includes("/antigravity-probe-"),
+  });
+
+  const archRes = await router.invoke("setArchived", { threadId: "desk-arch", harnessId: "antigravity-desktop", archived: true, confirmed: true });
+  assert.deepEqual(archRes, { threadId: "desk-arch", archived: true });
+  assert.equal(archivedState, true);
+  await assert.rejects(router.invoke("setArchived", { threadId: "ro-1", harnessId: "custom-ro", archived: true, confirmed: true }), { code: "link_harness_readonly" });
+
+  assert.equal(await router.isAllowedWorkspace(knownProject), await import("node:fs/promises").then(fs => fs.realpath(knownProject)));
+  assert.equal(await router.isAllowedWorkspace(unknownDir), null);
+  assert.equal(await router.isAllowedWorkspace(probeTemp), null);
+  assert.equal(await router.isAllowedWorkspace("/etc"), null);
+
+  await router.invoke("startTurn", { harnessId: "codex", cwd: knownProject, prompt: "in project" });
+  assert.equal(codex.lastInput?.cwd, await import("node:fs/promises").then(fs => fs.realpath(knownProject)));
+  await assert.rejects(router.invoke("startTurn", { harnessId: "codex", cwd: unknownDir, prompt: "bad cwd" }), { code: "invalid_link_workspace", httpStatus: 403 });
+
+  const companion = await createLinkCompanion({ hostCore: router, dataDir, internet, hostName: "fixture" });
+  const loop = new LinkLoopback({ context: peer, handle: (...args) => companion.handle(...args) });
+  t.after(async () => { loop.closeAll(); await companion.close(); });
+  const token = (await http(loop, "POST", "/account/claim", { deviceName: "Test phone" })).json.token;
+  const bytes = Buffer.from("hello proj");
+  const goodUpload = await http(loop, "POST", "/uploads", {
+    requestId: randomUUID(), harnessId: "codex", cwd: knownProject, name: "a.txt", mimeType: "text/plain",
+    size: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex"),
+  }, token);
+  assert.equal(goodUpload.status, 200);
+  const badUpload = await http(loop, "POST", "/uploads", {
+    requestId: randomUUID(), harnessId: "codex", cwd: unknownDir, name: "a.txt", mimeType: "text/plain",
+    size: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex"),
+  }, token);
+  assert.equal(badUpload.status, 403);
+});
+

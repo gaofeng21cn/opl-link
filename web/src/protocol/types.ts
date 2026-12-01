@@ -122,14 +122,32 @@ export interface ThreadItemResult {
   truncated: boolean;
 }
 export interface PendingServerRequest { id: string | number; method: string; params: Fields; harnessId: string }
+export type AttachmentInput = { uploadId: string };
 export interface TurnParams {
   prompt?: string;
+  cwd?: string;
   model?: string;
   reasoningEffort?: string;
-  attachments?: Fields[];
+  attachments?: AttachmentInput[];
   harnessId?: string;
 }
-export interface SteerParams { prompt?: string; attachments?: Fields[]; harnessId?: string; expectedTurnId: string }
+export interface SteerParams { prompt?: string; attachments?: AttachmentInput[]; harnessId?: string; expectedTurnId: string }
+export interface UploadReceipt {
+  id: string;
+  size: number;
+  receivedBytes: number;
+  status: "uploading" | "complete" | "failed";
+  expiresAt: string;
+}
+export interface UploadedAttachment {
+  uploadId: string;
+  name: string;
+  sizeBytes: number;
+}
+export interface DownloadedWorkspaceFile {
+  bytes: Uint8Array;
+  sizeBytes: number;
+}
 export interface TurnReceipt { accepted: true; threadId: string; turnId: string }
 export interface HandoffReceipt { accepted: true; threadId: string; turnId?: string }
 export interface OwnerEvent { method: string; params: Fields & { threadId?: string; harnessId?: string } }

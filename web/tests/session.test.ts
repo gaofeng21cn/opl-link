@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import test from "node:test";
 import { x25519 } from "@noble/curves/ed25519";
 import { BrowserSession, type ClientDevice } from "../src/protocol/index.ts";
+import { envelope } from "../src/protocol/wire.ts";
 
 const accountScope = randomBytes(32).toString("base64url");
 const relayOrigin = "https://relay.example.test";
@@ -55,4 +56,110 @@ test("directory refresh retains the pinned Host identity when a Host disappears 
   await session.fetchHosts();
   items = [{ ...hosts[0], identityKey: hosts[1].identityKey }];
   await assert.rejects(() => session.fetchHosts(), /Host identity changed/);
+});
+
+test("RelayTransport automatically refreshes expiring tokens and falls back from WebRTC to Relay", async () => {
+  const { RelayTransport } = await import("../src/protocol/relay-transport.ts");
+  const { x25519 } = await import("@noble/curves/ed25519");
+  const { base64url } = await import("../src/protocol/encoding.ts");
+  const hostPriv = randomBytes(32);
+  const hostPub = base64url(x25519.getPublicKey(hostPriv));
+  const clientPriv = randomBytes(32);
+  const seenTokens: string[] = [];
+  const sentPreferred: string[][] = [];
+  let refreshes = 0;
+
+  const transport = new RelayTransport({
+    peer: { relayOrigin, accountScope, hostDeviceId: hosts[0].deviceId, hostIdentityKey: hostPub },
+    identity: {
+      deviceId: "client-1",
+      privateKey: clientPriv,
+      accessToken: "stale-token",
+      accessTokenExpiresAt: Date.now() - 5_000,
+    },
+    allowWebRTC: true,
+    peerFactory: () => ({
+      connectionState: "new",
+      iceConnectionState: "new",
+      onicecandidate: null,
+      onconnectionstatechange: null,
+      oniceconnectionstatechange: null,
+      createDataChannel: () => ({
+        readyState: "connecting",
+        bufferedAmount: 0,
+        bufferedAmountLowThreshold: 0,
+        binaryType: "arraybuffer",
+        onopen: null,
+        onmessage: null,
+        onclose: null,
+        onerror: null,
+        onbufferedamountlow: null,
+        send() {},
+        close() {},
+      }) as unknown as RTCDataChannel,
+      createOffer: async () => ({ type: "offer", sdp: "v=0" }),
+      setLocalDescription: async () => {},
+      setRemoteDescription: async () => {},
+      addIceCandidate: async () => {},
+      getStats: async () => new Map() as unknown as RTCStatsReport,
+      close() {},
+    }) as unknown as RTCPeerConnection,
+    refreshAccessToken: async () => {
+      refreshes++;
+      return { accessToken: "fresh-token", accessTokenExpiresAt: Date.now() + 3600_000 };
+    },
+    socketFactory: () => {
+      const listeners = new Map<string, ((ev: unknown) => void)[]>();
+      const sock = {
+        readyState: 1,
+        bufferedAmount: 0,
+        addEventListener(type: string, cb: (ev: unknown) => void) {
+          const list = listeners.get(type) ?? [];
+          list.push(cb);
+          listeners.set(type, list);
+        },
+        emit(type: string, ev: unknown) {
+          for (const cb of listeners.get(type) ?? []) cb(ev);
+        },
+        send(raw: string) {
+          const msg = JSON.parse(raw);
+          queueMicrotask(async () => {
+            if (msg.type === "hello") {
+              seenTokens.push(msg.payload.accessToken);
+              sock.emit("message", {
+                data: envelope("hello.ack", {
+                  protocol: 1,
+                  capabilities: ["transport.lan", "transport.p2p", "transport.relay"],
+                  maxControlFrameBytes: 65536,
+                  maxRelayFrameBytes: 1048576,
+                  webrtcEnabled: true,
+                  webrtcFallbackTimeoutMs: 50,
+                }),
+              });
+            } else if (msg.type === "connect.request") {
+              sentPreferred.push(msg.payload.preferredTransports);
+              sock.emit("message", { data: envelope("connect.accepted", { connectionId: "conn-1" }) });
+            } else if (msg.type === "signal.offer") {
+              // Fail RTC negotiation cleanly via signaling error so Relay fallback runs next.
+              sock.emit("message", { data: envelope("error", { code: "ICE_FAILED", message: "no peer" }) });
+            } else if (msg.type === "secure.handshake") {
+              assert.ok(msg.payload.data.length > 0);
+            }
+          });
+        },
+        close() {},
+      };
+      queueMicrotask(() => sock.emit("open", {}));
+      return sock;
+    },
+  });
+  await assert.rejects(() => Promise.race([
+    transport.connect(),
+    new Promise((_, rej) => setTimeout(() => rej(new Error("relay-attempt-reached")), 200)),
+  ]), /relay-attempt-reached|disconnected|ICE_FAILED/);
+  assert.equal(refreshes, 1);
+  assert.deepEqual(seenTokens, ["fresh-token", "fresh-token"]);
+  assert.deepEqual(sentPreferred[0], ["lan", "p2p", "relay"]);
+  assert.deepEqual(sentPreferred[1], ["relay"]);
+  transport.close();
 });

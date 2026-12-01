@@ -1,25 +1,27 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
-  BrowserSession, HostError, LinkAPI, type AccountHostSummary, type BootstrapResponse, type Fields,
+  BrowserSession, LinkAPI, type AccountHostSummary, type BootstrapResponse, type Fields,
   type HarnessDescriptor, type OwnerEvent, type PendingServerRequest, type ThreadItem, type ThreadSnapshot,
   type ThreadSummary, type ThreadTurn, type TransportStats,
 } from "./protocol/index.ts";
 import { ApprovalDialog } from "./components/ApprovalDialog.tsx";
 import { ConfirmActionDialog } from "./components/ConfirmActionDialog.tsx";
-import { Composer } from "./components/Composer.tsx";
+import { Composer, type ProjectDirectoryOption } from "./components/Composer.tsx";
 import {
   IconArchive, IconCheck, IconChevronDown, IconChevronRight, IconFolder, IconFolderOpen, IconInbox, IconLogOut,
-  IconMenu, IconMonitor, IconPanelRight, IconRefresh, IconSearch, IconShieldLock, IconSparkles, IconSquarePen,
-  IconX,
+  IconMenu, IconMonitor, IconPanelRight, IconPencil, IconPlus, IconRefresh, IconSearch, IconShieldLock, IconSparkles,
+  IconSquarePen, IconX,
 } from "./components/Icons.tsx";
 import { MarkdownView } from "./components/MarkdownView.tsx";
+import { RenameThreadDialog } from "./components/RenameThreadDialog.tsx";
 import { SignInView } from "./components/SignInView.tsx";
 import { WorkspaceInspector } from "./components/WorkspaceInspector.tsx";
 import {
-  canArchiveThread, describeProcessItem, extractText, formatHarnessShortName, formatRelativeTime, groupThreads, groupTurnItems,
-  harnessFilterOptions, hostsEquivalent, matchesHarnessFilter, normalizeDisplayHosts, normalizeModels, pickPreferredHost, prependOlderTurns,
-  readCumulativeRelayBytes, resolveEffortChoices, sanitizeDisplayText, supportsHarnessModels, syncNewHarnessWithFilter, threadDisplayInfo,
-  writeCumulativeRelayBytes, type ModelChoice,
+  canArchiveThread, canRenameThread, describeProcessItem, disambiguateHostLabel, extractText, formatHarnessShortName,
+  formatRelativeTime, groupThreads, groupTurnItems, harnessFilterOptions, hostsEquivalent, matchesHarnessFilter,
+  normalizeDisplayHosts, normalizeModels, pickPreferredHost, prependOlderTurns, readCumulativeRelayBytes,
+  resolveEffortChoices, sanitizeDisplayText, supportsHarnessModels, syncNewHarnessWithFilter, threadDisplayInfo,
+  threadSourceBadge, writeCumulativeRelayBytes, type ModelChoice,
 } from "./ui-helpers.ts";
 
 function ProcessStepCard({
@@ -190,8 +192,15 @@ function connectionStatusText(state: ConnectionState, hasCachedData: boolean): {
 }
 
 function transportLabel(mode: TransportStats["mode"]): string {
-  return mode === "relay" ? "中转" : mode;
+  switch (mode) {
+    case "lan": return "局域网直连";
+    case "p2p": return "互联网直连";
+    default: return "中转";
+  }
 }
+
+const MAX_ATTACHMENT_COUNT = 5;
+const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 
 function formatByteCount(value: number): string {
   if (value < 1024) return `${value} B`;
@@ -246,6 +255,8 @@ export default function App() {
 
   const [draft, setDraft] = useState("");
   const [newHarnessId, setNewHarnessId] = useState("codex");
+  const [newThreadCwd, setNewThreadCwd] = useState("");
+  const [attachments, setAttachments] = useState<File[]>([]);
   const [selectedModel, setSelectedModel] = useState("");
   const [selectedEffort, setSelectedEffort] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -254,6 +265,9 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [hostError, setHostError] = useState<string | null>(null);
+  const [renamingThread, setRenamingThread] = useState<ThreadSummary | null>(null);
+  const [renamingBusy, setRenamingBusy] = useState(false);
+  const [renameError, setRenameError] = useState<string | null>(null);
   const [pendingConfirmation, setPendingConfirmation] = useState<
     | { kind: "archive"; api: LinkAPI; hostId: string; item: ThreadSummary }
     | { kind: "reset-relay-usage" }
@@ -392,6 +406,8 @@ export default function App() {
     setRequests(cached.requests);
     setSelectedThreadId(cached.selectedThreadId);
     setThreadSnapshot(cached.threadSnapshot);
+    setNewThreadCwd("");
+    setAttachments([]);
     setHostError(null);
   }, [accountEmail, selectedHostId, ensureHostCache]);
 
@@ -493,12 +509,21 @@ export default function App() {
             if (evThreadId && evThreadId === selectedThreadRef.current) {
               scheduleTailRefresh(client, evThreadId);
             }
-            if (["turn/completed", "turn/started", "thread/started", "thread/archived", "thread/unarchived"].includes(event.method)) {
+            if (["turn/completed", "turn/started", "thread/started", "thread/name/updated", "thread/archived", "thread/unarchived"].includes(event.method)) {
               scheduleDirRefresh(client);
             }
           },
           err => {
             if (cancelled) return;
+            const sessionStatus = err instanceof Error && err.name === "SessionError"
+              ? (err as Error & { status?: unknown }).status
+              : undefined;
+            if (sessionStatus === 401 || sessionStatus === 403) {
+              void session.logout().catch(() => {});
+              setAccountEmail(null);
+              setHostError("登录状态已过期，请重新登录");
+              return;
+            }
             setHostError(err instanceof Error ? `${err.message}（重连中，已保留缓存内容）` : "实时事件连接中断（重连中）");
           },
           abort.signal,
@@ -539,7 +564,23 @@ export default function App() {
     const refresh = () => {
       if (!active) return;
       const next = session.transportStats();
-      setTransportStats(next.state === "idle" ? null : next);
+      const nextDisplay = next.state === "idle" ? null : next;
+      setTransportStats(prev => {
+        if (prev === nextDisplay) return prev;
+        if (!prev || !nextDisplay) return nextDisplay;
+        if (
+          prev.state === nextDisplay.state
+          && prev.mode === nextDisplay.mode
+          && prev.connectedAt === nextDisplay.connectedAt
+          && prev.connectionSentBytes === nextDisplay.connectionSentBytes
+          && prev.connectionReceivedBytes === nextDisplay.connectionReceivedBytes
+          && prev.connectionRelayBytes === nextDisplay.connectionRelayBytes
+          && prev.sessionRelayBytes === nextDisplay.sessionRelayBytes
+        ) {
+          return prev;
+        }
+        return nextDisplay;
+      });
       const current = next.sessionRelayBytes;
       const prev = lastSessionRelayBytesRef.current;
       if (current < prev) {
@@ -741,7 +782,7 @@ export default function App() {
     }
   };
 
-  const handleStartNewChat = () => {
+  const handleStartNewChat = (projectPath?: string) => {
     if (selectedHostId) {
       const cached = ensureHostCache(selectedHostId);
       cached.selectedThreadId = null;
@@ -749,9 +790,66 @@ export default function App() {
     }
     setSelectedThreadId(null);
     setThreadSnapshot(null);
+    setNewThreadCwd(projectPath ?? "");
+    setAttachments([]);
     setInspectorOpen(false);
     setSidebarOpen(false);
     setNewHarnessId(prev => syncNewHarnessWithFilter(harnessFilter, harnesses, prev));
+  };
+
+  const handleAddAttachments = (files: FileList) => {
+    const incoming = Array.from(files);
+    if (incoming.length === 0) return;
+    const oversized = incoming.find(file => file.size < 1 || file.size > MAX_ATTACHMENT_BYTES);
+    if (oversized) {
+      setHostError(`附件「${oversized.name}」大小超出限制（需在 1 B 至 10 MB 之间）`);
+      return;
+    }
+    setAttachments(prev => {
+      const merged = [...prev, ...incoming];
+      if (merged.length > MAX_ATTACHMENT_COUNT) {
+        setHostError(`单次最多附加 ${MAX_ATTACHMENT_COUNT} 个文件`);
+        return merged.slice(0, MAX_ATTACHMENT_COUNT);
+      }
+      setHostError(null);
+      return merged;
+    });
+  };
+
+  const handleRemoveAttachment = (index: number) => {
+    setAttachments(prev => prev.filter((_, idx) => idx !== index));
+  };
+
+  const handleConfirmRename = async (nextName: string) => {
+    const client = apiRef.current;
+    const hostId = selectedHostIdRef.current;
+    const item = renamingThread;
+    if (!client || !hostId || !item) return;
+    setRenamingBusy(true);
+    setRenameError(null);
+    try {
+      await client.renameThread(item.id, nextName, item.harnessId);
+      const cached = ensureHostCache(hostId);
+      const patchList = (list: ThreadSummary[]) => list.map(entry => (entry.id === item.id ? { ...entry, name: nextName } : entry));
+      cached.recentThreads = patchList(cached.recentThreads);
+      cached.archivedThreads = patchList(cached.archivedThreads);
+      setThreads(prev => patchList(prev));
+      const snap = cached.snapshots.get(item.id);
+      if (snap) {
+        const updatedSnap = { ...snap, name: nextName };
+        cached.snapshots.set(item.id, updatedSnap);
+        if (cached.selectedThreadId === item.id) {
+          cached.threadSnapshot = updatedSnap;
+          setThreadSnapshot(updatedSnap);
+        }
+      }
+      setRenamingThread(null);
+      void refreshDirectoryAndRequests(client, hostId, showArchivedRef.current).catch(() => {});
+    } catch (err) {
+      setRenameError(err instanceof Error ? err.message : "重命名失败");
+    } finally {
+      setRenamingBusy(false);
+    }
   };
 
   const handleSend = async () => {
@@ -761,6 +859,7 @@ export default function App() {
     if (!client || !text || submitting || !hostId) return;
     setSubmitting(true);
     setHostError(null);
+    let uploadedIds: string[] = [];
     try {
       const current = snapshotRef.current;
       const inProgress = current?.turns.find(t => t.status === "inProgress");
@@ -772,6 +871,20 @@ export default function App() {
           ...(validEffort ? { reasoningEffort: validEffort } : {}),
         }
         : {};
+      const targetHarnessId = current ? current.harnessId : (activeHarness?.id ?? newHarnessId);
+      const targetCwd = newThreadCwd || bootstrap?.cwd;
+      const uploaded = !(current && inProgress) && attachments.length > 0
+        ? await Promise.all(attachments.map(file => client.uploadAttachment(file, {
+            name: file.name,
+            mimeType: file.type,
+            ...(current ? { threadId: current.id } : (targetCwd ? { cwd: targetCwd } : {})),
+            harnessId: targetHarnessId,
+          })))
+        : [];
+      uploadedIds = uploaded.map(item => item.uploadId);
+      const attachmentRefs = uploadedIds.length > 0
+        ? { attachments: uploadedIds.map(uploadId => ({ uploadId })) }
+        : {};
 
       if (current && inProgress) {
         await client.steerTurn(current.id, { prompt: text, expectedTurnId: inProgress.id, harnessId: current.harnessId });
@@ -780,14 +893,15 @@ export default function App() {
           prompt: text,
           harnessId: current.harnessId,
           ...modelOptions,
+          ...attachmentRefs,
         });
       } else {
-        const targetHarnessId = activeHarness?.id ?? newHarnessId;
         const created = await client.startThread({
           prompt: text,
           harnessId: targetHarnessId,
-          cwd: bootstrap?.cwd,
+          cwd: targetCwd,
           ...modelOptions,
+          ...attachmentRefs,
         });
         const cached = ensureHostCache(hostId);
         cached.selectedThreadId = created.threadId;
@@ -801,9 +915,13 @@ export default function App() {
         }
       }
       setDraft("");
+      if (!inProgress) setAttachments([]);
       if (current) await refreshActiveTail(client, hostId, current.id);
     } catch (err) {
-      setHostError(err instanceof HostError ? `${err.message}` : "发送失败，请刷新核对当前对话状态");
+      if (uploadedIds.length > 0) {
+        await Promise.allSettled(uploadedIds.map(uploadId => client.deleteUpload(uploadId)));
+      }
+      setHostError(err instanceof Error ? `${err.message}` : "发送失败，请刷新核对当前对话状态");
     } finally {
       setSubmitting(false);
     }
@@ -871,7 +989,27 @@ export default function App() {
   }, [threads, showArchived, harnessFilter, searchTerm]);
 
   const groups = useMemo(() => groupThreads(filteredThreads), [filteredThreads]);
+  const projectOptions = useMemo<ProjectDirectoryOption[]>(() => {
+    const seen = new Set<string>();
+    const options: ProjectDirectoryOption[] = [];
+    const defaultCwd = bootstrap?.cwd?.replace(/\/+$/, "");
+    if (defaultCwd) {
+      seen.add(defaultCwd);
+      options.push({ path: defaultCwd, label: `${pathBasename(defaultCwd) || defaultCwd}（默认）` });
+    }
+    for (const group of groupThreads(threads)) {
+      if (group.isProjectless || group.isSecondary || !group.path) continue;
+      const cleanPath = group.path.replace(/\/+$/, "");
+      if (!cleanPath || seen.has(cleanPath)) continue;
+      seen.add(cleanPath);
+      options.push({ path: cleanPath, label: group.label || pathBasename(cleanPath) || cleanPath });
+    }
+    return options;
+  }, [bootstrap?.cwd, threads]);
 
+  const activeHostLabel = activeHost ? disambiguateHostLabel(activeHost, hosts) : "";
+  const effectiveNewCwd = newThreadCwd || bootstrap?.cwd || "";
+  const effectiveWorkspaceName = pathBasename(effectiveNewCwd);
   const connNotice = connectionStatusText(connectionState, threads.length > 0 || threadSnapshot !== null);
   const currentRequests = requests.filter(r => !selectedThreadId || r.params.threadId === selectedThreadId || !r.params.threadId);
   const activeTurnRunning = threadSnapshot?.turns.some(t => t.status === "inProgress") ?? false;
@@ -879,7 +1017,6 @@ export default function App() {
   const isReadOnlyThread = threadSnapshot?.readOnly === true;
   const displayConvTitle = threadSnapshot ? (sanitizeDisplayText(threadSnapshot.name) || "未命名对话") : "新对话";
   const threadProjectName = threadSnapshot ? pathBasename(threadSnapshot.workspace || threadSnapshot.cwd) : "";
-  const defaultWorkspaceName = pathBasename(bootstrap?.cwd);
   const showWelcomeHero = Boolean(activeHost && api && !threadSnapshot && !selectedThreadId);
 
   if (checkingAuth) {
@@ -919,10 +1056,10 @@ export default function App() {
             type="button"
             className="host-trigger"
             popoverTarget={hostPopId}
-            title={activeHost ? `${activeHost.name}（点击切换电脑）` : "选择在线电脑"}
+            title={activeHost ? `${activeHostLabel}（点击切换电脑）` : "选择在线电脑"}
           >
             <IconMonitor className="host-trigger-icon" />
-            <span className="host-trigger-name">{activeHost?.name ?? "未发现电脑"}</span>
+            <span className="host-trigger-name">{activeHost ? activeHostLabel : "未发现电脑"}</span>
             {activeHost && transportStats && <span className="host-trigger-path">{transportLabel(transportStats.mode)}</span>}
             {activeHost && !activeHost.online && <span className="status-dot" aria-label="离线" />}
             <IconChevronDown className="host-trigger-caret" />
@@ -952,8 +1089,8 @@ export default function App() {
                   >
                     <span className="popover-item-check">{chosen ? <IconCheck /> : null}</span>
                     <span className="popover-item-body">
-                      <span className="popover-item-title">{h.name}</span>
-                      <span className="popover-item-desc">{h.online ? "在线 · Noise 加密中转" : "当前离线"}</span>
+                      <span className="popover-item-title">{disambiguateHostLabel(h, hosts)}</span>
+                      <span className="popover-item-desc">{h.online ? "在线 · 端到端加密" : "当前离线"}</span>
                     </span>
                   </button>
                 );
@@ -982,7 +1119,7 @@ export default function App() {
               type="button"
               className="new-chat-btn"
               disabled={!api}
-              onClick={handleStartNewChat}
+              onClick={() => handleStartNewChat()}
             >
               <IconSquarePen />
               <span>新建对话</span>
@@ -1067,28 +1204,42 @@ export default function App() {
               const sectionClass = `group-section${group.isProjectless ? " is-projectless" : ""}${group.isSecondary ? " is-secondary" : ""}`;
               return (
                 <section key={group.key} className={sectionClass}>
-                  <button
-                    type="button"
-                    className="group-toggle"
-                    aria-expanded={!collapsed}
-                    onClick={() => setCollapsedGroups(prev => ({ ...prev, [group.key]: !prev[group.key] }))}
-                  >
-                    <span className="group-toggle-main">
-                      <IconChevronRight className={`group-chevron-icon${collapsed ? "" : " open"}`} />
-                      {group.isProjectless || group.isSecondary ? (
-                        <IconInbox className="group-folder-icon muted-icon" />
-                      ) : collapsed ? (
-                        <IconFolder className="group-folder-icon" />
-                      ) : (
-                        <IconFolderOpen className="group-folder-icon" />
-                      )}
-                      <span className="group-name-wrap">
-                        <span className="group-title" title={group.path || group.label}>{group.label}</span>
-                        {group.subtitle && <span className="group-subtitle" title={group.subtitle}>{group.subtitle}</span>}
+                  <div className="group-header-row">
+                    <button
+                      type="button"
+                      className="group-toggle"
+                      aria-expanded={!collapsed}
+                      onClick={() => setCollapsedGroups(prev => ({ ...prev, [group.key]: !prev[group.key] }))}
+                    >
+                      <span className="group-toggle-main">
+                        <IconChevronRight className={`group-chevron-icon${collapsed ? "" : " open"}`} />
+                        {group.isProjectless || group.isSecondary ? (
+                          <IconInbox className="group-folder-icon muted-icon" />
+                        ) : collapsed ? (
+                          <IconFolder className="group-folder-icon" />
+                        ) : (
+                          <IconFolderOpen className="group-folder-icon" />
+                        )}
+                        <span className="group-name-wrap">
+                          <span className="group-title" title={group.path || group.label}>{group.label}</span>
+                          {group.subtitle && <span className="group-subtitle" title={group.subtitle}>{group.subtitle}</span>}
+                        </span>
                       </span>
-                    </span>
-                    <span className="group-count tabular">{group.items.length}</span>
-                  </button>
+                      <span className="group-count tabular">{group.items.length}</span>
+                    </button>
+                    {!group.isProjectless && !group.isSecondary && group.path && (
+                      <button
+                        type="button"
+                        className="group-new-btn"
+                        aria-label={`在 ${group.label} 新建对话`}
+                        title={`在此项目新建对话：${group.path}`}
+                        disabled={!api}
+                        onClick={() => handleStartNewChat(group.path)}
+                      >
+                        <IconPlus />
+                      </button>
+                    )}
+                  </div>
 
                   {!collapsed && (
                     <div className="group-threads">
@@ -1096,6 +1247,8 @@ export default function App() {
                         const display = threadDisplayInfo(item);
                         const selected = selectedThreadId === item.id;
                         const archivable = Boolean(api) && canArchiveThread(item, harnesses);
+                        const renamable = Boolean(api) && canRenameThread(item, harnesses);
+                        const sourceBadge = threadSourceBadge(item, harnessFilter);
                         return (
                           <div
                             key={`${item.harnessId}:${item.id}`}
@@ -1109,10 +1262,27 @@ export default function App() {
                             >
                               <span className="thread-item-name">{display.title}</span>
                               <span className="thread-item-trailing">
+                                {sourceBadge && <span className="thread-source-badge">{sourceBadge}</span>}
                                 {item.status?.type === "active" && <span className="status-dot running" aria-label="运行中" />}
                                 <span className="thread-item-time tabular">{formatRelativeTime(item.updatedAt)}</span>
                               </span>
                             </button>
+                            {renamable && (
+                              <button
+                                type="button"
+                                className="thread-action-btn"
+                                aria-label={`重命名对话：${display.title}`}
+                                title={`重命名对话：${display.title}`}
+                                disabled={!activeHostOnline || connectionState !== "connected"}
+                                onClick={e => {
+                                  e.stopPropagation();
+                                  setRenameError(null);
+                                  setRenamingThread(item);
+                                }}
+                              >
+                                <IconPencil />
+                              </button>
+                            )}
                             {archivable && (
                               <button
                                 type="button"
@@ -1168,16 +1338,17 @@ export default function App() {
               <IconMenu />
             </button>
             <div className="conv-title-wrap">
-              <h1 className="conv-title">{threadSnapshot ? displayConvTitle : activeHost?.name ?? "OPL Link"}</h1>
+              <h1 className="conv-title">{threadSnapshot ? displayConvTitle : activeHost ? activeHostLabel : "OPL Link"}</h1>
               <p className="conv-subtitle">
                 {threadSnapshot
                   ? [
-                      activeHost?.name,
+                      activeHostLabel,
                       threadProjectName,
-                      formatHarnessShortName({ id: threadSnapshot.harnessId, name: threadSnapshot.harnessName }) + (isReadOnlyThread ? "（只读）" : ""),
+                      (threadSourceBadge(threadSnapshot, "all") || formatHarnessShortName({ id: threadSnapshot.harnessId, name: threadSnapshot.harnessName }))
+                        + (isReadOnlyThread ? "（只读）" : ""),
                     ].filter(Boolean).join(" · ")
                   : activeHost
-                    ? (bootstrap?.cwd ? `工作区 · ${bootstrap.cwd}` : "已准备好开始新对话")
+                    ? (effectiveNewCwd ? `工作区 · ${effectiveNewCwd}` : "已准备好开始新对话")
                     : "等待电脑端 OPL Link 上线"}
               </p>
             </div>
@@ -1206,6 +1377,20 @@ export default function App() {
                 <strong>{transportLabel(transportStats.mode)}</strong>
                 <span className="tabular">本次会话 {formatByteCount(transportStats.sessionRelayBytes)}</span>
                 <span className="tabular">累计 {formatByteCount(cumulativeRelayBytes)}</span>
+              </button>
+            )}
+            {threadSnapshot && api && selectedHostId && canRenameThread(threadSnapshot, harnesses) && (
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="重命名当前对话"
+                title="重命名当前对话"
+                onClick={() => {
+                  setRenameError(null);
+                  setRenamingThread(threadSnapshot);
+                }}
+              >
+                <IconPencil />
               </button>
             )}
             {threadSnapshot && api && selectedHostId && (
@@ -1261,8 +1446,8 @@ export default function App() {
                 <h2 className="welcome-title">接下来，做点什么？</h2>
                 <p className="welcome-subtitle">
                   {[
-                    activeHost.name,
-                    defaultWorkspaceName ? `默认目录 ${defaultWorkspaceName}` : "",
+                    activeHostLabel,
+                    effectiveWorkspaceName ? `目标目录 ${effectiveWorkspaceName}` : "",
                     activeHarness ? `当前引擎 ${activeHarness.name}` : "",
                   ].filter(Boolean).join(" · ")}
                 </p>
@@ -1289,6 +1474,12 @@ export default function App() {
                 onSend={() => void handleSend()}
                 onInterrupt={() => void handleInterrupt()}
                 onHandoff={() => void handleHandoff()}
+                projectOptions={projectOptions}
+                selectedProjectPath={effectiveNewCwd}
+                onSelectProjectPath={setNewThreadCwd}
+                attachments={attachments}
+                onAddAttachments={handleAddAttachments}
+                onRemoveAttachment={handleRemoveAttachment}
               />
             </div>
           ) : !threadSnapshot ? (
@@ -1367,6 +1558,9 @@ export default function App() {
               onSend={() => void handleSend()}
               onInterrupt={() => void handleInterrupt()}
               onHandoff={() => void handleHandoff()}
+              attachments={attachments}
+              onAddAttachments={handleAddAttachments}
+              onRemoveAttachment={handleRemoveAttachment}
             />
           </div>
         )}
@@ -1388,6 +1582,14 @@ export default function App() {
         onExpandTruncatedItem={expandItem}
         onClose={() => setActiveRequest(null)}
         onResponded={id => setRequests(prev => prev.filter(r => r.id !== id))}
+      />
+      <RenameThreadDialog
+        open={renamingThread !== null}
+        initialName={renamingThread ? threadDisplayInfo(renamingThread).title : ""}
+        busy={renamingBusy}
+        error={renameError}
+        onCancel={() => setRenamingThread(null)}
+        onConfirm={nextName => void handleConfirmRename(nextName)}
       />
       <ConfirmActionDialog
         open={pendingConfirmation !== null}

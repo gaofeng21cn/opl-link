@@ -77,9 +77,14 @@ export function createWebServer(config = readConfig(), options: { staticRoot?: s
       await handleAPI(req, res, path, secure);
       return;
     }
-    if (req.method === "GET" && (path === "/readyz" || path === "/healthz")) {
-      res.setHeader("Cache-Control", "no-store");
-      json(res, 200, { status: "ok" });
+    if ((req.method === "GET" || req.method === "HEAD") && (path === "/readyz" || path === "/healthz")) {
+      const payload = Buffer.from(JSON.stringify({ status: "ok" }));
+      res.writeHead(200, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Content-Length": payload.length,
+        "Cache-Control": "no-store",
+      });
+      res.end(req.method === "HEAD" ? undefined : payload);
       return;
     }
     if (req.method !== "GET" && req.method !== "HEAD") throw new HTTPError(404, "not_found");
@@ -250,7 +255,7 @@ async function serveAsset(req: IncomingMessage, res: ServerResponse, root: strin
   if (file !== root && !file.startsWith(root + sep)) throw new HTTPError(404, "not_found");
   let info = await stat(file).catch(() => undefined);
   if (!info?.isFile()) {
-    if (asset || req.method !== "GET" || req.headers["sec-fetch-dest"] && req.headers["sec-fetch-dest"] !== "document" ||
+    if (asset || (req.method !== "GET" && req.method !== "HEAD") || req.headers["sec-fetch-dest"] && req.headers["sec-fetch-dest"] !== "document" ||
         req.headers.accept && !/\btext\/html\b|\*\/\*/i.test(req.headers.accept)) throw new HTTPError(404, "not_found");
     file = resolve(root, "index.html");
     info = await stat(file).catch(() => undefined);

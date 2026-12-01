@@ -75,6 +75,7 @@ final class HostSession {
     private var ownerConnectionID: String?
     private var verifiedUncertain: Set<String> = []
     private var defaultWorkspace: String?
+    var newConversationCwd: String?
     private var connectionAttempt = UUID()
     private var inFlightMutations: [UUID: String] = [:]
     private let phoneCapabilities = PhoneCapabilityBroker()
@@ -181,6 +182,12 @@ final class HostSession {
         let entry = defaultModelEntry
         return entry?["displayName"].string ?? entry?["name"].string ?? entry?["model"].string
             ?? entry?["id"].string ?? (defaultModelID.isEmpty ? nil : defaultModelID)
+    }
+    var selectedModelDisplayName: String? {
+        guard !selectedModel.isEmpty else { return nil }
+        let entry = modelEntry(selectedModel)
+        return entry?["displayName"].string ?? entry?["name"].string ?? entry?["model"].string
+            ?? entry?["id"].string ?? selectedModel
     }
     var effectiveDefaultReasoningEffort: String? {
         if !defaultReasoningEffort.isEmpty, supportedReasoningEfforts.contains(where: {
@@ -449,7 +456,7 @@ final class HostSession {
     func open(_ id: String) async {
         guard selection != id else { return }
         if sending { markUncertain(draftKey) }
-        selection = id; resetThreadRead()
+        selection = id; newConversationCwd = nil; resetThreadRead()
         pendingRequest = nil; resetComposerOperation(); attachments = []; phoneContext = nil; selectedModel = ""; reasoningEffort = ""
         let summary = projection.conversations.first { $0.id == id }
         if let harnessID = summary?.harnessID { selectedHarnessID = harnessID }
@@ -648,9 +655,10 @@ final class HostSession {
         expandedItemDetail = nil
     }
     private func resetComposerOperation() { composerEpoch = UUID(); activeSendID = nil; sending = false }
-    func newConversation(harnessID: String? = nil) {
+    func newConversation(harnessID: String? = nil, workspace: String? = nil) {
         if sending { markUncertain(draftKey) }
         if let harnessID { selectedHarnessID = harnessID }
+        newConversationCwd = workspace
         selection = nil; resetThreadRead()
         pendingRequest = nil; resetComposerOperation(); projection.selected = nil; attachments = []; phoneContext = nil; selectedModel = ""; reasoningEffort = ""
     }
@@ -699,6 +707,9 @@ final class HostSession {
         let contextText = phoneContext.map { "\n\n[OPL Link 手机能力，仅本次请求使用]\n\($0.text)\n[/OPL Link 手机能力]" } ?? ""
         var payload: [String: JSONValue] = ["prompt": .string(submitted + contextText)]
         if let selection { payload["threadId"] = .string(selection) }
+        else if let targetCwd = newConversationCwd ?? defaultWorkspace, !targetCwd.isEmpty {
+            payload["cwd"] = .string(targetCwd)
+        }
         if multiHarnessSupported { payload["harnessId"] = .string(targetHarnessID) }
         if !steer && !submittedModel.isEmpty { payload["model"] = .string(submittedModel) }
         if !steer && !submittedEffort.isEmpty { payload["reasoningEffort"] = .string(submittedEffort) }
@@ -708,7 +719,7 @@ final class HostSession {
         do {
             var uploaded: [JSONValue] = []
             for attachment in attachments.filter({ submittedIDs.contains($0.id) }) {
-                let reference = try await api.upload(attachment, threadID: originSelection, cwd: selectedConversation?.workspace ?? defaultWorkspace, requestID: UUID().uuidString)
+                let reference = try await api.upload(attachment, threadID: originSelection, cwd: selectedConversation?.workspace ?? newConversationCwd ?? defaultWorkspace, requestID: UUID().uuidString)
                 guard isCurrent(current, api), composerEpoch == composer, selection == originSelection else { return }
                 uploaded.append(reference)
             }
@@ -726,6 +737,7 @@ final class HostSession {
                     if originSelection == nil {
                         let remaining = preferences.drafts[key] ?? ""
                         selection = threadID
+                        newConversationCwd = nil
                         if !remaining.isEmpty { preferences.drafts[draftKey] = remaining; preferences.drafts[key] = "" }
                     }
                     if let id = result["turnId"].string {

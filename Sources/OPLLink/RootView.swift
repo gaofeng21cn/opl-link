@@ -204,8 +204,8 @@ struct RootView: View {
             newConversationTargetDialog = true
         }
     }
-    private func startConversation(on session: HostSession, harnessID: String) {
-        session.newConversation(harnessID: harnessID)
+    private func startConversation(on session: HostSession, harnessID: String, workspace: String? = nil) {
+        session.newConversation(harnessID: harnessID, workspace: workspace)
         openDetail(session)
     }
     @ViewBuilder private func computer(_ host: GatewayHost) -> some View {
@@ -249,7 +249,8 @@ struct RootView: View {
                     } label: {
                         ConversationRow(
                             conversation: conversation,
-                            pinned: session.isPinned(conversation.id)
+                            pinned: session.isPinned(conversation.id),
+                            harnessFilter: model.harnessFilter
                         )
                         .foregroundStyle(LinkTheme.ink)
                     }
@@ -266,13 +267,27 @@ struct RootView: View {
                     }
                 }
             } header: {
-                VStack(alignment: .leading, spacing: 3) {
-                    if model.computerFilter == nil, model.visibleSessions.count > 1 {
-                        Text("\(session.deviceName) · \(group.title)")
-                    } else {
-                        Text(group.title)
+                HStack(alignment: .center, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        if model.computerFilter == nil, model.visibleSessions.count > 1 {
+                            Text("\(session.deviceName) · \(group.title)")
+                        } else {
+                            Text(group.title)
+                        }
+                        if groups.filter({ $0.title == group.title }).count > 1 { Text(group.workspace).font(.caption2).lineLimit(1) }
                     }
-                    if groups.filter({ $0.title == group.title }).count > 1 { Text(group.workspace).font(.caption2).lineLimit(1) }
+                    Spacer()
+                    if !group.isProjectless && !group.workspace.isEmpty && session.online,
+                       let targetHarnessID = session.writableHarnesses.first(where: { $0.id == session.selectedHarnessID })?.id ?? session.writableHarnesses.first?.id {
+                        Button {
+                            startConversation(on: session, harnessID: targetHarnessID, workspace: group.workspace)
+                        } label: {
+                            Image(systemName: "plus.circle")
+                                .font(.body)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("在 \(group.title) 新建对话")
+                    }
                 }.foregroundStyle(LinkTheme.muted)
             }
         }
@@ -340,6 +355,7 @@ private struct OwnedRequest: Identifiable {
 struct ConversationRow: View {
     let conversation: Conversation
     let pinned: Bool
+    var harnessFilter: String? = nil
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 5) {
@@ -348,6 +364,14 @@ struct ConversationRow: View {
                     if pinned { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(LinkTheme.muted) }
                 }
                 HStack(spacing: 8) {
+                    if let badge = conversation.sourceBadge(harnessFilter: harnessFilter) {
+                        Text(badge)
+                            .font(.caption2.weight(.medium))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .foregroundStyle(LinkTheme.muted)
+                            .background(LinkTheme.inset, in: Capsule())
+                    }
                     if conversation.state != .idle { RunStatusLabel(state: conversation.state).font(.caption.weight(.medium)) }
                     Text(conversation.updatedAt, style: .relative)
                         .font(.caption)
