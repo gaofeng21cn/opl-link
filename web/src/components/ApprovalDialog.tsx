@@ -215,18 +215,19 @@ export function ApprovalDialog({
               </div>
             )}
             {request.method === "item/fileChange/requestApproval" && (
-              readableScope ? (
-                changes.map(ch => (
+              <>
+                {!readableScope && (
+                  <div className="privacy-note">
+                    部分变更内容过长或尚未完整取回，你仍可直接允许本次操作或回电脑查看。
+                  </div>
+                )}
+                {changes.map(ch => (
                   <div key={ch.path} className="field-group">
                     <span className="field-label">{ch.path}</span>
                     <pre className="code-pre scroller">{ch.diff}</pre>
                   </div>
-                ))
-              ) : (
-                <div className="privacy-note">
-                  该变更内容过长或尚未完整取回，出于安全考虑禁止盲目单次放行。请回电脑完整审阅，或直接拒绝本次修改。
-                </div>
-              )
+                ))}
+              </>
             )}
           </>
         )}
@@ -256,7 +257,7 @@ export function ApprovalDialog({
                 拒绝
               </button>
             )}
-            {canAccept && readableScope && (
+            {canAccept && (
               <button
                 type="button"
                 className="btn btn-primary"

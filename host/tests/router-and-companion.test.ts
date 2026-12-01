@@ -311,13 +311,16 @@ test("router admits readonly setArchived by capability and restricts new-thread 
   await assert.rejects(router.invoke("setArchived", { threadId: "ro-1", harnessId: "custom-ro", archived: true, confirmed: true }), { code: "link_harness_readonly" });
 
   assert.equal(await router.isAllowedWorkspace(knownProject), await import("node:fs/promises").then(fs => fs.realpath(knownProject)));
-  assert.equal(await router.isAllowedWorkspace(unknownDir), null);
+  const resolvedUnknownDir = await import("node:fs/promises").then(fs => fs.realpath(unknownDir));
+  assert.equal(await router.isAllowedWorkspace(unknownDir), resolvedUnknownDir);
   assert.equal(await router.isAllowedWorkspace(probeTemp), null);
   assert.equal(await router.isAllowedWorkspace("/etc"), null);
 
   await router.invoke("startTurn", { harnessId: "codex", cwd: knownProject, prompt: "in project" });
   assert.equal(codex.lastInput?.cwd, await import("node:fs/promises").then(fs => fs.realpath(knownProject)));
-  await assert.rejects(router.invoke("startTurn", { harnessId: "codex", cwd: unknownDir, prompt: "bad cwd" }), { code: "invalid_link_workspace", httpStatus: 403 });
+  await router.invoke("startTurn", { harnessId: "codex", cwd: unknownDir, prompt: "any valid dir" });
+  assert.equal(codex.lastInput?.cwd, resolvedUnknownDir);
+  await assert.rejects(router.invoke("startTurn", { harnessId: "codex", cwd: "/etc", prompt: "bad cwd" }), { code: "invalid_link_workspace", httpStatus: 403 });
 
   const companion = await createLinkCompanion({ hostCore: router, dataDir, internet, hostName: "fixture" });
   const loop = new LinkLoopback({ context: peer, handle: (...args) => companion.handle(...args) });
@@ -329,10 +332,15 @@ test("router admits readonly setArchived by capability and restricts new-thread 
     size: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex"),
   }, token);
   assert.equal(goodUpload.status, 200);
-  const badUpload = await http(loop, "POST", "/uploads", {
+  const allowedUpload = await http(loop, "POST", "/uploads", {
     requestId: randomUUID(), harnessId: "codex", cwd: unknownDir, name: "a.txt", mimeType: "text/plain",
     size: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex"),
   }, token);
-  assert.equal(badUpload.status, 403);
+  assert.equal(allowedUpload.status, 200);
+  const blockedUpload = await http(loop, "POST", "/uploads", {
+    requestId: randomUUID(), harnessId: "codex", cwd: "/etc", name: "a.txt", mimeType: "text/plain",
+    size: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex"),
+  }, token);
+  assert.equal(blockedUpload.status, 403);
 });
 

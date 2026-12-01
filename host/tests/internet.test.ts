@@ -60,8 +60,12 @@ const tokens = () => ({ accessToken: "relay-access-token", refreshToken: "relay-
   accessTokenExpiresAt: Date.now() + 60_000, refreshTokenExpiresAt: Date.now() + 120_000 });
 const accountScope = randomBytes(32).toString("base64url");
 
-function gatewayFixture({ origin = LINK_SERVICE_ORIGIN, fallback = false, actor = "42", grantOrigin = origin, registerOrigin = origin,
-  registerScope = accountScope, redirect = false, inactive = false, expired = false } = {}) {
+function gatewayFixture({ origin = LINK_SERVICE_ORIGIN, fallback = false, grantStatus, grantError = false,
+  actor = "42", grantOrigin = origin, registerOrigin = origin,
+  registerScope = accountScope, redirect = false, inactive = false, expired = false } = {} as {
+  origin?: string; fallback?: boolean; grantStatus?: number; grantError?: boolean; actor?: string;
+  grantOrigin?: string; registerOrigin?: string; registerScope?: string; redirect?: boolean; inactive?: boolean; expired?: boolean;
+}) {
   const calls: string[] = [];
   const issued = tokens();
   const authorization = (init?: RequestInit) => new Headers(init?.headers).get("authorization");
@@ -87,10 +91,12 @@ function gatewayFixture({ origin = LINK_SERVICE_ORIGIN, fallback = false, actor 
       case "https://cloud.medopl.com/api/v2/client/service-grant":
         assert.equal(authorization(init), "Bearer " + gatewayToken);
         assert.deepEqual(login(init), { service: "link_relay", scope: "device:enroll" });
+        if (grantError) throw new Error("timeout");
+        if (grantStatus !== undefined) return Response.json({ error: "unavailable" }, { status: grantStatus });
         return fallback ? Response.json({ error: "unknown_service" }, { status: 404 }) :
           Response.json({ service: "link_relay", enabled: true, actor_id: actor, origin: grantOrigin, grant_token: grantToken });
       case origin + "/api/v1/devices/register":
-        assert.equal(authorization(init), "Bearer " + (fallback ? gatewayToken : grantToken));
+        assert.equal(authorization(init), "Bearer " + (fallback || grantError || (grantStatus !== undefined && (grantStatus === 404 || grantStatus >= 500)) ? gatewayToken : grantToken));
         assert.deepEqual(login(init), { v: 1, device: { deviceId: identity.deviceId, name: identity.name, role: "host",
           identityKey: identity.publicKey, platform: process.platform, clientVersion: "0.1.0" } });
         return Response.json({ ...issued, ...(expired ? { accessTokenExpiresAt: Date.now() - 1 } : {}),
@@ -116,10 +122,13 @@ test("Gateway login handles two-factor verification and returns only bound Relay
   assert.equal(calls.length, 5);
 });
 
-test("Gateway login supports the unknown_service fallback and rejects unbound or invalid responses", async () => {
+test("Gateway login supports legacy, 5xx and timeout fallback and rejects explicit denial or invalid responses", async () => {
   const verify = (fixture: ReturnType<typeof gatewayFixture>) => loginGatewayForHost({ tempToken: "verification-token",
     totpCode: "012345", identity, fetchImplementation: fixture.fetchImplementation });
   assert.equal((await verify(gatewayFixture({ fallback: true }))).status, "signed_in");
+  assert.equal((await verify(gatewayFixture({ grantStatus: 503 }))).status, "signed_in");
+  assert.equal((await verify(gatewayFixture({ grantError: true }))).status, "signed_in");
+  await assert.rejects(verify(gatewayFixture({ grantStatus: 403 })), { code: "link_service_not_entitled", httpStatus: 403 });
   for (const options of [{ actor: "43" }, { grantOrigin: "https://elsewhere.example" }]) {
     const fixture = gatewayFixture(options);
     await assert.rejects(verify(fixture), { code: "link_service_not_entitled", httpStatus: 403 });

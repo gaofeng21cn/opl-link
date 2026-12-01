@@ -46,15 +46,18 @@ struct RequestSheet: View {
                         if let cwd = request.params["cwd"].string { Label(cwd, systemImage: "folder").font(.caption).foregroundStyle(LinkTheme.muted).textSelection(.enabled) }
                         if !request.canApprove { Text("这类权限需要在电脑上确认，手机不会替你扩大授权范围。").foregroundStyle(LinkTheme.muted) }
                         if request.method == "item/fileChange/requestApproval" {
-                            if readableScope {
-                                ForEach(Array(changes.enumerated()), id: \.offset) { _, change in
-                                    VStack(alignment: .leading, spacing: 8) {
-                                        Label(change.path, systemImage: "doc.badge.gearshape").font(.subheadline.weight(.medium)).textSelection(.enabled)
-                                        ScrollView(.horizontal) { Text(change.diff ?? "").font(.system(.caption, design: .monospaced)).textSelection(.enabled).padding(12) }
-                                            .background(LinkTheme.surface, in: RoundedRectangle(cornerRadius: 12))
-                                    }
+                            if !readableScope {
+                                Text("部分变更内容过长或尚未完整取回，你仍可直接允许本次操作或回电脑查看。")
+                                    .font(.subheadline)
+                                    .foregroundStyle(LinkTheme.muted)
+                            }
+                            ForEach(Array(changes.enumerated()), id: \.offset) { _, change in
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Label(change.path, systemImage: "doc.badge.gearshape").font(.subheadline.weight(.medium)).textSelection(.enabled)
+                                    ScrollView(.horizontal) { Text(change.diff ?? "").font(.system(.caption, design: .monospaced)).textSelection(.enabled).padding(12) }
+                                        .background(LinkTheme.surface, in: RoundedRectangle(cornerRadius: 12))
                                 }
-                            } else { Text("尚未取得这次请求对应的完整变更，请在电脑上审阅并允许。手机仍可拒绝本次操作。").font(.subheadline).foregroundStyle(LinkTheme.muted) }
+                            }
                         }
                     }
                     if let failure { Text(failure).font(.footnote).foregroundStyle(.red) }
@@ -130,7 +133,7 @@ struct RequestSheet: View {
         } else if request.canApprove {
             actionLayout {
                 if request.canDecline { Button("拒绝") { perform(request.decision(false)) }.buttonStyle(.bordered).frame(maxWidth: .infinity) }
-                if request.canAccept && readableScope { Button("允许本次") { perform(request.decision(true)) }.buttonStyle(.borderedProminent).foregroundStyle(LinkTheme.onAccent).frame(maxWidth: .infinity).accessibilityIdentifier("approveOnce") }
+                if request.canAccept { Button("允许本次") { perform(request.decision(true)) }.buttonStyle(.borderedProminent).foregroundStyle(LinkTheme.onAccent).frame(maxWidth: .infinity).accessibilityIdentifier("approveOnce") }
                 else { Button("到电脑上处理") { dismiss() }.buttonStyle(.bordered).frame(maxWidth: .infinity) }
             }.controlSize(.large).disabled(busy)
         } else { Button("回到对话") { dismiss() }.buttonStyle(.borderedProminent).foregroundStyle(LinkTheme.onAccent).controlSize(.large).frame(maxWidth: .infinity) }

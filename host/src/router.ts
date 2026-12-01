@@ -64,10 +64,7 @@ export class MultiHarnessRouter extends EventEmitter {
   private readonly adapters = new Map<string, HarnessAdapter>();
   private readonly owners = new Map<string, string>();
   private readonly requests = new Map<string, string>();
-  private readonly knownWorkspaces = new Set<string>();
-  private readonly resolvedWorkspaces = new Map<string, string | null>();
   private readonly isTemporaryWorkspace: (path: string) => boolean;
-  private workspacesBootstrapped = false;
   private enabledIds?: Set<string>;
   private lifecycle = Promise.resolve();
   constructor(
@@ -178,23 +175,6 @@ export class MultiHarnessRouter extends EventEmitter {
     if (descriptor.capabilities.includes("setArchived") || descriptor.id === "dsh") return this.online(adapter);
     return this.writable(adapter);
   }
-  private async recordKnownWorkspace(raw: string, markedTemp = false) {
-    if (!raw || !isAbsolute(raw) || markedTemp || this.isTemporaryWorkspace(raw)) return;
-    let resolved = this.resolvedWorkspaces.get(raw);
-    if (resolved === undefined) {
-      const candidate = await realpath(raw).catch(() => "");
-      const ok = Boolean(
-        candidate
-        && !DISALLOWED_WORKSPACES.has(candidate.toLowerCase())
-        && !this.isTemporaryWorkspace(candidate)
-        && (await stat(candidate).catch(() => undefined))?.isDirectory()
-      );
-      resolved = ok ? candidate : null;
-      if (this.resolvedWorkspaces.size > 4096) this.resolvedWorkspaces.clear();
-      this.resolvedWorkspaces.set(raw, resolved);
-    }
-    if (resolved) this.knownWorkspaces.add(resolved);
-  }
   async isAllowedWorkspace(candidate: string): Promise<string | null> {
     if (!candidate || !isAbsolute(candidate)) return null;
     const realCandidate = await realpath(candidate).catch(() => "");
@@ -202,10 +182,7 @@ export class MultiHarnessRouter extends EventEmitter {
     const hostRoot = await realpath(this.cwd).catch(() => resolve(this.cwd));
     if (realCandidate === hostRoot) return realCandidate;
     if (DISALLOWED_WORKSPACES.has(realCandidate.toLowerCase()) || this.isTemporaryWorkspace(realCandidate)) return null;
-    if (!this.knownWorkspaces.has(realCandidate) && !this.workspacesBootstrapped) {
-      await this.listThreads({ archived: false, limit: 150 }).catch(() => undefined);
-    }
-    return this.knownWorkspaces.has(realCandidate) ? realCandidate : null;
+    return realCandidate;
   }
 
   async listThreads(query: ThreadQuery = {}) {
@@ -215,15 +192,6 @@ export class MultiHarnessRouter extends EventEmitter {
     if (query.harnessId) this.requireEnabled(query.harnessId);
     const threads = results.flatMap(result => result.status === "fulfilled" ? result.value : [])
       .filter(thread => this.isEnabled(thread.harnessId));
-    const uniquePaths = new Map<string, boolean>();
-    for (const thread of threads) {
-      const raw = thread.workspace || thread.cwd;
-      if (!raw) continue;
-      const markedTemp = thread.isTemporaryWorkspace === true;
-      uniquePaths.set(raw, (uniquePaths.get(raw) ?? false) || markedTemp);
-    }
-    await Promise.all([...uniquePaths.entries()].map(([raw, markedTemp]) => this.recordKnownWorkspace(raw, markedTemp)));
-    if (!query.harnessId && !query.workspace && !query.searchTerm) this.workspacesBootstrapped = true;
     return { data: queryThreads(threads, query) };
   }
 
@@ -405,16 +373,6 @@ export class MultiHarnessRouter extends EventEmitter {
     if (Object.keys(wrapper).length !== 1 || !isRecord(wrapper.result)) throw new LinkError("invalid_link_response", "A typed result is required");
     const result = wrapper.result;
     this.validateResponse(request, result);
-    if (request.method === "item/fileChange/requestApproval" && result.decision === "accept") {
-      const { threadId, turnId, itemId } = request.params;
-      const thread = await this.readThread(required(threadId, "threadId"), adapter.descriptor().id);
-      const { item } = readSingleThreadItem(thread, { turnId: required(turnId, "turnId"), itemId: required(itemId, "itemId") });
-      const changes = array(item.changes).map(fields);
-      if (item.type !== "fileChange" || item.truncated || !changes.length || changes.some(change =>
-        !string(change.path) || typeof change.diff !== "string" || !change.diff || Buffer.byteLength(change.diff) > 65536)) {
-        throw new LinkError("link_approval_diff_unavailable", "Review the full change in Codex before approving", 403);
-      }
-    }
     this.writable(adapter);
     return adapter.respondToServerRequest(request.id, result);
   }

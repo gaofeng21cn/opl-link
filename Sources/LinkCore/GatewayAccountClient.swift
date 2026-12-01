@@ -257,10 +257,21 @@ public actor GatewayAccountClient {
             return try await request(Self.cloudGrantURL, method: "POST", body: .object([
                 "service": .string("link_relay"), "scope": .string("device:enroll")
             ]), token: accessToken)
-        } catch LinkError.server(404, "unknown_service", _) {
+        } catch let error as LinkError {
+            switch error {
+            case .server(401, _, _):
+                throw error
+            case .server(403, _, _):
+                throw LinkError.server(403, "service_not_entitled", "此 OPL 账号尚未开通 OPL Link 远程访问。")
+            case .server(let status, _, _) where (400..<500).contains(status) && status != 404 && status != 408 && status != 429:
+                throw error
+            default:
+                return nil
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
             return nil
-        } catch LinkError.server(403, _, _) {
-            throw LinkError.server(403, "service_not_entitled", "此 OPL 账号尚未开通 OPL Link 远程访问。")
         }
     }
 

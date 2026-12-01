@@ -17,7 +17,7 @@ const relayAccess = "fixture-relay-access-token";
 const verification = "fixture-temporary-token";
 const publicOrigin = "https://web.example.test";
 
-async function fixture(t: TestContext, { secure = false, grantSoon = false, legacy = false } = {}) {
+async function fixture(t: TestContext, { secure = false, grantSoon = false, legacy = false as boolean | number } = {}) {
   const calls: { url: string; authorization?: string; scope?: string }[] = [];
   let grants = 0;
   const relayOrigin = await listen(t, mockUpstream((req, res, body) => {
@@ -52,7 +52,7 @@ async function fixture(t: TestContext, { secure = false, grantSoon = false, lega
   const cloudOrigin = await listen(t, mockUpstream((req, res, body) => {
     assert.equal(req.headers.authorization, "Bearer fixture-gateway-access");
     assert.deepEqual(body, { service: "link_relay", scope: "device:enroll" });
-    if (legacy) return respond(res, 404, { error: "unknown_service" });
+    if (legacy) return respond(res, typeof legacy === "number" ? legacy : 404, { error: legacy === 503 ? "unavailable" : "unknown_service" });
     grants++;
     respond(res, 200, { service: "link_relay", enabled: true, actor_id: "42", origin: relayOrigin, grant_token: "fixture-grant-" + grants,
       expires_at: new Date(Date.now() + (grantSoon && grants === 1 ? 15_000 : 60_000)).toISOString() });
@@ -173,7 +173,7 @@ test("BFF rejects cross-site API requests before auth, validates Origin and Host
   assert.equal((await request("/missing.js", undefined, {}, undefined, "HEAD")).status, 404);
 });
 
-test("BFF legacy Cloud fallback is limited to the canonical Relay", async t => {
+test("BFF legacy and 5xx Cloud fallback is limited to the canonical Relay", async t => {
   const { request, config, options } = await fixture(t, { legacy: true });
   assert.equal((await request("/api/auth/login", loginBody)).status, 403);
   const server = createWebServer({ ...config, relayOrigin: "https://link.medopl.com" }, options);
@@ -181,4 +181,10 @@ test("BFF legacy Cloud fallback is limited to the canonical Relay", async t => {
   const response = await request("/api/auth/login", loginBody, {}, canonical);
   assert.equal(response.status, 200);
   assert.equal((await response.json()).relayOrigin, "https://link.medopl.com");
+
+  const unavailable = await fixture(t, { legacy: 503 });
+  assert.equal((await unavailable.request("/api/auth/login", loginBody)).status, 403);
+  const canonicalUnavailable = await listen(t, createWebServer({ ...unavailable.config, relayOrigin: "https://link.medopl.com" }, unavailable.options));
+  const fallback503 = await unavailable.request("/api/auth/login", loginBody, {}, canonicalUnavailable);
+  assert.equal(fallback503.status, 200);
 });

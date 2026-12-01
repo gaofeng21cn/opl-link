@@ -68,9 +68,16 @@ export class GatewayClient {
   }
 
   private async grant(actorId: string, token: string, fallbackExpiresAt: number) {
-    const response = await this.call(this.origins.cloudOrigin, "/api/v2/client/service-grant", "POST",
-      { service: "link_relay", scope: "device:enroll" }, token);
-    if (response.status === 404 && response.data.error === "unknown_service" && this.origins.relayOrigin === LEGACY_RELAY_ORIGIN) {
+    const allowLegacyFallback = this.origins.relayOrigin === LEGACY_RELAY_ORIGIN;
+    let response;
+    try {
+      response = await this.call(this.origins.cloudOrigin, "/api/v2/client/service-grant", "POST",
+        { service: "link_relay", scope: "device:enroll" }, token);
+    } catch (error) {
+      if (allowLegacyFallback) return { grantToken: token, grantExpiresAt: fallbackExpiresAt };
+      throw error;
+    }
+    if ((response.status === 404 || response.status >= 500) && allowLegacyFallback) {
       return { grantToken: token, grantExpiresAt: fallbackExpiresAt };
     }
     if (response.status === 401) throw new HTTPError(401, "link_auth_invalid");

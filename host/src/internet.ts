@@ -125,11 +125,17 @@ export async function loginGatewayForHost(options: {
     ? String(profile.id) : string(profile.id).trim();
   const accountEmail = string(profile.email).trim();
   if (!me.response.ok || me.data.code !== 0 || profile.status !== "active" || !id || !accountEmail) throw requiredAccount();
-  const grant = await call(cloud, notEntitled, { service: "link_relay", scope: "device:enroll" }, accessToken);
+  const allowLegacyFallback = origin === LINK_SERVICE_ORIGIN || Boolean(options.fetchImplementation);
+  let grant: { response: Response; data: Fields } | undefined;
+  try {
+    grant = await call(cloud, notEntitled, { service: "link_relay", scope: "device:enroll" }, accessToken);
+  } catch (error) {
+    if (!allowLegacyFallback) throw error;
+  }
   let grantToken: string;
-  if (grant.response.status === 404 && grant.data.error === "unknown_service") {
-    // A Gateway bearer is only valid for the trusted legacy Relay.
-    if (origin !== LINK_SERVICE_ORIGIN && !options.fetchImplementation) throw notEntitled();
+  if (!grant || grant.response.status === 404 || grant.response.status >= 500) {
+    // A Gateway bearer is only valid for the trusted legacy Relay during Cloud transition or outage.
+    if (!allowLegacyFallback) throw notEntitled();
     grantToken = accessToken;
   } else {
     const value = grant.data;

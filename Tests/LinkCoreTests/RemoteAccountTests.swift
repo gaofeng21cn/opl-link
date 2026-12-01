@@ -95,10 +95,27 @@ final class RemoteAccountTests: XCTestCase {
     func testUnconfiguredCloudCatalogUsesLegacyRelayDuringTransition() async throws {
         let client = GatewayAccountClient(store: GatewayCredentialFixture(), session: session())
         let target = try peer
+        for status in [404, 503] {
+            AccountURLProtocol.handler = { request in
+                switch request.url?.host {
+                case "cloud.medopl.com":
+                    return (status, .object(["error": .string(status == 404 ? "unknown_service" : "unavailable")]))
+                case "link.medopl.com":
+                    XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer gateway-access-fixture")
+                    return (200, .object(["accountScope": .string(target.accountScope), "items": .array([])]))
+                default:
+                    XCTFail("Unexpected credential destination")
+                    throw LinkError.invalidResponse
+                }
+            }
+            _ = try await client.restore()
+            let hosts = try await client.hosts()
+            XCTAssertTrue(hosts.isEmpty)
+        }
         AccountURLProtocol.handler = { request in
             switch request.url?.host {
             case "cloud.medopl.com":
-                return (404, .object(["error": .string("unknown_service")]))
+                throw URLError(.timedOut)
             case "link.medopl.com":
                 XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer gateway-access-fixture")
                 return (200, .object(["accountScope": .string(target.accountScope), "items": .array([])]))
@@ -108,8 +125,8 @@ final class RemoteAccountTests: XCTestCase {
             }
         }
         _ = try await client.restore()
-        let hosts = try await client.hosts()
-        XCTAssertTrue(hosts.isEmpty)
+        let timeoutHosts = try await client.hosts()
+        XCTAssertTrue(timeoutHosts.isEmpty)
     }
 
     func testClosedRelayCannotCreateAWebSocketOnInvalidatedSession() async throws {
