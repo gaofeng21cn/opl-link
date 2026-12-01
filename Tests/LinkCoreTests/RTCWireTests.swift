@@ -61,4 +61,14 @@ final class RTCWireTests: XCTestCase {
         XCTAssertThrowsError(try RTCIceServer(.object(["urls": .array([.string("stun:valid.test"), .number(1)])])))
         XCTAssertThrowsError(try RTCIceServer(.object(["urls": .string("https://invalid.test")])) )
     }
+    func testRelayTransportEvidenceUsesCachedPathFallbackWithoutDroppingSelection() {
+        XCTAssertNil(RelayTransport.resolveEvidence(noiseComplete: false, selectedTransport: "lan", livePath: nil, negotiatedPath: nil, bytesSent: 0, bytesReceived: 0, directAttempted: true, relayFallback: false))
+        let negotiated = RTCSelectedPath(transport: "lan", localType: "host", remoteType: "host", state: "succeeded")
+        let fallback = RelayTransport.resolveEvidence(noiseComplete: true, selectedTransport: "lan", livePath: nil, negotiatedPath: negotiated, bytesSent: 10, bytesReceived: 20, directAttempted: true, relayFallback: false)
+        XCTAssertEqual(fallback?.selectedTransport, "lan")
+        XCTAssertEqual(fallback?.candidatePairState, "succeeded")
+        let relay = RelayTransport.resolveEvidence(noiseComplete: true, selectedTransport: "relay", livePath: negotiated, negotiatedPath: negotiated, bytesSent: 1, bytesReceived: 2, directAttempted: true, relayFallback: true)
+        XCTAssertEqual(relay?.selectedTransport, "relay")
+        XCTAssertNil(relay?.candidatePairState)
+    }
 }

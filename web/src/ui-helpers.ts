@@ -426,7 +426,6 @@ function temporaryHarnessLabel(harnessID: string): string {
 }
 
 export function threadSourceBadge(thread: Pick<ThreadSummary, "harnessId">, harnessFilter: string): string {
-  if (thread.harnessId === "antigravity-desktop") return harnessFilter === "antigravity" ? "桌面" : "AGY 桌面";
   if (thread.harnessId === "antigravity-cli") return harnessFilter === "antigravity" ? "CLI" : "AGY CLI";
   return "";
 }

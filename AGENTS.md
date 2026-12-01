@@ -2,9 +2,15 @@
 
 始终用中文沟通。当前任务、产品合同与真实实现决定范围和事实。源码 SSOT 在远端 canonical main；本地测试、分支和模拟器不等同于发布。
 
+## 端侧开发与维护优先级
+
+- **P0 主战场 — Cloud 端（`web/` + `host/` + `service/`，公网入口 `https://remote.medopl.com` 与本机独立 Host）**：Cloud Web 部署后即时生效、迭代成本最低。所有新功能、体验优化、协议调整与问题修复**优先在 Cloud 端落地并第一时间上线验证**。
+- **P1 次优先 — iOS / iPadOS（`Sources/OPLLink`、`Sources/LinkCore`）与 macOS 菜单栏（`Sources/OPLLinkMenuBar`）**：待 Cloud 端方案验证稳定后同步对齐体验与能力，按需打包 iOS TestFlight 或重装 `/Applications/OPL Link.app`。
+- **P2 非日常维护 — Android（`gaofeng21cn/opl-link-android`）**：Android 非个人主力设备，仅服务少量外部用户需求，**不属于日常维护与同步发版范围**；默认不随日常改动跟进更新，仅在明确要求阶段性跨端对齐时集中同步与发包。
+
 ## Owner 边界
 
-- `one-person-lab-app/contracts/app-remote-companion.json`、`app-remote-companion-wire.json` 与 `app-remote-companion-internet.json` 持有跨端产品、业务 wire 与互联网接入 authority。本仓持有原生 iOS / iPadOS 客户端、`service/` 一体化 Relay/coturn 服务 及各自体验和工程文档。
+- `one-person-lab-app/contracts/app-remote-companion.json`、`app-remote-companion-wire.json` 与 `app-remote-companion-internet.json` 持有跨端产品、业务 wire 与互联网接入 authority。本仓同时持有独立多 Harness Host（`host/`）、Cloud Web 客户端与 BFF（`web/`）、`service/` 一体化 Relay/coturn 服务、macOS 菜单栏助手（`OPLLinkMenuBar`）以及原生 iOS / iPadOS 客户端。
 - `opl-studio` 持有 `/api/link`、桌面配对设置与设备授权，并复用同一 `opl-codex-native` / Codex App Server。手机不启动 runtime、不另存历史真相、不管理模型凭据或 Package 生命周期。
 - 当前路线复用固定 DSH Remote v1 WebRTC/Relay、Noise IK 与 loopback HTTP/SSE。`service/` 只持有账户隔离的传输身份、设备授权关系和密文中继；公网域名、证书、持久卷与部署由独立部署实例持有。用户在 OPL App 与 Link 登录同一 OPL Gateway 账号后，Link 分别连接在线电脑，并支持查看全部或筛选单台。扫码核对电脑是备用入口。原生客户端依服务器能力使用 LAN/P2P → TURN → WSS Relay，每次失败重建 connection/Noise；未知业务 mutation 禁止重播。旧 Connector、Ably、腾讯 IM、Worker 和 Go 服务只从 Git 历史追溯。
 
@@ -24,6 +30,6 @@
 
 `docs/product.md` 持有产品体验，`PRODUCT.md` 为入口；`DESIGN.md` 持有设计规则；`docs/architecture.md` 持有实现与同步；`docs/delivery-plan.md` 区分源码、模拟器、真实 Host、真机和分发。跨端合同链接原 owner，不复制平行 truth。
 
-原生改动运行 `npm test` 与相应未签名模拟器构建，改变交互时运行受影响 UI test 并查看实际截图。Relay 改动运行 `npm run check --prefix service`、`npm test --prefix service` 与 `npm run build --prefix service`；容器变化验证真实运行入口。临时构建与结果放 `/tmp` 或机器缓存，不写入 Git。
+原生或 macOS 菜单栏改动运行 `npm test`、`swift test` 与相应未签名构建，改变交互时运行受影响 UI test 并查看实际截图。Host 改动运行 `npm test --prefix host && npm run build --prefix host`；Cloud Web 改动运行 `npm run check --prefix web && npm test --prefix web && npm run build --prefix web` 并部署验证线上入口 `https://remote.medopl.com`。Relay 改动运行 `npm run check --prefix service`、`npm test --prefix service` 与 `npm run build --prefix service`；容器变化验证真实运行入口。临时构建与结果放 `/tmp` 或机器缓存，不写入 Git。
 
 原生 CI 只做源码测试和模拟器构建，不发布 Apple App。独立 `link-service.yml` 在 main 发布 Relay/coturn 单容器的 immutable 镜像、provenance 与 receipt；Instance 仅消费准确 digest 并负责部署和公网资格验证。服务镜像发布不构成 iOS、TestFlight、App Store 或桌面安装发布授权。对外 commit / PR / Issue 新文本使用英文。

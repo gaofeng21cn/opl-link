@@ -45,6 +45,7 @@ export class BrowserSession {
   private readonly connections = new Map<string, HostConnection>();
   private retiredSessionRelayBytes = 0;
   private readonly enrolling = new Map<string, Promise<EnrollmentCredentials>>();
+  private readonly transportListeners = new Set<() => void>();
   private readonly fetcher: typeof fetch;
 
   private readonly options: BrowserSessionOptions;
@@ -59,7 +60,20 @@ export class BrowserSession {
 
   get clientDeviceId() { return this.deviceId; }
 
-  transportStats(): TransportStats {
+  subscribeTransportStats(listener: () => void): () => void {
+    this.transportListeners.add(listener);
+    return () => {
+      this.transportListeners.delete(listener);
+    };
+  }
+
+  private notifyTransportListeners() {
+    for (const listener of this.transportListeners) {
+      try { listener(); } catch { /* ignore listener error */ }
+    }
+  }
+
+  transportStats(hostDeviceId?: string): TransportStats {
     const stats = [...this.connections.values()].map(connection => connection.api?.transportStats()).filter(Boolean) as TransportStats[];
     if (stats.length === 0) {
       return {
@@ -68,12 +82,15 @@ export class BrowserSession {
         sessionSentBytes: 0, sessionReceivedBytes: 0, sessionRelayBytes: this.retiredSessionRelayBytes,
       };
     }
+    const focused = hostDeviceId ? this.connections.get(hostDeviceId)?.api?.transportStats() : undefined;
     const connected = stats.filter(value => value.state === "connected");
-    const primaryMode = connected[0]?.mode ?? stats[0]?.mode ?? "relay";
+    const primary = focused ?? connected[0] ?? stats[0];
     return {
-      mode: primaryMode,
-      state: connected.length ? "connected" : "connecting",
-      connectedAt: connected.map(value => value.connectedAt).filter((value): value is number => value !== null).sort((a, b) => a - b)[0] ?? null,
+      mode: primary.mode,
+      state: focused ? focused.state : (connected.length ? "connected" : "connecting"),
+      connectedAt: focused
+        ? focused.connectedAt
+        : (connected.map(value => value.connectedAt).filter((value): value is number => value !== null).sort((a, b) => a - b)[0] ?? null),
       connectionSentBytes: stats.reduce((total, value) => total + value.connectionSentBytes, 0),
       connectionReceivedBytes: stats.reduce((total, value) => total + value.connectionReceivedBytes, 0),
       connectionRelayBytes: stats.reduce((total, value) => total + value.connectionRelayBytes, 0),
@@ -175,12 +192,14 @@ export class BrowserSession {
         const renewed = await this.enrollHost(hostDeviceId, { forceRefresh: true });
         return { accessToken: renewed.accessToken, accessTokenExpiresAt: renewed.accessTokenExpiresAt };
       },
+      onStatsChange: () => this.notifyTransportListeners(),
     }));
     try {
       await api.claimAccount(this.deviceName);
       this.assertGeneration(generation);
       if (connection !== this.connections.get(hostDeviceId) || this.revoking.has(hostDeviceId)) throw new Error("Host connection changed");
       connection.api = api;
+      this.notifyTransportListeners();
       return api;
     } catch (error) { api.close(); throw error; }
   }
@@ -202,6 +221,7 @@ export class BrowserSession {
     this.retiredSessionRelayBytes += entry?.api?.transportStats().sessionRelayBytes ?? 0;
     entry?.api?.close();
     if (entry) entry.api = undefined;
+    this.notifyTransportListeners();
     const operation = (async () => {
       await this.enrolling.get(hostDeviceId)?.catch(() => {});
       if (generation !== this.generation) return;

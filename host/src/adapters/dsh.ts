@@ -1,6 +1,6 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { createReadStream } from "node:fs";
-import { readdir, realpath, stat } from "node:fs/promises";
+import { createReadStream, type Stats } from "node:fs";
+import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
@@ -11,7 +11,7 @@ import { LinkError, array, fields, string, threadNotFound } from "../types.js";
 import type { CanonicalThread, ConversationTurn, Fields, HarnessDescriptor, TimelineItem, ThreadQuery, TurnInput, TurnReceipt } from "../types.js";
 import { isInside } from "../workspace.js";
 import { AdapterEvents, WORKSPACE_CAPABILITIES, physicalWorkspace, queryThreads, threadFields, timestamp } from "./common.js";
-import { contentText, safeSessionId } from "./antigravity-desktop.js";
+import { contentText, isAutomatedProbeThread, isTemporaryWorkspacePath, safeSessionId } from "./antigravity-desktop.js";
 import { lines, parseLine, stopProcess } from "./process.js";
 
 const run = promisify(execFile);
@@ -54,6 +54,17 @@ function toolCall(id: string, name: string, input: unknown): TimelineItem {
 
 interface SessionFile { id: string; path: string; mtime: number }
 interface ActiveRun { child: ChildProcessWithoutNullStreams; thread?: CanonicalThread; turn?: ConversationTurn; interrupted: boolean }
+interface ExternalHarnessRecord { harnessRef: string; updatedAtMs: number; maxOfficialSeq: number | null }
+interface CachedDshSummary {
+  stamp: string;
+  thread: CanonicalThread;
+  isInternalOrEmpty: boolean;
+  isProbe: boolean;
+  lastTurnStartSeq: number;
+  lastTurnFirstUserSeq: number;
+  lastTurnTimeMs: number;
+  lastTurnHarnessFailed: boolean;
+}
 
 export class DshAdapter extends AdapterEvents {
   readonly home: string;
@@ -64,8 +75,10 @@ export class DshAdapter extends AdapterEvents {
   private readonly runs = new Set<ActiveRun>();
   private readonly starting = new Set<string>();
   private readonly metadataPath?: string;
-  private readonly summaryCache = new Map<string, { stamp: string; thread: CanonicalThread }>();
-  private readonly archived = new Set<string>();
+  private readonly summaryCache = new Map<string, CachedDshSummary>();
+  private readonly archivedOverrides = new Map<string, boolean>();
+  private workspaceArchiveCache?: { stamp: string; archived: Set<string> };
+  private harnessIndexCache?: { stamp: string; records: Map<string, ExternalHarnessRecord[]> };
   private archiveMetadataLoaded = false;
   private archiveWrite = Promise.resolve();
   private stopped = false;
@@ -85,22 +98,121 @@ export class DshAdapter extends AdapterEvents {
       if (errorCode(error) === "ENOENT") return undefined;
       return undefined;
     });
-    const ids = fields(value).archivedThreadIds;
-    if (Array.isArray(ids)) {
-      for (const id of ids) if (typeof id === "string" && safeSessionId(id)) this.archived.add(id);
+    const obj = fields(value);
+    const overrides = fields(obj.overrides);
+    for (const [id, flag] of Object.entries(overrides)) {
+      if (safeSessionId(id) && typeof flag === "boolean") this.archivedOverrides.set(id, flag);
+    }
+    const legacyIds = obj.archivedThreadIds;
+    if (Array.isArray(legacyIds)) {
+      for (const id of legacyIds) {
+        if (typeof id === "string" && safeSessionId(id) && !this.archivedOverrides.has(id)) {
+          this.archivedOverrides.set(id, true);
+        }
+      }
     }
   }
   private async persistArchiveMetadata() {
     if (!this.metadataPath) return;
-    await privateDirectory(this.options.dataDir!);
+    await privateDirectory(dirname(this.metadataPath));
+    const sorted = Object.fromEntries([...this.archivedOverrides.entries()].sort(([a], [b]) => a.localeCompare(b)));
     await writePrivateJson(this.metadataPath, {
-      schema: "opl_link_dsh_archive.v1",
-      archivedThreadIds: [...this.archived].sort(),
+      schema: "opl_link_dsh_archive.v2",
+      overrides: sorted,
     });
   }
-  private async withArchiveState(thread: CanonicalThread): Promise<CanonicalThread> {
-    await this.loadArchiveMetadata();
-    return { ...thread, archived: this.archived.has(thread.id) };
+  private async readExternalJson(path: string, maxBytes = 8 * 1024 * 1024): Promise<unknown> {
+    const root = await realpath(this.home).catch(() => "");
+    const resolved = await realpath(path).catch(() => "");
+    if (!root || !resolved || !isInside(root, resolved)) return undefined;
+    const info = await stat(resolved).catch(() => undefined);
+    if (!info?.isFile() || info.size > maxBytes) return undefined;
+    return JSON.parse(await readFile(resolved, "utf8"));
+  }
+  private async loadWorkspaceArchivedIds(): Promise<Set<string>> {
+    const wsPath = join(this.home, "storages", "workspace.json");
+    const info = await stat(wsPath).catch(() => undefined);
+    if (!info?.isFile()) return new Set();
+    const stamp = `${info.ino}:${info.mtimeMs}:${info.size}`;
+    if (this.workspaceArchiveCache?.stamp === stamp) return this.workspaceArchiveCache.archived;
+    const raw = await this.readExternalJson(wsPath).catch(() => undefined);
+    const archived = new Set<string>();
+    const ids = fields(fields(raw).global).archivedSessionIds;
+    if (Array.isArray(ids)) {
+      for (const id of ids) if (typeof id === "string" && safeSessionId(id)) archived.add(id);
+    }
+    this.workspaceArchiveCache = { stamp, archived };
+    return archived;
+  }
+  private async loadExternalHarnessIndex(): Promise<Map<string, ExternalHarnessRecord[]>> {
+    const profilesRoot = join(this.home, "profiles");
+    const profiles = await readdir(profilesRoot, { withFileTypes: true }).catch(() => []);
+    const fileEntries: { path: string; stamp: string }[] = [];
+    for (const prof of profiles) {
+      if (!prof.isDirectory()) continue;
+      const hsDir = join(profilesRoot, prof.name, "harness-sessions");
+      const files = await readdir(hsDir, { withFileTypes: true }).catch(() => []);
+      for (const entry of files) {
+        if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+        const p = join(hsDir, entry.name);
+        const info = await stat(p).catch(() => undefined);
+        if (info?.isFile()) fileEntries.push({ path: p, stamp: `${p}:${info.mtimeMs}:${info.size}` });
+      }
+    }
+    const stamp = fileEntries.map(f => f.stamp).sort().join("|");
+    if (this.harnessIndexCache?.stamp === stamp) return this.harnessIndexCache.records;
+    const records = new Map<string, ExternalHarnessRecord[]>();
+    for (const entry of fileEntries) {
+      const parsed = await this.readExternalJson(entry.path).catch(() => undefined);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+      const rec = parsed as Fields;
+      const combination = string(rec.combination);
+      const harnessRef = string(rec.harnessRef) || (combination === "dsh" ? "dsh" : "external");
+      if (!harnessRef || harnessRef === "dsh") continue;
+      const updatedAtMs = Date.parse(string(rec.updatedAt)) || 0;
+      let maxOfficialSeq: number | null = null;
+      for (const turn of array(rec.turns)) {
+        const seq = fields(fields(turn).native).officialSeq;
+        if (typeof seq === "number" && Number.isSafeInteger(seq)) {
+          maxOfficialSeq = maxOfficialSeq === null ? seq : Math.max(maxOfficialSeq, seq);
+        }
+      }
+      const keys = new Set([string(rec.nativeSessionId), string(fields(rec.origin).sessionId)].filter(Boolean));
+      for (const key of keys) {
+        const list = records.get(key) ?? [];
+        list.push({ harnessRef, updatedAtMs, maxOfficialSeq });
+        records.set(key, list);
+      }
+    }
+    this.harnessIndexCache = { stamp, records };
+    return records;
+  }
+  private resolveLastHarness(
+    id: string,
+    summary: Pick<CachedDshSummary, "lastTurnFirstUserSeq" | "lastTurnTimeMs" | "lastTurnHarnessFailed">,
+    harnessIndex: Map<string, ExternalHarnessRecord[]>,
+  ): string {
+    const recs = harnessIndex.get(id);
+    if (id.startsWith("session-harness-")) {
+      if (!recs?.length) return "external";
+      const sorted = [...recs].sort((a, b) => (b.maxOfficialSeq ?? -1) - (a.maxOfficialSeq ?? -1) || b.updatedAtMs - a.updatedAtMs);
+      return sorted[0].harnessRef;
+    }
+    if (!recs?.length) return "dsh";
+    const sorted = [...recs].sort((a, b) => (b.maxOfficialSeq ?? -1) - (a.maxOfficialSeq ?? -1) || b.updatedAtMs - a.updatedAtMs);
+    const latest = sorted[0];
+    if (latest.maxOfficialSeq !== null && summary.lastTurnFirstUserSeq > 0) {
+      return summary.lastTurnFirstUserSeq > latest.maxOfficialSeq && !summary.lastTurnHarnessFailed ? "dsh" : latest.harnessRef;
+    }
+    if (summary.lastTurnHarnessFailed || latest.updatedAtMs >= summary.lastTurnTimeMs - 2000) {
+      return latest.harnessRef;
+    }
+    return "dsh";
+  }
+  private effectiveArchived(id: string, workspaceArchived: Set<string>, isProbe = false): boolean {
+    const override = this.archivedOverrides.get(id);
+    if (override !== undefined) return override;
+    return workspaceArchived.has(id) || isProbe;
   }
   async detect() {
     this.binary = await findBinary(this.env.OPL_DSH_BIN || "dsh", this.env);
@@ -141,16 +253,26 @@ export class DshAdapter extends AdapterEvents {
     return result.sort((a, b) => b.mtime - a.mtime);
   }
 
-  private async parse(file: SessionFile, includeTurns: boolean, inspectLock = true) {
+  private async parseSummary(file: SessionFile): Promise<CachedDshSummary> {
     const info = await stat(file.path);
     if (info.size > MAX_FILE) throw new LinkError("link_session_too_large", "DSH session exceeds the read limit", 413);
     const cacheStamp = `${file.path}:${info.ino}:${info.mtimeMs}:${info.size}`;
-    if (!includeTurns && !inspectLock) {
-      const cached = this.summaryCache.get(file.id);
-      if (cached && cached.stamp === cacheStamp) {
-        return { ...cached.thread, readOnly: this.descriptor().mode === "readonly" };
-      }
+    const cached = this.summaryCache.get(file.id);
+    if (cached && cached.stamp === cacheStamp) {
+      return {
+        ...cached,
+        thread: { ...cached.thread, readOnly: this.descriptor().mode === "readonly" },
+      };
     }
+    return this.parseFile(file, false, false, info, cacheStamp);
+  }
+  private async parseFile(
+    file: SessionFile,
+    includeTurns: boolean,
+    inspectLock: boolean,
+    info: Stats,
+    cacheStamp: string,
+  ): Promise<CachedDshSummary> {
     let stream: Readable = createReadStream(file.path);
     if (file.path.endsWith(".zstd")) {
       const chunks: Buffer[] = [];
@@ -165,7 +287,9 @@ export class DshAdapter extends AdapterEvents {
     const turns: ConversationTurn[] = [];
     const tools = new Map<string, TimelineItem>();
     let header: Fields | undefined, current: ConversationTurn | undefined;
-    let name = "", preview = "", lastStatus = "completed", index = 0, updatedAt = 0;
+    let name = "", preview = "", firstUserRaw = "", lastStatus = "completed", index = 0, updatedAt = 0;
+    let hasUserMessage = false, lastTurnStartSeq = 0, lastTurnFirstUserSeq = 0, inTurnFirstUser = false;
+    let lastTurnTimeMs = 0, lastTurnHarnessFailed = false;
     const approvals = new Set<string>();
     for await (const line of lines(stream)) {
       const row = parseLine(line);
@@ -174,10 +298,17 @@ export class DshAdapter extends AdapterEvents {
       const data = fields(row.data ?? row.payload ?? row);
       if (row.type === "session") { header = { ...row, ...data }; continue; }
       if (!header) continue;
-      updatedAt = Math.max(updatedAt, timestamp(row.time ?? row.timestamp ?? row.createdAt));
+      const rowTimeSec = timestamp(row.time ?? row.timestamp ?? row.createdAt);
+      updatedAt = Math.max(updatedAt, rowTimeSec);
+      const rowTimeMs = rowTimeSec * 1000;
+      const seqNum = typeof row.seq === "number" && Number.isSafeInteger(row.seq) ? row.seq : 0;
       if (row.type === "session/title") name = string(data.title ?? data.name) || name;
       if (row.type === "turn/start") {
         lastStatus = "inProgress";
+        lastTurnStartSeq = seqNum;
+        inTurnFirstUser = true;
+        lastTurnTimeMs = Math.max(lastTurnTimeMs, rowTimeMs);
+        lastTurnHarnessFailed = false;
         if (includeTurns) {
           current = { id: string(header.id) + ":dsh:" + String(data.turn ?? data.turnId ?? turns.length + 1), status: lastStatus, items: [] };
           turns.push(current);
@@ -186,15 +317,32 @@ export class DshAdapter extends AdapterEvents {
       }
       if (row.type === "turn/end") {
         lastStatus = turnStatus(data.reason ?? data.status);
+        lastTurnTimeMs = Math.max(lastTurnTimeMs, rowTimeMs);
+        const errCode = string(fields(fields(data.reason).error).code);
+        lastTurnHarnessFailed = errCode === "HARNESS_FAILED";
         if (current) current.status = lastStatus;
         approvals.clear();
         continue;
+      }
+      if (row.type === "request/header" || row.type === "request/context") {
+        lastTurnTimeMs = Math.max(lastTurnTimeMs, rowTimeMs);
       }
       if (row.type === "approval/asked") approvals.add(string(data.id));
       if (row.type === "approval/decided") approvals.delete(string(data.id));
       const message = data.message ?? data;
       const text = itemText(message);
-      if (row.type === "user/message" && text) preview ||= text.split("\n", 1)[0].slice(0, 200);
+      if (row.type === "user/message") {
+        lastTurnTimeMs = Math.max(lastTurnTimeMs, rowTimeMs);
+        if (inTurnFirstUser) {
+          lastTurnFirstUserSeq = seqNum;
+          inTurnFirstUser = false;
+        }
+        if (text) {
+          hasUserMessage = true;
+          firstUserRaw ||= text;
+          preview ||= text.split("\n", 1)[0].slice(0, 200);
+        }
+      }
       if (!includeTurns) continue;
       if (!current && ["user/message", "assistant/message", "tool/call", "tool/result"].includes(string(row.type))) {
         current = { id: string(header.id) + ":dsh:1", status: lastStatus, items: [] };
@@ -228,44 +376,77 @@ export class DshAdapter extends AdapterEvents {
     const id = string(header?.id);
     if (!safeSessionId(id)) throw threadNotFound();
     this.files.set(id, file);
+    const cwd = string(header?.cwd);
     const locked = inspectLock ? await lockHeld(join(dirname(file.path), "session.lock")) : undefined;
     const running = Boolean(locked || (locked !== false && lastStatus === "inProgress"));
     if (!running && current?.status === "inProgress") current.status = "interrupted";
-    const summaryThread = threadFields({ id, name: name || preview || "DSH session", cwd: header?.cwd, preview,
+    const delegationDepth = Number(header?.delegationDepth) || 0;
+    const normalizedCwd = cwd.replace(/\\/g, "/");
+    const isInternalOrEmpty = delegationDepth > 0 || normalizedCwd.includes("/.dsh/tasks/") || (!hasUserMessage && !name);
+    const isProbe = isAutomatedProbeThread(firstUserRaw, name, cwd);
+    const isTemp = isTemporaryWorkspacePath(cwd) || /\/dist\/(?:live-acceptance-|release-local\/smoke-work)/i.test(normalizedCwd);
+    const summaryThread = threadFields({ id, name: name || preview || "DSH session", cwd, preview,
+      ...(isTemp ? { isTemporaryWorkspace: true } : {}),
       createdAt: timestamp(header?.createdAt, info.birthtimeMs / 1000), updatedAt: Math.max(updatedAt, info.mtimeMs / 1000),
       agentPreset: header?.agentPreset, turns: [], status: { type: running ? "active" : lastStatus === "failed" ? "failed" : "idle",
         activeFlags: running && approvals.size ? ["waitingOnApproval"] : [] } }, this.descriptor());
     if (this.summaryCache.size >= 512) this.summaryCache.delete(this.summaryCache.keys().next().value!);
-    this.summaryCache.set(file.id, { stamp: cacheStamp, thread: summaryThread });
-    return includeTurns ? { ...summaryThread, turns } : summaryThread;
+    const entry: CachedDshSummary = {
+      stamp: cacheStamp,
+      thread: summaryThread,
+      isInternalOrEmpty,
+      isProbe,
+      lastTurnStartSeq,
+      lastTurnFirstUserSeq,
+      lastTurnTimeMs,
+      lastTurnHarnessFailed,
+    };
+    this.summaryCache.set(file.id, entry);
+    return { ...entry, thread: includeTurns ? { ...summaryThread, turns } : summaryThread };
   }
 
   async listThreads(query: ThreadQuery = {}) {
     await this.loadArchiveMetadata();
+    const [workspaceArchived, harnessIndex] = await Promise.all([
+      this.loadWorkspaceArchivedIds(),
+      this.loadExternalHarnessIndex(),
+    ]);
     const threads = new Map<string, CanonicalThread>();
     for (const file of await this.catalog()) {
-      const parsed = await this.parse(file, false, false).catch(() => undefined);
-      const thread = parsed ? await this.withArchiveState(parsed) : undefined;
-      if (thread && !threads.has(thread.id)) threads.set(thread.id, thread);
+      const parsed = await this.parseSummary(file).catch(() => undefined);
+      if (!parsed || parsed.isInternalOrEmpty) continue;
+      if (this.resolveLastHarness(parsed.thread.id, parsed, harnessIndex) !== "dsh") continue;
+      const archived = this.effectiveArchived(parsed.thread.id, workspaceArchived, parsed.isProbe);
+      if (query.archived !== undefined && archived !== query.archived) continue;
+      const thread = { ...parsed.thread, archived };
+      if (!threads.has(thread.id)) threads.set(thread.id, thread);
       if (queryThreads([...threads.values()], query).length >= (query.limit ?? 100)) break;
     }
     for (const [id, active] of this.active) if (active.thread) {
-      threads.set(id, { ...active.thread, turns: [], archived: this.archived.has(id) });
+      const archived = this.effectiveArchived(id, workspaceArchived);
+      if (query.archived === undefined || archived === query.archived) {
+        threads.set(id, { ...active.thread, turns: [], archived });
+      }
     }
     return { data: queryThreads([...threads.values()], query) };
   }
   async readThread(id: string) {
     if (!safeSessionId(id)) throw threadNotFound();
+    await this.loadArchiveMetadata();
+    const workspaceArchived = await this.loadWorkspaceArchivedIds();
     const live = this.active.get(id)?.thread;
     const known = this.files.get(id);
     const files = known ? [known] : (await this.catalog()).filter(file => file.id === id);
     for (const file of files) {
-      const thread = await this.parse(file, true).catch(error => {
+      const info = await stat(file.path).catch(() => undefined);
+      if (!info?.isFile()) continue;
+      const cacheStamp = `${file.path}:${info.ino}:${info.mtimeMs}:${info.size}`;
+      const parsed = await this.parseFile(file, true, true, info, cacheStamp).catch(error => {
         if (errorCode(error) === "ENOENT") return undefined;
         throw error;
       });
-      if (thread?.id === id) {
-        const archived = await this.withArchiveState(thread);
+      if (parsed?.thread.id === id) {
+        const archived = { ...parsed.thread, archived: this.effectiveArchived(id, workspaceArchived, parsed.isProbe) };
         if (live) {
           const turns = new Map(archived.turns.map(turn => [turn.id, turn]));
           for (const turn of live.turns) if (!turns.has(turn.id)) turns.set(turn.id, turn);
@@ -274,7 +455,7 @@ export class DshAdapter extends AdapterEvents {
         return archived;
       }
     }
-    if (live) return this.withArchiveState(structuredClone(live));
+    if (live) return { ...structuredClone(live), archived: this.effectiveArchived(id, workspaceArchived) };
     throw threadNotFound();
   }
 
@@ -282,8 +463,7 @@ export class DshAdapter extends AdapterEvents {
     if (!safeSessionId(threadId)) throw threadNotFound();
     await this.readThread(threadId);
     await this.loadArchiveMetadata();
-    if (archived) this.archived.add(threadId);
-    else this.archived.delete(threadId);
+    this.archivedOverrides.set(threadId, archived);
     this.archiveWrite = this.archiveWrite.catch(() => {}).then(() => this.persistArchiveMetadata());
     await this.archiveWrite;
     this.publish(archived ? "thread/archived" : "thread/unarchived", { threadId });

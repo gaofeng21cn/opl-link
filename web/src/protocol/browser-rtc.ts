@@ -295,13 +295,14 @@ export class BrowserRtcClient {
   }
 
   private async resolveSelectedMode(): Promise<"lan" | "p2p" | "turn"> {
-    let mode = await inspectSelectedRtcPath(this.pc);
-    for (let attempt = 0; attempt < 5 && !this.closed && (mode === undefined || mode === "p2p"); attempt++) {
-      await new Promise(resolve => setTimeout(resolve, 50));
+    const immediate = await inspectSelectedRtcPath(this.pc);
+    if (immediate) return immediate;
+    for (let attempt = 0; attempt < 3 && !this.closed; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 30));
       const next = await inspectSelectedRtcPath(this.pc);
-      if (next) mode = next;
+      if (next) return next;
     }
-    return mode ?? "p2p";
+    return "p2p";
   }
 
   private checkConnectionFailure() {

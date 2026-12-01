@@ -1,9 +1,17 @@
 # OPL Link 交付边界
 
-本仓交付原生 iOS / iPadOS 客户端（`OPLLink` + `LinkCore`）及一体化的托管
-Node Relay / coturn 服务镜像（`service/`），并通过跨端合同与 `opl-studio`、
+本仓交付独立多 Harness Host（`host/`）、Cloud Web 伴侣（`web/`）、一体化的托管
+Node Relay / coturn 服务镜像（`service/`）、macOS 菜单栏助手（`OPLLinkMenuBar`）以及原生 iOS / iPadOS 客户端（`OPLLink` + `LinkCore`），并通过跨端合同与 `opl-studio`、
 `one-person-lab-app` 保持协同。Apple TestFlight / App Store 发布与实例公网
 部署保持各自独立权限。
+
+## 端侧交付节奏
+
+| 优先级 | 端 / 仓 | 维护定位与发版节奏 |
+| --- | --- | --- |
+| **P0（主力）** | Cloud Web + Host（`web/`、`host/`、`service/`） | 日常主力交付与体验试验田；修改后可直接部署 Cloud Run（`https://remote.medopl.com`）与重装本机 `OPL Link.app`，立竿见影 |
+| **P1（次优先）** | iOS / iPadOS + macOS 菜单栏（`Sources/`） | 紧随 Cloud 端验证定型后对齐协议、状态投影与交互；按需打包 TestFlight / 签名菜单栏应用 |
+| **P2（按需对齐）** | Android（`gaofeng21cn/opl-link-android`） | 仅响应外部用户需求；不属于日常维护范围，不随每次 Web/iOS 改动同步构建，仅不定期批量对齐 |
 
 ## 核心源码范围
 
@@ -22,6 +30,8 @@ Node Relay / coturn 服务镜像（`service/`），并通过跨端合同与 `opl
 | 层次 | 权威验证入口与证明范围 |
 | --- | --- |
 | 客户端核心 & 合同 | `npm test` 验证必需资源、本地文档链接、Relay/Noise/RTCH 帧解码与 `LinkCore` 状态边界 |
+| 独立 Host | `npm test --prefix host && npm run build --prefix host` 校验 Codex / Antigravity / DSH 适配器、归档投影与路由 |
+| Cloud Web BFF & UI | `npm run check --prefix web && npm test --prefix web && npm run build --prefix web` 校验类型、WebRTC/Relay、UI 投影与 CSP 合规产物 |
 | 托管 Relay 服务 | `npm run check --prefix service && npm test --prefix service && npm run build --prefix service` 校验账户隔离、`account/*` / `invitations` / `enroll` / `devices` API 与 GRANT 控制 |
 | 一体化服务镜像 | `.github/workflows/link-service.yml` 发布 `ghcr.io/gaofeng21cn/opl-link-service` immutable digest 与 provenance receipt |
 | 公网基础设施 | 由独立部署实例运行 `service/scripts/qualify-public.mjs` 验证真实公网 WSS、Noise、双账号隔离、撤销与 TURN |

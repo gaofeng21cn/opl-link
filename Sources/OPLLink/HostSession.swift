@@ -61,6 +61,7 @@ final class HostSession {
     var transportEvidence: RemoteTransportEvidence?
     var transportUsage: TransportUsage { preferences.transportUsage ?? TransportUsage() }
     private var samplingTransport = false
+    private var pendingTransportResample = false
     private var api: LinkAPI?
     private var composerEpoch = UUID()
     private var activeSendID: UUID?
@@ -289,6 +290,7 @@ final class HostSession {
             let bootstrap = try await client.bootstrap()
             guard isCurrent(current, client), !Task.isCancelled else { return }
             applyBootstrap(bootstrap)
+            Task { await self.sampleTransport() }
             beginStream(client, generation: current)
         } catch {
             guard isCurrent(current, client) else { return }
@@ -348,6 +350,7 @@ final class HostSession {
                         let bootstrap = try await client.bootstrap()
                         guard self.isCurrent(current, client), !Task.isCancelled else { return }
                         self.applyBootstrap(bootstrap)
+                        Task { await self.sampleTransport() }
                     }
                     guard self.isCurrent(current, client), !Task.isCancelled else { return }
                     for try await event in await client.events() {
@@ -391,12 +394,19 @@ final class HostSession {
     }
     private func isCurrent(_ epoch: UUID, _ client: LinkAPI) -> Bool { generation == epoch && api === client && !demo && !suspended }
     func sampleTransport() async {
-        guard !samplingTransport, !demo, let client = api else { return }
+        guard !demo, let client = api else { return }
+        if samplingTransport {
+            pendingTransportResample = true
+            return
+        }
         samplingTransport = true; defer { samplingTransport = false }
-        let current = generation
-        guard let sample = await client.transportUsageSample(), isCurrent(current, client) else { return }
-        transportEvidence = sample.evidence
-        var usage = transportUsage; usage.record(sample); preferences.transportUsage = usage; preferences.save()
+        repeat {
+            pendingTransportResample = false
+            let current = generation
+            guard let sample = await client.transportUsageSample(), isCurrent(current, client) else { return }
+            transportEvidence = sample.evidence
+            var usage = transportUsage; usage.record(sample); preferences.transportUsage = usage; preferences.save()
+        } while pendingTransportResample && !Task.isCancelled && api === client
     }
     private func scheduleCanonicalRefresh(_ client: LinkAPI, generation current: UUID) {
         snapshotDirty = true

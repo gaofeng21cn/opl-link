@@ -4,7 +4,7 @@ import { MAX_MESSAGE_BYTES, SecureMessageCodec } from "./framing.ts";
 import { NoiseInitiator, noisePrologue } from "./noise.ts";
 import { envelope, integer, readEnvelope, string } from "./wire.ts";
 
-export type TransportMode = "lan" | "p2p" | "relay";
+export type TransportMode = "lan" | "p2p" | "turn" | "relay";
 export type TransportEpoch = number;
 export interface TransportStats {
   mode: TransportMode;
@@ -42,6 +42,7 @@ export interface RelayTransportOptions {
   fetchImplementation?: typeof fetch;
   peerFactory?: BrowserRtcClientOptions["peerFactory"];
   refreshAccessToken?: () => Promise<{ accessToken: string; accessTokenExpiresAt: number }>;
+  onStatsChange?: (stats: TransportStats) => void;
 }
 
 export interface LoopbackRequest {
@@ -86,7 +87,7 @@ interface Pending {
 interface Connection {
   epoch: TransportEpoch;
   strategy: "rtc" | "relay";
-  transport: TransportMode;
+  transport?: TransportMode;
   socket: ReturnType<SocketFactory>;
   phase: "opening" | "hello" | "connecting" | "rtc" | "handshake" | "ready";
   abort: AbortController;
@@ -128,6 +129,7 @@ export class RelayTransport {
   private readonly fetcher?: typeof fetch;
   private readonly peerFactory?: BrowserRtcClientOptions["peerFactory"];
   private readonly refreshAccessToken?: RelayTransportOptions["refreshAccessToken"];
+  private readonly onStatsChange?: (stats: TransportStats) => void;
   private current?: Connection;
   private connectPromise?: Promise<TransportEpoch>;
   private tokenRefreshPromise?: Promise<void>;
@@ -159,6 +161,7 @@ export class RelayTransport {
     this.fetcher = options.fetchImplementation ?? (typeof globalThis.fetch === "function" ? globalThis.fetch.bind(globalThis) : undefined);
     this.peerFactory = options.peerFactory;
     this.refreshAccessToken = options.refreshAccessToken;
+    this.onStatsChange = options.onStatsChange;
     const hasRtc = Boolean(options.peerFactory || typeof globalThis.RTCPeerConnection === "function");
     this.allowWebRTC = options.allowWebRTC ?? (hasRtc && !options.socketFactory);
   }
@@ -234,7 +237,7 @@ export class RelayTransport {
     const promise = new Promise<TransportEpoch>((ok, fail) => { resolve = ok; reject = fail; });
     const now = performance.now();
     const connection: Connection = {
-      epoch, strategy, transport: "relay", socket, phase: "opening", abort: new AbortController(),
+      epoch, strategy, socket, phase: "opening", abort: new AbortController(),
       ready: promise, resolve, reject, codec: new SecureMessageCodec(),
       pending: new Map(), lastReceived: now, lastSent: now, controlMax: CONTROL_MAX, relayMax: RELAY_MAX,
       negotiateTimeoutMs: 8_000, incoming: 0, outgoing: 0,
@@ -302,6 +305,13 @@ export class RelayTransport {
     this.identity.accessToken = "";
     this.identity.accessTokenExpiresAt = undefined;
     if (this.current) this.fail(this.current, disconnected());
+    else this.emitStats();
+  }
+
+  private emitStats() {
+    try {
+      this.onStatsChange?.(this.stats());
+    } catch { /* ignore listener errors */ }
   }
 
   async rpc<T = unknown>(method: string, params: unknown, timeoutMs = 30_000, expectedEpoch?: TransportEpoch, signal?: AbortSignal): Promise<T> {
@@ -410,6 +420,7 @@ export class RelayTransport {
     connection.reject(reason);
     for (const request of connection.pending.values()) request.reject(reason);
     connection.socket.close();
+    this.emitStats();
   }
 
   private target(connection: Connection) {
@@ -583,15 +594,16 @@ export class RelayTransport {
       case "secure.handshake": {
         this.validateTarget(connection, payload);
         if (connection.phase !== "handshake" || payload.step !== 2) throw new Error("Unexpected Noise handshake");
-        connection.noise!.readHandshake(unbase64url(string(payload.data)));
-        connection.phase = "ready";
-        connection.connectedAt = Date.now();
-        this.lastMode = connection.transport;
-        clearTimeout(connection.handshakeTimer);
-        const buffered = connection.earlyCiphertexts.splice(0, connection.earlyCiphertexts.length);
-        connection.earlyCiphertextBytes = 0;
-        for (const pkt of buffered) this.handleEncryptedBytes(connection, pkt, false);
-        connection.resolve(connection.epoch);
+    connection.noise!.readHandshake(unbase64url(string(payload.data)));
+    connection.phase = "ready";
+    connection.connectedAt = Date.now();
+    this.lastMode = connection.transport ?? "relay";
+    clearTimeout(connection.handshakeTimer);
+    const buffered = connection.earlyCiphertexts.splice(0, connection.earlyCiphertexts.length);
+    connection.earlyCiphertextBytes = 0;
+    for (const pkt of buffered) this.handleEncryptedBytes(connection, pkt, false);
+    this.emitStats();
+    connection.resolve(connection.epoch);
         break;
       }
       case "relay": {

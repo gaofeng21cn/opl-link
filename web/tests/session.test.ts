@@ -163,3 +163,58 @@ test("RelayTransport automatically refreshes expiring tokens and falls back from
   assert.deepEqual(sentPreferred[1], ["relay"]);
   transport.close();
 });
+
+test("RelayTransport emits onStatsChange on state change and BrowserSession scopes stats by hostDeviceId", async () => {
+  const { RelayTransport } = await import("../src/protocol/relay-transport.ts");
+  const { base64url } = await import("../src/protocol/encoding.ts");
+  const hostPub = base64url(x25519.getPublicKey(randomBytes(32)));
+  const clientPriv = randomBytes(32);
+  const transitions: string[] = [];
+
+  const transport = new RelayTransport({
+    peer: { relayOrigin, accountScope, hostDeviceId: hosts[0].deviceId, hostIdentityKey: hostPub },
+    identity: {
+      deviceId: "client-stats",
+      privateKey: clientPriv,
+      accessToken: "token",
+      accessTokenExpiresAt: Date.now() + 60_000,
+    },
+    allowWebRTC: false,
+    onStatsChange: next => transitions.push(`${next.state}:${next.mode}`),
+    socketFactory: () => {
+      const listeners = new Map<string, ((ev: unknown) => void)[]>();
+      const sock = {
+        readyState: 1,
+        bufferedAmount: 0,
+        addEventListener(type: string, cb: (ev: unknown) => void) {
+          const list = listeners.get(type) ?? [];
+          list.push(cb);
+          listeners.set(type, list);
+        },
+        emit(type: string, ev: unknown) {
+          for (const cb of listeners.get(type) ?? []) cb(ev);
+        },
+        send() {
+          queueMicrotask(() => sock.emit("message", { data: envelope("error", { code: "HOST_OFFLINE", message: "offline" }) }));
+        },
+        close() {},
+      };
+      queueMicrotask(() => sock.emit("open", {}));
+      return sock;
+    },
+  });
+  await assert.rejects(() => transport.connect(), /offline/);
+  assert.ok(transitions.some(item => item.startsWith("idle:")));
+
+  const session = new BrowserSession({
+    fetchImplementation: async path => {
+      if (path === "/api/hosts") return Response.json({ accountScope, relayOrigin, items: hosts });
+      return Response.json({});
+    },
+  });
+  let unsubscribeCalled = false;
+  const off = session.subscribeTransportStats(() => { unsubscribeCalled = true; });
+  assert.equal(session.transportStats(hosts[0].deviceId).state, "idle");
+  off();
+  assert.equal(unsubscribeCalled, false);
+});

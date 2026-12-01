@@ -195,6 +195,7 @@ function transportLabel(mode: TransportStats["mode"]): string {
   switch (mode) {
     case "lan": return "局域网直连";
     case "p2p": return "互联网直连";
+    case "turn": return "TURN 中继";
     default: return "中转";
   }
 }
@@ -563,7 +564,7 @@ export default function App() {
     let active = true;
     const refresh = () => {
       if (!active) return;
-      const next = session.transportStats();
+      const next = session.transportStats(selectedHostId ?? undefined);
       const nextDisplay = next.state === "idle" ? null : next;
       setTransportStats(prev => {
         if (prev === nextDisplay) return prev;
@@ -595,12 +596,14 @@ export default function App() {
       }
     };
     refresh();
+    const unsubscribe = session.subscribeTransportStats(refresh);
     const timer = setInterval(refresh, 1000);
     return () => {
       active = false;
+      unsubscribe();
       clearInterval(timer);
     };
-  }, [accountEmail, session]);
+  }, [accountEmail, session, selectedHostId, api]);
 
   const activeHarness: HarnessDescriptor | null = useMemo(() => {
     if (threadSnapshot) {
@@ -1060,7 +1063,9 @@ export default function App() {
           >
             <IconMonitor className="host-trigger-icon" />
             <span className="host-trigger-name">{activeHost ? activeHostLabel : "未发现电脑"}</span>
-            {activeHost && transportStats && <span className="host-trigger-path">{transportLabel(transportStats.mode)}</span>}
+            {activeHost && transportStats?.state === "connected" && (
+              <span className="host-trigger-path">{transportLabel(transportStats.mode)}</span>
+            )}
             {activeHost && !activeHost.online && <span className="status-dot" aria-label="离线" />}
             <IconChevronDown className="host-trigger-caret" />
           </button>
@@ -1366,7 +1371,7 @@ export default function App() {
                 <span className="e2ee-label">Noise E2EE</span>
               </span>
             )}
-            {transportStats && (
+            {transportStats && transportStats.state === "connected" && (
               <button
                 type="button"
                 className="transport-usage"

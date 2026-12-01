@@ -114,7 +114,6 @@ public struct Conversation: Identifiable, Equatable, Codable, Sendable {
     }
     public var sourceBadge: String? { sourceBadge(harnessFilter: nil) }
     public func sourceBadge(harnessFilter: String?) -> String? {
-        if harnessID == "antigravity-desktop" { return harnessFilter == "antigravity" ? "桌面" : "AGY 桌面" }
         if harnessID == "antigravity-cli" { return harnessFilter == "antigravity" ? "CLI" : "AGY CLI" }
         return nil
     }

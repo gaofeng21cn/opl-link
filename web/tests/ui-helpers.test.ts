@@ -288,9 +288,10 @@ test("sanitizeDisplayText strips nested AGY skill reminders and DSH boilerplate"
 });
 
 test("threadSourceBadge, canRenameThread and disambiguateHostLabel cover AGY sources and duplicate hosts", () => {
-  assert.equal(threadSourceBadge({ harnessId: "antigravity-desktop" }, "antigravity"), "桌面");
+  assert.equal(threadSourceBadge({ harnessId: "antigravity-desktop" }, "antigravity"), "");
   assert.equal(threadSourceBadge({ harnessId: "antigravity-cli" }, "antigravity"), "CLI");
-  assert.equal(threadSourceBadge({ harnessId: "antigravity-desktop" }, "all"), "AGY 桌面");
+  assert.equal(threadSourceBadge({ harnessId: "antigravity-desktop" }, "all"), "");
+  assert.equal(threadSourceBadge({ harnessId: "antigravity-cli" }, "all"), "AGY CLI");
   assert.equal(threadSourceBadge({ harnessId: "codex" }, "all"), "");
 
   const harnesses: HarnessDescriptor[] = [

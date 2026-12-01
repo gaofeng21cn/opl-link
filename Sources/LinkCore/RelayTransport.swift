@@ -12,6 +12,7 @@ actor RelayTransport {
     private var negotiated: [String] = []
     private var negotiateTimeout = 12.0
     private var selectedTransport: String?
+    private var negotiatedPath: RTCSelectedPath?
     private var directAttempted = false
     private var rtcAttempted = false
     private var relayFallback = false
@@ -272,6 +273,7 @@ actor RelayTransport {
             let selected = try await native.connect(servers: servers, turnOnly: turn, timeout: servers.isEmpty ? min(4, negotiateTimeout) : negotiateTimeout)
             guard generation == epoch, !Task.isCancelled else { return }
             guard negotiated.contains("transport." + selected.transport), turn ? selected.transport == "turn" : ["lan", "p2p"].contains(selected.transport) else { throw RTCUnavailable() }
+            negotiatedPath = selected
             try await startNoise(transport: selected.transport, generation: generation)
         } catch {
             guard generation == epoch else { return }
@@ -280,6 +282,7 @@ actor RelayTransport {
     }
     private func startNoise(transport: String, generation: UUID) async throws {
         guard generation == epoch, let id = connectionID, let identity else { throw LinkError.disconnected }
+        if transport == "relay" { negotiatedPath = nil }
         selectedTransport = transport; relayFallback = transport == "relay" && rtcAttempted
         try await sendControl("transport.selected", .object(["connectionId": .string(id), "targetDeviceId": .string(peer.hostDeviceID), "transport": .string(transport)]), generation: generation)
         phase = "noise"; armReadyTimeout(seconds: 15, generation: generation)
@@ -320,13 +323,32 @@ actor RelayTransport {
             catch { receiveFailure = "rpc_envelope"; throw error }
         }
     }
+    static func resolveEvidence(
+        noiseComplete: Bool,
+        selectedTransport: String?,
+        livePath: RTCSelectedPath?,
+        negotiatedPath: RTCSelectedPath?,
+        bytesSent: Int,
+        bytesReceived: Int,
+        directAttempted: Bool,
+        relayFallback: Bool
+    ) -> RemoteTransportEvidence? {
+        guard noiseComplete, let selectedTransport else { return nil }
+        if selectedTransport == "relay" {
+            return RemoteTransportEvidence(selectedTransport: "relay", localCandidateType: nil, remoteCandidateType: nil, candidatePairState: nil, bytesSent: bytesSent, bytesReceived: bytesReceived, directAttempted: directAttempted, relayFallback: relayFallback)
+        }
+        let selected = livePath ?? negotiatedPath
+        return RemoteTransportEvidence(selectedTransport: selected?.transport ?? selectedTransport, localCandidateType: selected?.localType, remoteCandidateType: selected?.remoteType, candidatePairState: selected?.state, bytesSent: bytesSent, bytesReceived: bytesReceived, directAttempted: directAttempted, relayFallback: relayFallback)
+    }
     func transportEvidence() async -> RemoteTransportEvidence? {
         let generation = epoch
         guard noise?.complete == true, let selectedTransport else { return nil }
-        let selected = await rtc?.selectedPath()
+        if selectedTransport == "relay" {
+            return Self.resolveEvidence(noiseComplete: true, selectedTransport: selectedTransport, livePath: nil, negotiatedPath: nil, bytesSent: bytesSent, bytesReceived: bytesReceived, directAttempted: directAttempted, relayFallback: relayFallback)
+        }
+        let live = await rtc?.selectedPath()
         guard generation == epoch else { return nil }
-        if selectedTransport != "relay", selected == nil { return nil }
-        return RemoteTransportEvidence(selectedTransport: selected?.transport ?? "relay", localCandidateType: selected?.localType, remoteCandidateType: selected?.remoteType, candidatePairState: selected?.state, bytesSent: bytesSent, bytesReceived: bytesReceived, directAttempted: directAttempted, relayFallback: relayFallback)
+        return Self.resolveEvidence(noiseComplete: noise?.complete == true, selectedTransport: selectedTransport, livePath: live, negotiatedPath: negotiatedPath, bytesSent: bytesSent, bytesReceived: bytesReceived, directAttempted: directAttempted, relayFallback: relayFallback)
     }
     func transportUsageSample() async -> TransportUsageSample? {
         let current = epoch
@@ -386,7 +408,7 @@ actor RelayTransport {
     private func resetAttempt(reason: Error) {
         epoch = UUID(); negotiation?.cancel(); negotiation = nil; rtcEvents?.cancel(); rtcEvents = nil; rtc?.close(); rtc = nil
         controlWatchdog?.cancel(); controlWatchdog = nil
-        selectedTransport = nil; bytesSent = 0; bytesReceived = 0; negotiated = []; negotiateTimeout = 12
+        selectedTransport = nil; negotiatedPath = nil; bytesSent = 0; bytesReceived = 0; negotiated = []; negotiateTimeout = 12
         earlyCiphertexts.removeAll(); earlyCiphertextBytes = 0
         earlyBufferedCount = 0; earlyFlushedCount = 0; receiveFailure = "none"
         receiverTask?.cancel(); receiverTask = nil; writer?.cancel(); writer = nil

@@ -27,6 +27,7 @@ export class AntigravityCliAdapter extends AdapterEvents {
       this.home,
       this.descriptor,
       options.dataDir ? join(options.dataDir, "antigravity-cli-archive.json") : undefined,
+      { defaultArchiveProbes: true },
     );
   }
   private get env() { return this.options.env ?? process.env; }
@@ -121,9 +122,9 @@ export class AntigravityCliAdapter extends AdapterEvents {
         const id = string(value.sessionId ?? value.id);
         if (!safeSessionId(id)) continue;
         const previous = merged.get(id);
-        const archived = previous ? previous.archived : await this.brain.isArchived(id);
         const rawTitle = cleanTitleCandidate(string(value.title), 120);
         const mergedCwd = previous?.cwd || string(value.cwd);
+        const archived = previous ? previous.archived : await this.brain.isArchived(id, undefined, { title: rawTitle || string(value.title), cwd: mergedCwd });
         merged.set(id, threadFields({ ...value, ...previous, id, archived,
           name: previous?.name && previous.name !== "Antigravity session" ? previous.name : (rawTitle || previous?.name),
           cwd: mergedCwd,

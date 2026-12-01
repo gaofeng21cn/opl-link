@@ -321,3 +321,71 @@ test("Antigravity strips DSH/CLI injected boilerplate, classifies scratch worksp
   assert.ok(!(await cli.listThreads({ archived: false })).data.some(item => item.id === "cli-noise"));
 });
 
+test("Antigravity Desktop reads conversation_parents(conversation_id, parent_id) and CLI default-archives automated probes while retaining DSH context threads", { timeout: 6000 }, async t => {
+  const home = await temporary(t);
+  const dataDir = join(home, "link-data");
+  await transcript(home, "desk-parent", [
+    { step_index: 0, type: "USER_INPUT", cwd: home, content: "Parent work" },
+  ]);
+  await transcript(home, "desk-subagent", [
+    { step_index: 0, type: "USER_INPUT", cwd: home, content: "Subagent summary-free task" },
+  ]);
+  await transcript(home, "cli-dsh-real", [
+    { step_index: 0, type: "USER_INPUT", cwd: home, content: "<USER_REQUEST>\n会话上下文：\nuser: <system-reminder>\nCurrent DSH file policy\n</system-reminder>\n继续优化 OPL DSH 对话分页\n</USER_REQUEST>" },
+  ]);
+  await transcript(home, "cli-probe-ok", [
+    { step_index: 0, type: "USER_INPUT", cwd: "/private/var/folders/xx/T/work", content: "Reply with exactly ANTIGRAVITY_PROBE_OK. Do not use tools." },
+  ]);
+  await transcript(home, "cli-probe-ready", [
+    { step_index: 0, type: "USER_INPUT", cwd: home, content: "/plan 只输出 READY。无需任何工具。" },
+  ]);
+
+  const sqliteMod = await import("node:sqlite") as { DatabaseSync?: new (p: string) => { exec(s: string): void; close(): void } };
+  if (sqliteMod.DatabaseSync) {
+    const db = new sqliteMod.DatabaseSync(join(home, "conversation_summaries.db"));
+    db.exec(`
+      CREATE TABLE conversation_summaries (
+        conversation_id TEXT PRIMARY KEY,
+        title TEXT,
+        preview TEXT,
+        workspace_uris TEXT,
+        status TEXT,
+        parent_conversation_id TEXT,
+        nesting_depth INTEGER,
+        last_modified_time TEXT
+      );
+      CREATE TABLE conversation_parents (
+        conversation_id TEXT PRIMARY KEY,
+        parent_id TEXT NOT NULL
+      );
+      INSERT INTO conversation_parents VALUES ('desk-subagent', 'desk-parent');
+    `);
+    db.close();
+  }
+
+  const desktop = new AntigravityDesktopAdapter({ home, dataDir });
+  t.after(() => desktop.stop());
+  await desktop.start();
+  const deskList = (await desktop.listThreads({ archived: false })).data;
+  assert.ok(deskList.some(item => item.id === "desk-parent"));
+  if (sqliteMod.DatabaseSync) {
+    assert.ok(!deskList.some(item => item.id === "desk-subagent"), "conversation_parents.conversation_id child must be excluded");
+  }
+
+  const cli = new AntigravityCliAdapter({ home, cwd: home, dataDir, env: { PATH: home } });
+  t.after(() => cli.stop());
+  await cli.start();
+  const activeCli = (await cli.listThreads({ archived: false })).data;
+  assert.ok(activeCli.some(item => item.id === "cli-dsh-real"), "DSH-originated real AGY CLI thread remains active in CLI");
+  assert.ok(!activeCli.some(item => item.id === "cli-probe-ok"));
+  assert.ok(!activeCli.some(item => item.id === "cli-probe-ready"));
+
+  const archivedCli = (await cli.listThreads({ archived: true })).data;
+  assert.ok(archivedCli.some(item => item.id === "cli-probe-ok" && item.archived === true));
+  assert.ok(archivedCli.some(item => item.id === "cli-probe-ready" && item.archived === true));
+
+  // Manual restore overrides default probe archiving.
+  await cli.setArchived("cli-probe-ok", false);
+  assert.ok((await cli.listThreads({ archived: false })).data.some(item => item.id === "cli-probe-ok"));
+});
+

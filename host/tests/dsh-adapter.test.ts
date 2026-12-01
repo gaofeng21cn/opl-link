@@ -103,3 +103,96 @@ test("DSH reads a real compressed v4 log, degrades without a binary and resumes 
   assert.equal(cachedTwice[0].name, "DSH fixture");
 });
 
+test("DSH aligns native workspace.json archives, filters non-DSH last-executed harnesses, and hides empty/task shells", { timeout: 6000 }, async t => {
+  const home = await temporary(t);
+  const dataDir = join(home, "link-data");
+  const writeSession = async (id: string, cwd: string, rows: unknown[], folder = "--repo--") => {
+    const dir = join(home, "sessions", folder, id);
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "session.v4.jsonl"), ndjson(rows));
+  };
+
+  await writeSession("session-dsh-active", "/work/app", [
+    { type: "session", version: 4, id: "session-dsh-active", createdAt: 100, cwd: "/work/app" },
+    { type: "session/title", data: { title: "Native DSH work" } },
+    { type: "turn/start", seq: 5, time: 1000, data: { turn: 1 } },
+    { type: "user/message", seq: 10, time: 1001, data: { content: [{ type: "text", text: "Fix DSH listing" }] } },
+    { type: "turn/end", seq: 15, time: 1002, data: { turn: 1, reason: "completed" } },
+  ]);
+  await writeSession("session-native-archived", "/work/app", [
+    { type: "session", version: 4, id: "session-native-archived", createdAt: 90, cwd: "/work/app" },
+    { type: "session/title", data: { title: "Archived in workspace.json" } },
+    { type: "turn/start", seq: 5, time: 900, data: { turn: 1 } },
+    { type: "user/message", seq: 10, time: 901, data: { content: [{ type: "text", text: "Old task" }] } },
+    { type: "turn/end", seq: 15, time: 902, data: { turn: 1, reason: "completed" } },
+  ]);
+  await writeSession("session-last-agy", "/work/app", [
+    { type: "session", version: 4, id: "session-last-agy", createdAt: 110, cwd: "/work/app" },
+    { type: "session/title", data: { title: "Handed to Antigravity" } },
+    { type: "turn/start", seq: 5, time: 1100, data: { turn: 1 } },
+    { type: "user/message", seq: 10, time: 1101, data: { content: [{ type: "text", text: "Run via AGY" }] } },
+    { type: "turn/end", seq: 15, time: 1102, data: { turn: 1, reason: "completed" } },
+  ]);
+  await writeSession("session-switched-back-dsh", "/work/app", [
+    { type: "session", version: 4, id: "session-switched-back-dsh", createdAt: 120, cwd: "/work/app" },
+    { type: "session/title", data: { title: "Switched back to DSH" } },
+    { type: "turn/start", seq: 5, time: 1200, data: { turn: 1 } },
+    { type: "user/message", seq: 10, time: 1201, data: { content: [{ type: "text", text: "First on Claude" }] } },
+    { type: "turn/end", seq: 15, time: 1202, data: { turn: 1, reason: "completed" } },
+    { type: "turn/start", seq: 20, time: 2000, data: { turn: 2 } },
+    { type: "user/message", seq: 22, time: 2001, data: { content: [{ type: "text", text: "Later on DSH" }] } },
+    { type: "turn/end", seq: 30, time: 2005, data: { turn: 2, reason: "completed" } },
+  ]);
+  await writeSession("session-probe-ok", "/work/app", [
+    { type: "session", version: 4, id: "session-probe-ok", createdAt: 130, cwd: "/work/app" },
+    { type: "session/title", data: { title: "只回复 OK 两个字母" } },
+    { type: "turn/start", seq: 5, time: 1300, data: { turn: 1 } },
+    { type: "user/message", seq: 10, time: 1301, data: { content: [{ type: "text", text: "只回复 OK 两个字母" }] } },
+    { type: "turn/end", seq: 12, time: 1302, data: { turn: 1, reason: "completed" } },
+  ]);
+  await writeSession("session-empty-task", join(home, "tasks", "session-empty-task"), [
+    { type: "session", version: 4, id: "session-empty-task", createdAt: 140, cwd: join(home, ".dsh", "tasks", "session-empty-task"), delegationDepth: 1 },
+  ]);
+
+  await mkdir(join(home, "storages"), { recursive: true });
+  await writeFile(join(home, "storages", "workspace.json"), JSON.stringify({
+    global: { archivedSessionIds: ["session-native-archived"] },
+    tables: { workspaces: {} },
+  }));
+
+  const hsDir = join(home, "profiles", "desktop", "harness-sessions");
+  await mkdir(hsDir, { recursive: true });
+  await writeFile(join(hsDir, "agy.json"), JSON.stringify({
+    id: "harness-1",
+    origin: { kind: "dsh", sessionId: "session-last-agy" },
+    nativeSessionId: "session-last-agy",
+    harnessRef: "antigravity",
+    updatedAt: "2026-12-01T00:00:00Z",
+    turns: [{ native: { officialSeq: 10 } }],
+  }));
+  await writeFile(join(hsDir, "claude.json"), JSON.stringify({
+    id: "harness-2",
+    origin: { kind: "dsh", sessionId: "session-switched-back-dsh" },
+    nativeSessionId: "session-switched-back-dsh",
+    harnessRef: "claude",
+    updatedAt: "1970-01-01T00:00:01.202Z",
+    turns: [{ native: { officialSeq: 10 } }],
+  }));
+
+  const adapter = new DshAdapter({ home, dataDir, env: { PATH: home } });
+  await adapter.start();
+
+  const active = (await adapter.listThreads({ archived: false })).data.map(item => item.id);
+  assert.deepEqual(new Set(active), new Set(["session-dsh-active", "session-switched-back-dsh"]));
+  assert.ok(!active.includes("session-last-agy"), "last executed on antigravity must be excluded from DSH");
+  assert.ok(!active.includes("session-empty-task"), "delegated task/empty shells must be hidden");
+
+  const archived = (await adapter.listThreads({ archived: true })).data.map(item => item.id);
+  assert.deepEqual(new Set(archived), new Set(["session-native-archived", "session-probe-ok"]));
+
+  // Restoring a natively archived DSH session works via bidirectional OPL Link override without touching workspace.json.
+  await adapter.setArchived("session-native-archived", false);
+  const afterRestore = (await adapter.listThreads({ archived: false })).data.map(item => item.id);
+  assert.ok(afterRestore.includes("session-native-archived"));
+});
+

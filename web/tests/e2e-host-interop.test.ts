@@ -139,12 +139,21 @@ test("browser authenticates, claims and uses the real Host through the real acco
     },
     socketFactory,
   });
+  const liveModes: string[] = [];
+  const offStats = session.subscribeTransportStats(() => {
+    const cur = session.transportStats();
+    liveModes.push(`${cur.state}:${cur.mode}`);
+  });
+  t.after(() => offStats());
   t.after(() => session.logout().catch(() => {}));
   assert.equal((await session.login(email, "fixture-password")).status, "signed_in");
   const host = await eventually(async () => (await session.fetchHosts()).items.find(item => item.online));
   assert.equal(host.deviceId, identity.deviceId);
   const credentials = await session.enrollHost(host.deviceId);
   const api = await session.connectHost(host.deviceId);
+  assert.ok(liveModes.includes("connected:relay"));
+  assert.equal(session.transportStats(host.deviceId).state, "connected");
+  assert.equal(session.transportStats(host.deviceId).mode, "relay");
   t.after(() => api.close());
   assert.equal((await api.bootstrap()).schema, "opl_link_studio_wire.v2");
   assert.equal((await api.listThreads({ limit: 2 })).data[0].id, threadId);

@@ -128,8 +128,6 @@
     --border-subtle: light-dark(var(--opl-border-subtle-light), var(--opl-border-subtle-dark));
     --border-strong: light-dark(var(--opl-border-strong-light), var(--opl-border-strong-dark));
     --hover-bg: light-dark(var(--opl-hover-light), var(--opl-hover-dark));
-    --shadow-composer: light-dark(var(--opl-shadow-composer-light), var(--opl-shadow-composer-dark));
-    --shadow-popover: light-dark(var(--opl-shadow-popover-light), var(--opl-shadow-popover-dark));
     --scrollbar-track: light-dark(#E9EDF4, #222731);
     --scrollbar-thumb: light-dark(#697282, #8A93A4);
   }

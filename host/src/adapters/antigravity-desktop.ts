@@ -20,7 +20,43 @@ const failed = /^(error|failed|aborted)$/i;
 const BOILERPLATE_LINE = /^(?:#{1,6}\s*)?(?:user\s+prompt|user\s+request|会话上下文|context\s+summary|当前用户请求|current\s+user\s+request)\s*[:：]?$/i;
 const LEADING_ROLE = /^(?:user|assistant|用户)\s*[:：]\s*/i;
 const AGY_ARCHIVE_SCHEMA = "opl_link_antigravity_archive.v1";
+const PROBE_TEXT_PATTERNS = [
+  /ANTIGRAVITY_(?:FINAL_)?PROBE(?:_OK|_2)?/i,
+  /\bHOOK_SMOKE_OK\b/i,
+  /\bROUTE-OK\b/i,
+  /\bAGY_(?:OK|NEON_OK|GEMINI_OK|CLAUDE_OK|ORCHESTRATOR_OK)\b/i,
+  /\bOPL_GEMINI_OK\b/i,
+  /\bFIRST_MODEL_STEP\b/i,
+  /只回复\s*OK\s*两个字母/,
+  /^只读联通自检/,
+  /这是一次服务连通性测试/,
+  /Isolated recovery (?:integration|acceptance) test/i,
+  /This is an? (?:user-authorized )?isolated test/i,
+  /你是\s*OPL Flow\s*的无状态逻辑项目总控轮次/,
+  /Return ONLY (?:a )?JSON (?:object )?matching (?:the )?schema/i,
+  /^\/plan\s+只输出\s+READY\b/i,
+];
+const PROBE_PATH_PATTERNS = [
+  /\/antigravity-(?:probe|real-chain|chain-smoke|installed-recovery)-/i,
+  /\/agy-route-check(?:\/|$|-)/i,
+  /\/dist\/live-acceptance-/i,
+  /\/dist\/release-local\/smoke-work(?:\/|$)/i,
+];
 export const safeSessionId = (id: string) => /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,199}$/.test(id);
+export function isAutomatedProbeThread(rawText: string, title = "", cwd = ""): boolean {
+  const normalizedPath = cwd ? normalize(cwd).replace(/\\/g, "/").toLowerCase() : "";
+  if (normalizedPath && PROBE_PATH_PATTERNS.some(pattern => pattern.test(normalizedPath))) return true;
+  const combined = `${rawText}\n${title}`.trim();
+  if (!combined) return false;
+  if (PROBE_TEXT_PATTERNS.some(pattern => pattern.test(combined))) return true;
+  const cleaned = sanitizeAntigravityText(combined);
+  if (cleaned && PROBE_TEXT_PATTERNS.some(pattern => pattern.test(cleaned))) return true;
+  if (normalizedPath && /^\/(?:private\/)?var\/folders\//.test(normalizedPath)
+    && /^(?:\/plan\s+)?(?:reply with exactly|return only|use the read tool)\b/i.test(cleaned || combined)) {
+    return true;
+  }
+  return false;
+}
 export function contentText(value: unknown): string {
   if (typeof value === "string") return value;
   return array(value).map(block => string(fields(block).text)).filter(Boolean).join("\n");
@@ -182,7 +218,12 @@ export class AntigravityBrain {
   private archiveLoaded = false;
   private archiveVersion = 0;
   private archiveWrite = Promise.resolve();
-  constructor(readonly home: string, private readonly descriptor: () => HarnessDescriptor, private readonly archivePath?: string) {}
+  constructor(
+    readonly home: string,
+    private readonly descriptor: () => HarnessDescriptor,
+    private readonly archivePath?: string,
+    private readonly options: { defaultArchiveProbes?: boolean } = {},
+  ) {}
   get root() { return join(this.home, "brain"); }
   async exists() { return (await stat(this.root).catch(() => undefined))?.isDirectory() === true; }
   private async loadArchiveOverrides() {
@@ -204,10 +245,12 @@ export class AntigravityBrain {
     const sorted = Object.fromEntries([...this.archivedOverrides.entries()].sort(([a], [b]) => a.localeCompare(b)));
     await writePrivateJson(this.archivePath, { schema: AGY_ARCHIVE_SCHEMA, overrides: sorted });
   }
-  private effectiveArchived(id: string, annotationArchived: boolean | undefined, summaryArchived: boolean): boolean {
+  private effectiveArchived(id: string, annotationArchived: boolean | undefined, summaryArchived: boolean, probeDefaultArchived = false): boolean {
     const override = this.archivedOverrides.get(id);
     if (override !== undefined) return override;
-    return annotationArchived !== undefined ? annotationArchived : summaryArchived;
+    if (annotationArchived !== undefined) return annotationArchived;
+    if (summaryArchived) return true;
+    return Boolean(this.options.defaultArchiveProbes && probeDefaultArchived);
   }
   async setArchived(id: string, archived: boolean) {
     if (!safeSessionId(id)) throw threadNotFound();
@@ -248,10 +291,18 @@ export class AntigravityBrain {
       }
       const parentChildIds = new Set<string>();
       try {
-        const parentRows = db.prepare("SELECT child_conversation_id FROM conversation_parents").all();
-        for (const row of parentRows) {
-          const cid = string(row.child_conversation_id);
-          if (safeSessionId(cid)) parentChildIds.add(cid);
+        const cols = db.prepare("PRAGMA table_info(conversation_parents)").all().map(col => string(col.name));
+        const childCol = cols.includes("conversation_id")
+          ? "conversation_id"
+          : cols.includes("child_conversation_id")
+            ? "child_conversation_id"
+            : "";
+        if (childCol) {
+          const parentRows = db.prepare(`SELECT ${childCol} AS cid FROM conversation_parents`).all();
+          for (const row of parentRows) {
+            const cid = string(row.cid);
+            if (safeSessionId(cid)) parentChildIds.add(cid);
+          }
         }
       } catch {
         // Ignore when SQLite index lacks conversation_parents.
@@ -322,11 +373,14 @@ export class AntigravityBrain {
       await fh?.close().catch(() => {});
     }
   }
-  async isArchived(id: string, preloadedSummaries?: SummaryIndex): Promise<boolean> {
+  async isArchived(id: string, preloadedSummaries?: SummaryIndex, hint?: { title?: string; cwd?: string }): Promise<boolean> {
     await this.loadArchiveOverrides();
     const summaries = preloadedSummaries ?? await this.loadSummaryIndex();
+    const summary = summaries.rows.get(id);
     const annotation = await this.readAnnotation(id);
-    return this.effectiveArchived(id, annotation.archived, summaries.rows.get(id)?.archived === true);
+    const probeDefault = Boolean(this.options.defaultArchiveProbes)
+      && isAutomatedProbeThread(hint?.title || summary?.preview || "", annotation.title || summary?.title || hint?.title || "", hint?.cwd || summary?.workspace || "");
+    return this.effectiveArchived(id, annotation.archived, summary?.archived === true, probeDefault);
   }
   async locate(id: string) {
     if (!safeSessionId(id)) throw threadNotFound();
@@ -357,12 +411,18 @@ export class AntigravityBrain {
     const rows: CanonicalThread[] = [];
     const summaries = await this.loadSummaryIndex();
     for (const { id } of await this.entries()) {
-      if (summaries.rows.get(id)?.isChild) continue;
+      const summary = summaries.rows.get(id);
+      if (summary?.isChild) continue;
       const annotation = await this.readAnnotation(id);
-      const archived = this.effectiveArchived(id, annotation.archived, summaries.rows.get(id)?.archived === true);
-      if (query.archived !== undefined && archived !== query.archived) continue;
+      const summaryArchived = summary?.archived === true;
+      const hasExplicitArchived = this.archivedOverrides.has(id) || annotation.archived !== undefined || summaryArchived;
+      if (!this.options.defaultArchiveProbes || hasExplicitArchived) {
+        const archived = this.effectiveArchived(id, annotation.archived, summaryArchived);
+        if (query.archived !== undefined && archived !== query.archived) continue;
+      }
       const thread = await this.read(id, false, summaries, annotation).catch(() => undefined);
       if (!thread) continue;
+      if (query.archived !== undefined && thread.archived !== query.archived) continue;
       rows.push(thread);
       if (queryThreads(rows, query).length >= (query.limit ?? 100)) break;
     }
@@ -374,14 +434,13 @@ export class AntigravityBrain {
     const summaries = preloadedSummaries ?? await this.loadSummaryIndex();
     const summary = summaries.rows.get(id);
     const annotation = preloadedAnnotation ?? await this.readAnnotation(id);
-    const archived = this.effectiveArchived(id, annotation.archived, summary?.archived === true);
     const old = Date.now() - info.mtimeMs > RECENT;
-    const stamp = [info.ino, info.mtimeMs, info.size, old, summaries.stamp, annotation.stamp, this.archiveVersion].join(":");
+    const stamp = [info.ino, info.mtimeMs, info.size, old, summaries.stamp, annotation.stamp, this.archiveVersion, this.options.defaultArchiveProbes ? "1" : "0"].join(":");
     const previous = this.cache.get(id);
     if (!includeTurns && previous?.stamp === stamp) return { ...previous.thread, readOnly: this.descriptor().mode === "readonly" };
     const turns: ConversationTurn[] = [];
     let current: ConversationTurn | undefined;
-    let userSnippet = "", assistantSnippet = "", workspace = "";
+    let firstRawUserInput = "", userSnippet = "", assistantSnippet = "", workspace = "";
     let createdAt = 0, updatedAt = 0, index = 0, state = "completed";
     const stream = createReadStream(file, { end: Math.min(info.size, MAX_TRANSCRIPT) - Number(info.size > 0) });
     for await (const line of lines(stream)) {
@@ -390,6 +449,7 @@ export class AntigravityBrain {
       index++;
       const stepId = String(step.step_index ?? step.id ?? index);
       const rawText = contentText(step.content ?? step.text ?? step.message);
+      if (step.type === "USER_INPUT" && !firstRawUserInput) firstRawUserInput = rawText;
       const cleanText = step.type === "USER_INPUT" ? sanitizeAntigravityText(rawText) : rawText;
       const displayText = step.type === "USER_INPUT" ? (cleanText || rawText) : rawText;
       const time = timestamp(step.created_at ?? step.createdAt);
@@ -432,6 +492,9 @@ export class AntigravityBrain {
     const resolvedTitle = annotation.title || summary?.title || userSnippet.slice(0, 120) || summary?.preview.slice(0, 120) || taskTitle || "Antigravity session";
     const resolvedPreview = [userSnippet, summary?.preview, assistantSnippet].find(c => Boolean(c) && c !== resolvedTitle) ?? "";
     const resolvedCwd = workspace || summary?.workspace || "";
+    const probeDefault = Boolean(this.options.defaultArchiveProbes)
+      && isAutomatedProbeThread(firstRawUserInput || summary?.preview || "", resolvedTitle, resolvedCwd);
+    const archived = this.effectiveArchived(id, annotation.archived, summary?.archived === true, probeDefault);
     const thread = threadFields({
       id,
       name: resolvedTitle,
