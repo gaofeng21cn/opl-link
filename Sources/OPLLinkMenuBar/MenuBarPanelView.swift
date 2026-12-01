@@ -285,25 +285,27 @@ struct MenuBarPanelView: View {
     }
 
     private var harnessesSection: some View {
-        MenuBarCard {
+        let rows = MenuBarStatusLogic.displayHarnesses(from: store.status?.harnesses ?? [])
+        return MenuBarCard {
             HStack {
                 Text("可远程访问的工具")
                     .font(.subheadline.weight(.semibold))
                 Spacer()
-                if let total = store.status?.harnesses.filter({ $0.isEnabled && $0.online }).count {
+                if !rows.isEmpty {
+                    let total = rows.filter { $0.isEnabled && $0.online }.count
                     Text("\(total) 个在线")
                         .font(.caption)
                         .foregroundStyle(MacLinkTheme.muted)
                 }
             }
 
-            if let harnesses = store.status?.harnesses, !harnesses.isEmpty {
+            if !rows.isEmpty {
                 VStack(spacing: 8) {
-                    ForEach(harnesses) { item in
+                    ForEach(rows) { item in
                         HStack(spacing: 8) {
                             VStack(alignment: .leading, spacing: 1) {
                                 HStack(spacing: 6) {
-                                    Text(MenuBarStatusLogic.harnessDisplayName(item))
+                                    Text(item.name)
                                         .font(.subheadline)
                                     if item.isReadOnly {
                                         Text("只读")
@@ -314,7 +316,7 @@ struct MenuBarPanelView: View {
                                             .background(MacLinkTheme.inset, in: Capsule())
                                     }
                                 }
-                                Text(MenuBarStatusLogic.harnessStatusLabel(item))
+                                Text(item.statusLabel)
                                     .font(.caption2)
                                     .foregroundStyle(item.online ? MacLinkTheme.accent : MacLinkTheme.muted)
                                     .lineLimit(1)
@@ -322,7 +324,7 @@ struct MenuBarPanelView: View {
                             Spacer()
                             Toggle(isOn: Binding(
                                 get: { item.isEnabled },
-                                set: { store.toggleHarness(item.id, enabled: $0) }
+                                set: { store.toggleHarnesses(item.harnessIDs, enabled: $0) }
                             )) {
                                 EmptyView()
                             }
@@ -342,12 +344,23 @@ struct MenuBarPanelView: View {
     }
 
     private var pairingAndDevicesSection: some View {
-        MenuBarCard {
+        let devices = store.status?.devices ?? []
+        let onlineCount = devices.filter(\.isConnected).count
+        let subtitle: String = if devices.isEmpty {
+            "当前无已连接设备 · 同账号登录自动发现，免登录时可扫码"
+        } else if onlineCount == devices.count {
+            "当前在线 \(onlineCount) 台设备 · 同账号自动发现，免登录时可扫码"
+        } else if onlineCount > 0 {
+            "当前在线 \(onlineCount) 台（共 \(devices.count) 台已授权）· 同账号自动发现，免登录时可扫码"
+        } else {
+            "当前无在线设备（\(devices.count) 台已授权）· 同账号自动发现，免登录时可扫码"
+        }
+        return MenuBarCard {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("设备与临时配对")
                         .font(.subheadline.weight(.semibold))
-                    Text("已连接 \(store.status?.devices.count ?? 0) 台设备 · 同账号登录自动发现，免登录时可扫码")
+                    Text(subtitle)
                         .font(.caption)
                         .foregroundStyle(MacLinkTheme.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -379,7 +392,7 @@ struct MenuBarPanelView: View {
                 )
             }
 
-            if let devices = store.status?.devices, !devices.isEmpty {
+            if !devices.isEmpty {
                 Divider()
                 if devices.count > 5 {
                     ScrollView {
@@ -394,21 +407,26 @@ struct MenuBarPanelView: View {
     }
 
     private func deviceRows(_ devices: [HostPairedDevice]) -> some View {
-        VStack(spacing: 6) {
-            ForEach(devices) { device in
+        let sorted = devices.sorted { a, b in
+            if a.isConnected != b.isConnected { return a.isConnected }
+            return a.lastSeenAt > b.lastSeenAt
+        }
+        return VStack(spacing: 6) {
+            ForEach(sorted) { device in
+                let isWeb = device.name.localizedCaseInsensitiveContains("web")
                 HStack(spacing: 8) {
-                    Image(systemName: "iphone")
-                        .foregroundStyle(MacLinkTheme.muted)
+                    Image(systemName: isWeb ? "globe" : "iphone")
+                        .foregroundStyle(device.isConnected ? MacLinkTheme.accent : MacLinkTheme.muted)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(device.name)
                             .font(.caption.weight(.medium))
                             .lineLimit(1)
-                        Text("上次连接：" + Self.relativeDate(device.lastSeenAt))
+                        Text(device.isConnected ? "在线" : "上次连接：" + Self.relativeDate(device.lastSeenAt))
                             .font(.caption2)
-                            .foregroundStyle(MacLinkTheme.muted)
+                            .foregroundStyle(device.isConnected ? MacLinkTheme.accent : MacLinkTheme.muted)
                     }
                     Spacer()
-                    Button("断开") {
+                    Button(device.isConnected ? "断开" : "移除") {
                         store.revokeDevice(device.id)
                     }
                     .buttonStyle(.bordered)

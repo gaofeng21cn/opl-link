@@ -347,29 +347,23 @@ export function groupThreads(threads: ThreadSummary[]): ThreadGroup[] {
     const explicitTemp = [t.isTemporaryWorkspace, t.is_temporary_workspace, extra?.isTemporaryWorkspace, extra?.is_temporary_workspace].includes(true);
     const rawPath = firstString([t.workspace, t.cwd]).replace(/\/+$/, "") || "";
     const isProjectless = !canonicalProjectId && (explicitTemp || !rawPath || SCRATCH_PATH_RE.test(rawPath));
-    const isAgyCli = !isProjectless && t.harnessId === "antigravity-cli";
     const scratchFilterId = harnessFilterID(t.harnessId);
     const harnessLabel = temporaryHarnessLabel(scratchFilterId);
     const key = isProjectless
       ? `scratch:${scratchFilterId}`
-      : isAgyCli
-        ? "harness:antigravity-cli"
-        : canonicalProjectId
-          ? `project:${canonicalProjectId}`
-          : `workspace:${rawPath}`;
+      : canonicalProjectId
+        ? `project:${canonicalProjectId}`
+        : `workspace:${rawPath}`;
     let group = map.get(key);
     if (!group) {
       const label = isProjectless
         ? `临时对话 · ${harnessLabel}`
-        : isAgyCli
-          ? "AGY CLI"
-          : (projectLabel || pathBase(canonicalProjectId || rawPath) || "临时对话");
+        : (projectLabel || pathBase(canonicalProjectId || rawPath) || "临时对话");
       group = {
         key,
         label,
-        path: isProjectless || isAgyCli ? "" : rawPath,
+        path: isProjectless ? "" : rawPath,
         isProjectless,
-        ...(isAgyCli ? { isSecondary: true } : {}),
         items: [],
       };
       map.set(key, group);
@@ -552,8 +546,8 @@ export function resolveEffortChoices(
 }
 
 export function describeHarnessModelBehavior(harness: HarnessDescriptor | null | undefined): string {
-  if (harness?.id === "antigravity-cli") return "沿用本机 Antigravity 默认模型";
-  if (harness?.kind === "dsh") return "沿用本机 OPL DSH 默认配置";
+  if (harness?.id === "antigravity-cli" || harness?.kind === "antigravity") return "沿用本机 Antigravity 默认模型";
+  if (harness?.kind === "dsh") return "沿用本机 DSH 默认配置";
   return "沿用本机默认模型";
 }
 

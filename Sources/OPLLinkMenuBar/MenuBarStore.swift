@@ -166,13 +166,21 @@ public final class MenuBarStore: ObservableObject {
     }
 
     public func toggleHarness(_ id: String, enabled: Bool) {
+        toggleHarnesses([id], enabled: enabled)
+    }
+
+    public func toggleHarnesses(_ ids: [String], enabled: Bool) {
         mutate {
             let current = self.status?.config.enabledHarnesses ?? ["codex", "antigravity-cli", "antigravity-desktop", "dsh"]
             var next: [String]
             if enabled {
-                next = current.contains(id) ? current : current + [id]
+                next = current
+                for id in ids where !next.contains(id) {
+                    next.append(id)
+                }
             } else {
-                next = current.filter { $0 != id }
+                let removeSet = Set(ids)
+                next = current.filter { !removeSet.contains($0) }
             }
             try await self.client.setHarnesses(next)
         }

@@ -154,7 +154,7 @@ final class LinkCoreTests: XCTestCase {
         XCTAssertEqual(groups.map(\.title), ["临时对话 · AGY", "临时对话 · Codex", "临时对话 · DSH"])
         XCTAssertEqual(groups[0].conversations.count, 2)
     }
-    func testAgyCliConversationsGroupBelowProjectsAndAboveTemporary() throws {
+    func testAgyCliAndDesktopConversationsShareProjectGroupAboveTemporary() throws {
         let value = try JSONValue.decode(Data(#"""
         {"data":[
           {"id":"desk-proj","cwd":"/work/app","updatedAt":10,"harnessId":"antigravity-desktop","harnessKind":"antigravity"},
@@ -163,8 +163,9 @@ final class LinkCoreTests: XCTestCase {
         ]}
         """#.utf8))
         let groups = WorkspaceGroup.grouped(Conversation.directory(value))
-        XCTAssertEqual(groups.map(\.id), ["workspace:/work/app", "harness:antigravity-cli", "projectless:antigravity"])
-        XCTAssertEqual(groups.map(\.title), ["app", "AGY CLI", "临时对话 · AGY"])
+        XCTAssertEqual(groups.map(\.id), ["workspace:/work/app", "projectless:antigravity"])
+        XCTAssertEqual(groups.map(\.title), ["app", "临时对话 · AGY"])
+        XCTAssertEqual(groups[0].conversations.map(\.id), ["cli-proj", "desk-proj"])
     }
     func testProjectlessAgyLabelUsesHarnessIDWhenKindIsMissing() throws {
         let value = try JSONValue.decode(Data(#"""

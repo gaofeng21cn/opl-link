@@ -388,7 +388,7 @@ export class AntigravityDesktopAdapter extends AdapterEvents {
     this.brain = new AntigravityBrain(this.home, this.descriptor);
   }
   async detect() { return { home: this.home, brain: this.brain.root, found: await this.brain.exists() }; }
-  descriptor = (): HarnessDescriptor => ({ id: "antigravity-desktop", kind: "antigravity", name: "Antigravity 桌面",
+  descriptor = (): HarnessDescriptor => ({ id: "antigravity-desktop", kind: "antigravity", name: "Antigravity",
     mode: "readonly", online: this.online, statusDetail: this.online ? "Desktop transcript reader" : "Antigravity desktop brain not found",
     capabilities: ["listThreads", "readThread", ...WORKSPACE_CAPABILITIES] });
 

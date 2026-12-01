@@ -98,6 +98,19 @@ public struct HostPairedDevice: Codable, Equatable, Identifiable, Sendable {
     public let createdAt: String
     public let lastSeenAt: String
     public let expiresAt: String
+    public let connected: Bool?
+
+    public var isConnected: Bool { connected ?? false }
+}
+
+public struct MenuBarHarnessRow: Equatable, Identifiable, Sendable {
+    public let id: String
+    public let harnessIDs: [String]
+    public let name: String
+    public let isEnabled: Bool
+    public let online: Bool
+    public let isReadOnly: Bool
+    public let statusLabel: String
 }
 
 public struct HostStatusSnapshot: Codable, Equatable, Sendable {
@@ -206,19 +219,63 @@ public enum MenuBarStatusLogic {
         if status.relay.status == "connecting" || status.relay.status == "reconnecting" {
             return "正在连接 OPL Link 中继…"
         }
-        let onlineHarnesses = status.harnesses.filter { $0.isEnabled && $0.online }.count
+        let onlineHarnesses = displayHarnesses(from: status.harnesses).filter { $0.isEnabled && $0.online }.count
         if status.oplApp?.connected == true {
             return "OPL App 协同中 · \(onlineHarnesses) 个工具可远程控制"
         }
         return "手机远程已就绪 · \(onlineHarnesses) 个工具在线"
     }
 
+    public static func displayHarnesses(from harnesses: [HostHarnessItem]) -> [MenuBarHarnessRow] {
+        var order: [String] = []
+        var grouped: [String: [HostHarnessItem]] = [:]
+        for item in harnesses {
+            let key = (item.id == "antigravity-cli" || item.id == "antigravity-desktop" || item.kind == "antigravity") ? "antigravity" : item.id
+            if grouped[key] == nil { order.append(key) }
+            grouped[key, default: []].append(item)
+        }
+        return order.compactMap { key -> MenuBarHarnessRow? in
+            guard let items = grouped[key], let first = items.first else { return nil }
+            let isEnabled = items.contains(where: \.isEnabled)
+            let onlineItems = items.filter { $0.isEnabled && $0.online }
+            let online = !onlineItems.isEmpty
+            let isReadOnly = online && onlineItems.allSatisfy(\.isReadOnly)
+            let name: String = switch key {
+            case "codex": "Codex"
+            case "antigravity": "Antigravity"
+            case "dsh": "DSH"
+            default: first.name
+            }
+            let statusLabel: String
+            if !isEnabled {
+                statusLabel = "已关闭"
+            } else if online {
+                statusLabel = isReadOnly ? "只读实时监听" : "可远程控制"
+            } else {
+                switch key {
+                case "codex": statusLabel = "未检测到 Codex CLI 或服务"
+                case "antigravity": statusLabel = "未检测到 Antigravity 环境"
+                case "dsh": statusLabel = "未检测到 DSH 环境"
+                default: statusLabel = first.statusDetail ?? "离线"
+                }
+            }
+            return MenuBarHarnessRow(
+                id: key,
+                harnessIDs: items.map(\.id),
+                name: name,
+                isEnabled: isEnabled,
+                online: online,
+                isReadOnly: isReadOnly,
+                statusLabel: statusLabel
+            )
+        }
+    }
+
     public static func harnessDisplayName(_ item: HostHarnessItem) -> String {
         switch item.id {
         case "codex": return "Codex"
-        case "antigravity-cli": return "Antigravity CLI"
-        case "antigravity-desktop": return "Antigravity 桌面"
-        case "dsh": return "OPL DSH"
+        case "antigravity-cli", "antigravity-desktop", "antigravity": return "Antigravity"
+        case "dsh": return "DSH"
         default: return item.name
         }
     }
@@ -230,8 +287,7 @@ public enum MenuBarStatusLogic {
         }
         switch item.id {
         case "codex": return "未检测到 Codex CLI 或服务"
-        case "antigravity-cli": return "未检测到 agy 命令"
-        case "antigravity-desktop": return "未检测到桌面会话目录"
+        case "antigravity-cli", "antigravity-desktop", "antigravity": return "未检测到 Antigravity 环境"
         case "dsh": return "未检测到 DSH 环境"
         default: return item.statusDetail ?? "离线"
         }

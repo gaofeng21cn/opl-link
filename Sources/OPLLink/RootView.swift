@@ -560,9 +560,8 @@ struct SettingsSheet: View {
                         LabeledContent(session.deviceName, value: session.connectionStatus)
                         if let peer = session.connection?.remote { LabeledContent("电脑身份", value: peer.fingerprint).font(.subheadline.monospaced()) }
                         if session.multiHarnessSupported {
-                            ForEach(session.harnesses) { harness in
-                                let badge = !harness.online ? (harness.statusDetail ?? "未运行") : (harness.isReadOnly ? "只读监控" : "可操作")
-                                LabeledContent("  \(harness.name)", value: badge).font(.subheadline)
+                            ForEach(unifiedHarnesses(for: session), id: \.id) { item in
+                                LabeledContent("  \(item.name)", value: item.badge).font(.subheadline)
                             }
                         }
                         Button("撤销与\(session.deviceName)的连接", role: .destructive) { revoke = session }
@@ -575,7 +574,7 @@ struct SettingsSheet: View {
                     Button("扫码连接电脑") { dismiss(); Task { try? await Task.sleep(for: .milliseconds(300)); model.connectionSheet = true } }
                 }
                 Section("使用说明") {
-                    Text("任务在电脑上的 Codex、Antigravity 或 OPL DSH 中执行。电脑需开机、联网，并运行 OPL Link Host 或 OPL App。")
+                    Text("任务在电脑上的 Codex、Antigravity 或 DSH 中执行。电脑需开机、联网，并运行 OPL Link Host 或 OPL App。")
                     Text("已读过的对话会在手机本地加密缓存以实现秒开，但一切更新与写入仍以在线电脑为唯一权威。")
                     Text("此版本没有远程推送。离开 App 后的进展，回到 App 即可同步查看。")
                 }.font(.subheadline).foregroundStyle(LinkTheme.muted)
@@ -614,6 +613,27 @@ struct SettingsSheet: View {
             return session.online && !session.demo ? pathLabel(session.transportEvidence?.selectedTransport) : session.connectionStatus
         }
         return model.activeSessions.isEmpty ? "尚未连接" : "\(model.connectedCount) 台已连接"
+    }
+    private func unifiedHarnesses(for session: HostSession) -> [(id: String, name: String, badge: String)] {
+        var order: [String] = []
+        var grouped: [String: [HarnessInfo]] = [:]
+        for harness in session.harnesses {
+            let key = (harness.id == "antigravity-cli" || harness.id == "antigravity-desktop" || harness.kind == "antigravity") ? "antigravity" : harness.id
+            if grouped[key] == nil { order.append(key) }
+            grouped[key, default: []].append(harness)
+        }
+        return order.compactMap { key in
+            guard let items = grouped[key], let first = items.first else { return nil }
+            let onlineItems = items.filter(\.online)
+            let badge: String = if onlineItems.isEmpty {
+                first.statusDetail ?? "未运行"
+            } else if onlineItems.allSatisfy(\.isReadOnly) {
+                "只读监控"
+            } else {
+                "可操作"
+            }
+            return (id: key, name: first.displayName, badge: badge)
+        }
     }
     private func pathLabel(_ path: String?) -> String {
         switch path {

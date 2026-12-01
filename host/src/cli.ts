@@ -12,7 +12,7 @@ import { AntigravityCliAdapter } from "./adapters/antigravity-cli.js";
 import { AntigravityDesktopAdapter } from "./adapters/antigravity-desktop.js";
 import { CodexAdapter } from "./adapters/codex.js";
 import { DshAdapter } from "./adapters/dsh.js";
-import { createLinkCompanion, projectDevice, readDeviceState } from "./companion.js";
+import { createLinkCompanion, EPHEMERAL_IDLE_TTL, isEphemeralDevice, projectDevice, readDeviceState } from "./companion.js";
 import { HOST_HARNESS_IDS, loadHostConfig, normalizeHostConfig, saveHostConfig, type HostConfig } from "./config.js";
 import { createControlServer, invokeControl, invokePrivateSocket } from "./control.js";
 import { authorizeLinkHost, CREDENTIAL_FILE, createLinkInternet, loginGatewayForHost, relayOrigin } from "./internet.js";
@@ -412,7 +412,11 @@ async function status(config: Config, live: boolean) {
     offlineAccountStatus(config.directory), readBuildInfo()
   ]);
   const remoteEnabled = !config.localOnly && settings.remoteEnabled;
-  const devices = state?.devices.filter(device => !device.revokedAt && Date.parse(device.expiresAt) > Date.now()).map(projectDevice) ?? [];
+  const nowMs = Date.now();
+  const devices = state?.devices
+    .filter(device => !device.revokedAt && Date.parse(device.expiresAt) > nowMs
+      && !(isEphemeralDevice(device) && nowMs - Date.parse(device.lastSeenAt) > EPHEMERAL_IDLE_TTL))
+    .map(device => projectDevice(device, false)) ?? [];
   return { running: false, ready: false, dataDir: config.directory, cwd, hostName: process.env.OPL_LINK_HOST_NAME || hostname(), ...buildInfo,
     direct: null, remoteEnabled, config: settings, service, account: {
     ...account, ...(settings.accountEmail ? { email: settings.accountEmail } : {})

@@ -186,7 +186,7 @@ test("normalizeModels, supportsHarnessModels and resolveEffortChoices respect ha
   assert.equal(supportsHarnessModels(harnesses[3]), false);
 
   assert.equal(describeHarnessModelBehavior(harnesses[1]), "沿用本机 Antigravity 默认模型");
-  assert.equal(describeHarnessModelBehavior(harnesses[3]), "沿用本机 OPL DSH 默认配置");
+  assert.equal(describeHarnessModelBehavior(harnesses[3]), "沿用本机 DSH 默认配置");
   assert.equal(formatHarnessShortName(harnesses[1]), "AGY");
 
   assert.deepEqual(harnessFilterOptions(harnesses).map(option => option.id), ["codex", "antigravity", "dsh"]);
@@ -218,19 +218,18 @@ test("groupTurnItems collapses consecutive reasoning and tool items without reor
   assert.equal(segments[2].kind, "assistant");
 });
 
-test("groupThreads places AGY CLI below projects and merges AGY temporary conversations", () => {
+test("groupThreads unifies Antigravity conversations by project and merges AGY temporary conversations", () => {
   const threads: ThreadSummary[] = [
-    { id: "desk-proj", name: "Desktop Project", preview: "", cwd: "/work/app", workspace: "/work/app", createdAt: 1, updatedAt: 10, archived: false, status: { type: "idle" }, harnessId: "antigravity-desktop", harnessKind: "antigravity", harnessName: "Antigravity 桌面", readOnly: true },
-    { id: "cli-proj", name: "CLI Task", preview: "", cwd: "/work/app", workspace: "/work/app", createdAt: 1, updatedAt: 90, archived: false, status: { type: "idle" }, harnessId: "antigravity-cli", harnessKind: "antigravity", harnessName: "Antigravity CLI", readOnly: false },
-    { id: "desk-tmp", name: "Desk Temp", preview: "", cwd: "", workspace: "", createdAt: 1, updatedAt: 50, archived: false, status: { type: "idle" }, harnessId: "antigravity-desktop", harnessKind: "antigravity", harnessName: "Antigravity 桌面", readOnly: true },
-    { id: "cli-tmp", name: "CLI Temp", preview: "", cwd: "/tmp/probe", workspace: "/tmp/probe", createdAt: 1, updatedAt: 80, archived: false, status: { type: "idle" }, harnessId: "antigravity-cli", harnessKind: "antigravity", harnessName: "Antigravity CLI", readOnly: false },
+    { id: "desk-proj", name: "Desktop Project", preview: "", cwd: "/work/app", workspace: "/work/app", createdAt: 1, updatedAt: 10, archived: false, status: { type: "idle" }, harnessId: "antigravity-desktop", harnessKind: "antigravity", harnessName: "Antigravity", readOnly: true },
+    { id: "cli-proj", name: "CLI Task", preview: "", cwd: "/work/app", workspace: "/work/app", createdAt: 1, updatedAt: 90, archived: false, status: { type: "idle" }, harnessId: "antigravity-cli", harnessKind: "antigravity", harnessName: "Antigravity", readOnly: false },
+    { id: "desk-tmp", name: "Desk Temp", preview: "", cwd: "", workspace: "", createdAt: 1, updatedAt: 50, archived: false, status: { type: "idle" }, harnessId: "antigravity-desktop", harnessKind: "antigravity", harnessName: "Antigravity", readOnly: true },
+    { id: "cli-tmp", name: "CLI Temp", preview: "", cwd: "/tmp/probe", workspace: "/tmp/probe", createdAt: 1, updatedAt: 80, archived: false, status: { type: "idle" }, harnessId: "antigravity-cli", harnessKind: "antigravity", harnessName: "Antigravity", readOnly: false },
   ];
   const groups = groupThreads(threads);
-  assert.deepEqual(groups.map(g => g.key), ["workspace:/work/app", "harness:antigravity-cli", "scratch:antigravity"]);
-  assert.equal(groups[1].label, "AGY CLI");
-  assert.equal(groups[1].isSecondary, true);
-  assert.equal(groups[2].label, "临时对话 · AGY");
-  assert.deepEqual(groups[2].items.map(t => t.id), ["cli-tmp", "desk-tmp"]);
+  assert.deepEqual(groups.map(g => g.key), ["workspace:/work/app", "scratch:antigravity"]);
+  assert.deepEqual(groups[0].items.map(t => t.id), ["cli-proj", "desk-proj"]);
+  assert.equal(groups[1].label, "临时对话 · AGY");
+  assert.deepEqual(groups[1].items.map(t => t.id), ["cli-tmp", "desk-tmp"]);
 });
 
 test("canArchiveThread allows Codex and readonly DSH with setArchived capability", () => {

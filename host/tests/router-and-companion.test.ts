@@ -240,3 +240,41 @@ test("Noise loopback routes gzip in chunks, raw ranges, upload integrity and dur
   assert.equal((await http(loop, "GET", "/bootstrap", undefined, token)).status, 401);
 });
 
+test("ephemeral Web sessions track live connection state and auto-prune after disconnect", async t => {
+  const cwd = await temporary(t);
+  const dataDir = join(cwd, "data");
+  await mkdir(dataDir, { mode: 0o700 });
+  let clock = 1_700_000_000_000;
+  const router = new MultiHarnessRouter([new Harness("codex", [])], cwd);
+  const companion = await createLinkCompanion({
+    hostCore: router,
+    dataDir,
+    internet,
+    hostName: "fixture",
+    now: () => clock,
+    ephemeralIdleMs: 120,
+  });
+  const loop = new LinkLoopback({ context: peer, handle: (...args) => companion.handle(...args) });
+  t.after(async () => { loop.closeAll(); await companion.close(); });
+
+  const webClaim = await http(loop, "POST", "/account/claim", { deviceName: "OPL Link Web" });
+  assert.equal(webClaim.status, 200);
+  const token = webClaim.json.token;
+
+  const eventId = randomUUID();
+  await loop.call({ op: "http.open", id: eventId, port: LINK_VIRTUAL_PORT, method: "GET",
+    path: "/api/link/events", headers: [["authorization", "Bearer " + token]] });
+  await loop.call({ op: "http.read", id: eventId });
+
+  const whileConnected = companion.readDevices().devices;
+  assert.equal(whileConnected.length, 1);
+  assert.equal(whileConnected[0].name, "OPL Link Web");
+  assert.equal(whileConnected[0].connected, true);
+
+  await loop.call({ op: "close", id: eventId });
+  assert.equal(companion.readDevices().devices[0]?.connected, false);
+
+  clock += 200;
+  assert.equal(companion.readDevices().devices.length, 0);
+});
+

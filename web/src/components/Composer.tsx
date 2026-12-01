@@ -74,7 +74,7 @@ export function Composer({
       <div className="readonly-card">
         <div className="readonly-copy">
           <IconEye className="muted-icon" />
-          <span>当前为 Antigravity 桌面端只读会话，可实时查看进展，不支持直接注入回复。</span>
+          <span>当前为只读会话，可实时查看进展，不支持直接注入回复。</span>
         </div>
         {agyCliOnline && (
           <button
@@ -83,7 +83,7 @@ export function Composer({
             disabled={submitting}
             onClick={onHandoff}
           >
-            {submitting ? "正在接力…" : "用 Antigravity CLI 接力继续"}
+            {submitting ? "正在接力…" : "接力继续对话"}
           </button>
         )}
       </div>
@@ -109,10 +109,17 @@ export function Composer({
       ? `深度思考 · 默认（${formatEffortLabel(effortInfo.defaultEffort)}）`
       : "深度思考 · 默认";
 
+  const harnessDisplayName = (h: Pick<HarnessDescriptor, "id" | "name"> | null | undefined) => {
+    if (!h) return "电脑引擎";
+    if (h.id === "codex") return "Codex";
+    if (h.id === "antigravity-cli" || h.id === "antigravity-desktop" || h.id === "antigravity") return "Antigravity";
+    if (h.id === "dsh") return "DSH";
+    return h.name;
+  };
   const harnessShort = activeHarness ? formatHarnessShortName(activeHarness) : "选择引擎";
   const placeholder = activeTurnRunning
     ? "任务进行中，输入补充指令…"
-    : `向 ${activeHarness?.name ?? "电脑引擎"} 发送指令…`;
+    : `向 ${harnessDisplayName(activeHarness)} 发送指令…`;
 
   return (
     <div className={`composer-card${mode === "centered" ? " is-centered" : ""}`}>
@@ -167,7 +174,7 @@ export function Composer({
                     >
                       <span className="popover-item-check">{chosen ? <IconCheck /> : null}</span>
                       <span className="popover-item-body">
-                        <span className="popover-item-title">{h.name}</span>
+                        <span className="popover-item-title">{harnessDisplayName(h)}</span>
                         <span className="popover-item-desc">
                           {supportsHarnessModels(h) ? "支持指定模型与思考深度" : describeHarnessModelBehavior(h)}
                         </span>
@@ -178,7 +185,7 @@ export function Composer({
               </div>
             </>
           ) : (
-            <span className="tool-chip" title={`当前对话绑定引擎：${activeHarness?.name ?? "默认"}`}>
+            <span className="tool-chip" title={`当前对话绑定引擎：${harnessDisplayName(activeHarness)}`}>
               <IconTerminal />
               <span>{harnessShort}</span>
             </span>

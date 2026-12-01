@@ -71,7 +71,7 @@ final class AppModel {
                 let hostName = session.connection?.remote.flatMap { peer in
                     discoveredGatewayHosts.first(where: { $0.id == peer.hostDeviceID }).map(gatewayHostDisplayName)
                 } ?? session.deviceName
-                let label = hostCount > 1 ? "\(hostName) · \(harness.name)" : harness.name
+                let label = hostCount > 1 ? "\(hostName) · \(harness.displayName)" : harness.displayName
                 return LaunchTarget(session: session, harness: harness, label: label)
             }
         }

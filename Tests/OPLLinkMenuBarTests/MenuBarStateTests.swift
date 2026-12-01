@@ -224,6 +224,31 @@ final class MenuBarStateTests: XCTestCase {
         XCTAssertLessThanOrEqual(size.height, 640)
     }
 
+    func testDisplayHarnessesUnifiesAntigravityAndUsesDSHName() {
+        let items = [
+            HostHarnessItem(id: "codex", kind: "codex", name: "Codex", mode: "readwrite", online: true, enabled: true, statusDetail: nil, capabilities: nil),
+            HostHarnessItem(id: "antigravity-cli", kind: "antigravity", name: "Antigravity CLI", mode: "readwrite", online: true, enabled: true, statusDetail: nil, capabilities: nil),
+            HostHarnessItem(id: "antigravity-desktop", kind: "antigravity", name: "Antigravity 桌面", mode: "readonly", online: true, enabled: true, statusDetail: nil, capabilities: nil),
+            HostHarnessItem(id: "dsh", kind: "dsh", name: "OPL DSH", mode: "readwrite", online: true, enabled: true, statusDetail: nil, capabilities: nil),
+        ]
+        let rows = MenuBarStatusLogic.displayHarnesses(from: items)
+        XCTAssertEqual(rows.map(\.id), ["codex", "antigravity", "dsh"])
+        XCTAssertEqual(rows.map(\.name), ["Codex", "Antigravity", "DSH"])
+        XCTAssertEqual(rows[1].harnessIDs, ["antigravity-cli", "antigravity-desktop"])
+        XCTAssertFalse(rows[1].isReadOnly)
+        XCTAssertEqual(rows[1].statusLabel, "可远程控制")
+
+        let readOnlyItems = [
+            HostHarnessItem(id: "antigravity-cli", kind: "antigravity", name: "Antigravity", mode: "readonly", online: false, enabled: true, statusDetail: nil, capabilities: nil),
+            HostHarnessItem(id: "antigravity-desktop", kind: "antigravity", name: "Antigravity", mode: "readonly", online: true, enabled: true, statusDetail: nil, capabilities: nil),
+        ]
+        let readOnlyRows = MenuBarStatusLogic.displayHarnesses(from: readOnlyItems)
+        XCTAssertEqual(readOnlyRows.count, 1)
+        XCTAssertTrue(readOnlyRows[0].online)
+        XCTAssertTrue(readOnlyRows[0].isReadOnly)
+        XCTAssertEqual(readOnlyRows[0].statusLabel, "只读实时监听")
+    }
+
     @MainActor
     func testMenuBarPanelViewHeightTracksContentWithoutFixedFrame() {
         let store = MenuBarStore(autoStart: false)

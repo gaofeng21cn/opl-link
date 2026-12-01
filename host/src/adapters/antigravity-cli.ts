@@ -34,7 +34,7 @@ export class AntigravityCliAdapter extends AdapterEvents {
   }
   descriptor = (): HarnessDescriptor => {
     const write = Boolean(this.binary);
-    return { id: "antigravity-cli", kind: "antigravity", name: "Antigravity CLI", mode: write ? "readwrite" : "readonly",
+    return { id: "antigravity-cli", kind: "antigravity", name: "Antigravity", mode: write ? "readwrite" : "readonly",
       online: write || this.available, statusDetail: this.statusDetail,
       capabilities: write ? [...CAPABILITIES] : ["listThreads", "readThread", ...WORKSPACE_CAPABILITIES] };
   };

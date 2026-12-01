@@ -26,15 +26,15 @@ struct ConversationScreen: View {
         if let conversation, model.multiHarnessSupported {
             let hID = conversation.harnessID ?? "codex"
             if conversation.readOnly {
-                let hName = conversation.harnessName ?? model.harness(for: conversation)?.name ?? "Antigravity 桌面"
+                let hName = model.harness(for: conversation)?.displayName ?? "Antigravity"
                 return "\(model.deviceName) · \(hName) · 只读"
             }
             if hID != "codex" {
-                let hName = conversation.harnessName ?? model.harness(for: conversation)?.name ?? hID
+                let hName = model.harness(for: conversation)?.displayName ?? conversation.harnessName ?? hID
                 return "\(model.deviceName) · \(hName) · \(stateLabel)"
             }
         } else if conversation == nil, model.multiHarnessSupported, let active = model.activeHarness, active.id != "codex" {
-            return "\(model.deviceName) · \(active.name) · \(stateLabel)"
+            return "\(model.deviceName) · \(active.displayName) · \(stateLabel)"
         }
         return "\(model.deviceName) · \(stateLabel)"
     }
@@ -146,7 +146,7 @@ struct ConversationScreen: View {
                 Menu {
                     Button { Task { await model.refresh() } } label: { Label("刷新对话", systemImage: "arrow.clockwise") }
                     if model.canHandoffToAgyCLI {
-                        Button { Task { await model.handoffToAntigravityCLI() } } label: { Label("用 Antigravity CLI 接力", systemImage: "arrow.triangle.branch") }
+                        Button { Task { await model.handoffToAntigravityCLI() } } label: { Label("接力继续对话", systemImage: "arrow.triangle.branch") }
                     }
                     if !model.writableHarnesses.isEmpty {
                         Button { model.newConversation() } label: { Label("新对话", systemImage: "square.and.pencil") }
@@ -188,7 +188,7 @@ struct ConversationScreen: View {
             Text("接下来，做点什么？").font(.largeTitle.bold())
             Text("沿用电脑当前的工作环境。\n你可以发送说明，也可以附上材料。").font(.body).foregroundStyle(LinkTheme.muted).lineSpacing(5)
             if !model.deviceName.isEmpty {
-                let labelText = if model.multiHarnessSupported, let harnessName = model.activeHarness?.name {
+                let labelText = if model.multiHarnessSupported, let harnessName = model.activeHarness?.displayName {
                     "\(model.deviceName) · \(harnessName)"
                 } else {
                     model.deviceName
@@ -210,8 +210,8 @@ struct ConversationScreen: View {
             HStack(spacing: 10) {
                 Image(systemName: "eye").foregroundStyle(LinkTheme.muted)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Antigravity 桌面会话 · 只读监控").font(.subheadline.weight(.medium))
-                    Text("可实时查看进度与文件产物；发送消息请使用 Antigravity CLI。").font(.caption).foregroundStyle(LinkTheme.muted)
+                    Text("Antigravity 只读会话").font(.subheadline.weight(.medium))
+                    Text("可实时查看进度与文件产物；如需继续发送消息，可一键接力。").font(.caption).foregroundStyle(LinkTheme.muted)
                 }
                 Spacer()
                 if model.canHandoffToAgyCLI {
@@ -219,7 +219,7 @@ struct ConversationScreen: View {
                         Task { await model.handoffToAntigravityCLI() }
                     } label: {
                         if model.sending { ProgressView().controlSize(.small) }
-                        else { Text("CLI 接力").font(.subheadline.weight(.semibold)) }
+                        else { Text("接力继续").font(.subheadline.weight(.semibold)) }
                     }
                     .buttonStyle(.borderedProminent)
                     .foregroundStyle(LinkTheme.onAccent)
@@ -297,7 +297,7 @@ struct ConversationScreen: View {
     }
     private var composerPlaceholder: String {
         if model.multiHarnessSupported, let active = model.activeHarness, active.id != "codex" {
-            return "给电脑上的 \(active.name) 发消息…"
+            return "给电脑上的 \(active.displayName) 发消息…"
         }
         return "给电脑上的 OPL App 发消息…"
     }

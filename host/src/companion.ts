@@ -18,6 +18,7 @@ export const DEVICE_STATE = "link-host-devices.json";
 const FEATURES = ["readThreadWindow", "readThreadSlim", "gzipResponse", "multiHarness"];
 const PAIR_TTL = 120_000;
 const DEVICE_TTL = 30 * 24 * 60 * 60_000;
+export const EPHEMERAL_IDLE_TTL = 30_000;
 const MAX_RESPONSE = 64 * 1024 * 1024;
 const MAX_BODY = 70 * 1024 * 1024;
 const compress = promisify(gzip);
@@ -32,14 +33,20 @@ export interface LinkInternet {
 }
 interface Device {
   id: string; name: string; createdAt: string; lastSeenAt: string; expiresAt: string; tokenHash: string;
-  remotePeerId?: string; remotePeerKey?: string; revokedAt?: string;
+  remotePeerId?: string; remotePeerKey?: string; revokedAt?: string; ephemeral?: boolean;
 }
 interface Reservation { hash: string; result?: Promise<unknown>; unknown?: boolean }
 interface Stream { device: Device; timer?: NodeJS.Timeout; bytes: number; events: boolean }
 interface Pairing { expiresAt: number; remote: boolean }
 interface State { schema: "opl_link_host_devices.v1"; hostId: string; devices: Device[]; operations: { key: string; hash: string }[] }
 
-export const projectDevice = ({ tokenHash: _, remotePeerKey: __, ...device }: Device) => device;
+export function isEphemeralDevice(device: Pick<Device, "name" | "ephemeral">): boolean {
+  return device.ephemeral === true || device.name.trim().toLowerCase() === "opl link web";
+}
+
+export const projectDevice = ({ tokenHash: _, remotePeerKey: __, ...device }: Device, connected?: boolean): Omit<Device, "tokenHash" | "remotePeerKey"> & { connected?: boolean } => (
+  connected === undefined ? device : { ...device, connected }
+);
 
 async function readJson(req: LinkRequest, max = 16 * 1024): Promise<Fields> {
   const chunks: Buffer[] = [];
@@ -89,9 +96,9 @@ export async function readDeviceState(dataDir: string): Promise<State | undefine
   return value as unknown as State;
 }
 
-export async function createLinkCompanion({ hostCore, dataDir, now = Date.now, heartbeatMs = 15_000,
+export async function createLinkCompanion({ hostCore, dataDir, now = Date.now, heartbeatMs = 15_000, ephemeralIdleMs = EPHEMERAL_IDLE_TTL,
   direct, internet, hostName = hostname() }: {
-  hostCore: MultiHarnessRouter; dataDir: string; now?: () => number; heartbeatMs?: number;
+  hostCore: MultiHarnessRouter; dataDir: string; now?: () => number; heartbeatMs?: number; ephemeralIdleMs?: number;
   direct?: { endpoint: string; debugLoopback?: boolean }; internet?: LinkInternet; hostName?: string;
 }) {
   await privateDirectory(dataDir);
@@ -107,6 +114,7 @@ export async function createLinkCompanion({ hostCore, dataDir, now = Date.now, h
   const pairs = new Map<string, Pairing>();
   const accountClaims = new Map<string, Promise<unknown>>();
   const streams = new Map<LinkResponse, Stream>();
+  const cleanupTimers = new Map<string, NodeJS.Timeout>();
   const uploads = await LinkUploads.open(join(dataDir, "uploads"), now);
   const capabilities = [...LINK_METHODS, ...FEATURES];
   let closed = false;
@@ -118,7 +126,54 @@ export async function createLinkCompanion({ hostCore, dataDir, now = Date.now, h
     writes = writes.catch(() => {}).then(() => writePrivateJson(join(dataDir, DEVICE_STATE), data));
     return writes;
   }
-  try { if (!state) await persist(); }
+  function isDeviceConnected(id: string) {
+    for (const [res, stream] of streams) {
+      if (stream.events && stream.device.id === id && !res.destroyed && !res.writableEnded) return true;
+    }
+    return false;
+  }
+  function cancelCleanup(id: string) {
+    const timer = cleanupTimers.get(id);
+    if (timer) { clearTimeout(timer); cleanupTimers.delete(id); }
+  }
+  function removeDeviceRecord(id: string) {
+    cancelCleanup(id);
+    if (!devices.delete(id)) return false;
+    for (const key of operations.keys()) if (key.startsWith(id + ":")) operations.delete(key);
+    return true;
+  }
+  function pruneStaleEphemeralDevices(): boolean {
+    let pruned = false;
+    const cutoff = now() - ephemeralIdleMs;
+    for (const [id, device] of devices) {
+      if (device.revokedAt || !isEphemeralDevice(device) || isDeviceConnected(id)) continue;
+      const lastSeen = Date.parse(device.lastSeenAt);
+      if (!Number.isFinite(lastSeen) || lastSeen <= cutoff) {
+        if (removeDeviceRecord(id)) pruned = true;
+      }
+    }
+    return pruned;
+  }
+  function scheduleEphemeralCleanup(device: Device) {
+    if (closed || !isEphemeralDevice(device) || isDeviceConnected(device.id)) return;
+    cancelCleanup(device.id);
+    const timer = setTimeout(() => {
+      cleanupTimers.delete(device.id);
+      if (closed) return;
+      const current = devices.get(device.id);
+      if (!current || current.revokedAt || isDeviceConnected(device.id)) return;
+      const lastSeen = Date.parse(current.lastSeenAt);
+      if (Number.isFinite(lastSeen) && now() - lastSeen < ephemeralIdleMs) {
+        scheduleEphemeralCleanup(current);
+        return;
+      }
+      if (removeDeviceRecord(device.id)) void persist().catch(() => {});
+    }, Math.max(50, ephemeralIdleMs));
+    timer.unref();
+    cleanupTimers.set(device.id, timer);
+  }
+  const prunedOnStart = pruneStaleEphemeralDevices();
+  try { if (!state || prunedOnStart) await persist(); }
   catch (error) { await uploads.close(); throw error; }
 
   function deviceActive(device: Device) {
@@ -131,6 +186,7 @@ export async function createLinkCompanion({ hostCore, dataDir, now = Date.now, h
     if (!device || (device.remotePeerId ? !peer || (internet && !internet.isRemoteAccessEnabled()) ||
       peer.peerDeviceId !== device.remotePeerId || peer.peerIdentityKey !== device.remotePeerKey : peer)) throw unauthenticated();
     device.lastSeenAt = new Date(now()).toISOString();
+    cancelCleanup(device.id);
     return device;
   }
   async function createPairing() {
@@ -155,10 +211,10 @@ export async function createLinkCompanion({ hostCore, dataDir, now = Date.now, h
   }
 
   async function issueDevice(name: string, peer?: PeerContext, prior?: Device) {
+    pruneStaleEphemeralDevices();
     for (const [id, device] of devices) {
       if (id !== prior?.id && !deviceActive(device) && !device.revokedAt) {
-        devices.delete(id);
-        for (const key of operations.keys()) if (key.startsWith(id + ":")) operations.delete(key);
+        removeDeviceRecord(id);
       }
     }
     if (!prior && [...devices.values()].filter(device => deviceActive(device)).length >= 32) {
@@ -166,10 +222,13 @@ export async function createLinkCompanion({ hostCore, dataDir, now = Date.now, h
     }
     const token = randomBytes(32).toString("base64url");
     const date = new Date(now()).toISOString();
+    const ephemeral = isEphemeralDevice({ name, ephemeral: prior?.ephemeral });
     const device: Device = { id: prior?.id ?? randomUUID(), name, createdAt: prior?.createdAt ?? date, lastSeenAt: date,
       expiresAt: new Date(now() + DEVICE_TTL).toISOString(), tokenHash: sha256(token),
+      ...(ephemeral ? { ephemeral: true } : {}),
       ...(peer ? { remotePeerId: peer.peerDeviceId, remotePeerKey: peer.peerIdentityKey } : {}) };
     devices.set(device.id, device);
+    if (ephemeral) scheduleEphemeralCleanup(device);
     if (prior) for (const [res, stream] of streams) if (stream.device === prior) closeStream(res, true);
     try { await persist(); }
     catch (error) { if (prior) devices.set(prior.id, prior); else devices.delete(device.id); throw error; }
@@ -208,10 +267,14 @@ export async function createLinkCompanion({ hostCore, dataDir, now = Date.now, h
     clearInterval(stream.timer);
     streams.delete(res);
     if (abort) res.destroy();
+    if (stream.events && !closed && deviceActive(stream.device)) {
+      scheduleEphemeralCleanup(stream.device);
+    }
   }
   async function revokeDevice(id: string, relay = true) {
     const device = devices.get(id);
     if (!device) return { id, revoked: true };
+    cancelCleanup(id);
     device.revokedAt = new Date(now()).toISOString();
     for (const [res, stream] of streams) if (stream.device.id === id) closeStream(res, true);
     for (const key of operations.keys()) if (key.startsWith(id + ":")) operations.delete(key);
@@ -221,8 +284,13 @@ export async function createLinkCompanion({ hostCore, dataDir, now = Date.now, h
     return { id, revoked: true };
   }
   function readDevices() {
+    if (pruneStaleEphemeralDevices()) void persist().catch(() => {});
+    const active = [...devices.values()]
+      .filter(device => deviceActive(device))
+      .map(device => projectDevice(device, isDeviceConnected(device.id)))
+      .sort((a, b) => Number(Boolean(b.connected)) - Number(Boolean(a.connected)) || (Date.parse(b.lastSeenAt) - Date.parse(a.lastSeenAt)));
     return { schema: LINK_SCHEMA, host, endpoint: endpoint?.href ?? null, internet: internet?.status() ?? { status: "disabled", enabled: false },
-      devices: [...devices.values()].filter(device => deviceActive(device)).map(projectDevice) };
+      devices: active };
   }
 
   async function scope(payload: Fields, harnessId: string): Promise<UploadScope> {
@@ -293,10 +361,14 @@ export async function createLinkCompanion({ hostCore, dataDir, now = Date.now, h
     }
   }
   function events(res: LinkResponse, device: Device) {
+    cancelCleanup(device.id);
     res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform", "x-accel-buffering": "no" });
     const timer = setInterval(() => {
       if (!deviceActive(device)) { closeStream(res); res.end(); }
-      else frame(res, ": heartbeat\n\n");
+      else {
+        device.lastSeenAt = new Date(now()).toISOString();
+        frame(res, ": heartbeat\n\n");
+      }
     }, heartbeatMs);
     timer.unref();
     streams.set(res, { device, timer, bytes: 0, events: true });
@@ -408,6 +480,8 @@ export async function createLinkCompanion({ hostCore, dataDir, now = Date.now, h
   async function close() {
     closed = true;
     pairs.clear();
+    for (const timer of cleanupTimers.values()) clearTimeout(timer);
+    cleanupTimers.clear();
     hostCore.off("event", onEvent);
     for (const res of streams.keys()) closeStream(res, true);
     await Promise.all([...accountClaims.values()].map(claim => claim.catch(() => {})));

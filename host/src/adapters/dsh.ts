@@ -106,7 +106,7 @@ export class DshAdapter extends AdapterEvents {
     this.hasSessions = (await stat(this.root).catch(() => undefined))?.isDirectory() === true;
     return { binary: this.binary ?? null, home: this.home, sessions: this.root, found: this.hasSessions };
   }
-  descriptor = (): HarnessDescriptor => ({ id: "dsh", kind: "dsh", name: "OPL DSH",
+  descriptor = (): HarnessDescriptor => ({ id: "dsh", kind: "dsh", name: "DSH",
     mode: this.binary ? "readwrite" : "readonly", online: Boolean(this.binary) || this.hasSessions,
     statusDetail: this.binary ? "DSH headless available" : "dsh CLI not found",
     capabilities: this.binary ? [...CAPABILITIES, "startTurn", "interruptTurn"] : [...CAPABILITIES] });
