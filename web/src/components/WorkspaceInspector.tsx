@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { ArtifactSummary, GitSummary, LinkAPI, WorkspaceEntry, WorkspaceFile } from "../protocol/index.ts";
-import { IconArrowLeft, IconChevronRight, IconFile, IconFolder, IconX } from "./Icons.tsx";
+import { IconArrowLeft, IconChevronRight, IconDownload, IconFile, IconFolder, IconX } from "./Icons.tsx";
 import { MarkdownView } from "./MarkdownView.tsx";
 
 interface WorkspaceInspectorProps {
@@ -21,6 +21,7 @@ export function WorkspaceInspector({ open, api, threadId, harnessId, artifacts, 
   const [selectedFile, setSelectedFile] = useState<WorkspaceFile | null>(null);
   const [git, setGit] = useState<GitSummary | null>(null);
   const [busy, setBusy] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -64,6 +65,30 @@ export function WorkspaceInspector({ open, api, threadId, harnessId, artifacts, 
       setError(err instanceof Error ? err.message : "无法读取文件");
     } finally {
       setBusy(false);
+    }
+  };
+
+  const downloadFile = async (file: WorkspaceFile) => {
+    if (!api || !threadId || downloading) return;
+    setDownloading(true);
+    setError(null);
+    let url = "";
+    try {
+      const downloaded = await api.downloadWorkspaceFile(threadId, file.relativePath, harnessId);
+      const buffer = new Uint8Array(downloaded.bytes).buffer;
+      const blob = new Blob([buffer], { type: "application/octet-stream" });
+      url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = file.name || "download";
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "下载文件失败");
+    } finally {
+      if (url) URL.revokeObjectURL(url);
+      setDownloading(false);
     }
   };
 
@@ -137,11 +162,33 @@ export function WorkspaceInspector({ open, api, threadId, harnessId, artifacts, 
                       <IconArrowLeft />
                       <span>返回列表</span>
                     </button>
-                    <span className="badge tabular">{selectedFile.sizeBytes} B</span>
+                    <div className="inspector-bar-actions">
+                      <span className="badge tabular">{selectedFile.sizeBytes} B</span>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-subtle"
+                        disabled={downloading}
+                        onClick={() => void downloadFile(selectedFile)}
+                      >
+                        <IconDownload />
+                        <span>{downloading ? "下载中…" : "下载"}</span>
+                      </button>
+                    </div>
                   </div>
                   <strong className="inspector-filepath">{selectedFile.relativePath}</strong>
                   {selectedFile.binary ? (
-                    <p className="conv-subtitle">二进制文件暂不提供文本预览，请在桌面端查看。</p>
+                    <div className="binary-file-notice">
+                      <p className="conv-subtitle">二进制文件暂不提供文本预览，可直接下载到本地查看。</p>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        disabled={downloading}
+                        onClick={() => void downloadFile(selectedFile)}
+                      >
+                        <IconDownload />
+                        <span>{downloading ? "正在下载…" : "下载文件"}</span>
+                      </button>
+                    </div>
                   ) : selectedFile.name.toLowerCase().endsWith(".md") ? (
                     <div className="msg-assistant">
                       <MarkdownView text={selectedFile.content} />

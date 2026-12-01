@@ -5,8 +5,19 @@ import {
   resolveEffortChoices, supportsHarnessModels, type ModelChoice,
 } from "../ui-helpers.ts";
 import {
-  IconArrowUp, IconBrain, IconCheck, IconChevronDown, IconCpu, IconEye, IconSliders, IconStop, IconTerminal,
+  IconArrowUp, IconBrain, IconCheck, IconChevronDown, IconCpu, IconEye, IconFolder, IconPaperclip, IconSliders, IconStop, IconTerminal, IconX,
 } from "./Icons.tsx";
+
+export interface ProjectDirectoryOption {
+  path: string;
+  label: string;
+}
+
+function formatAttachmentBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 interface ComposerProps {
   mode: "centered" | "docked";
@@ -29,6 +40,12 @@ interface ComposerProps {
   onSend: () => void;
   onInterrupt: () => void;
   onHandoff: () => void;
+  projectOptions?: ProjectDirectoryOption[];
+  selectedProjectPath?: string;
+  onSelectProjectPath?: (path: string) => void;
+  attachments?: File[];
+  onAddAttachments?: (files: FileList) => void;
+  onRemoveAttachment?: (index: number) => void;
 }
 
 function hidePopoverSafe(el: HTMLDivElement | null) {
@@ -59,14 +76,23 @@ export function Composer({
   onSend,
   onInterrupt,
   onHandoff,
+  projectOptions = [],
+  selectedProjectPath = "",
+  onSelectProjectPath,
+  attachments = [],
+  onAddAttachments,
+  onRemoveAttachment,
 }: ComposerProps) {
   const uid = useId();
   const harnessPopId = `${uid}-harness`;
+  const projectPopId = `${uid}-project`;
   const modelPopId = `${uid}-model`;
   const effortPopId = `${uid}-effort`;
   const harnessPopRef = useRef<HTMLDivElement | null>(null);
+  const projectPopRef = useRef<HTMLDivElement | null>(null);
   const modelPopRef = useRef<HTMLDivElement | null>(null);
   const effortPopRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const popDirClass = mode === "centered" ? "popover-down" : "popover-up";
 
   if (isReadOnlyThread) {
@@ -121,8 +147,33 @@ export function Composer({
     ? "任务进行中，输入补充指令…"
     : `向 ${harnessDisplayName(activeHarness)} 发送指令…`;
 
+  const activeProject = projectOptions.find(opt => opt.path === selectedProjectPath) ?? projectOptions[0] ?? null;
+
   return (
     <div className={`composer-card${mode === "centered" ? " is-centered" : ""}`}>
+      {attachments.length > 0 && (
+        <div className="composer-attachments" aria-label="待发送附件">
+          {attachments.map((file, index) => (
+            <span key={`${file.name}-${file.size}-${index}`} className="attachment-chip">
+              <IconPaperclip className="attachment-chip-icon" />
+              <span className="attachment-chip-name" title={file.name}>{file.name}</span>
+              <span className="attachment-chip-size tabular">{formatAttachmentBytes(file.size)}</span>
+              {onRemoveAttachment && (
+                <button
+                  type="button"
+                  className="attachment-chip-remove"
+                  aria-label={`移除附件 ${file.name}`}
+                  title={`移除附件 ${file.name}`}
+                  disabled={submitting}
+                  onClick={() => onRemoveAttachment(index)}
+                >
+                  <IconX />
+                </button>
+              )}
+            </span>
+          ))}
+        </div>
+      )}
       <textarea
         className="composer-textarea scroller"
         aria-label="输入消息"
@@ -189,6 +240,49 @@ export function Composer({
               <IconTerminal />
               <span>{harnessShort}</span>
             </span>
+          )}
+
+          {isNewThread && activeProject && onSelectProjectPath && (
+            <>
+              <button
+                type="button"
+                className={`tool-pill${selectedProjectPath ? " active" : ""}`}
+                popoverTarget={projectPopId}
+                title={`目标项目目录：${activeProject.path}`}
+              >
+                <IconFolder />
+                <span className="tool-pill-label">{activeProject.label}</span>
+                <IconChevronDown className="tool-pill-caret" />
+              </button>
+              <div
+                id={projectPopId}
+                ref={projectPopRef}
+                popover="auto"
+                className={`popover-panel popover-wide ${popDirClass}`}
+              >
+                <div className="popover-heading">选择目标项目</div>
+                {projectOptions.map(option => {
+                  const chosen = option.path === activeProject.path;
+                  return (
+                    <button
+                      key={option.path}
+                      type="button"
+                      className={`popover-item${chosen ? " selected" : ""}`}
+                      onClick={() => {
+                        onSelectProjectPath(option.path);
+                        hidePopoverSafe(projectPopRef.current);
+                      }}
+                    >
+                      <span className="popover-item-check">{chosen ? <IconCheck /> : null}</span>
+                      <span className="popover-item-body">
+                        <span className="popover-item-title">{option.label}</span>
+                        <span className="popover-item-desc">{option.path}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
           )}
 
           {canPickModels ? (
@@ -319,6 +413,35 @@ export function Composer({
               <IconSliders />
               <span>{describeHarnessModelBehavior(activeHarness)}</span>
             </span>
+          )}
+
+          {!activeTurnRunning && onAddAttachments && (
+            <>
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                className="sr-only-input"
+                aria-label="选择附件文件"
+                onChange={e => {
+                  if (e.target.files && e.target.files.length > 0) {
+                    onAddAttachments(e.target.files);
+                  }
+                  e.target.value = "";
+                }}
+              />
+              <button
+                type="button"
+                className="tool-pill"
+                aria-label="添加附件"
+                title="添加文件附件（单文件不超过 10 MB）"
+                disabled={submitting}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <IconPaperclip />
+                <span>附件{attachments.length > 0 ? ` (${attachments.length})` : ""}</span>
+              </button>
+            </>
           )}
         </div>
 

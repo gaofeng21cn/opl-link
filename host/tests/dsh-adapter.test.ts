@@ -95,5 +95,11 @@ test("DSH reads a real compressed v4 log, degrades without a binary and resumes 
   await adapter.setArchived("session-fixture", false);
   assert.equal((await adapter.listThreads({ archived: false })).data[0].id, "session-fixture");
   assert.deepEqual((await adapter.listThreads({ archived: true })).data, []);
+
+  // Summary cache preserves listing even if a cached entry is listed again, and reflects setArchived toggles.
+  const cachedOnce = (await adapter.listThreads({ archived: false })).data;
+  const cachedTwice = (await adapter.listThreads({ archived: false })).data;
+  assert.deepEqual(cachedTwice.map(t => t.id), cachedOnce.map(t => t.id));
+  assert.equal(cachedTwice[0].name, "DSH fixture");
 });
 

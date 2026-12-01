@@ -731,8 +731,14 @@ dialog::backdrop {
 }
 
 /* Project / directory header takes top visual precedence */
+.group-header-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
 .group-toggle {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   border: none;
   background: transparent;
   padding: 6px 8px;
@@ -747,6 +753,38 @@ dialog::backdrop {
   cursor: pointer;
   text-align: left;
   transition: background-color 140ms var(--ease-out);
+}
+.group-new-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity 120ms var(--ease-out), background-color 120ms var(--ease-out), color 120ms var(--ease-out);
+}
+.group-header-row:hover .group-new-btn,
+.group-header-row:focus-within .group-new-btn {
+  opacity: 1;
+}
+.group-new-btn:hover:not(:disabled) {
+  background: var(--inset);
+  color: var(--accent);
+}
+.group-new-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.group-new-btn .ui-icon {
+  width: 14px;
+  height: 14px;
 }
 .group-toggle:hover {
   background: var(--hover-bg);
@@ -881,6 +919,21 @@ dialog::backdrop {
   color: var(--muted);
   white-space: nowrap;
 }
+.thread-source-badge {
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.2;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--inset);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.thread-row.selected .thread-source-badge {
+  color: var(--accent);
+  background: var(--surface);
+}
+.thread-action-btn,
 .thread-archive-btn {
   display: inline-flex;
   align-items: center;
@@ -898,24 +951,31 @@ dialog::backdrop {
   opacity: 0;
   transition: opacity 120ms var(--ease-out), background-color 120ms var(--ease-out), color 120ms var(--ease-out);
 }
+.thread-row:hover .thread-action-btn,
+.thread-row:focus-within .thread-action-btn,
 .thread-row:hover .thread-archive-btn,
 .thread-row:focus-within .thread-archive-btn {
   opacity: 1;
 }
+.thread-action-btn:hover:not(:disabled),
 .thread-archive-btn:hover:not(:disabled) {
   background: var(--inset);
   color: var(--ink);
 }
+.thread-action-btn:disabled,
 .thread-archive-btn:disabled {
   opacity: 0.4;
   cursor: not-allowed;
 }
+.thread-action-btn .ui-icon,
 .thread-archive-btn .ui-icon {
   width: 13px;
   height: 13px;
 }
 
 @media (hover: none), (pointer: coarse) {
+  .group-new-btn,
+  .thread-action-btn,
   .thread-archive-btn {
     width: 44px;
     height: 44px;
@@ -1362,6 +1422,73 @@ dialog::backdrop {
   box-shadow: 0 0 0 3px var(--accent-ring), var(--shadow-composer);
 }
 
+.composer-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.attachment-chip {
+  max-width: 240px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--inset);
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+.attachment-chip-icon {
+  width: 13px;
+  height: 13px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.attachment-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attachment-chip-size {
+  color: var(--muted);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+.attachment-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.attachment-chip-remove:hover:not(:disabled) {
+  background: var(--hover-bg);
+  color: var(--ink);
+}
+.attachment-chip-remove .ui-icon {
+  width: 12px;
+  height: 12px;
+}
+.sr-only-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.popover-panel.popover-wide {
+  max-width: min(340px, calc(100vw - 24px));
+}
+
 .composer-textarea {
   width: 100%;
   min-height: 46px;
@@ -1569,6 +1696,17 @@ dialog::backdrop {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+.inspector-bar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.binary-file-notice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
 }
 .inspector-filepath {
   font-size: 13px;

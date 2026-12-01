@@ -1,9 +1,9 @@
-import { concatBytes, utf8 } from "./encoding.ts";
+import { base64, concatBytes, utf8 } from "./encoding.ts";
 import { RelayError, type LoopbackRequest, type RelayTransport, type TransportEpoch, type TransportStats } from "./relay-transport.ts";
 import type {
-  BootstrapResponse, Fields, GitSummary, HandoffReceipt, OwnerEvent, PendingServerRequest, ReadThreadOptions,
-  SteerParams, ThreadItemResult, ThreadQuery, ThreadSnapshot, ThreadSummary, TurnParams, TurnReceipt, UnchangedThread,
-  WorkspaceFile, WorkspaceListing,
+  BootstrapResponse, DownloadedWorkspaceFile, Fields, GitSummary, HandoffReceipt, OwnerEvent, PendingServerRequest,
+  ReadThreadOptions, SteerParams, ThreadItemResult, ThreadQuery, ThreadSnapshot, ThreadSummary, TurnParams, TurnReceipt,
+  UnchangedThread, UploadReceipt, UploadedAttachment, WorkspaceFile, WorkspaceListing,
 } from "./types.ts";
 import { decodeJSON, record, string } from "./wire.ts";
 
@@ -14,6 +14,10 @@ export interface EventStreamOptions {
 const JSON_LIMIT = 16 * 1024 * 1024;
 const STREAM_LIMIT = 64 * 1024 * 1024;
 const SSE_LIMIT = 8 * 1024 * 1024;
+const UPLOAD_CHUNK_BYTES = 256 * 1024;
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+const DOWNLOAD_CHUNK_BYTES = 512 * 1024;
+const MAX_DOWNLOAD_BYTES = 64 * 1024 * 1024;
 type LinkTransport = Pick<RelayTransport, "connect" | "epoch" | "httpOpen" | "httpRead" | "httpClose" | "close" | "transportMode"> &
   Partial<Pick<RelayTransport, "stats">>;
 type Gunzip = (bytes: Uint8Array, maximum: number) => Uint8Array | Promise<Uint8Array>;
@@ -63,6 +67,8 @@ export class SSEParser {
 export class LinkAPI {
   private token?: string;
   private gzipUnsupportedForEpoch?: TransportEpoch;
+  private claimDeviceName?: string;
+  private claimInflight?: Promise<void>;
 
   readonly transport: LinkTransport;
   private readonly gunzip: Gunzip;
@@ -72,7 +78,11 @@ export class LinkAPI {
     this.gunzip = options.gunzip ?? decompressGzip;
   }
 
-  close() { this.token = undefined; this.transport.close(); }
+  close() {
+    this.token = undefined;
+    this.claimInflight = undefined;
+    this.transport.close();
+  }
 
   transportStats(): TransportStats {
     return this.transport.stats?.() ?? {
@@ -89,9 +99,22 @@ export class LinkAPI {
   }
 
   async claimAccount(deviceName = "OPL Link Web") {
+    this.claimDeviceName = deviceName;
     const claim = record(await this.json("account/claim", { deviceName }, { gzip: false }));
     if (claim.schema !== SCHEMA || !string(claim.token)) throw new Error("Invalid companion claim");
     this.token = string(claim.token);
+  }
+
+  private async reclaimAccount(expectedToken?: string): Promise<void> {
+    if (!this.claimDeviceName) throw new Error("No companion claim device name");
+    if (this.token && expectedToken && this.token !== expectedToken) return;
+    if (!this.claimInflight) {
+      const deviceName = this.claimDeviceName;
+      this.claimInflight = this.claimAccount(deviceName).finally(() => {
+        this.claimInflight = undefined;
+      });
+    }
+    await this.claimInflight;
   }
 
   async bootstrap(): Promise<BootstrapResponse> {
@@ -118,9 +141,12 @@ export class LinkAPI {
     return this.invoke("readThreadItem", { threadId, itemId, turnId, harnessId });
   }
 
-  startThread(params: TurnParams & { cwd?: string }) { return this.invoke<TurnReceipt>("startTurn", { ...params }); }
+  startThread(params: TurnParams) { return this.invoke<TurnReceipt>("startTurn", { ...params }); }
   startTurn(threadId: string, params: TurnParams) { return this.invoke<TurnReceipt>("startTurn", { ...params, threadId }); }
   steerTurn(threadId: string, params: SteerParams) { return this.invoke("steerTurn", { ...params, threadId }); }
+  renameThread(threadId: string, name: string, harnessId?: string) {
+    return this.invoke<{ threadId: string; name: string }>("renameThread", { threadId, name, harnessId });
+  }
 
   async interruptTurn(threadId: string, turnId?: string, harnessId?: string) {
     if (turnId === undefined) {
@@ -155,6 +181,85 @@ export class LinkAPI {
     return this.invoke<GitSummary>("readThreadWorkspaceGit", { threadId, harnessId });
   }
 
+  async uploadAttachment(
+    file: Blob,
+    options: { name: string; mimeType?: string; threadId?: string; cwd?: string; harnessId?: string },
+    signal?: AbortSignal,
+  ): Promise<UploadedAttachment> {
+    const raw = new Uint8Array(await file.arrayBuffer());
+    if (raw.byteLength < 1 || raw.byteLength > MAX_UPLOAD_BYTES) {
+      throw new Error("单个附件大小需在 1B 至 10MB 之间");
+    }
+    const digestBuf = await crypto.subtle.digest("SHA-256", raw);
+    const sha256 = Array.from(new Uint8Array(digestBuf), b => b.toString(16).padStart(2, "0")).join("");
+    const receipt = await this.pathJson<UploadReceipt>("/api/link/uploads", "POST", {
+      requestId: crypto.randomUUID(),
+      name: options.name,
+      mimeType: options.mimeType || file.type || "application/octet-stream",
+      size: raw.byteLength,
+      sha256,
+      ...(options.threadId ? { threadId: options.threadId } : {}),
+      ...(options.cwd ? { cwd: options.cwd } : {}),
+      ...(options.harnessId ? { harnessId: options.harnessId } : {}),
+    }, { signal });
+    for (let offset = 0; offset < raw.byteLength; offset += UPLOAD_CHUNK_BYTES) {
+      signal?.throwIfAborted();
+      const chunk = raw.subarray(offset, Math.min(raw.byteLength, offset + UPLOAD_CHUNK_BYTES));
+      await this.pathJson<UploadReceipt>(`/api/link/uploads/${receipt.id}`, "PUT", {
+        offset,
+        base64: base64(chunk),
+      }, { signal });
+    }
+    return { uploadId: receipt.id, name: options.name, sizeBytes: raw.byteLength };
+  }
+
+  deleteUpload(uploadId: string) {
+    return this.pathJson<{ id: string; removed: boolean }>(`/api/link/uploads/${uploadId}`, "DELETE");
+  }
+
+  async downloadWorkspaceFile(
+    threadId: string,
+    relativePath: string,
+    harnessId?: string,
+    signal?: AbortSignal,
+  ): Promise<DownloadedWorkspaceFile> {
+    const chunks: Uint8Array[] = [];
+    let offset = 0;
+    let etag: string | undefined;
+    let expectedSize = 0;
+    while (true) {
+      signal?.throwIfAborted();
+      const qs = new URLSearchParams({
+        threadId,
+        relativePath,
+        offset: String(offset),
+        length: String(DOWNLOAD_CHUNK_BYTES),
+        ...(harnessId ? { harnessId } : {}),
+      });
+      const res = await this.rawRequest(`/api/link/download?${qs.toString()}`, "GET", {
+        headers: etag ? { "if-match": etag } : {},
+        gzip: false,
+        maximum: DOWNLOAD_CHUNK_BYTES + 4096,
+        signal,
+      });
+      etag ??= res.headers.etag;
+      const sizeHeader = Number(res.headers["x-opl-file-size"]);
+      if (Number.isSafeInteger(sizeHeader) && sizeHeader >= 0) {
+        if (sizeHeader > MAX_DOWNLOAD_BYTES) throw new Error("文件超过网页端 64MB 安全下载上限，请在桌面端查看");
+        expectedSize = sizeHeader;
+      }
+      if (res.bytes.byteLength > 0) {
+        chunks.push(res.bytes);
+        offset += res.bytes.byteLength;
+      }
+      if (offset > MAX_DOWNLOAD_BYTES) throw new Error("下载大小超过安全上限");
+      if (res.headers["x-opl-file-eof"] === "true" || res.bytes.byteLength === 0 || (expectedSize > 0 && offset >= expectedSize)) {
+        break;
+      }
+    }
+    return { bytes: concatBytes(...chunks), sizeBytes: expectedSize || offset };
+  }
+
   async openEvents(
     onEvent: (event: OwnerEvent) => void,
     onError: (error: unknown) => void,
@@ -162,7 +267,9 @@ export class LinkAPI {
     options?: EventStreamOptions,
   ): Promise<void> {
     let backoffMs = 1000;
+    let reclaimedSinceSuccess = false;
     while (!signal.aborted) {
+      const usedToken = this.token;
       try {
         const epoch = await this.transport.connect();
         signal.throwIfAborted();
@@ -176,6 +283,7 @@ export class LinkAPI {
             throw new Error("Invalid event stream content type");
           }
           backoffMs = 1000;
+          reclaimedSinceSuccess = false;
           options?.onStateChange?.("connected");
           const parser = new SSEParser();
           let total = 0;
@@ -195,12 +303,34 @@ export class LinkAPI {
         if (!signal.aborted) await waitAbortable(250, signal);
       } catch (error) {
         if (signal.aborted) return;
-        if (error instanceof HostError && (error.status === 401 || error.status === 403)) {
-          onError(error);
+        let currentError = error;
+        if (
+          currentError instanceof HostError &&
+          currentError.status === 401 &&
+          this.claimDeviceName &&
+          !reclaimedSinceSuccess
+        ) {
+          try {
+            await this.reclaimAccount(usedToken);
+            reclaimedSinceSuccess = true;
+            backoffMs = 1000;
+            continue;
+          } catch (reclaimError) {
+            currentError = reclaimError;
+          }
+        }
+        const sessionStatus = currentError instanceof Error && currentError.name === "SessionError"
+          ? (currentError as Error & { status?: unknown }).status
+          : undefined;
+        const authStatus = currentError instanceof HostError
+          ? currentError.status
+          : (typeof sessionStatus === "number" ? sessionStatus : 0);
+        if (authStatus === 401 || authStatus === 403) {
+          onError(currentError);
           return;
         }
         options?.onStateChange?.("reconnecting");
-        onError(error);
+        onError(currentError);
         await waitAbortable(backoffMs, signal);
         backoffMs = Math.min(backoffMs * 2, 10_000);
       }
@@ -217,41 +347,90 @@ export class LinkAPI {
     return { ...headers, ...(this.token ? { authorization: "Bearer " + this.token } : {}) };
   }
 
-  private async json<T>(route: string, body?: Fields, options: { gzip?: boolean; maximum?: number } = {}): Promise<T> {
+  private json<T>(route: string, body?: Fields, options: { gzip?: boolean; maximum?: number; signal?: AbortSignal } = {}): Promise<T> {
+    return this.pathJson<T>("/api/link/" + route, body ? "POST" : "GET", body, options);
+  }
+
+  private async pathJson<T>(
+    path: string,
+    method: LoopbackRequest["method"],
+    body?: Fields,
+    options: { gzip?: boolean; maximum?: number; signal?: AbortSignal } = {},
+  ): Promise<T> {
+    const res = await this.rawRequest(path, method, {
+      gzip: options.gzip,
+      maximum: options.maximum,
+      signal: options.signal,
+      ...(body !== undefined ? { headers: { "content-type": "application/json" }, body: utf8(JSON.stringify(body)) } : {}),
+    });
+    return decodeJSON(res.bytes) as T;
+  }
+
+  private async rawRequest(
+    path: string,
+    method: LoopbackRequest["method"],
+    options: { headers?: Record<string, string>; body?: Uint8Array; gzip?: boolean; maximum?: number; signal?: AbortSignal } = {},
+    reclaimAttempted = false,
+  ): Promise<{ status: number; headers: Record<string, string>; bytes: Uint8Array }> {
+    const usedToken = this.token;
+    try {
+      return await this.rawRequestOnce(path, method, options);
+    } catch (error) {
+      if (
+        !reclaimAttempted &&
+        error instanceof HostError &&
+        error.status === 401 &&
+        path !== "/api/link/account/claim" &&
+        path !== "/api/link/claim" &&
+        this.claimDeviceName
+      ) {
+        await this.reclaimAccount(usedToken);
+        options.signal?.throwIfAborted();
+        return this.rawRequest(path, method, options, true);
+      }
+      throw error;
+    }
+  }
+
+  private async rawRequestOnce(
+    path: string,
+    method: LoopbackRequest["method"],
+    options: { headers?: Record<string, string>; body?: Uint8Array; gzip?: boolean; maximum?: number; signal?: AbortSignal } = {},
+  ): Promise<{ status: number; headers: Record<string, string>; bytes: Uint8Array }> {
     const maximum = options.maximum ?? JSON_LIMIT;
     const epoch = await this.transport.connect();
     const id = crypto.randomUUID();
     const request: LoopbackRequest = {
-      id, path: "/api/link/" + route, method: body ? "POST" : "GET",
-      headers: this.headers(body ? { "content-type": "application/json" } : {}),
-      body: body ? utf8(JSON.stringify(body)) : undefined,
+      id, path, method,
+      headers: this.headers(options.headers ?? {}),
+      ...(options.body !== undefined ? { body: options.body } : {}),
     };
     const gzip = options.gzip !== false && this.gzipUnsupportedForEpoch !== epoch;
-    let result: T;
+    let head: { status: number; headers: Record<string, string> };
+    let bytes: Uint8Array;
     try {
-      let head;
       try {
         head = await this.transport.httpOpen({
           ...request, headers: { ...request.headers, ...(gzip ? { "accept-encoding": "gzip" } : {}) },
-        }, epoch);
+        }, epoch, options.signal);
       } catch (error) {
         if (!gzip || !(error instanceof RelayError) || error.code !== "INVALID_MESSAGE" ||
             !["Unsupported or duplicate request header", "Unsupported or duplicate request header."].includes(error.message)) throw error;
         // This RPC rejection precedes handle allocation and any owner mutation.
         this.assertEpoch(epoch);
         this.gzipUnsupportedForEpoch = epoch;
-        head = await this.transport.httpOpen(request, epoch);
+        head = await this.transport.httpOpen(request, epoch, options.signal);
       }
       const parts: Uint8Array[] = [];
       let total = 0;
       while (true) {
-        const { data, done } = await this.transport.httpRead(id, epoch);
+        const { data, done } = await this.transport.httpRead(id, epoch, options.signal);
         total += data.length;
         if (total > maximum) throw new Error("Host response exceeds wire limit");
         if (data.length) parts.push(data);
         if (done) break;
       }
-      let bytes = concatBytes(...parts);
+      bytes = concatBytes(...parts);
       const encoding = head.headers["content-encoding"]?.trim().toLowerCase();
       if (encoding && encoding !== "identity") {
         if (encoding !== "gzip") throw new Error("Unsupported Host content encoding");
@@ -260,15 +439,14 @@ export class LinkAPI {
         bytes = new Uint8Array(inflated);
       }
       this.assertEpoch(epoch);
-      const decoded = decodeJSON(bytes);
       if (head.status < 200 || head.status >= 300) {
+        const decoded = decodeJSON(bytes);
         const error = record(record(decoded).error);
         throw new HostError(head.status, string(error.code), string(error.message));
       }
-      result = decoded as T;
     } finally { await this.closeHandle(id, epoch); }
     this.assertEpoch(epoch);
-    return result;
+    return { status: head.status, headers: head.headers, bytes };
   }
 
   private assertEpoch(epoch: TransportEpoch) {

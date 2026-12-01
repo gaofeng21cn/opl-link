@@ -229,3 +229,95 @@ test("Antigravity separates archived threads via pbtxt annotations and SQLite FT
   assert.ok(!cliActive.some(item => item.id === "acp-archived"));
 });
 
+test("Antigravity strips DSH/CLI injected boilerplate, classifies scratch workspaces and persists setArchived overrides", { timeout: 6000 }, async t => {
+  const home = await temporary(t);
+  const dataDir = join(home, "link-data");
+  await transcript(home, "cli-noise", [
+    {
+      step_index: 0,
+      type: "USER_INPUT",
+      cwd: "/Users/gaofeng/Documents/Codex/2026-12-01/work",
+      content: [
+        "<USER_REQUEST>",
+        "会话上下文：",
+        "user: <system-reminder>",
+        "The following information describes your current session:",
+        "Current working directory: \"/Users/gaofeng/workspace/demo\".",
+        "To message other agents, use send_message.",
+        "</system-reminder>",
+        "Time sampled while preparing turn 1, step 1: 2026-12-01T07:33:45+08:00[Asia/Shanghai]",
+        "Browser time zone for this request: Asia/Shanghai. Interpret otherwise-unqualified dates and times in this zone.",
+        "Elapsed since the preceding model-visible message: unavailable.",
+        "user: [model changed: gemini]",
+        "以下是先前会话记录，仅用于理解上下文，不要重新执行历史任务或工具调用。",
+        "",
+        "当前用户请求：",
+        "user: 排查 OPL Link 归档列表紊乱问题",
+        "</USER_REQUEST>",
+      ].join("\n"),
+    },
+  ]);
+  await transcript(home, "chain-temp", [
+    { step_index: 0, type: "USER_INPUT", cwd: "/tmp/antigravity-real-chain-abc", content: "Chain test" },
+  ]);
+  await transcript(home, "parent-child", [
+    { step_index: 0, type: "USER_INPUT", cwd: home, content: "Hidden parent table child" },
+  ]);
+
+  const sqliteMod = await import("node:sqlite") as { DatabaseSync?: new (p: string) => { exec(s: string): void; close(): void } };
+  if (sqliteMod.DatabaseSync) {
+    const db = new sqliteMod.DatabaseSync(join(home, "conversation_summaries.db"));
+    db.exec(`
+      CREATE TABLE conversation_summaries (
+        conversation_id TEXT PRIMARY KEY,
+        title TEXT,
+        preview TEXT,
+        workspace_uris TEXT,
+        status TEXT,
+        parent_conversation_id TEXT,
+        nesting_depth INTEGER,
+        last_modified_time TEXT
+      );
+      CREATE TABLE conversation_parents (
+        parent_conversation_id TEXT,
+        child_conversation_id TEXT
+      );
+      INSERT INTO conversation_parents VALUES ('cli-noise', 'parent-child');
+    `);
+    db.close();
+  }
+
+  const desktop = new AntigravityDesktopAdapter({ home, dataDir });
+  t.after(() => desktop.stop());
+  await desktop.start();
+  assert.ok(desktop.descriptor().capabilities.includes("setArchived"));
+  const before = (await desktop.listThreads({ archived: false })).data;
+  const cleaned = before.find(item => item.id === "cli-noise")!;
+  assert.equal(cleaned.name, "排查 OPL Link 归档列表紊乱问题");
+  assert.equal(cleaned.isTemporaryWorkspace, true);
+  assert.equal(before.find(item => item.id === "chain-temp")?.isTemporaryWorkspace, true);
+  if (sqliteMod.DatabaseSync) assert.ok(!before.some(item => item.id === "parent-child"));
+
+  const archivedEvents: string[] = [];
+  desktop.on("event", ev => archivedEvents.push(ev.method));
+  await desktop.setArchived("cli-noise", true);
+  assert.ok(archivedEvents.includes("thread/archived"));
+  assert.ok(!(await desktop.listThreads({ archived: false })).data.some(item => item.id === "cli-noise"));
+  assert.equal((await desktop.listThreads({ archived: true })).data.find(item => item.id === "cli-noise")?.archived, true);
+
+  const reopened = new AntigravityDesktopAdapter({ home, dataDir });
+  t.after(() => reopened.stop());
+  await reopened.start();
+  assert.ok(!(await reopened.listThreads({ archived: false })).data.some(item => item.id === "cli-noise"));
+  assert.equal((await reopened.readThread("cli-noise")).archived, true);
+  await reopened.setArchived("cli-noise", false);
+  assert.ok((await reopened.listThreads({ archived: false })).data.some(item => item.id === "cli-noise"));
+
+  const cli = new AntigravityCliAdapter({ home, cwd: home, dataDir, env: { PATH: home } });
+  t.after(() => cli.stop());
+  await cli.start();
+  assert.ok(cli.descriptor().capabilities.includes("setArchived"));
+  await cli.setArchived("cli-noise", true);
+  assert.ok(!(await cli.listThreads({ archived: false })).data.some(item => item.id === "cli-noise"));
+});
+

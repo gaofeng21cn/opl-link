@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
-import { decodeUTF8, utf8 } from "../src/protocol/encoding.ts";
-import { LinkAPI } from "../src/protocol/link-api.ts";
+import { base64, decodeUTF8, utf8 } from "../src/protocol/encoding.ts";
+import { HostError, LinkAPI } from "../src/protocol/link-api.ts";
 import { RelayError, type LoopbackRequest } from "../src/protocol/relay-transport.ts";
 
 test("legacy gzip rejection is retried only before invocation and remembered per epoch", async () => {
@@ -98,4 +99,207 @@ test("openEvents automatically reconnects across transient transport failures un
   assert.ok(states.includes("reconnecting"));
   assert.ok(states.includes("connected"));
   assert.deepEqual(events, ["host/ready"]);
+});
+
+test("renameThread, uploadAttachment chunks+SHA256, deleteUpload and downloadWorkspaceFile ranged chunks", async () => {
+  const calls: LoopbackRequest[] = [];
+  const uploads: Array<{ offset: number; length: number }> = [];
+  let createdSha256 = "";
+  const bigUpload = new Uint8Array(260 * 1024);
+  for (let i = 0; i < bigUpload.length; i++) bigUpload[i] = i & 0xff;
+  const expectedSha256 = createHash("sha256").update(bigUpload).digest("hex");
+  const downloadPart1 = utf8("hello-");
+  const downloadPart2 = utf8("world!");
+
+  const api = new LinkAPI({
+    transportMode: "relay",
+    epoch: 1,
+    connect: async () => 1,
+    httpOpen: async request => {
+      calls.push(request);
+      if (request.path === "/api/link/uploads" && request.method === "POST") {
+        const body = JSON.parse(decodeUTF8(request.body!));
+        createdSha256 = body.sha256;
+        return { status: 200, headers: {} };
+      }
+      if (request.path.startsWith("/api/link/uploads/") && request.method === "PUT") {
+        const body = JSON.parse(decodeUTF8(request.body!));
+        uploads.push({ offset: body.offset, length: Buffer.from(body.base64, "base64").length });
+        return { status: 200, headers: {} };
+      }
+      if (request.path.startsWith("/api/link/download?")) {
+        const qs = new URLSearchParams(request.path.split("?")[1]);
+        if (qs.get("offset") === "0") {
+          return {
+            status: 200,
+            headers: {
+              etag: '"etag-1"',
+              "x-opl-file-size": String(downloadPart1.length + downloadPart2.length),
+              "x-opl-file-eof": "false",
+            },
+          };
+        }
+        assert.equal(request.headers?.["if-match"], '"etag-1"');
+        return {
+          status: 200,
+          headers: {
+            etag: '"etag-1"',
+            "x-opl-file-size": String(downloadPart1.length + downloadPart2.length),
+            "x-opl-file-eof": "true",
+          },
+        };
+      }
+      return { status: 200, headers: {} };
+    },
+    httpRead: async id => {
+      const req = calls.find(entry => entry.id === id)!;
+      if (req.path === "/api/link/invoke") {
+        const body = JSON.parse(decodeUTF8(req.body!));
+        if (body.method === "renameThread") {
+          assert.deepEqual(body.payload, { threadId: "t1", name: "Renamed", harnessId: "codex" });
+          return { data: utf8('{"result":{"threadId":"t1","name":"Renamed"}}'), done: true };
+        }
+      }
+      if (req.path === "/api/link/uploads" && req.method === "POST") {
+        return { data: utf8('{"id":"up-1","size":266240}'), done: true };
+      }
+      if (req.path === "/api/link/uploads/up-1" && req.method === "PUT") {
+        return { data: utf8('{"id":"up-1"}'), done: true };
+      }
+      if (req.path === "/api/link/uploads/up-1" && req.method === "DELETE") {
+        return { data: utf8('{"id":"up-1","removed":true}'), done: true };
+      }
+      if (req.path.startsWith("/api/link/download?")) {
+        const qs = new URLSearchParams(req.path.split("?")[1]);
+        return { data: qs.get("offset") === "0" ? downloadPart1 : downloadPart2, done: true };
+      }
+      return { data: utf8("{}"), done: true };
+    },
+    httpClose: async () => {},
+    close() {},
+  });
+
+  const renamed = await api.renameThread("t1", "Renamed", "codex");
+  assert.equal(renamed.name, "Renamed");
+
+  const uploaded = await api.uploadAttachment(new Blob([bigUpload], { type: "application/octet-stream" }), {
+    name: "big.bin",
+    cwd: "/repo",
+    harnessId: "codex",
+  });
+  assert.equal(createdSha256, expectedSha256);
+  assert.deepEqual(uploads, [
+    { offset: 0, length: 256 * 1024 },
+    { offset: 256 * 1024, length: 4 * 1024 },
+  ]);
+  assert.equal(uploaded.uploadId, "up-1");
+
+  const removed = await api.deleteUpload("up-1");
+  assert.equal(removed.removed, true);
+
+  const downloaded = await api.downloadWorkspaceFile("t1", "hello.txt", "codex");
+  assert.equal(decodeUTF8(downloaded.bytes), "hello-world!");
+  assert.equal(downloaded.sizeBytes, 12);
+});
+
+test("LinkAPI re-claims once on Host 401 and stops openEvents cleanly on fatal SessionError", async () => {
+  const requests: LoopbackRequest[] = [];
+  const bodies = new Map<string, string>();
+  let claimCount = 0;
+  let listAttempts = 0;
+
+  const api = new LinkAPI({
+    transportMode: "relay",
+    epoch: 1,
+    connect: async () => 1,
+    httpOpen: async req => {
+      requests.push(req);
+      if (req.path === "/api/link/account/claim") {
+        claimCount++;
+        bodies.set(req.id, JSON.stringify({ schema: "opl_link_studio_wire.v2", token: `tok-${claimCount}` }));
+        return { status: 200, headers: {} };
+      }
+      if (req.path === "/api/link/invoke") {
+        listAttempts++;
+        if (listAttempts === 1) {
+          bodies.set(req.id, JSON.stringify({ error: { code: "unauthorized", message: "expired" } }));
+          return { status: 401, headers: {} };
+        }
+        assert.equal(req.headers?.authorization, "Bearer tok-2");
+        bodies.set(req.id, JSON.stringify({ result: { data: [{ id: "t-recovered" }] } }));
+        return { status: 200, headers: {} };
+      }
+      if (req.path === "/api/link/events") {
+        if (req.headers?.authorization === "Bearer tok-2") {
+          bodies.set(req.id, JSON.stringify({ error: { code: "unauthorized", message: "pruned" } }));
+          return { status: 401, headers: {} };
+        }
+        assert.equal(req.headers?.authorization, "Bearer tok-3");
+        return { status: 200, headers: { "content-type": "text/event-stream" } };
+      }
+      return { status: 404, headers: {} };
+    },
+    httpRead: async id => {
+      if (bodies.has(id)) {
+        const data = utf8(bodies.get(id)!);
+        bodies.delete(id);
+        return { data, done: true };
+      }
+      return { data: utf8('data: {"method":"host/ready","params":{}}\n\n'), done: true };
+    },
+    httpClose: async () => {},
+    close() {},
+  });
+
+  await api.claimAccount("Web Device");
+  const threads = await api.listThreads();
+  assert.equal(threads.data[0].id, "t-recovered");
+  assert.equal(claimCount, 2);
+
+  const events: string[] = [];
+  const errors: unknown[] = [];
+  const controller = new AbortController();
+  await api.openEvents(
+    event => {
+      events.push(event.method);
+      controller.abort();
+    },
+    error => { errors.push(error); },
+    controller.signal,
+  );
+  assert.equal(claimCount, 3);
+  assert.deepEqual(events, ["host/ready"]);
+  assert.equal(errors.length, 0);
+
+  // Fatal SessionError 401 stops openEvents immediately without calling claimAccount again.
+  let sessionClaims = 0;
+  const sessionErrors: unknown[] = [];
+  const authError = Object.assign(new Error("Relay authentication expired"), { name: "SessionError", status: 401 });
+  const fatalApi = new LinkAPI({
+    transportMode: "relay",
+    epoch: 1,
+    connect: async () => {
+      if (sessionClaims > 0) throw authError;
+      return 1;
+    },
+    httpOpen: async req => {
+      if (req.path === "/api/link/account/claim") {
+        sessionClaims++;
+        return { status: 200, headers: {} };
+      }
+      throw authError;
+    },
+    httpRead: async () => ({ data: utf8(JSON.stringify({ schema: "opl_link_studio_wire.v2", token: "t1" })), done: true }),
+    httpClose: async () => {},
+    close() {},
+  });
+  await fatalApi.claimAccount("Web Device");
+  await fatalApi.openEvents(
+    () => assert.fail("unexpected event"),
+    error => { sessionErrors.push(error); },
+    new AbortController().signal,
+  );
+  assert.equal(sessionClaims, 1);
+  assert.equal(sessionErrors.length, 1);
+  assert.ok(base64(utf8("x")).length > 0 && HostError.name === "HostError");
 });

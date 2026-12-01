@@ -210,8 +210,9 @@ struct ConversationScreen: View {
             HStack(spacing: 10) {
                 Image(systemName: "eye").foregroundStyle(LinkTheme.muted)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Antigravity 只读会话").font(.subheadline.weight(.medium))
-                    Text("可实时查看进度与文件产物；如需继续发送消息，可一键接力。").font(.caption).foregroundStyle(LinkTheme.muted)
+                    Text("\(model.activeHarness?.displayName ?? "当前引擎") 只读会话").font(.subheadline.weight(.medium))
+                    Text(model.canHandoffToAgyCLI ? "可实时查看进度与文件产物；如需继续发送消息，可一键接力。" : "可实时查看进度与文件产物。")
+                        .font(.caption).foregroundStyle(LinkTheme.muted)
                 }
                 Spacer()
                 if model.canHandoffToAgyCLI {
@@ -290,7 +291,7 @@ struct ConversationScreen: View {
                     else { Image(systemName: isSteer ? "arrow.turn.up.right" : "arrow.up").font(.body.weight(.semibold)).foregroundStyle(!sendDisabled ? LinkTheme.onAccent : Color.secondary).frame(width: 44, height: 44).background(!sendDisabled ? LinkTheme.accent : LinkTheme.inset, in: Circle()) }
                 }.disabled(sendDisabled).accessibilityLabel(isSteer ? "立即补充要求" : "发送").accessibilityIdentifier("sendMessage")
             }.padding(.horizontal, 8).padding(.vertical, 6).background(LinkTheme.surface, in: RoundedRectangle(cornerRadius: 20))
-            if !model.selectedModel.isEmpty { Text("本次使用 \(model.selectedModel)").font(.caption2).foregroundStyle(LinkTheme.muted) }
+            if !model.selectedModel.isEmpty { Text("本次使用 \(model.selectedModelDisplayName ?? model.selectedModel)").font(.caption2).foregroundStyle(LinkTheme.muted) }
             if !model.reasoningEffort.isEmpty { Text("思考深度：\(HostSession.reasoningEffortLabel(model.reasoningEffort))").font(.caption2).foregroundStyle(LinkTheme.muted) }
             if let context = model.phoneContext { Label("本次消息将附带：\(context.module.title)", systemImage: "iphone.gen3").font(.caption2).foregroundStyle(LinkTheme.accent) }
         }.padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 8).frame(maxWidth: 760).frame(maxWidth: .infinity).background(.bar)
@@ -299,7 +300,7 @@ struct ConversationScreen: View {
         if model.multiHarnessSupported, let active = model.activeHarness, active.id != "codex" {
             return "给电脑上的 \(active.displayName) 发消息…"
         }
-        return "给电脑上的 OPL App 发消息…"
+        return "给电脑上的 Codex 发消息…"
     }
     @ViewBuilder private func artifactList(for conversation: Conversation) -> some View {
         let artifacts = ArtifactReference.collect(conversation)

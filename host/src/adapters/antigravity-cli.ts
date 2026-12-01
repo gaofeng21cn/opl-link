@@ -3,12 +3,12 @@ import { join } from "node:path";
 import { findBinary } from "../runtime.js";
 import { LinkError, array, fields, string, threadNotFound } from "../types.js";
 import type { CanonicalThread, ConversationTurn, Fields, HandoffSource, HarnessDescriptor, ThreadQuery, TimelineItem, TurnInput } from "../types.js";
-import { AntigravityBrain, contentText, isTemporaryWorkspacePath, safeSessionId, sanitizeAntigravityText } from "./antigravity-desktop.js";
+import { AntigravityBrain, cleanTitleCandidate, contentText, isTemporaryWorkspacePath, safeSessionId } from "./antigravity-desktop.js";
 import { AdapterEvents, WORKSPACE_CAPABILITIES, physicalWorkspace, queryThreads, threadFields } from "./common.js";
 import { OwnerRpc } from "./process.js";
 
 interface Session { thread: CanonicalThread; current?: ConversationTurn; loading?: Promise<void>; loaded: boolean; active: boolean; block?: TimelineItem }
-const CAPABILITIES = ["listThreads", "readThread", "startTurn", "interruptTurn", "handoffFromReadOnly", ...WORKSPACE_CAPABILITIES];
+const CAPABILITIES = ["listThreads", "readThread", "startTurn", "interruptTurn", "handoffFromReadOnly", "setArchived", ...WORKSPACE_CAPABILITIES];
 
 export class AntigravityCliAdapter extends AdapterEvents {
   readonly home: string;
@@ -20,10 +20,14 @@ export class AntigravityCliAdapter extends AdapterEvents {
   private available = false;
   private stopped = false;
   private statusDetail?: string;
-  constructor(private readonly options: { home?: string; cwd?: string; env?: NodeJS.ProcessEnv; initializeTimeout?: number } = {}) {
+  constructor(private readonly options: { home?: string; cwd?: string; env?: NodeJS.ProcessEnv; initializeTimeout?: number; dataDir?: string } = {}) {
     super();
     this.home = options.home ?? this.env.ANTIGRAVITY_CLI_HOME ?? join(homedir(), ".gemini", "antigravity-cli");
-    this.brain = new AntigravityBrain(this.home, this.descriptor);
+    this.brain = new AntigravityBrain(
+      this.home,
+      this.descriptor,
+      options.dataDir ? join(options.dataDir, "antigravity-cli-archive.json") : undefined,
+    );
   }
   private get env() { return this.options.env ?? process.env; }
   async detect() {
@@ -36,7 +40,7 @@ export class AntigravityCliAdapter extends AdapterEvents {
     const write = Boolean(this.binary);
     return { id: "antigravity-cli", kind: "antigravity", name: "Antigravity", mode: write ? "readwrite" : "readonly",
       online: write || this.available, statusDetail: this.statusDetail,
-      capabilities: write ? [...CAPABILITIES] : ["listThreads", "readThread", ...WORKSPACE_CAPABILITIES] };
+      capabilities: write ? [...CAPABILITIES] : ["listThreads", "readThread", "setArchived", ...WORKSPACE_CAPABILITIES] };
   };
   async start() { this.stopped = false; await this.detect(); }
   async stop() {
@@ -118,7 +122,7 @@ export class AntigravityCliAdapter extends AdapterEvents {
         if (!safeSessionId(id)) continue;
         const previous = merged.get(id);
         const archived = previous ? previous.archived : await this.brain.isArchived(id);
-        const rawTitle = sanitizeAntigravityText(string(value.title)).split("\n")[0]?.trim().slice(0, 120) ?? "";
+        const rawTitle = cleanTitleCandidate(string(value.title), 120);
         const mergedCwd = previous?.cwd || string(value.cwd);
         merged.set(id, threadFields({ ...value, ...previous, id, archived,
           name: previous?.name && previous.name !== "Antigravity session" ? previous.name : (rawTitle || previous?.name),
@@ -134,6 +138,18 @@ export class AntigravityCliAdapter extends AdapterEvents {
       merged.set(id, { ...session.thread, archived, turns: [] });
     }
     return { data: queryThreads([...merged.values()], query) };
+  }
+
+  async setArchived(threadId: string, archived: boolean) {
+    if (!safeSessionId(threadId)) throw threadNotFound();
+    if (!this.sessions.has(threadId)) {
+      await this.brain.locate(threadId).catch(async () => { await this.readThread(threadId); });
+    }
+    const result = await this.brain.setArchived(threadId, archived);
+    const live = this.sessions.get(threadId);
+    if (live) live.thread = { ...live.thread, archived };
+    this.publish(archived ? "thread/archived" : "thread/unarchived", { threadId });
+    return result;
   }
 
   async readThread(id: string) {
@@ -153,7 +169,7 @@ export class AntigravityCliAdapter extends AdapterEvents {
         const row = array(listed.sessions ?? listed.data).map(fields).find(item => (item.sessionId ?? item.id) === id);
         if (!row && !local && !existing) throw threadNotFound();
         if (row) {
-          const cleanTitle = sanitizeAntigravityText(string(row.title)).split("\n")[0]?.trim().slice(0, 120) ?? "";
+      const cleanTitle = cleanTitleCandidate(string(row.title), 120);
           thread.cwd = thread.cwd || string(row.cwd);
           thread.workspace = thread.cwd;
           if (!thread.name || thread.name === "Antigravity session") thread.name = cleanTitle || thread.name;

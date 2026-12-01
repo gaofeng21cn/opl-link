@@ -64,6 +64,7 @@ export class DshAdapter extends AdapterEvents {
   private readonly runs = new Set<ActiveRun>();
   private readonly starting = new Set<string>();
   private readonly metadataPath?: string;
+  private readonly summaryCache = new Map<string, { stamp: string; thread: CanonicalThread }>();
   private readonly archived = new Set<string>();
   private archiveMetadataLoaded = false;
   private archiveWrite = Promise.resolve();
@@ -143,6 +144,13 @@ export class DshAdapter extends AdapterEvents {
   private async parse(file: SessionFile, includeTurns: boolean, inspectLock = true) {
     const info = await stat(file.path);
     if (info.size > MAX_FILE) throw new LinkError("link_session_too_large", "DSH session exceeds the read limit", 413);
+    const cacheStamp = `${file.path}:${info.ino}:${info.mtimeMs}:${info.size}`;
+    if (!includeTurns && !inspectLock) {
+      const cached = this.summaryCache.get(file.id);
+      if (cached && cached.stamp === cacheStamp) {
+        return { ...cached.thread, readOnly: this.descriptor().mode === "readonly" };
+      }
+    }
     let stream: Readable = createReadStream(file.path);
     if (file.path.endsWith(".zstd")) {
       const chunks: Buffer[] = [];
@@ -223,10 +231,13 @@ export class DshAdapter extends AdapterEvents {
     const locked = inspectLock ? await lockHeld(join(dirname(file.path), "session.lock")) : undefined;
     const running = Boolean(locked || (locked !== false && lastStatus === "inProgress"));
     if (!running && current?.status === "inProgress") current.status = "interrupted";
-    return threadFields({ id, name: name || preview || "DSH session", cwd: header?.cwd, preview,
+    const summaryThread = threadFields({ id, name: name || preview || "DSH session", cwd: header?.cwd, preview,
       createdAt: timestamp(header?.createdAt, info.birthtimeMs / 1000), updatedAt: Math.max(updatedAt, info.mtimeMs / 1000),
-      agentPreset: header?.agentPreset, turns, status: { type: running ? "active" : lastStatus === "failed" ? "failed" : "idle",
+      agentPreset: header?.agentPreset, turns: [], status: { type: running ? "active" : lastStatus === "failed" ? "failed" : "idle",
         activeFlags: running && approvals.size ? ["waitingOnApproval"] : [] } }, this.descriptor());
+    if (this.summaryCache.size >= 512) this.summaryCache.delete(this.summaryCache.keys().next().value!);
+    this.summaryCache.set(file.id, { stamp: cacheStamp, thread: summaryThread });
+    return includeTurns ? { ...summaryThread, turns } : summaryThread;
   }
 
   async listThreads(query: ThreadQuery = {}) {

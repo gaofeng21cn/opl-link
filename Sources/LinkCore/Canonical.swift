@@ -112,12 +112,21 @@ public struct Conversation: Identifiable, Equatable, Codable, Sendable {
             return name.isEmpty ? (harnessID ?? "Codex") : name
         }
     }
+    public var sourceBadge: String? { sourceBadge(harnessFilter: nil) }
+    public func sourceBadge(harnessFilter: String?) -> String? {
+        if harnessID == "antigravity-desktop" { return harnessFilter == "antigravity" ? "桌面" : "AGY 桌面" }
+        if harnessID == "antigravity-cli" { return harnessFilter == "antigravity" ? "CLI" : "AGY CLI" }
+        return nil
+    }
     public init(_ value: JSONValue) throws {
         guard let id = value["id"].string ?? value["threadId"].string else { throw LinkError.invalidResponse }
         self.id = id
-        title = value["name"].string ?? value["title"].string ?? value["summary"].string ?? value["preview"].string ?? "新对话"
-        if title.isEmpty { title = "新对话" }
-        preview = value["preview"].string ?? value["summary"].string ?? ""
+        let rawTitle = value["name"].string ?? value["title"].string ?? value["summary"].string ?? value["preview"].string ?? ""
+        let rawPreview = value["preview"].string ?? value["summary"].string ?? ""
+        let cleanTitle = Self.sanitizeDisplayText(rawTitle)
+        let cleanPreview = Self.sanitizeDisplayText(rawPreview)
+        title = cleanTitle.isEmpty ? (cleanPreview.isEmpty ? "新对话" : cleanPreview) : cleanTitle
+        preview = cleanPreview == title ? "" : cleanPreview
         workspace = value["workspace"].string ?? value["cwd"].string ?? ""
         canonicalProjectID = [value["canonicalProjectId"].string, value["canonical_project_id"].string, value["extra"]["canonicalProjectId"].string, value["extra"]["canonical_project_id"].string, value["projectId"].string].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
         projectLabel = value["projectLabel"].string ?? value["projectName"].string
@@ -262,8 +271,58 @@ public struct Conversation: Identifiable, Equatable, Codable, Sendable {
     private static func isManagedScratch(_ workspace: String) -> Bool {
         // Same legacy scratch locations recognized by Studio's thread directory.
         let normalized = workspace.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\\", with: "/").replacingOccurrences(of: #"/{2,}"#, with: "/", options: .regularExpression)
-        let patterns = [#"^/Users/[^/]+/Documents/Codex(?:/|$)"#, #"^/home/[^/]+/Documents/Codex(?:/|$)"#, #"^[a-z]:/Users/[^/]+/Documents/Codex(?:/|$)"#, #"^/mnt/[a-z]/Users/[^/]+/Documents/Codex(?:/|$)"#, #"/(?:Library/Application Support/One Person Lab/opl-data|\.opl-app-data)/conversations(?:/[^/]+)*/codex-temp-[^/]+$"#]
+        let patterns = [
+            #"^(?:/private)?/tmp(?:/|$)"#,
+            #"/(?:\.opl-scratch|scratch)(?:/|$)"#,
+            #"^/Users/[^/]+/Documents/Codex(?:/|$)"#,
+            #"^/home/[^/]+/Documents/Codex(?:/|$)"#,
+            #"^[a-z]:/Users/[^/]+/Documents/Codex(?:/|$)"#,
+            #"^/mnt/[a-z]/Users/[^/]+/Documents/Codex(?:/|$)"#,
+            #"/(?:Library/Application Support/One Person Lab/opl-data|\.opl-app-data)/conversations(?:/[^/]+)*/codex-temp-[^/]+$"#,
+            #"antigravity-(?:probe|real-chain|chain-smoke|installed-recovery)-"#,
+            #"agy-route-check"#,
+        ]
         return patterns.contains { normalized.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil }
+    }
+    public static func sanitizeDisplayText(_ raw: String) -> String {
+        guard !raw.isEmpty else { return "" }
+        var text = raw.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        if let regex = try? NSRegularExpression(pattern: #"<USER_REQUEST>\s*([\s\S]*?)\s*</USER_REQUEST>"#, options: [.caseInsensitive]),
+           let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+           let range = Range(match.range(at: 1), in: text) {
+            text = String(text[range])
+        }
+        let hiddenTags = ["system-reminder", "available_skills", "skill_content", "ADDITIONAL_METADATA", "USER_SETTINGS_CHANGE", "CONTEXT_SUMMARY", "SYSTEM_MESSAGE", "proposed_plan", "task_notification"]
+        for tag in hiddenTags {
+            let blockPattern = "<\(tag)\\b[^>]*>[\\s\\S]*?</\(tag)>"
+            let tailPattern = "<\(tag)\\b[^>]*>[\\s\\S]*$"
+            text = text.replacingOccurrences(of: blockPattern, with: "", options: [.regularExpression, .caseInsensitive])
+            text = text.replacingOccurrences(of: tailPattern, with: "", options: [.regularExpression, .caseInsensitive])
+        }
+        let strayPattern = "</?(?:USER_REQUEST|\(hiddenTags.joined(separator: "|")))[^>]*>"
+        text = text.replacingOccurrences(of: strayPattern, with: "", options: [.regularExpression, .caseInsensitive])
+        let lineNoisePatterns = [
+            #"(?im)^.*(?:The current local time is:|The user changed setting\b|Time sampled while preparing turn\b|Browser time zone for this request:|Elapsed since the preceding model-visible message:)[^\n]*$"#,
+            #"(?im)^(?:(?:user|用户)\s*[:：]\s*)?\[model changed:[^\]]*\]\s*$"#,
+            #"(?im)^(?:以下是先前会话记录.*|The following information describes your current session:.*|Current working directory:.*|Current DSH .*|Current DeepSeek Harness .*|Approval prompts are disabled.*|You are the root agent.*|To message other agents.*|Use list_agents.*|Instructions from:.*|A skill is a reusable set of.*)$"#,
+        ]
+        for pattern in lineNoisePatterns {
+            text = text.replacingOccurrences(of: pattern, with: "", options: .regularExpression)
+        }
+        let boilerplateLinePattern = #"^(?:#{1,6}\s*)?(?:user\s+prompt|user\s+request|会话上下文|context\s+summary|当前用户请求|current\s+user\s+request)\s*[:：]?$"#
+        let punctuationOnlyPattern = #"^["'“”‘’.,:;!?-]+$"#
+        for rawLine in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            let line = String(rawLine)
+                .replacingOccurrences(of: #"^(?:user|assistant|用户)\s*[:：]\s*"#, with: "", options: [.regularExpression, .caseInsensitive])
+                .replacingOccurrences(of: #"^#+\s*"#, with: "", options: .regularExpression)
+                .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.isEmpty { continue }
+            if line.range(of: boilerplateLinePattern, options: [.regularExpression, .caseInsensitive]) != nil { continue }
+            if line.range(of: punctuationOnlyPattern, options: .regularExpression) != nil { continue }
+            return line
+        }
+        return ""
     }
     public mutating func apply(_ event: OwnerEvent) {
         let p = event.params

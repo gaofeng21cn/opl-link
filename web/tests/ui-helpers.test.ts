@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  canArchiveThread, describeHarnessModelBehavior, formatEffortLabel, formatHarnessShortName, groupThreads, groupTurnItems,
-  harnessFilterOptions, hasReadableApprovalScope, hostsEquivalent, matchesHarnessFilter, normalizeDisplayHosts, normalizeModels, parseMarkdownBlocks,
-  pickPreferredHost, prependOlderTurns, readCumulativeRelayBytes, resolveEffortChoices, sanitizeDisplayText, sanitizeExternalUrl,
-  supportsHarnessModels, syncNewHarnessWithFilter, threadDisplayInfo, tokenizeInline, writeCumulativeRelayBytes,
+  canArchiveThread, canRenameThread, describeHarnessModelBehavior, disambiguateHostLabel, formatEffortLabel,
+  formatHarnessShortName, groupThreads, groupTurnItems, harnessFilterOptions, hasReadableApprovalScope, hostsEquivalent,
+  matchesHarnessFilter, normalizeDisplayHosts, normalizeModels, parseMarkdownBlocks, pickPreferredHost, prependOlderTurns,
+  readCumulativeRelayBytes, resolveEffortChoices, sanitizeDisplayText, sanitizeExternalUrl, supportsHarnessModels,
+  syncNewHarnessWithFilter, threadDisplayInfo, threadSourceBadge, tokenizeInline, writeCumulativeRelayBytes,
 } from "../src/ui-helpers.ts";
 import type {
   AccountHostSummary, HarnessDescriptor, PendingServerRequest, ThreadItem, ThreadSnapshot, ThreadSummary,
@@ -270,4 +271,41 @@ test("cumulative relay byte helpers persist and sanitize stored values", () => {
   assert.equal(readCumulativeRelayBytes(storage), 0);
   assert.equal(readCumulativeRelayBytes({ getItem: () => { throw new Error("storage unavailable"); } }), 0);
   assert.equal(writeCumulativeRelayBytes(128, { setItem: () => { throw new Error("storage unavailable"); } }), 128);
+});
+
+test("sanitizeDisplayText strips nested AGY skill reminders and DSH boilerplate", () => {
+  const sample = "<USER_REQUEST>\nBrowser time zone for this request: Asia/Shanghai.\n<system-reminder>\nIf the user names a skill:\n<available_skills>\n- demo\n</available_skills>\n</system-reminder>\n当前用户请求：\n理解这个目录的现状、进度\n</USER_REQUEST>";
+  assert.equal(sanitizeDisplayText(sample), "理解这个目录的现状、进度");
+  assert.equal(sanitizeDisplayText("user: [model changed: gemini]\n修复导出脚本"), "修复导出脚本");
+
+  const smokeGroups = groupThreads([
+    { id: "s1", name: "Smoke", preview: "", cwd: "/tmp/antigravity-chain-smoke-1", workspace: "/tmp/antigravity-chain-smoke-1", createdAt: 1, updatedAt: 10, archived: false, status: { type: "idle" }, harnessId: "antigravity-cli", harnessKind: "antigravity", harnessName: "Antigravity", readOnly: false },
+    { id: "s2", name: "Recovery", preview: "", cwd: "/Users/me/antigravity-installed-recovery-9", workspace: "/Users/me/antigravity-installed-recovery-9", createdAt: 1, updatedAt: 20, archived: false, status: { type: "idle" }, harnessId: "antigravity-cli", harnessKind: "antigravity", harnessName: "Antigravity", readOnly: false },
+    { id: "s3", name: "RouteCheck", preview: "", cwd: "/Users/me/agy-route-check-2", workspace: "/Users/me/agy-route-check-2", createdAt: 1, updatedAt: 30, archived: false, status: { type: "idle" }, harnessId: "antigravity-cli", harnessKind: "antigravity", harnessName: "Antigravity", readOnly: false },
+  ]);
+  assert.deepEqual(smokeGroups.map(g => g.key), ["scratch:antigravity"]);
+  assert.equal(smokeGroups[0].items.length, 3);
+});
+
+test("threadSourceBadge, canRenameThread and disambiguateHostLabel cover AGY sources and duplicate hosts", () => {
+  assert.equal(threadSourceBadge({ harnessId: "antigravity-desktop" }, "antigravity"), "桌面");
+  assert.equal(threadSourceBadge({ harnessId: "antigravity-cli" }, "antigravity"), "CLI");
+  assert.equal(threadSourceBadge({ harnessId: "antigravity-desktop" }, "all"), "AGY 桌面");
+  assert.equal(threadSourceBadge({ harnessId: "codex" }, "all"), "");
+
+  const harnesses: HarnessDescriptor[] = [
+    { id: "codex", kind: "codex", name: "Codex", mode: "readwrite", online: true, capabilities: ["renameThread", "setArchived"] },
+    { id: "antigravity-desktop", kind: "antigravity", name: "AGY Desktop", mode: "readonly", online: true, capabilities: ["listThreads", "setArchived"] },
+  ];
+  assert.equal(canRenameThread({ harnessId: "codex", readOnly: false }, harnesses), true);
+  assert.equal(canRenameThread({ harnessId: "antigravity-desktop", readOnly: true }, harnesses), false);
+
+  const dupHosts: AccountHostSummary[] = [
+    { deviceId: "dev-112233", name: "Mac-Mini", identityKey: "k1", online: true, lastSeenAt: 10 },
+    { deviceId: "dev-aabbcc", name: "Mac-Mini", identityKey: "k2", online: true, lastSeenAt: 20 },
+    { deviceId: "dev-studio", name: "Mac-Studio", identityKey: "k3", online: true, lastSeenAt: 30 },
+  ];
+  assert.equal(disambiguateHostLabel(dupHosts[0], dupHosts), "Mac-Mini (dev-11)");
+  assert.equal(disambiguateHostLabel(dupHosts[1], dupHosts), "Mac-Mini (dev-aa)");
+  assert.equal(disambiguateHostLabel(dupHosts[2], dupHosts), "Mac-Studio");
 });

@@ -53,8 +53,8 @@ function chooseHarnesses(value: string) {
 function makeHarnesses(ids: string[], cwd: string, dataDir?: string) {
   return ids.map(id => {
     if (id === "codex") return new CodexAdapter({ cwd });
-    if (id === "antigravity-cli") return new AntigravityCliAdapter({ cwd });
-    if (id === "antigravity-desktop") return new AntigravityDesktopAdapter();
+    if (id === "antigravity-cli") return new AntigravityCliAdapter({ cwd, dataDir });
+    if (id === "antigravity-desktop") return new AntigravityDesktopAdapter({ dataDir });
     return new DshAdapter({ cwd, dataDir });
   });
 }
