@@ -34,6 +34,12 @@ export function normalizeServicePath(
   if (platform === "win32") return rawPath;
   const existing = (rawPath ?? "").split(delimiter).filter(Boolean);
   const standard = [
+    join(home, ".opl", "bin"),
+    join(home, ".opl", "one-person-lab", "bin"),
+    ...(platform === "darwin" ? [
+      join(home, "Library", "Application Support", "OPL", "runtime", "current", "bin"),
+      join(home, "Library", "Application Support", "opl-studio", "runtime", "current", "bin"),
+    ] : []),
     join(home, ".local", "bin"),
     ...(platform === "darwin" ? ["/opt/homebrew/bin"] : []),
     "/usr/local/bin",

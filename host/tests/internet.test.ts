@@ -8,7 +8,9 @@ import { join } from "node:path";
 import test from "node:test";
 import { getCACertificates, setDefaultCACertificates } from "node:tls";
 import { WebSocketServer } from "ws";
+import { mkdir } from "node:fs/promises";
 import { authorizeLinkHost, CREDENTIAL_FILE, createLinkInternet, LINK_SERVICE_ORIGIN, loginGatewayForHost, relayOrigin } from "../dist/internet.js";
+import { findOplBinary } from "../dist/runtime.js";
 import { remoteRtc } from "../dist/vendor.js";
 import { mockBinary, temporary } from "./helpers.ts";
 
@@ -26,6 +28,39 @@ test("Framework authorization uses private-file output and the expected identity
   const result = await authorizeLinkHost({ deviceId: "fixture-id", name: "Fixture", publicKey: "fixture-key" },
     { ...process.env, OPL_LINK_OPL_BIN: fixture });
   assert.deepEqual(result, { fixture: "fixture-id" });
+});
+
+test("findOplBinary discovers OPL CLI in Framework runtime directories when omitted from PATH", async t => {
+  const home = await temporary(t);
+  const binDir = join(home, ".opl", "one-person-lab", "bin");
+  await mkdir(binDir, { recursive: true });
+  const fixture = await mockBinary(binDir, "opl", "process.exit(0);");
+  const found = await findOplBinary({ PATH: "/usr/bin:/bin", HOME: home }, home, "darwin");
+  assert.equal(found, fixture);
+  assert.equal(await findOplBinary({ PATH: "" }), undefined);
+});
+
+test("authorizeLinkHost distinguishes auth errors from transient companion/daemon failures", async t => {
+  const directory = await temporary(t);
+  const transientFixture = await mockBinary(directory, "opl", [
+    'process.stdout.write(JSON.stringify({ ok: false, code: 1, error: { code: "PROVIDER_INVOCATION_FAILED", reason_code: "companion_service_unavailable", message: "try later" } }));',
+    'process.exit(1);'
+  ].join("\n"));
+  await assert.rejects(
+    authorizeLinkHost({ deviceId: "fixture-id", name: "Fixture", publicKey: "fixture-key" },
+      { ...process.env, OPL_LINK_OPL_BIN: transientFixture }),
+    { code: "link_authorization_unavailable", httpStatus: 503 }
+  );
+
+  const authFixture = await mockBinary(directory, "opl", [
+    'process.stdout.write(JSON.stringify({ ok: false, code: 1, error: { code: "PROVIDER_INVOCATION_FAILED", reason_code: "reauth_required", message: "sign in" } }));',
+    'process.exit(1);'
+  ].join("\n"));
+  await assert.rejects(
+    authorizeLinkHost({ deviceId: "fixture-id", name: "Fixture", publicKey: "fixture-key" },
+      { ...process.env, OPL_LINK_OPL_BIN: authFixture }),
+    { code: "link_account_required", httpStatus: 401 }
+  );
 });
 
 test("Relay credentials stay bound to the requested identity, private directory and HTTPS origin", async t => {
