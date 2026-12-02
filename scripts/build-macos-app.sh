@@ -140,12 +140,12 @@ bundle_wrtc() {
   [[ -f "$target/wrtc.node" ]] || fail "$name@$version is missing its native addon"
   [[ "$("$BUILD_NODE" -p 'require(process.argv[1]).version' "$target/package.json")" == "$version" ]] ||
     fail "Unexpected bundled version for $name"
-  lipo -verify_arch "$mach_arch" "$target/wrtc.node"
+  lipo "$target/wrtc.node" -verify_arch "$mach_arch"
 }
 
 for arch in ${VERIFY_ARCHS[@]+"${VERIFY_ARCHS[@]}"}; do
-  lipo -verify_arch "$arch" "$MAIN_BINARY"
-  lipo -verify_arch "$arch" "$SPARKLE/Versions/B/Sparkle"
+  lipo "$MAIN_BINARY" -verify_arch "$arch"
+  lipo "$SPARKLE/Versions/B/Sparkle" -verify_arch "$arch"
   node_arch="$arch"
   [[ "$arch" != x86_64 ]] || node_arch=x64
   bundle_wrtc "$node_arch" "$arch"
@@ -201,7 +201,7 @@ if [[ -n "$BUNDLE_NODE" ]]; then
   [[ -x "$BUNDLE_NODE" ]] || fail "Node executable is unavailable: $BUNDLE_NODE"
   is_standalone_node "$BUNDLE_NODE" || fail "Use a standalone Node binary from nodejs.org or --bundle-node auto"
   for arch in ${VERIFY_ARCHS[@]+"${VERIFY_ARCHS[@]}"}; do
-    lipo -verify_arch "$arch" "$BUNDLE_NODE"
+    lipo "$BUNDLE_NODE" -verify_arch "$arch"
   done
   mkdir "$RESOURCES/runtime"
   install -m 0755 "$BUNDLE_NODE" "$RUNTIME"
