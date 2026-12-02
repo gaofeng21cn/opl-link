@@ -41,12 +41,16 @@ test("systemd user unit quotes arguments and escapes expansion syntax", () => {
   assert.match(service, /^UMask=0077$/m);
 });
 
-test("normalizeServicePath preserves existing PATH and appends local cli directories without duplicates", () => {
+test("normalizeServicePath preserves existing PATH and appends local cli and OPL runtime directories without duplicates", () => {
   const normalized = normalizeServicePath("/usr/bin:/opt/homebrew/bin:/usr/bin", "/Users/example", "darwin");
   assert.ok(normalized);
   const parts = normalized.split(":");
   assert.equal(parts[0], "/usr/bin");
   assert.equal(parts[1], "/opt/homebrew/bin");
+  assert.ok(parts.includes("/Users/example/.opl/bin"));
+  assert.ok(parts.includes("/Users/example/.opl/one-person-lab/bin"));
+  assert.ok(parts.includes("/Users/example/Library/Application Support/OPL/runtime/current/bin"));
+  assert.ok(parts.includes("/Users/example/Library/Application Support/opl-studio/runtime/current/bin"));
   assert.ok(parts.includes("/Users/example/.local/bin"));
   assert.ok(parts.includes("/usr/local/bin"));
   assert.equal(parts.filter(p => p === "/usr/bin").length, 1);

@@ -1,12 +1,12 @@
 import { spawn } from "node:child_process";
 import { lstat, mkdtemp, rm } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import WebSocket from "ws";
 import { stopProcess } from "./adapters/process.js";
 import type { LinkInternet } from "./companion.js";
 import { LinkLoopback, type LinkHandler, type PeerContext } from "./loopback.js";
-import { errorCode, findBinary, privateDirectory, readPrivateJson, writePrivateJson } from "./runtime.js";
+import { errorCode, findOplBinary, privateDirectory, readPrivateJson, writePrivateJson } from "./runtime.js";
 import { LinkError, fields, string, type Fields } from "./types.js";
 import { remoteHost, remoteRtc, type RemoteIdentity } from "./vendor.js";
 
@@ -16,7 +16,25 @@ const BINDING_FILE = "link-host-relay.json";
 const SIGN_OUT_FILE = "signed-out.json";
 const logger = { debug() {}, info() {}, warn() {}, error() {} };
 const accountErrors = new Set(["link_account_required", "AUTH_REQUIRED", "AUTH_INVALID", "TOKEN_EXPIRED", "DEVICE_REVOKED", "MEMBERSHIP_REQUIRED"]);
+const AUTH_FAILURE_REASONS = /reauth_required|auth_expired|not_connected|account_required|link_account_required|credential_missing|unauthorized/i;
 type HostRuntime = Awaited<ReturnType<typeof remoteHost>>;
+
+function parseCliFailureReason(stdoutText: string): string {
+  const text = stdoutText.trim();
+  if (!text) return "";
+  try {
+    const parsed = JSON.parse(text) as Record<string, unknown>;
+    const err = isRecordLike(parsed.error) ? parsed.error : undefined;
+    for (const candidate of [err?.reason_code, err?.code, parsed.reason_code, parsed.code]) {
+      if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
+    }
+  } catch { /* Non-JSON output is treated as non-auth transient/process failure. */ }
+  return "";
+}
+
+function isRecordLike(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
 export function relayOrigin(value: string) {
   let url: URL;
@@ -27,30 +45,47 @@ export function relayOrigin(value: string) {
   return url.origin;
 }
 
-/** The Framework CLI writes secrets to an exclusive 0600 file. Stdout is discarded. */
+/** The Framework CLI writes secrets to an exclusive 0600 file. */
 export async function authorizeLinkHost(identity: RemoteIdentity, env: NodeJS.ProcessEnv = process.env, signal?: AbortSignal) {
-  const binary = await findBinary(env.OPL_LINK_OPL_BIN || "opl", env);
+  const binary = await findOplBinary(env);
   if (!binary) throw new LinkError("link_account_required", "Sign in with OPL or provide private Relay credentials", 401);
   const directory = await mkdtemp(join(tmpdir(), "opl-link-authorize-"));
   const output = join(directory, "credentials.json");
   try {
     signal?.throwIfAborted();
+    const pathParts = [dirname(binary), dirname(process.execPath), ...(env.PATH ?? "").split(delimiter)].filter(Boolean);
+    const childEnv: NodeJS.ProcessEnv = { ...env, PATH: [...new Set(pathParts)].join(delimiter) };
     const child = spawn(binary, ["connect", "gateway", "authorize-companion", "--request-stdin", "--credential-file", output, "--json"],
-      { env, stdio: "pipe", windowsHide: true });
+      { env: childEnv, stdio: "pipe", windowsHide: true });
     const completion = new Promise<number | null>(resolve => {
       child.once("error", () => resolve(null));
       child.once("close", code => resolve(code));
     });
-    child.stdout.resume();
+    const stdoutChunks: Buffer[] = [];
+    let stdoutBytes = 0;
+    child.stdout.on("data", (chunk: Buffer) => {
+      if (stdoutBytes >= 8192) return;
+      const slice = chunk.subarray(0, 8192 - stdoutBytes);
+      stdoutChunks.push(slice);
+      stdoutBytes += slice.length;
+    });
     child.stderr.resume();
     child.stdin.on("error", () => {});
     child.stdin.end(JSON.stringify({ service: "opl_link", device: identityDescriptor(identity) }));
     const stop = () => { void stopProcess(child); };
     const timeout = setTimeout(stop, 60_000);
     signal?.addEventListener("abort", stop, { once: true });
+    let exitCode: number | null;
     try {
-      if (await completion !== 0) throw new LinkError("link_account_required", "OPL Gateway could not authorize this Host", 401);
+      exitCode = await completion;
     } finally { clearTimeout(timeout); signal?.removeEventListener("abort", stop); }
+    if (exitCode !== 0) {
+      const reason = parseCliFailureReason(Buffer.concat(stdoutChunks).toString("utf8"));
+      if (AUTH_FAILURE_REASONS.test(reason)) {
+        throw new LinkError("link_account_required", "OPL Gateway could not authorize this Host", 401);
+      }
+      throw new LinkError("link_authorization_unavailable", "OPL Gateway authorization could not complete right now. Try again.", 503);
+    }
     return await readPrivateJson(output, 16 * 1024);
   } finally { await rm(directory, { recursive: true, force: true }); }
 }
@@ -419,7 +454,7 @@ export async function createLinkInternet({ dataDir, handle, origin = LINK_SERVIC
   async function accountStatus() {
     const file = await lstat(enrollmentPath).catch(() => undefined);
     const credentialFilePresent = file?.isFile() === true;
-    const oplCliAvailable = Boolean(await findBinary(env.OPL_LINK_OPL_BIN || "opl", env));
+    const oplCliAvailable = Boolean(await findOplBinary(env));
     if (signedOut) return { signedIn: false, credentialFilePresent, oplCliAvailable };
     const signedIn = await (async () => {
       try {

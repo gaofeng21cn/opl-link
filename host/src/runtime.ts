@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { access, lstat, mkdir, open, rename, rm, stat } from "node:fs/promises";
-import { delimiter, dirname, isAbsolute, resolve } from "node:path";
+import { homedir } from "node:os";
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { LinkError, isRecord } from "./types.js";
 
 export const sha256 = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
@@ -28,6 +29,33 @@ export async function findBinary(command: string, env = process.env): Promise<st
       } catch { /* Continue with the next PATH entry. */ }
     }
   }
+}
+
+export async function findOplBinary(
+  env: NodeJS.ProcessEnv = process.env,
+  home?: string,
+  platform: NodeJS.Platform = process.platform,
+): Promise<string | undefined> {
+  const explicit = env.OPL_LINK_OPL_BIN || env.OPL_APP_OPL_BIN;
+  if (explicit) return findBinary(explicit, env);
+  const fromPath = await findBinary("opl", env);
+  if (fromPath) return fromPath;
+  if (Object.hasOwn(env, "PATH") && env.PATH === "" && !env.HOME && home === undefined) {
+    return undefined;
+  }
+  const resolvedHome = home ?? (env.HOME?.trim() || homedir());
+  const fallbackDirs = [
+    join(resolvedHome, ".opl", "bin"),
+    join(resolvedHome, ".opl", "one-person-lab", "bin"),
+    ...(platform === "darwin" ? [
+      join(resolvedHome, "Library", "Application Support", "OPL", "runtime", "current", "bin"),
+      join(resolvedHome, "Library", "Application Support", "opl-studio", "runtime", "current", "bin"),
+    ] : []),
+    join(resolvedHome, ".local", "bin"),
+    ...(platform === "darwin" ? ["/opt/homebrew/bin"] : []),
+    "/usr/local/bin",
+  ];
+  return findBinary("opl", { ...env, PATH: fallbackDirs.join(delimiter) });
 }
 
 export async function privateDirectory(path: string): Promise<void> {

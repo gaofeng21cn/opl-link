@@ -18,7 +18,7 @@ import { createControlServer, invokeControl, invokePrivateSocket } from "./contr
 import { authorizeLinkHost, CREDENTIAL_FILE, createLinkInternet, loginGatewayForHost, relayOrigin } from "./internet.js";
 import type { LinkHandler } from "./loopback.js";
 import { MultiHarnessRouter } from "./router.js";
-import { errorCode, findBinary } from "./runtime.js";
+import { errorCode, findOplBinary } from "./runtime.js";
 import { manageService, normalizeServicePath, stableNodeExecutable, type ServiceAction, type ServiceOptions } from "./service-manager.js";
 import { fields, LinkError, required, string, type Fields } from "./types.js";
 
@@ -163,7 +163,7 @@ async function serviceSummary(options: ServiceOptions) {
 async function offlineAccountStatus(directory: string) {
   const credential = await lstat(join(directory, CREDENTIAL_FILE)).catch(() => undefined);
   return { signedIn: false, credentialFilePresent: credential?.isFile() === true,
-    oplCliAvailable: Boolean(await findBinary(process.env.OPL_LINK_OPL_BIN || "opl")) };
+    oplCliAvailable: Boolean(await findOplBinary()) };
 }
 
 async function readBuildInfo() {
