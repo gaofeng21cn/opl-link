@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { SessionError, type BrowserSession } from "../protocol/index.ts";
-import { IconEye, IconEyeOff, IconShieldLock } from "./Icons.tsx";
+import { IconBrandMark, IconEye, IconEyeOff, IconShieldLock } from "./Icons.tsx";
 
 interface SignInViewProps {
   session: BrowserSession;
@@ -71,12 +71,10 @@ export function SignInView({ session, onSignedIn }: SignInViewProps) {
     <main className="auth-shell">
       <section className="auth-card" aria-labelledby="auth-heading">
         <div className="auth-brand">
-          <div className="auth-logo">
-            <img src="/favicon.svg" width={28} height={28} alt="" />
-          </div>
+          <IconBrandMark className="auth-logo-svg" />
           <div>
             <h1 id="auth-heading" className="auth-title">OPL Link 远程工作台</h1>
-            <p className="auth-subtitle">使用 OPL Gateway 账号连接你名下的在线电脑</p>
+            <p className="auth-subtitle">登录 OPL Gateway，连接你的在线电脑</p>
           </div>
         </div>
 
