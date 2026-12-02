@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   BrowserSession, LinkAPI, type AccountHostSummary, type BootstrapResponse, type Fields,
   type HarnessDescriptor, type OwnerEvent, type PendingServerRequest, type ThreadItem, type ThreadSnapshot,
@@ -7,21 +7,24 @@ import {
 import { ApprovalDialog } from "./components/ApprovalDialog.tsx";
 import { ConfirmActionDialog } from "./components/ConfirmActionDialog.tsx";
 import { Composer, type ProjectDirectoryOption } from "./components/Composer.tsx";
+import { ConnectionStatusPopover } from "./components/ConnectionStatusPopover.tsx";
 import {
-  IconArchive, IconCheck, IconChevronDown, IconChevronRight, IconFolder, IconFolderOpen, IconInbox, IconLogOut,
-  IconMenu, IconMonitor, IconPanelRight, IconPencil, IconPlus, IconRefresh, IconSearch, IconShieldLock, IconSparkles,
-  IconSquarePen, IconX,
+  IconArchive, IconArrowDown, IconCheck, IconChevronDown, IconChevronRight, IconFile, IconFolder, IconFolderOpen,
+  IconInbox, IconLogOut, IconMenu, IconMonitor, IconPanelRight, IconPencil, IconPlus, IconRefresh, IconSearch,
+  IconShieldLock, IconSparkles, IconSquarePen, IconX,
 } from "./components/Icons.tsx";
 import { MarkdownView } from "./components/MarkdownView.tsx";
+import { RemoteCockpit } from "./components/RemoteCockpit.tsx";
 import { RenameThreadDialog } from "./components/RenameThreadDialog.tsx";
 import { SignInView } from "./components/SignInView.tsx";
-import { WorkspaceInspector } from "./components/WorkspaceInspector.tsx";
+import { WorkspaceInspector, type InspectorTabKey } from "./components/WorkspaceInspector.tsx";
 import {
-  canArchiveThread, canRenameThread, describeProcessItem, disambiguateHostLabel, extractText, formatHarnessShortName,
-  formatRelativeTime, groupThreads, groupTurnItems, harnessFilterOptions, hostsEquivalent, matchesHarnessFilter,
-  normalizeDisplayHosts, normalizeModels, pickPreferredHost, prependOlderTurns, readCumulativeRelayBytes,
-  resolveEffortChoices, sanitizeDisplayText, supportsHarnessModels, syncNewHarnessWithFilter, threadDisplayInfo,
-  threadSourceBadge, writeCumulativeRelayBytes, type ModelChoice,
+  buildCockpitSummary, canArchiveThread, canRenameThread, describePendingRequest, describeProcessItem,
+  disambiguateHostLabel, draftStorageKey, extractText, formatHarnessShortName, formatRelativeTime, groupThreads,
+  groupTurnItems, harnessFilterOptions, hostsEquivalent, matchesHarnessFilter, normalizeDisplayHosts, normalizeModels,
+  pickPreferredHost, prependOlderTurns, readCumulativeRelayBytes, resolveEffortChoices, sanitizeDisplayText,
+  supportsHarnessModels, syncNewHarnessWithFilter, threadDisplayInfo, threadSourceBadge, writeCumulativeRelayBytes,
+  type CockpitPendingItem, type ModelChoice,
 } from "./ui-helpers.ts";
 
 function ProcessStepCard({
@@ -176,38 +179,8 @@ function emptyHostCache(): HostCacheEntry {
   };
 }
 
-function connectionStatusText(state: ConnectionState, hasCachedData: boolean): { label: string; tone: "neutral" | "amber" } | null {
-  switch (state) {
-    case "connected":
-      return null;
-    case "connecting":
-      return { label: hasCachedData ? "正在重连…" : "正在握手…", tone: "neutral" };
-    case "reconnecting":
-      return { label: hasCachedData ? "重连中 · 已保留缓存" : "正在重连…", tone: "amber" };
-    case "offline":
-      return { label: hasCachedData ? "电脑已离线 · 缓存" : "电脑离线", tone: "amber" };
-    default:
-      return { label: "未连接", tone: "neutral" };
-  }
-}
-
-function transportLabel(mode: TransportStats["mode"]): string {
-  switch (mode) {
-    case "lan": return "局域网直连";
-    case "p2p": return "互联网直连";
-    case "turn": return "TURN 中继";
-    default: return "中转";
-  }
-}
-
 const MAX_ATTACHMENT_COUNT = 5;
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
-
-function formatByteCount(value: number): string {
-  if (value < 1024) return `${value} B`;
-  if (value < 1024 * 1024) return `${(value / 1024).toFixed(value < 10 * 1024 ? 1 : 0)} KB`;
-  return `${(value / (1024 * 1024)).toFixed(value < 10 * 1024 * 1024 ? 1 : 0)} MB`;
-}
 
 function hidePopoverSafe(el: HTMLDivElement | null) {
   if (!el) return;
@@ -254,10 +227,10 @@ export default function App() {
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [expandingItemId, setExpandingItemId] = useState<string | null>(null);
 
-  const [draft, setDraft] = useState("");
+  const [draftsByKey, setDraftsByKey] = useState<Record<string, string>>({});
+  const [attachmentsByKey, setAttachmentsByKey] = useState<Record<string, File[]>>({});
   const [newHarnessId, setNewHarnessId] = useState("codex");
   const [newThreadCwd, setNewThreadCwd] = useState("");
-  const [attachments, setAttachments] = useState<File[]>([]);
   const [selectedModel, setSelectedModel] = useState("");
   const [selectedEffort, setSelectedEffort] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -265,6 +238,16 @@ export default function App() {
   const [activeRequest, setActiveRequest] = useState<PendingServerRequest | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [inspectorTab, setInspectorTab] = useState<InspectorTabKey>("files");
+  const [isCompactViewport, setIsCompactViewport] = useState(() => (
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(max-width: 960px)").matches
+      : false
+  ));
+  const [reconnectNonce, setReconnectNonce] = useState(0);
+  const [cacheVersion, setCacheVersion] = useState(0);
+  const [isAtBottom, setIsAtBottom] = useState(true);
+  const [unseenUpdates, setUnseenUpdates] = useState(false);
   const [hostError, setHostError] = useState<string | null>(null);
   const [renamingThread, setRenamingThread] = useState<ThreadSummary | null>(null);
   const [renamingBusy, setRenamingBusy] = useState(false);
@@ -282,11 +265,28 @@ export default function App() {
   const selectedHostIdRef = useRef<string | null>(null);
   const hostCacheRef = useRef(new Map<string, HostCacheEntry>());
   const lastSessionRelayBytesRef = useRef(0);
+  const messagesScrollRef = useRef<HTMLDivElement | null>(null);
+  const jumpBottomBtnRef = useRef<HTMLButtonElement | null>(null);
+  const jumpBtnFocusedRef = useRef(false);
+  const stickToBottomRef = useRef(true);
+  const prevThreadKeyRef = useRef<string | null>(null);
+  const pendingScrollAnchorRef = useRef<{ scrollTop: number; scrollHeight: number } | null>(null);
+  const pendingJumpRequestRef = useRef<CockpitPendingItem | null>(null);
+  const sidebarRef = useRef<HTMLElement | null>(null);
+  const inspectorRef = useRef<HTMLElement | null>(null);
+  const mainPaneRef = useRef<HTMLElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const menuTriggerRef = useRef<HTMLButtonElement | null>(null);
   selectedThreadRef.current = selectedThreadId;
   snapshotRef.current = threadSnapshot;
   apiRef.current = api;
   showArchivedRef.current = showArchived;
   selectedHostIdRef.current = selectedHostId;
+
+  const activeDraftKey = draftStorageKey(selectedHostId, selectedThreadId);
+  const draft = draftsByKey[activeDraftKey] ?? "";
+  const attachments = attachmentsByKey[activeDraftKey] ?? [];
+  const bumpCacheVersion = useCallback(() => setCacheVersion(v => v + 1), []);
 
   useEffect(() => {
     lastSessionRelayBytesRef.current = 0;
@@ -351,10 +351,11 @@ export default function App() {
     if (archived) cached.archivedThreads = list;
     else cached.recentThreads = list;
     cached.requests = reqs;
+    bumpCacheVersion();
     if (selectedHostIdRef.current !== hostId) return;
     if (showArchivedRef.current === archived) setThreads(list);
     setRequests(reqs);
-  }, [ensureHostCache]);
+  }, [ensureHostCache, bumpCacheVersion]);
 
   const refreshActiveTail = useCallback(async (client: LinkAPI, hostId: string, threadId: string) => {
     const current = snapshotRef.current;
@@ -383,10 +384,11 @@ export default function App() {
     const merged = computeMerged(cached.snapshots.get(threadId) ?? (current?.id === threadId ? current : null));
     cached.snapshots.set(threadId, merged);
     if (cached.selectedThreadId === threadId) cached.threadSnapshot = merged;
+    bumpCacheVersion();
     if (selectedHostIdRef.current === hostId && selectedThreadRef.current === threadId) {
       setThreadSnapshot(merged);
     }
-  }, [ensureHostCache]);
+  }, [ensureHostCache, bumpCacheVersion]);
 
   // Hydrate displayed state from per-host memory cache ONLY when switching host
   useEffect(() => {
@@ -408,7 +410,6 @@ export default function App() {
     setSelectedThreadId(cached.selectedThreadId);
     setThreadSnapshot(cached.threadSnapshot);
     setNewThreadCwd("");
-    setAttachments([]);
     setHostError(null);
   }, [accountEmail, selectedHostId, ensureHostCache]);
 
@@ -464,6 +465,7 @@ export default function App() {
         if (cancelled) return;
         const cached = ensureHostCache(hostId);
         cached.bootstrap = boot;
+        bumpCacheVersion();
         setBootstrap(boot);
         setNewHarnessId(defaultWritableHarness(boot.harnesses));
         await refreshDirectoryAndRequests(client, hostId, showArchivedRef.current);
@@ -551,7 +553,7 @@ export default function App() {
       if (tailTimer) clearTimeout(tailTimer);
       if (dirTimer) clearTimeout(dirTimer);
     };
-  }, [accountEmail, selectedHostId, activeHostOnline, activeHostName, session, ensureHostCache, refreshActiveTail, refreshDirectoryAndRequests]);
+  }, [accountEmail, selectedHostId, activeHostOnline, activeHostName, session, ensureHostCache, bumpCacheVersion, refreshActiveTail, refreshDirectoryAndRequests, reconnectNonce]);
 
   const harnesses = bootstrap?.harnesses ?? [];
   const harnessFilterEntries = useMemo(() => harnessFilterOptions(harnesses), [harnesses]);
@@ -651,6 +653,7 @@ export default function App() {
       if (cached) {
         cached.snapshots.set(summary.id, snap);
         if (cached.selectedThreadId === summary.id) cached.threadSnapshot = snap;
+        bumpCacheVersion();
       }
       if (selectedHostIdRef.current === hostId && selectedThreadRef.current === summary.id) {
         setThreadSnapshot(snap);
@@ -660,7 +663,7 @@ export default function App() {
     } finally {
       setLoadingThread(false);
     }
-  }, [ensureHostCache]);
+  }, [ensureHostCache, bumpCacheVersion]);
 
   const loadOlder = async () => {
     const client = apiRef.current;
@@ -676,11 +679,19 @@ export default function App() {
         harnessId: current.harnessId,
       });
       if (!older.unchanged && snapshotRef.current?.id === current.id) {
+        const scroller = messagesScrollRef.current;
+        if (scroller) {
+          pendingScrollAnchorRef.current = {
+            scrollTop: scroller.scrollTop,
+            scrollHeight: scroller.scrollHeight,
+          };
+        }
         const merged = prependOlderTurns(current, older);
         if (hostId) {
           const cached = ensureHostCache(hostId);
           cached.snapshots.set(current.id, merged);
           if (cached.selectedThreadId === current.id) cached.threadSnapshot = merged;
+          bumpCacheVersion();
         }
         setThreadSnapshot(merged);
       }
@@ -790,15 +801,19 @@ export default function App() {
       const cached = ensureHostCache(selectedHostId);
       cached.selectedThreadId = null;
       cached.threadSnapshot = null;
+      bumpCacheVersion();
     }
     setSelectedThreadId(null);
     setThreadSnapshot(null);
     setNewThreadCwd(projectPath ?? "");
-    setAttachments([]);
     setInspectorOpen(false);
     setSidebarOpen(false);
     setNewHarnessId(prev => syncNewHarnessWithFilter(harnessFilter, harnesses, prev));
   };
+
+  const handleDraftChange = useCallback((value: string) => {
+    setDraftsByKey(prev => ({ ...prev, [activeDraftKey]: value }));
+  }, [activeDraftKey]);
 
   const handleAddAttachments = (files: FileList) => {
     const incoming = Array.from(files);
@@ -808,19 +823,23 @@ export default function App() {
       setHostError(`附件「${oversized.name}」大小超出限制（需在 1 B 至 10 MB 之间）`);
       return;
     }
-    setAttachments(prev => {
-      const merged = [...prev, ...incoming];
+    setAttachmentsByKey(prev => {
+      const currentList = prev[activeDraftKey] ?? [];
+      const merged = [...currentList, ...incoming];
       if (merged.length > MAX_ATTACHMENT_COUNT) {
         setHostError(`单次最多附加 ${MAX_ATTACHMENT_COUNT} 个文件`);
-        return merged.slice(0, MAX_ATTACHMENT_COUNT);
+        return { ...prev, [activeDraftKey]: merged.slice(0, MAX_ATTACHMENT_COUNT) };
       }
       setHostError(null);
-      return merged;
+      return { ...prev, [activeDraftKey]: merged };
     });
   };
 
   const handleRemoveAttachment = (index: number) => {
-    setAttachments(prev => prev.filter((_, idx) => idx !== index));
+    setAttachmentsByKey(prev => {
+      const currentList = prev[activeDraftKey] ?? [];
+      return { ...prev, [activeDraftKey]: currentList.filter((_, idx) => idx !== index) };
+    });
   };
 
   const handleConfirmRename = async (nextName: string) => {
@@ -857,7 +876,9 @@ export default function App() {
 
   const handleSend = async () => {
     const client = apiRef.current;
-    const text = draft.trim();
+    const submitKey = activeDraftKey;
+    const text = (draftsByKey[submitKey] ?? "").trim();
+    const submitAttachments = attachmentsByKey[submitKey] ?? [];
     const hostId = selectedHostIdRef.current;
     if (!client || !text || submitting || !hostId) return;
     setSubmitting(true);
@@ -876,8 +897,8 @@ export default function App() {
         : {};
       const targetHarnessId = current ? current.harnessId : (activeHarness?.id ?? newHarnessId);
       const targetCwd = newThreadCwd || bootstrap?.cwd;
-      const uploaded = !(current && inProgress) && attachments.length > 0
-        ? await Promise.all(attachments.map(file => client.uploadAttachment(file, {
+      const uploaded = !(current && inProgress) && submitAttachments.length > 0
+        ? await Promise.all(submitAttachments.map(file => client.uploadAttachment(file, {
             name: file.name,
             mimeType: file.type,
             ...(current ? { threadId: current.id } : (targetCwd ? { cwd: targetCwd } : {})),
@@ -914,11 +935,22 @@ export default function App() {
         if (!snap.unchanged) {
           cached.snapshots.set(created.threadId, snap);
           cached.threadSnapshot = snap;
+          bumpCacheVersion();
           setThreadSnapshot(snap);
         }
       }
-      setDraft("");
-      if (!inProgress) setAttachments([]);
+      setDraftsByKey(prev => {
+        const next = { ...prev };
+        delete next[submitKey];
+        return next;
+      });
+      if (!inProgress) {
+        setAttachmentsByKey(prev => {
+          const next = { ...prev };
+          delete next[submitKey];
+          return next;
+        });
+      }
       if (current) await refreshActiveTail(client, hostId, current.id);
     } catch (err) {
       if (uploadedIds.length > 0) {
@@ -970,6 +1002,17 @@ export default function App() {
     }
   };
 
+  const handleReconnect = useCallback(() => {
+    void refreshHosts();
+    setReconnectNonce(n => n + 1);
+  }, [refreshHosts]);
+
+  const openInspectorTab = useCallback((tab: InspectorTabKey) => {
+    setInspectorTab(tab);
+    setInspectorOpen(true);
+    setSidebarOpen(false);
+  }, []);
+
   const handleLogout = async () => {
     try {
       await session.logout();
@@ -977,6 +1020,217 @@ export default function App() {
       setAccountEmail(null);
     }
   };
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(max-width: 960px)");
+    const sync = () => setIsCompactViewport(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+
+  useEffect(() => {
+    const inspectorActive = inspectorOpen && Boolean(threadSnapshot);
+    if (sidebarRef.current) sidebarRef.current.inert = isCompactViewport && !sidebarOpen;
+    if (inspectorRef.current) inspectorRef.current.inert = !inspectorActive;
+    if (mainPaneRef.current) mainPaneRef.current.inert = isCompactViewport && (sidebarOpen || inspectorActive);
+  }, [isCompactViewport, sidebarOpen, inspectorOpen, threadSnapshot]);
+
+  const handleMessagesScroll = useCallback(() => {
+    const el = messagesScrollRef.current;
+    if (!el) return;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const atBottom = distance <= 56;
+    stickToBottomRef.current = atBottom;
+    setIsAtBottom(atBottom);
+    if (atBottom) setUnseenUpdates(false);
+  }, []);
+
+  const scrollToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
+    const el = messagesScrollRef.current;
+    if (!el) return;
+    stickToBottomRef.current = true;
+    setIsAtBottom(true);
+    setUnseenUpdates(false);
+    el.scrollTo({ top: el.scrollHeight, behavior });
+  }, []);
+
+  useLayoutEffect(() => {
+    const el = messagesScrollRef.current;
+    if (!el || !threadSnapshot) {
+      prevThreadKeyRef.current = null;
+      setIsAtBottom(true);
+      setUnseenUpdates(false);
+      return;
+    }
+    const threadKey = `${selectedHostId ?? ""}:${threadSnapshot.id}`;
+    const anchor = pendingScrollAnchorRef.current;
+    if (anchor) {
+      pendingScrollAnchorRef.current = null;
+      el.scrollTop = anchor.scrollTop + (el.scrollHeight - anchor.scrollHeight);
+      prevThreadKeyRef.current = threadKey;
+      const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 56;
+      stickToBottomRef.current = atBottom;
+      setIsAtBottom(atBottom);
+      return;
+    }
+    if (prevThreadKeyRef.current !== threadKey) {
+      prevThreadKeyRef.current = threadKey;
+      el.scrollTop = el.scrollHeight;
+      stickToBottomRef.current = true;
+      setIsAtBottom(true);
+      setUnseenUpdates(false);
+      return;
+    }
+    if (stickToBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+      setIsAtBottom(true);
+      setUnseenUpdates(false);
+    } else {
+      const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+      const atBottom = distance <= 56;
+      setIsAtBottom(atBottom);
+      if (!atBottom) setUnseenUpdates(true);
+    }
+  }, [threadSnapshot, selectedHostId]);
+
+  useEffect(() => {
+    if (isAtBottom && jumpBtnFocusedRef.current) {
+      jumpBtnFocusedRef.current = false;
+      messagesScrollRef.current?.focus({ preventScroll: true });
+    }
+  }, [isAtBottom]);
+
+  useEffect(() => {
+    const pending = pendingJumpRequestRef.current;
+    if (!pending || pending.hostId !== selectedHostId || !api) return;
+    pendingJumpRequestRef.current = null;
+    const reqThreadId = typeof pending.request.params.threadId === "string" ? pending.request.params.threadId : "";
+    const matchedReq = requests.find(r => r.id === pending.request.id) ?? pending.request;
+    if (reqThreadId && selectedThreadId !== reqThreadId && pending.thread) {
+      void openThread(pending.thread);
+    }
+    setActiveRequest(matchedReq);
+  }, [selectedHostId, selectedThreadId, api, requests, openThread]);
+
+  const activeHostLabel = activeHost ? disambiguateHostLabel(activeHost, hosts) : "";
+  const effectiveNewCwd = newThreadCwd || bootstrap?.cwd || "";
+  const effectiveWorkspaceName = pathBasename(effectiveNewCwd);
+  const currentRequests = requests.filter(r => !selectedThreadId || r.params.threadId === selectedThreadId || !r.params.threadId);
+  const activeTurnRunning = threadSnapshot?.turns.some(t => t.status === "inProgress") ?? false;
+  const agyCliOnline = harnesses.some(h => h.id === "antigravity-cli" && h.online && h.mode === "readwrite");
+  const isReadOnlyThread = threadSnapshot?.readOnly === true;
+  const displayConvTitle = threadSnapshot ? (sanitizeDisplayText(threadSnapshot.name) || "未命名对话") : "新对话";
+  const threadProjectName = threadSnapshot ? pathBasename(threadSnapshot.workspace || threadSnapshot.cwd) : "";
+  const showWelcomeHero = Boolean(activeHost && !threadSnapshot && !selectedThreadId && (api || threads.length > 0 || requests.length > 0));
+
+  const pendingCountByThread = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const req of requests) {
+      const tid = typeof req.params.threadId === "string" ? req.params.threadId : "";
+      if (tid) counts.set(tid, (counts.get(tid) ?? 0) + 1);
+    }
+    return counts;
+  }, [requests]);
+
+  const cockpitSummary = useMemo(() => {
+    void cacheVersion;
+    const threadsByHost: Record<string, ThreadSummary[]> = {};
+    const requestsByHost: Record<string, PendingServerRequest[]> = {};
+    for (const [hid, entry] of hostCacheRef.current.entries()) {
+      threadsByHost[hid] = entry.recentThreads;
+      requestsByHost[hid] = entry.requests;
+    }
+    if (selectedHostId) {
+      if (!showArchived) threadsByHost[selectedHostId] = threads;
+      requestsByHost[selectedHostId] = requests;
+    }
+    return buildCockpitSummary({
+      activeHostId: selectedHostId,
+      hosts: hosts.map(h => ({ deviceId: h.deviceId, label: disambiguateHostLabel(h, hosts) })),
+      threadsByHost,
+      requestsByHost,
+    });
+  }, [cacheVersion, hosts, selectedHostId, showArchived, threads, requests]);
+
+  const otherPendingItems = useMemo(() => cockpitSummary.pendingRequests.filter(item => {
+    if (!selectedThreadId) return false;
+    const reqThreadId = typeof item.request.params.threadId === "string" ? item.request.params.threadId : "";
+    return item.hostId !== selectedHostId || reqThreadId !== selectedThreadId;
+  }), [cockpitSummary.pendingRequests, selectedHostId, selectedThreadId]);
+
+  const jumpToPendingItem = useCallback((item: CockpitPendingItem) => {
+    const reqThreadId = typeof item.request.params.threadId === "string" ? item.request.params.threadId : "";
+    if (item.hostId !== selectedHostIdRef.current) {
+      pendingJumpRequestRef.current = item;
+      setSelectedHostId(item.hostId);
+      setSidebarOpen(false);
+      return;
+    }
+    if (reqThreadId && selectedThreadRef.current !== reqThreadId && item.thread) {
+      void openThread(item.thread);
+    }
+    setActiveRequest(item.request);
+  }, [openThread]);
+
+  const openThreadForHost = useCallback((hostId: string, thread: ThreadSummary) => {
+    if (hostId === selectedHostIdRef.current) {
+      void openThread(thread);
+      return;
+    }
+    const cached = ensureHostCache(hostId);
+    cached.selectedThreadId = thread.id;
+    cached.threadSnapshot = cached.snapshots.get(thread.id) ?? null;
+    bumpCacheVersion();
+    setSelectedHostId(hostId);
+    setSidebarOpen(false);
+  }, [ensureHostCache, bumpCacheVersion, openThread]);
+
+  const activeRequestContext = useMemo(() => {
+    if (!activeRequest) return { hostLabel: undefined, threadTitle: undefined };
+    const reqThreadId = typeof activeRequest.params.threadId === "string" ? activeRequest.params.threadId : "";
+    if (threadSnapshot && (!reqThreadId || threadSnapshot.id === reqThreadId)) {
+      return { hostLabel: activeHostLabel || undefined, threadTitle: displayConvTitle };
+    }
+    const matched = reqThreadId ? threads.find(t => t.id === reqThreadId) : undefined;
+    return {
+      hostLabel: activeHostLabel || undefined,
+      threadTitle: matched ? threadDisplayInfo(matched).title : undefined,
+    };
+  }, [activeRequest, threadSnapshot, threads, activeHostLabel, displayConvTitle]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !document.querySelector("dialog[open]")) {
+        if (sidebarOpen || inspectorOpen) {
+          event.preventDefault();
+          const restoreToMenu = sidebarOpen && isCompactViewport;
+          setSidebarOpen(false);
+          setInspectorOpen(false);
+          if (restoreToMenu) requestAnimationFrame(() => menuTriggerRef.current?.focus());
+        }
+        return;
+      }
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        if (isCompactViewport && !sidebarOpen) {
+          setSidebarOpen(true);
+          setInspectorOpen(false);
+          requestAnimationFrame(() => searchInputRef.current?.focus());
+        } else {
+          searchInputRef.current?.focus();
+        }
+        return;
+      }
+      if (event.altKey && event.shiftKey && event.key.toLowerCase() === "a" && cockpitSummary.pendingRequests.length > 0) {
+        event.preventDefault();
+        jumpToPendingItem(cockpitSummary.pendingRequests[0]);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [sidebarOpen, inspectorOpen, isCompactViewport, cockpitSummary.pendingRequests, jumpToPendingItem]);
 
   const filteredThreads = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -1010,17 +1264,12 @@ export default function App() {
     return options;
   }, [bootstrap?.cwd, threads]);
 
-  const activeHostLabel = activeHost ? disambiguateHostLabel(activeHost, hosts) : "";
-  const effectiveNewCwd = newThreadCwd || bootstrap?.cwd || "";
-  const effectiveWorkspaceName = pathBasename(effectiveNewCwd);
-  const connNotice = connectionStatusText(connectionState, threads.length > 0 || threadSnapshot !== null);
-  const currentRequests = requests.filter(r => !selectedThreadId || r.params.threadId === selectedThreadId || !r.params.threadId);
-  const activeTurnRunning = threadSnapshot?.turns.some(t => t.status === "inProgress") ?? false;
-  const agyCliOnline = harnesses.some(h => h.id === "antigravity-cli" && h.online && h.mode === "readwrite");
-  const isReadOnlyThread = threadSnapshot?.readOnly === true;
-  const displayConvTitle = threadSnapshot ? (sanitizeDisplayText(threadSnapshot.name) || "未命名对话") : "新对话";
-  const threadProjectName = threadSnapshot ? pathBasename(threadSnapshot.workspace || threadSnapshot.cwd) : "";
-  const showWelcomeHero = Boolean(activeHost && api && !threadSnapshot && !selectedThreadId);
+  const composerDisabled = !api || connectionState !== "connected";
+  const disconnectedComposerNotice = connectionState === "reconnecting"
+    ? "连接重连中，已保留草稿"
+    : composerDisabled
+      ? "电脑暂未连接，已保留草稿；重连后即可发送"
+      : null;
 
   if (checkingAuth) {
     return (
@@ -1041,14 +1290,49 @@ export default function App() {
     );
   }
 
+  const cockpitComposer = (
+    <Composer
+      mode="centered"
+      isReadOnlyThread={false}
+      agyCliOnline={agyCliOnline}
+      isNewThread
+      harnesses={harnesses}
+      activeHarness={activeHarness}
+      newHarnessId={newHarnessId}
+      onSelectNewHarness={setNewHarnessId}
+      models={models}
+      selectedModel={selectedModel}
+      onSelectModel={handleSelectModel}
+      selectedEffort={selectedEffort}
+      onSelectEffort={setSelectedEffort}
+      draft={draft}
+      onDraftChange={handleDraftChange}
+      activeTurnRunning={false}
+      submitting={submitting}
+      disabled={composerDisabled}
+      disconnectedNotice={disconnectedComposerNotice}
+      onReconnect={handleReconnect}
+      onSend={() => void handleSend()}
+      onInterrupt={() => void handleInterrupt()}
+      onHandoff={() => void handleHandoff()}
+      projectOptions={projectOptions}
+      selectedProjectPath={effectiveNewCwd}
+      onSelectProjectPath={setNewThreadCwd}
+      attachments={attachments}
+      onAddAttachments={handleAddAttachments}
+      onRemoveAttachment={handleRemoveAttachment}
+    />
+  );
+
   return (
     <div className="workbench">
+      <a href="#main-stage" className="skip-link visually-hidden">跳至主工作区</a>
       <div
         className={`drawer-scrim${sidebarOpen || inspectorOpen ? " open" : ""}`}
         onClick={() => { setSidebarOpen(false); setInspectorOpen(false); }}
       />
 
-      <aside className={`sidebar${sidebarOpen ? " open" : ""}`} aria-label="项目与对话目录">
+      <aside ref={sidebarRef} className={`sidebar${sidebarOpen ? " open" : ""}`} aria-label="项目与对话目录">
         <div className="sidebar-brand-bar">
           <div className="brand-chip">
             <img src="/favicon.svg" width={20} height={20} alt="" />
@@ -1063,10 +1347,12 @@ export default function App() {
           >
             <IconMonitor className="host-trigger-icon" />
             <span className="host-trigger-name">{activeHost ? activeHostLabel : "未发现电脑"}</span>
-            {activeHost && transportStats?.state === "connected" && (
-              <span className="host-trigger-path">{transportLabel(transportStats.mode)}</span>
+            {activeHost && (
+              <span
+                className={`status-dot${activeHost.online ? " online" : ""}`}
+                aria-label={activeHost.online ? "在线" : "离线"}
+              />
             )}
-            {activeHost && !activeHost.online && <span className="status-dot" aria-label="离线" />}
             <IconChevronDown className="host-trigger-caret" />
           </button>
 
@@ -1145,10 +1431,11 @@ export default function App() {
           <div className="search-box">
             <IconSearch className="search-icon" />
             <input
+              ref={searchInputRef}
               type="search"
               className="search-input"
-              aria-label="搜索项目或对话"
-              placeholder="搜索项目或对话…"
+              aria-label="搜索项目或对话（⌘K）"
+              placeholder="搜索项目或对话 (⌘K)…"
               value={searchTerm}
               onChange={e => setSearchTerm(e.target.value)}
             />
@@ -1207,6 +1494,10 @@ export default function App() {
             groups.map(group => {
               const collapsed = Boolean(collapsedGroups[group.key]);
               const sectionClass = `group-section${group.isProjectless ? " is-projectless" : ""}${group.isSecondary ? " is-secondary" : ""}`;
+              const groupPendingCount = group.items.reduce(
+                (sum, entry) => sum + (pendingCountByThread.get(entry.id) ?? 0),
+                0,
+              );
               return (
                 <section key={group.key} className={sectionClass}>
                   <div className="group-header-row">
@@ -1230,7 +1521,14 @@ export default function App() {
                           {group.subtitle && <span className="group-subtitle" title={group.subtitle}>{group.subtitle}</span>}
                         </span>
                       </span>
-                      <span className="group-count tabular">{group.items.length}</span>
+                      <span className="group-header-badges">
+                        {groupPendingCount > 0 && (
+                          <span className="badge badge-amber tabular" title={`${groupPendingCount} 项待审批`}>
+                            待审 {groupPendingCount}
+                          </span>
+                        )}
+                        <span className="group-count tabular">{group.items.length}</span>
+                      </span>
                     </button>
                     {!group.isProjectless && !group.isSecondary && group.path && (
                       <button
@@ -1254,6 +1552,7 @@ export default function App() {
                         const archivable = Boolean(api) && canArchiveThread(item, harnesses);
                         const renamable = Boolean(api) && canRenameThread(item, harnesses);
                         const sourceBadge = threadSourceBadge(item, harnessFilter);
+                        const threadPendingCount = pendingCountByThread.get(item.id) ?? 0;
                         return (
                           <div
                             key={`${item.harnessId}:${item.id}`}
@@ -1267,6 +1566,7 @@ export default function App() {
                             >
                               <span className="thread-item-name">{display.title}</span>
                               <span className="thread-item-trailing">
+                                {threadPendingCount > 0 && <span className="thread-pending-badge">待审</span>}
                                 {sourceBadge && <span className="thread-source-badge">{sourceBadge}</span>}
                                 {item.status?.type === "active" && <span className="status-dot running" aria-label="运行中" />}
                                 <span className="thread-item-time tabular">{formatRelativeTime(item.updatedAt)}</span>
@@ -1331,13 +1631,15 @@ export default function App() {
         </div>
       </aside>
 
-      <main className="main-pane">
+      <main ref={mainPaneRef} id="main-stage" tabIndex={-1} className="main-pane">
         <header className="stage-header">
           <div className="stage-header-left">
             <button
+              ref={menuTriggerRef}
               type="button"
               className="icon-btn mobile-only"
               aria-label="打开项目与对话目录"
+              aria-expanded={sidebarOpen}
               onClick={() => { setSidebarOpen(v => !v); setInspectorOpen(false); }}
             >
               <IconMenu />
@@ -1353,37 +1655,22 @@ export default function App() {
                         + (isReadOnlyThread ? "（只读）" : ""),
                     ].filter(Boolean).join(" · ")
                   : activeHost
-                    ? (effectiveNewCwd ? `工作区 · ${effectiveNewCwd}` : "已准备好开始新对话")
+                    ? (effectiveNewCwd ? `默认目录 · ${effectiveNewCwd}` : "远程指挥舱")
                     : "等待电脑端 OPL Link 上线"}
               </p>
             </div>
           </div>
 
           <div className="stage-header-right">
-            {connNotice && (
-              <span className={`badge${connNotice.tone === "amber" ? " badge-amber" : ""}`}>
-                {connNotice.label}
-              </span>
-            )}
-            {connectionState === "connected" && (
-              <span className="e2ee-pill" title="Noise IK 端到端加密隧道已建立">
-                <IconShieldLock />
-                <span className="e2ee-label">Noise E2EE</span>
-              </span>
-            )}
-            {transportStats && transportStats.state === "connected" && (
-              <button
-                type="button"
-                className="transport-usage"
-                title="浏览器本地估算的加密中转业务字节。本次会话汇总所有电脑，累计保存在当前浏览器；不含 TLS/TCP 等协议开销，也不代表云端账单。点击可清零累计。"
-                aria-label={`中转，本次会话 ${formatByteCount(transportStats.sessionRelayBytes)}，浏览器累计 ${formatByteCount(cumulativeRelayBytes)}，点击清零累计中转流量`}
-                onClick={handleResetCumulativeRelay}
-              >
-                <strong>{transportLabel(transportStats.mode)}</strong>
-                <span className="tabular">本次会话 {formatByteCount(transportStats.sessionRelayBytes)}</span>
-                <span className="tabular">累计 {formatByteCount(cumulativeRelayBytes)}</span>
-              </button>
-            )}
+            <ConnectionStatusPopover
+              connectionState={connectionState}
+              hasActiveHost={Boolean(activeHost)}
+              transportStats={transportStats}
+              cumulativeRelayBytes={cumulativeRelayBytes}
+              activeHostLabel={activeHostLabel}
+              onReconnect={handleReconnect}
+              onResetRelayUsage={handleResetCumulativeRelay}
+            />
             {threadSnapshot && api && selectedHostId && canRenameThread(threadSnapshot, harnesses) && (
               <button
                 type="button"
@@ -1396,6 +1683,18 @@ export default function App() {
                 }}
               >
                 <IconPencil />
+              </button>
+            )}
+            {threadSnapshot && api && selectedHostId && canArchiveThread(threadSnapshot, harnesses) && (
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label={threadSnapshot.archived ? "恢复当前对话" : "归档当前对话"}
+                title={threadSnapshot.archived ? "恢复当前对话" : "归档当前对话"}
+                disabled={archivingThreadId === threadSnapshot.id || !activeHostOnline || connectionState !== "connected"}
+                onClick={() => handleArchiveThread(threadSnapshot)}
+              >
+                <IconArchive />
               </button>
             )}
             {threadSnapshot && api && selectedHostId && (
@@ -1418,129 +1717,169 @@ export default function App() {
                 onClick={() => { setInspectorOpen(v => !v); setSidebarOpen(false); }}
               >
                 <IconPanelRight />
-                <span>工作区</span>
+                <span>
+                  工作区
+                  {(threadSnapshot.artifactsSummary?.length ?? 0) > 0 ? ` · ${threadSnapshot.artifactsSummary!.length}` : ""}
+                </span>
               </button>
             )}
           </div>
         </header>
 
-        <div className="messages-scroll scroller">
-          {!activeHost ? (
-            <div className="empty-center">
-              <h2>尚未发现可连接的电脑</h2>
-              <p>在你的 Mac 或 Linux 工作站登录同一个 OPL 账号并启用 OPL Link，电脑上线后会自动出现。</p>
-              <button type="button" className="btn btn-primary" onClick={() => void refreshHosts()}>
-                立即检查在线电脑
-              </button>
+        {threadSnapshot && otherPendingItems.length > 0 && (
+          <div className="global-approval-strip" role="region" aria-label="其他待处理审批">
+            <div className="global-approval-text">
+              <span className="badge badge-amber tabular">另有 {otherPendingItems.length} 项待审批</span>
+              <span className="global-approval-title">
+                {otherPendingItems[0].hostId !== selectedHostId ? `${otherPendingItems[0].hostLabel} · ` : ""}
+                {otherPendingItems[0].threadTitle}
+              </span>
             </div>
-          ) : !api && !threadSnapshot && threads.length === 0 ? (
-            <div className="empty-center">
-              <h2>
-                {connectionState === "connecting" || connectionState === "reconnecting"
-                  ? `正在与 ${activeHost.name} 建立 Noise 加密隧道…`
-                  : `${activeHost.name} 暂未连接`}
-              </h2>
-              {hostError && <div className="error-banner">{hostError}</div>}
-            </div>
-          ) : showWelcomeHero ? (
-            <div className="welcome-stage">
-              <div className="welcome-hero">
-                <div className="welcome-mark">
-                  <img src="/favicon.svg" width={28} height={28} alt="" />
-                </div>
-                <h2 className="welcome-title">接下来，做点什么？</h2>
-                <p className="welcome-subtitle">
-                  {[
-                    activeHostLabel,
-                    effectiveWorkspaceName ? `目标目录 ${effectiveWorkspaceName}` : "",
-                    activeHarness ? `当前引擎 ${activeHarness.name}` : "",
-                  ].filter(Boolean).join(" · ")}
-                </p>
-              </div>
-              {hostError && <div className="error-banner">{hostError}</div>}
-              <Composer
-                mode="centered"
-                isReadOnlyThread={false}
-                agyCliOnline={agyCliOnline}
-                isNewThread
-                harnesses={harnesses}
-                activeHarness={activeHarness}
-                newHarnessId={newHarnessId}
-                onSelectNewHarness={setNewHarnessId}
-                models={models}
-                selectedModel={selectedModel}
-                onSelectModel={handleSelectModel}
-                selectedEffort={selectedEffort}
-                onSelectEffort={setSelectedEffort}
-                draft={draft}
-                onDraftChange={setDraft}
-                activeTurnRunning={false}
-                submitting={submitting}
-                onSend={() => void handleSend()}
-                onInterrupt={() => void handleInterrupt()}
-                onHandoff={() => void handleHandoff()}
-                projectOptions={projectOptions}
-                selectedProjectPath={effectiveNewCwd}
-                onSelectProjectPath={setNewThreadCwd}
-                attachments={attachments}
-                onAddAttachments={handleAddAttachments}
-                onRemoveAttachment={handleRemoveAttachment}
-              />
-            </div>
-          ) : !threadSnapshot ? (
-            <div className="empty-center">
-              {hostError && <div className="error-banner">{hostError}</div>}
-              <h2>{loadingThread ? "正在同步对话内容…" : selectedThreadId && !api ? "此对话正文暂未缓存" : "从左侧项目选择对话"}</h2>
-              <p>
-                {selectedThreadId && !api
-                  ? "当前处于离线或重连状态；等待电脑恢复连接后将自动同步此对话记录。"
-                  : "按项目目录收拢历史记录，点击新建对话即可在电脑上发起新任务。"}
-              </p>
-            </div>
-          ) : (
-            <div className="messages-column">
-              {hostError && <div className="error-banner">{hostError}</div>}
+            <button
+              type="button"
+              className="btn btn-sm btn-subtle"
+              onClick={() => jumpToPendingItem(otherPendingItems[0])}
+            >
+              立即处理 →
+            </button>
+          </div>
+        )}
 
-              {threadSnapshot.hasOlderTurns && (
-                <div className="older-bar">
-                  <button type="button" className="btn btn-sm" disabled={loadingOlder} onClick={() => void loadOlder()}>
-                    {loadingOlder ? "正在载入…" : "加载更早的消息"}
-                  </button>
-                </div>
-              )}
-
-              {threadSnapshot.turns.map(turn => (
-                <TurnRow
-                  key={turn.id}
-                  turn={turn}
-                  expandingId={expandingItemId}
-                  onExpandItem={(turnId, itemId) => { void expandItem(turnId, itemId); }}
-                />
-              ))}
-
-              {currentRequests.map(req => (
-                <button
-                  key={String(req.id)}
-                  type="button"
-                  className="request-banner"
-                  onClick={() => setActiveRequest(req)}
-                >
-                  <div>
-                    <strong>
-                      {req.method === "item/tool/requestUserInput" ? "需要你的确认与输入" : "电脑正在等待操作审批"}
-                    </strong>
-                    <div className="conv-subtitle">
-                      {typeof req.params.reason === "string" ? req.params.reason : req.method}
-                    </div>
-                  </div>
-                  <span className="badge badge-amber">点击处理 →</span>
+        <div className="stage-body">
+          <div
+            ref={messagesScrollRef}
+            tabIndex={-1}
+            className="messages-scroll scroller"
+            onScroll={handleMessagesScroll}
+          >
+            {!activeHost ? (
+              <div className="empty-center">
+                <h2>尚未发现可连接的电脑</h2>
+                <p>在你的 Mac 或 Linux 工作站登录同一个 OPL 账号并启用 OPL Link，电脑上线后会自动出现。</p>
+                <button type="button" className="btn btn-primary" onClick={() => void refreshHosts()}>
+                  立即检查在线电脑
                 </button>
-              ))}
-            </div>
+              </div>
+            ) : !api && !threadSnapshot && threads.length === 0 && requests.length === 0 ? (
+              <div className="empty-center">
+                <h2>
+                  {connectionState === "connecting" || connectionState === "reconnecting"
+                    ? `正在与 ${activeHost.name} 建立 Noise 加密隧道…`
+                    : `${activeHost.name} 暂未连接`}
+                </h2>
+                {hostError && <div className="error-banner" role="alert">{hostError}</div>}
+                {connectionState !== "connecting" && (
+                  <button type="button" className="btn btn-primary" onClick={handleReconnect}>
+                    <IconRefresh />
+                    <span>重新连接</span>
+                  </button>
+                )}
+              </div>
+            ) : showWelcomeHero ? (
+              <RemoteCockpit
+                activeHostId={selectedHostId}
+                activeHostLabel={activeHostLabel}
+                effectiveWorkspaceName={effectiveWorkspaceName}
+                activeHarness={activeHarness}
+                connectionState={connectionState}
+                summary={cockpitSummary}
+                hostError={hostError}
+                onReconnect={handleReconnect}
+                onSelectPending={jumpToPendingItem}
+                onOpenThread={openThreadForHost}
+                composerNode={cockpitComposer}
+              />
+            ) : !threadSnapshot ? (
+              <div className="empty-center">
+                {hostError && <div className="error-banner" role="alert">{hostError}</div>}
+                <h2>{loadingThread ? "正在同步对话内容…" : selectedThreadId && !api ? "此对话正文暂未缓存" : "从左侧项目选择对话"}</h2>
+                <p>
+                  {selectedThreadId && !api
+                    ? "当前处于离线或重连状态；等待电脑恢复连接后将自动同步此对话记录。"
+                    : "按项目目录收拢历史记录，点击新建对话即可在电脑上发起新任务。"}
+                </p>
+                {selectedThreadId && !api && (
+                  <button type="button" className="btn btn-primary" onClick={handleReconnect}>
+                    <IconRefresh />
+                    <span>立即重连同步</span>
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="messages-column">
+                {hostError && <div className="error-banner" role="alert">{hostError}</div>}
+
+                {threadSnapshot.hasOlderTurns && (
+                  <div className="older-bar">
+                    <button type="button" className="btn btn-sm" disabled={loadingOlder} onClick={() => void loadOlder()}>
+                      {loadingOlder ? "正在载入…" : "加载更早的消息"}
+                    </button>
+                  </div>
+                )}
+
+                {threadSnapshot.turns.map(turn => (
+                  <TurnRow
+                    key={turn.id}
+                    turn={turn}
+                    expandingId={expandingItemId}
+                    onExpandItem={(turnId, itemId) => { void expandItem(turnId, itemId); }}
+                  />
+                ))}
+
+                {(threadSnapshot.artifactsSummary?.length ?? 0) > 0 && (
+                  <button
+                    type="button"
+                    className="artifacts-inline-bar"
+                    onClick={() => openInspectorTab("artifacts")}
+                  >
+                    <span className="artifacts-inline-left">
+                      <IconFile className="file-icon" />
+                      <span>本次对话涉及 {threadSnapshot.artifactsSummary!.length} 个工作区文件</span>
+                    </span>
+                    <span className="artifacts-inline-cta">查看产出物 →</span>
+                  </button>
+                )}
+
+                {currentRequests.map(req => {
+                  const info = describePendingRequest(req);
+                  return (
+                    <button
+                      key={String(req.id)}
+                      type="button"
+                      className="request-banner"
+                      onClick={() => setActiveRequest(req)}
+                    >
+                      <div>
+                        <strong>{info.title}</strong>
+                        <div className="conv-subtitle">{info.summary}</div>
+                      </div>
+                      <span className="badge badge-amber">点击处理 →</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {threadSnapshot && !isAtBottom && (
+            <button
+              ref={jumpBottomBtnRef}
+              type="button"
+              className="jump-bottom-btn"
+              onFocus={() => { jumpBtnFocusedRef.current = true; }}
+              onBlur={() => { jumpBtnFocusedRef.current = false; }}
+              onClick={() => {
+                scrollToBottom("smooth");
+                messagesScrollRef.current?.focus({ preventScroll: true });
+              }}
+            >
+              <IconArrowDown />
+              <span>{unseenUpdates ? "有新回复 · 回到底部" : "回到最新消息"}</span>
+            </button>
           )}
         </div>
 
-        {api && threadSnapshot && (
+        {threadSnapshot && (
           <div className="composer-dock">
             <Composer
               mode="docked"
@@ -1557,9 +1896,12 @@ export default function App() {
               selectedEffort={selectedEffort}
               onSelectEffort={setSelectedEffort}
               draft={draft}
-              onDraftChange={setDraft}
+              onDraftChange={handleDraftChange}
               activeTurnRunning={activeTurnRunning}
               submitting={submitting}
+              disabled={composerDisabled}
+              disconnectedNotice={disconnectedComposerNotice}
+              onReconnect={handleReconnect}
               onSend={() => void handleSend()}
               onInterrupt={() => void handleInterrupt()}
               onHandoff={() => void handleHandoff()}
@@ -1572,11 +1914,14 @@ export default function App() {
       </main>
 
       <WorkspaceInspector
+        asideRef={inspectorRef}
         open={inspectorOpen && Boolean(threadSnapshot)}
         api={api}
         threadId={threadSnapshot?.id ?? null}
         harnessId={threadSnapshot?.harnessId}
         artifacts={threadSnapshot?.artifactsSummary ?? []}
+        activeTab={inspectorTab}
+        onTabChange={setInspectorTab}
         onClose={() => setInspectorOpen(false)}
       />
 
@@ -1584,9 +1929,18 @@ export default function App() {
         api={api}
         request={activeRequest}
         thread={threadSnapshot}
+        hostLabel={activeRequestContext.hostLabel}
+        threadTitle={activeRequestContext.threadTitle}
         onExpandTruncatedItem={expandItem}
         onClose={() => setActiveRequest(null)}
-        onResponded={id => setRequests(prev => prev.filter(r => r.id !== id))}
+        onResponded={id => {
+          setRequests(prev => prev.filter(r => r.id !== id));
+          if (selectedHostId) {
+            const cached = ensureHostCache(selectedHostId);
+            cached.requests = cached.requests.filter(r => r.id !== id);
+            bumpCacheVersion();
+          }
+        }}
       />
       <RenameThreadDialog
         open={renamingThread !== null}

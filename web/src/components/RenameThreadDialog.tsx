@@ -65,7 +65,7 @@ export function RenameThreadDialog({
             placeholder="输入新的对话名称"
             onChange={e => setName(e.target.value)}
           />
-          {error && <div className="error-banner">{error}</div>}
+          {error && <div className="error-banner" role="alert">{error}</div>}
         </div>
         <div className="dialog-foot">
           <button type="button" className="btn btn-subtle" disabled={busy} onClick={onCancel}>

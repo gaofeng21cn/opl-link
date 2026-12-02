@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import type { Fields, LinkAPI, PendingServerRequest, ThreadSnapshot } from "../protocol/index.ts";
-import { hasReadableApprovalScope } from "../ui-helpers.ts";
+import { describePendingRequest, hasReadableApprovalScope } from "../ui-helpers.ts";
+import { DiffView } from "./DiffView.tsx";
 import { IconX } from "./Icons.tsx";
 
 interface ApprovalDialogProps {
   api: LinkAPI | null;
   request: PendingServerRequest | null;
   thread: ThreadSnapshot | null;
+  hostLabel?: string;
+  threadTitle?: string;
   onExpandTruncatedItem?: (turnId: string, itemId: string) => Promise<void>;
   onClose: () => void;
   onResponded: (requestId: string | number) => void;
@@ -58,6 +61,8 @@ export function ApprovalDialog({
   api,
   request,
   thread,
+  hostLabel,
+  threadTitle,
   onExpandTruncatedItem,
   onClose,
   onResponded,
@@ -141,18 +146,17 @@ export function ApprovalDialog({
     void submit({ answers: packed });
   };
 
-  const title = isQuestion
-    ? "需要你的回复"
-    : request.method === "item/fileChange/requestApproval"
-      ? "确认修改文件"
-      : request.method === "item/commandExecution/requestApproval"
-        ? "确认执行命令"
-        : "电脑端权限请求";
+  const reqInfo = describePendingRequest(request);
+  const title = reqInfo.title;
+  const contextLine = [hostLabel, threadTitle].filter(Boolean).join(" · ");
 
   return (
     <dialog ref={dialogRef} aria-labelledby="approval-dialog-title" onClose={handleNativeClose}>
       <div className="dialog-head">
-        <h1 id="approval-dialog-title" className="dialog-title">{title}</h1>
+        <div>
+          <h1 id="approval-dialog-title" className="dialog-title">{title}</h1>
+          {contextLine && <div className="dialog-subtitle">{contextLine}</div>}
+        </div>
         <form method="dialog">
           <button type="submit" value="cancel" className="btn btn-ghost btn-sm" autoFocus>
             <IconX />
@@ -202,7 +206,9 @@ export function ApprovalDialog({
           )
         ) : (
           <>
-            {typeof request.params.reason === "string" && <p>{request.params.reason}</p>}
+            {(typeof request.params.reason === "string" && request.params.reason.trim())
+              ? <p className="dialog-summary">{request.params.reason}</p>
+              : !request.params.command && <p className="dialog-summary">{reqInfo.summary}</p>}
             {typeof request.params.command === "string" && (
               <pre className="code-pre scroller">{request.params.command}</pre>
             )}
@@ -224,7 +230,7 @@ export function ApprovalDialog({
                 {changes.map(ch => (
                   <div key={ch.path} className="field-group">
                     <span className="field-label">{ch.path}</span>
-                    <pre className="code-pre scroller">{ch.diff}</pre>
+                    <DiffView diff={ch.diff} label={`文件差异 ${ch.path}`} />
                   </div>
                 ))}
               </>

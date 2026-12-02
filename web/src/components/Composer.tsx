@@ -1,22 +1,17 @@
 import { useId, useRef } from "react";
 import type { HarnessDescriptor } from "../protocol/index.ts";
 import {
-  describeHarnessModelBehavior, formatEffortLabel, formatHarnessShortName, getDefaultModelChoice,
+  describeHarnessModelBehavior, formatByteSize, formatEffortLabel, formatHarnessShortName, getDefaultModelChoice,
   resolveEffortChoices, supportsHarnessModels, type ModelChoice,
 } from "../ui-helpers.ts";
 import {
-  IconArrowUp, IconBrain, IconCheck, IconChevronDown, IconCpu, IconEye, IconFolder, IconPaperclip, IconSliders, IconStop, IconTerminal, IconX,
+  IconArrowUp, IconBrain, IconCheck, IconChevronDown, IconCpu, IconEye, IconFolder, IconPaperclip, IconRefresh,
+  IconSliders, IconStop, IconTerminal, IconX,
 } from "./Icons.tsx";
 
 export interface ProjectDirectoryOption {
   path: string;
   label: string;
-}
-
-function formatAttachmentBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 interface ComposerProps {
@@ -37,6 +32,9 @@ interface ComposerProps {
   onDraftChange: (value: string) => void;
   activeTurnRunning: boolean;
   submitting: boolean;
+  disabled?: boolean;
+  disconnectedNotice?: string | null;
+  onReconnect?: () => void;
   onSend: () => void;
   onInterrupt: () => void;
   onHandoff: () => void;
@@ -73,6 +71,9 @@ export function Composer({
   onDraftChange,
   activeTurnRunning,
   submitting,
+  disabled = false,
+  disconnectedNotice = null,
+  onReconnect,
   onSend,
   onInterrupt,
   onHandoff,
@@ -100,16 +101,23 @@ export function Composer({
       <div className="readonly-card">
         <div className="readonly-copy">
           <IconEye className="muted-icon" />
-          <span>当前为只读会话，可实时查看进展，不支持直接注入回复。</span>
+          <div className="readonly-copy-text">
+            <strong>桌面端托管会话（实时只读）</strong>
+            <span>
+              {agyCliOnline
+                ? "可实时查看进展；如需继续发送指令，可交由 Antigravity CLI 接力延续上下文。"
+                : "可实时查看进展；如需继续回复，请在电脑端 Antigravity 桌面版完成。"}
+            </span>
+          </div>
         </div>
         {agyCliOnline && (
           <button
             type="button"
             className="btn btn-primary btn-sm"
-            disabled={submitting}
+            disabled={submitting || disabled}
             onClick={onHandoff}
           >
-            {submitting ? "正在接力…" : "接力继续对话"}
+            {submitting ? "正在接力…" : "在 AGY CLI 接力继续"}
           </button>
         )}
       </div>
@@ -130,10 +138,10 @@ export function Composer({
   const effortValid = Boolean(selectedEffort && effortInfo.efforts.some(e => e.value === selectedEffort));
   const activeEffortValue = effortValid ? selectedEffort : "";
   const effortLabel = activeEffortValue
-    ? `深度思考 · ${formatEffortLabel(activeEffortValue)}`
+    ? `思考 · ${formatEffortLabel(activeEffortValue)}`
     : effortInfo.defaultEffort
-      ? `深度思考 · 默认（${formatEffortLabel(effortInfo.defaultEffort)}）`
-      : "深度思考 · 默认";
+      ? `思考 · ${formatEffortLabel(effortInfo.defaultEffort)}`
+      : "思考 · 默认";
 
   const harnessDisplayName = (h: Pick<HarnessDescriptor, "id" | "name"> | null | undefined) => {
     if (!h) return "电脑引擎";
@@ -150,14 +158,25 @@ export function Composer({
   const activeProject = projectOptions.find(opt => opt.path === selectedProjectPath) ?? projectOptions[0] ?? null;
 
   return (
-    <div className={`composer-card${mode === "centered" ? " is-centered" : ""}`}>
+    <div className={`composer-card${mode === "centered" ? " is-centered" : ""}${disabled ? " is-disconnected" : ""}`}>
+      {disabled && disconnectedNotice && (
+        <div className="composer-disconnect-bar" role="status">
+          <span>{disconnectedNotice}</span>
+          {onReconnect && (
+            <button type="button" className="btn btn-sm btn-subtle" onClick={onReconnect}>
+              <IconRefresh />
+              <span>重新连接</span>
+            </button>
+          )}
+        </div>
+      )}
       {attachments.length > 0 && (
         <div className="composer-attachments" aria-label="待发送附件">
           {attachments.map((file, index) => (
             <span key={`${file.name}-${file.size}-${index}`} className="attachment-chip">
               <IconPaperclip className="attachment-chip-icon" />
               <span className="attachment-chip-name" title={file.name}>{file.name}</span>
-              <span className="attachment-chip-size tabular">{formatAttachmentBytes(file.size)}</span>
+              <span className="attachment-chip-size tabular">{formatByteSize(file.size)}</span>
               {onRemoveAttachment && (
                 <button
                   type="button"
@@ -182,7 +201,7 @@ export function Composer({
         value={draft}
         onChange={e => onDraftChange(e.target.value)}
         onKeyDown={e => {
-          if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !e.nativeEvent.isComposing) {
+          if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !e.nativeEvent.isComposing && !disabled && draft.trim()) {
             e.preventDefault();
             onSend();
           }
@@ -408,10 +427,10 @@ export function Composer({
           ) : (
             <span
               className="tool-hint"
-              title={`${activeHarness?.name ?? "该引擎"} 不单独暴露模型清单，发送时将使用电脑端配置的默认模型`}
+              title={describeHarnessModelBehavior(activeHarness)}
             >
               <IconSliders />
-              <span>{describeHarnessModelBehavior(activeHarness)}</span>
+              <span>沿用本机默认模型</span>
             </span>
           )}
 
@@ -435,7 +454,7 @@ export function Composer({
                 className="tool-pill"
                 aria-label="添加附件"
                 title="添加文件附件（单文件不超过 10 MB）"
-                disabled={submitting}
+                disabled={submitting || disabled}
                 onClick={() => fileInputRef.current?.click()}
               >
                 <IconPaperclip />
@@ -453,6 +472,7 @@ export function Composer({
               className="icon-cta danger"
               aria-label="停止当前轮次"
               title="停止当前轮次"
+              disabled={disabled}
               onClick={onInterrupt}
             >
               <IconStop />
@@ -462,8 +482,8 @@ export function Composer({
             type="button"
             className="icon-cta primary"
             aria-label={submitting ? "正在发送" : activeTurnRunning ? "发送补充指令" : "发送消息"}
-            title={activeTurnRunning ? "发送补充指令" : "发送（Cmd/Ctrl + Enter）"}
-            disabled={submitting || !draft.trim()}
+            title={disabled ? "连接恢复后可发送（已保留草稿）" : activeTurnRunning ? "发送补充指令" : "发送（Cmd/Ctrl + Enter）"}
+            disabled={submitting || disabled || !draft.trim()}
             onClick={onSend}
           >
             <IconArrowUp />

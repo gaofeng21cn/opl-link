@@ -1,7 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import type { ArtifactSummary, GitSummary, LinkAPI, WorkspaceEntry, WorkspaceFile } from "../protocol/index.ts";
+import { formatByteSize } from "../ui-helpers.ts";
+import { DiffView } from "./DiffView.tsx";
 import { IconArrowLeft, IconChevronRight, IconDownload, IconFile, IconFolder, IconX } from "./Icons.tsx";
 import { MarkdownView } from "./MarkdownView.tsx";
+
+export type InspectorTabKey = "files" | "git" | "artifacts";
 
 interface WorkspaceInspectorProps {
   open: boolean;
@@ -9,13 +13,29 @@ interface WorkspaceInspectorProps {
   threadId: string | null;
   harnessId?: string;
   artifacts: ArtifactSummary[];
+  activeTab?: InspectorTabKey;
+  onTabChange?: (tab: InspectorTabKey) => void;
+  asideRef?: RefObject<HTMLElement | null>;
   onClose: () => void;
 }
 
-type TabKey = "files" | "git" | "artifacts";
-
-export function WorkspaceInspector({ open, api, threadId, harnessId, artifacts, onClose }: WorkspaceInspectorProps) {
-  const [tab, setTab] = useState<TabKey>("files");
+export function WorkspaceInspector({
+  open,
+  api,
+  threadId,
+  harnessId,
+  artifacts,
+  activeTab,
+  onTabChange,
+  asideRef,
+  onClose,
+}: WorkspaceInspectorProps) {
+  const [internalTab, setInternalTab] = useState<InspectorTabKey>("files");
+  const tab = activeTab ?? internalTab;
+  const selectTab = (next: InspectorTabKey) => {
+    setInternalTab(next);
+    onTabChange?.(next);
+  };
   const [currentPath, setCurrentPath] = useState("");
   const [entries, setEntries] = useState<WorkspaceEntry[]>([]);
   const [selectedFile, setSelectedFile] = useState<WorkspaceFile | null>(null);
@@ -104,7 +124,7 @@ export function WorkspaceInspector({ open, api, threadId, harnessId, artifacts, 
   };
 
   return (
-    <aside className={`inspector${open ? " open" : ""}`} aria-label="工作区侧栏">
+    <aside ref={asideRef} className={`inspector${open ? " open" : ""}`} aria-label="工作区侧栏">
       <div className="inspector-head">
         <div className="segmented-control" role="tablist" aria-label="工作区视图">
           <button
@@ -112,7 +132,7 @@ export function WorkspaceInspector({ open, api, threadId, harnessId, artifacts, 
             role="tab"
             aria-selected={tab === "files"}
             className={`seg-item${tab === "files" ? " active" : ""}`}
-            onClick={() => setTab("files")}
+            onClick={() => selectTab("files")}
           >
             文件
           </button>
@@ -121,7 +141,7 @@ export function WorkspaceInspector({ open, api, threadId, harnessId, artifacts, 
             role="tab"
             aria-selected={tab === "git"}
             className={`seg-item${tab === "git" ? " active" : ""}`}
-            onClick={() => setTab("git")}
+            onClick={() => selectTab("git")}
           >
             Git
           </button>
@@ -130,7 +150,7 @@ export function WorkspaceInspector({ open, api, threadId, harnessId, artifacts, 
             role="tab"
             aria-selected={tab === "artifacts"}
             className={`seg-item${tab === "artifacts" ? " active" : ""}`}
-            onClick={() => setTab("artifacts")}
+            onClick={() => selectTab("artifacts")}
           >
             产出物（{artifacts.length}）
           </button>
@@ -151,7 +171,7 @@ export function WorkspaceInspector({ open, api, threadId, harnessId, artifacts, 
           <p className="conv-subtitle">先打开一条对话以查看关联工作区。</p>
         ) : (
           <>
-            {error && <div className="error-banner">{error}</div>}
+            {error && <div className="error-banner" role="alert">{error}</div>}
             {busy && <p className="conv-subtitle">正在同步工作区…</p>}
 
             {tab === "files" && (
@@ -163,7 +183,7 @@ export function WorkspaceInspector({ open, api, threadId, harnessId, artifacts, 
                       <span>返回列表</span>
                     </button>
                     <div className="inspector-bar-actions">
-                      <span className="badge tabular">{selectedFile.sizeBytes} B</span>
+                      <span className="badge tabular">{formatByteSize(selectedFile.sizeBytes)}</span>
                       <button
                         type="button"
                         className="btn btn-sm btn-subtle"
@@ -222,7 +242,7 @@ export function WorkspaceInspector({ open, api, threadId, harnessId, artifacts, 
                         <span className="file-row-name">{entry.name}</span>
                       </span>
                       <span className="conv-subtitle tabular">
-                        {entry.kind === "file" && entry.sizeBytes !== undefined ? `${entry.sizeBytes} B` : <IconChevronRight />}
+                        {entry.kind === "file" && entry.sizeBytes !== undefined ? formatByteSize(entry.sizeBytes) : <IconChevronRight />}
                       </span>
                     </button>
                   ))}
@@ -239,22 +259,38 @@ export function WorkspaceInspector({ open, api, threadId, harnessId, artifacts, 
                     <span className="badge badge-accent">分支：{git.branch}</span>
                     <span className="conv-subtitle tabular">{git.files.length} 处改动</span>
                   </div>
-                  {git.files.map(f => (
-                    <div key={f.path} className="file-row">
-                      <span className="file-row-name">{f.path}</span>
-                      <span className="badge">{f.index}{f.workingTree}</span>
-                    </div>
-                  ))}
+                  {git.files.map(f => {
+                    const isDeleted = f.index === "D" || f.workingTree === "D";
+                    return (
+                      <button
+                        key={f.path}
+                        type="button"
+                        className="file-row"
+                        disabled={isDeleted}
+                        title={isDeleted ? "该文件已在工作区删除，请在下方查看差异" : `打开 ${f.path}`}
+                        onClick={() => {
+                          selectTab("files");
+                          void openFile(f.path);
+                        }}
+                      >
+                        <span className="file-row-main">
+                          <IconFile className="file-icon muted-icon" />
+                          <span className="file-row-name">{f.path}</span>
+                        </span>
+                        <span className="badge">{f.index}{f.workingTree}</span>
+                      </button>
+                    );
+                  })}
                   {git.unstagedDiff && (
                     <>
                       <span className="field-label">未暂存差异</span>
-                      <pre className="code-pre scroller">{git.unstagedDiff}</pre>
+                      <DiffView diff={git.unstagedDiff} label="未暂存差异" />
                     </>
                   )}
                   {git.stagedDiff && (
                     <>
                       <span className="field-label">已暂存差异</span>
-                      <pre className="code-pre scroller">{git.stagedDiff}</pre>
+                      <DiffView diff={git.stagedDiff} label="已暂存差异" />
                     </>
                   )}
                 </>
@@ -271,7 +307,7 @@ export function WorkspaceInspector({ open, api, threadId, harnessId, artifacts, 
                     type="button"
                     className="file-row"
                     onClick={() => {
-                      setTab("files");
+                      selectTab("files");
                       void openFile(art.relativePath);
                     }}
                   >

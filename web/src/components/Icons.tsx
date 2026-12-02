@@ -320,3 +320,20 @@ export function IconDownload({ className }: IconProps) {
     </Svg>
   );
 }
+
+export function IconArrowDown({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <path d="M12 5v14" />
+      <path d="m6 13 6 6 6-6" />
+    </Svg>
+  );
+}
+
+export function IconActivity({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <path d="M3 12h4l2.5-6 4 12 2.5-6h5" />
+    </Svg>
+  );
+}

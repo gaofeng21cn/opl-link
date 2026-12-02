@@ -677,3 +677,165 @@ export function prependOlderTurns(current: ThreadSnapshot, older: ThreadSnapshot
     totalTurns: older.totalTurns ?? current.totalTurns,
   };
 }
+
+export function formatByteSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const value = Math.floor(bytes);
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(value < 10 * 1024 ? 1 : 0)} KB`;
+  if (value < 1024 * 1024 * 1024) return `${(value / (1024 * 1024)).toFixed(value < 10 * 1024 * 1024 ? 1 : 0)} MB`;
+  return `${(value / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+}
+
+export function describePendingRequest(req: PendingServerRequest): {
+  kindLabel: string;
+  title: string;
+  summary: string;
+} {
+  const reason = typeof req.params.reason === "string" ? sanitizeDisplayText(req.params.reason) : "";
+  if (req.method === "item/commandExecution/requestApproval") {
+    const commandLine = typeof req.params.command === "string"
+      ? req.params.command.split(/\r?\n/).map(line => line.trim()).find(Boolean) ?? ""
+      : "";
+    return {
+      kindLabel: "执行命令",
+      title: "确认执行命令",
+      summary: reason || commandLine || "等待确认终端命令",
+    };
+  }
+  if (req.method === "item/fileChange/requestApproval") {
+    return {
+      kindLabel: "修改文件",
+      title: "确认修改文件",
+      summary: reason || "等待确认文件代码改动",
+    };
+  }
+  if (req.method === "item/tool/requestUserInput") {
+    const rawQuestions = Array.isArray(req.params.questions) ? req.params.questions : [];
+    const firstQ = rawQuestions[0] && typeof rawQuestions[0] === "object" ? (rawQuestions[0] as Fields) : null;
+    const questionText = firstQ
+      ? firstString([firstQ.question, firstQ.header])
+      : "";
+    return {
+      kindLabel: "补充回答",
+      title: "需要你的确认与回复",
+      summary: reason || sanitizeDisplayText(questionText) || "需要补充信息后继续",
+    };
+  }
+  return {
+    kindLabel: "权限确认",
+    title: "电脑端权限请求",
+    summary: reason || "请在电脑端确认此项权限",
+  };
+}
+
+export interface DiffLine {
+  kind: "hunk" | "add" | "del" | "meta" | "context";
+  text: string;
+}
+
+export function classifyDiffLines(diff: string): DiffLine[] {
+  if (!diff) return [];
+  const lines = diff.split(/\r?\n/);
+  if (lines.length > 1 && lines.at(-1) === "") lines.pop();
+  return lines.map(text => {
+    if (text.startsWith("@@")) return { kind: "hunk", text };
+    if (
+      text.startsWith("diff --git ")
+      || text.startsWith("index ")
+      || text.startsWith("+++ ")
+      || text.startsWith("--- ")
+    ) {
+      return { kind: "meta", text };
+    }
+    if (text.startsWith("+")) return { kind: "add", text };
+    if (text.startsWith("-")) return { kind: "del", text };
+    return { kind: "context", text };
+  });
+}
+
+export function draftStorageKey(hostId: string | null, threadId: string | null): string {
+  return `${hostId || "__nohost__"}::${threadId || "__new__"}`;
+}
+
+export interface CockpitPendingItem {
+  hostId: string;
+  hostLabel: string;
+  request: PendingServerRequest;
+  threadTitle: string;
+  thread?: ThreadSummary;
+}
+
+export interface CockpitThreadItem {
+  hostId: string;
+  hostLabel: string;
+  thread: ThreadSummary;
+}
+
+export interface CockpitSummary {
+  pendingRequests: CockpitPendingItem[];
+  runningThreads: CockpitThreadItem[];
+  recentThreads: CockpitThreadItem[];
+}
+
+export function buildCockpitSummary(input: {
+  activeHostId: string | null;
+  hosts: { deviceId: string; label: string }[];
+  threadsByHost: Record<string, ThreadSummary[]>;
+  requestsByHost: Record<string, PendingServerRequest[]>;
+}): CockpitSummary {
+  const orderedHosts = [...input.hosts].sort((a, b) => {
+    if (a.deviceId === input.activeHostId) return -1;
+    if (b.deviceId === input.activeHostId) return 1;
+    return 0;
+  });
+
+  const pendingRequests: CockpitPendingItem[] = [];
+  const runningThreads: CockpitThreadItem[] = [];
+  for (const host of orderedHosts) {
+    const hostThreads = input.threadsByHost[host.deviceId] ?? [];
+    const byId = new Map(hostThreads.map(t => [t.id, t]));
+    for (const req of input.requestsByHost[host.deviceId] ?? []) {
+      const threadId = typeof req.params.threadId === "string" ? req.params.threadId : "";
+      const matched = threadId ? byId.get(threadId) : undefined;
+      pendingRequests.push({
+        hostId: host.deviceId,
+        hostLabel: host.label,
+        request: req,
+        threadTitle: matched ? threadDisplayInfo(matched).title : "等待确认的操作",
+        thread: matched,
+      });
+    }
+    const activeInHost = hostThreads
+      .filter(t => !t.archived && t.status?.type === "active")
+      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+    for (const thread of activeInHost) {
+      runningThreads.push({ hostId: host.deviceId, hostLabel: host.label, thread });
+    }
+  }
+
+  runningThreads.sort((a, b) => {
+    const aActive = a.hostId === input.activeHostId ? 0 : 1;
+    const bActive = b.hostId === input.activeHostId ? 0 : 1;
+    if (aActive !== bActive) return aActive - bActive;
+    return (b.thread.updatedAt ?? 0) - (a.thread.updatedAt ?? 0);
+  });
+
+  const activeHostEntry = orderedHosts.find(h => h.deviceId === input.activeHostId);
+  const runningActiveIds = new Set(
+    runningThreads.filter(item => item.hostId === input.activeHostId).map(item => item.thread.id),
+  );
+  const recentThreads: CockpitThreadItem[] = activeHostEntry
+    ? (input.threadsByHost[activeHostEntry.deviceId] ?? [])
+      .filter(t => !t.archived && !runningActiveIds.has(t.id))
+      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+      .slice(0, 6)
+      .map(thread => ({ hostId: activeHostEntry.deviceId, hostLabel: activeHostEntry.label, thread }))
+    : [];
+
+  return {
+    pendingRequests,
+    runningThreads: runningThreads.slice(0, 6),
+    recentThreads,
+  };
+}

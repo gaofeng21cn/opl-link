@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  canArchiveThread, canRenameThread, describeHarnessModelBehavior, disambiguateHostLabel, formatEffortLabel,
+  buildCockpitSummary, canArchiveThread, canRenameThread, classifyDiffLines, describeHarnessModelBehavior,
+  describePendingRequest, disambiguateHostLabel, draftStorageKey, formatByteSize, formatEffortLabel,
   formatHarnessShortName, groupThreads, groupTurnItems, harnessFilterOptions, hasReadableApprovalScope, hostsEquivalent,
   matchesHarnessFilter, normalizeDisplayHosts, normalizeModels, parseMarkdownBlocks, pickPreferredHost, prependOlderTurns,
   readCumulativeRelayBytes, resolveEffortChoices, sanitizeDisplayText, sanitizeExternalUrl, supportsHarnessModels,
@@ -309,4 +310,84 @@ test("threadSourceBadge, canRenameThread and disambiguateHostLabel cover AGY sou
   assert.equal(disambiguateHostLabel(dupHosts[0], dupHosts), "Mac-Mini (dev-11)");
   assert.equal(disambiguateHostLabel(dupHosts[1], dupHosts), "Mac-Mini (dev-aa)");
   assert.equal(disambiguateHostLabel(dupHosts[2], dupHosts), "Mac-Studio");
+});
+
+test("formatByteSize, describePendingRequest, classifyDiffLines, draftStorageKey and buildCockpitSummary cover P0-P2 helpers", () => {
+  assert.equal(formatByteSize(-5), "0 B");
+  assert.equal(formatByteSize(512), "512 B");
+  assert.equal(formatByteSize(2560), "2.5 KB");
+  assert.equal(formatByteSize(15 * 1024), "15 KB");
+  assert.equal(formatByteSize(2 * 1024 * 1024), "2.0 MB");
+
+  assert.deepEqual(
+    describePendingRequest({
+      id: 1,
+      method: "item/commandExecution/requestApproval",
+      harnessId: "codex",
+      params: { command: "npm test\necho done" },
+    }),
+    { kindLabel: "执行命令", title: "确认执行命令", summary: "npm test" },
+  );
+  assert.deepEqual(
+    describePendingRequest({
+      id: 2,
+      method: "item/fileChange/requestApproval",
+      harnessId: "codex",
+      params: {},
+    }),
+    { kindLabel: "修改文件", title: "确认修改文件", summary: "等待确认文件代码改动" },
+  );
+  assert.deepEqual(
+    describePendingRequest({
+      id: 3,
+      method: "item/tool/requestUserInput",
+      harnessId: "codex",
+      params: { questions: [{ question: "选择构建模式？" }] },
+    }),
+    { kindLabel: "补充回答", title: "需要你的确认与回复", summary: "选择构建模式？" },
+  );
+
+  assert.deepEqual(
+    classifyDiffLines("+++ b/a.ts\n@@ -1,2 +1,2 @@\n-old\n+new\n ctx\n").map(l => l.kind),
+    ["meta", "hunk", "del", "add", "context"],
+  );
+
+  assert.equal(draftStorageKey("host-1", null), "host-1::__new__");
+  assert.equal(draftStorageKey("host-1", "t-9"), "host-1::t-9");
+
+  const mkThread = (id: string, name: string, updatedAt: number, active = false): ThreadSummary => ({
+    id,
+    name,
+    preview: "",
+    cwd: "/work/opl",
+    workspace: "/work/opl",
+    createdAt: 1,
+    updatedAt,
+    archived: false,
+    status: { type: active ? "active" : "idle" },
+    harnessId: "codex",
+    harnessKind: "codex",
+    harnessName: "Codex",
+    readOnly: false,
+  });
+
+  const summary = buildCockpitSummary({
+    activeHostId: "h1",
+    hosts: [
+      { deviceId: "h2", label: "Linux" },
+      { deviceId: "h1", label: "Mac Mini" },
+    ],
+    threadsByHost: {
+      h1: [mkThread("t1", "修复审批", 50, true), mkThread("t2", "最近任务", 40, false)],
+      h2: [mkThread("t9", "远端编译", 90, true)],
+    },
+    requestsByHost: {
+      h2: [{ id: "r2", method: "item/commandExecution/requestApproval", harnessId: "codex", params: { threadId: "t9", command: "cargo test" } }],
+      h1: [{ id: "r1", method: "item/fileChange/requestApproval", harnessId: "codex", params: { threadId: "t1", reason: "写入配置" } }],
+    },
+  });
+
+  assert.deepEqual(summary.pendingRequests.map(item => `${item.hostId}:${item.threadTitle}`), ["h1:修复审批", "h2:远端编译"]);
+  assert.deepEqual(summary.runningThreads.map(item => item.thread.id), ["t1", "t9"]);
+  assert.deepEqual(summary.recentThreads.map(item => item.thread.id), ["t2"]);
 });
