@@ -1,4 +1,5 @@
 #if os(macOS)
+import OPLMacMenuBarKit
 import SwiftUI
 
 struct MenuBarPanelView: View {
@@ -6,52 +7,52 @@ struct MenuBarPanelView: View {
     @ObservedObject var updater: AppUpdater
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 0) {
             headerSection
 
             if let error = store.errorMessage, !error.isEmpty {
-                errorBanner(error)
+                Divider()
+                OPLMenuBarErrorBanner(
+                    message: error,
+                    tint: MacLinkTheme.attention,
+                    onDismiss: { store.errorMessage = nil }
+                )
             }
 
             if let oplApp = store.status?.oplApp, oplApp.connected {
+                Divider()
                 oplAppSection(oplApp)
             }
 
+            Divider()
             accountSection
+
+            Divider()
             harnessesSection
+
+            Divider()
             pairingAndDevicesSection
+
+            Divider()
             footerSection
         }
-        .padding(14)
-        .frame(width: 368, alignment: .topLeading)
+        .frame(width: OPLMenuBarStyle.defaultWidth, alignment: .topLeading)
         .fixedSize(horizontal: false, vertical: true)
-        .background(MacLinkTheme.canvas)
     }
 
     private var headerSection: some View {
-        HStack(alignment: .center, spacing: 10) {
+        OPLMenuBarHeader(
+            title: store.computerName,
+            subtitle: MenuBarStatusLogic.statusSummary(status: store.status, isStarting: store.isStartingHost),
+            statusColor: headerStatusColor,
+            subtitleColor: store.visualMode == .linkAttention ? MacLinkTheme.attention : .secondary
+        ) {
             Image(nsImage: MenuBarIconRenderer.render(mode: store.visualMode))
                 .resizable()
                 .frame(width: 20, height: 20)
-                .padding(7)
-                .background(MacLinkTheme.surface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .strokeBorder(MacLinkTheme.border, lineWidth: 0.75)
-                )
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(store.computerName)
-                    .font(.headline)
-                    .lineLimit(1)
-                Text(MenuBarStatusLogic.statusSummary(status: store.status, isStarting: store.isStartingHost))
-                    .font(.caption)
-                    .foregroundStyle(store.visualMode == .linkAttention ? MacLinkTheme.attention : MacLinkTheme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer(minLength: 8)
-
+                .padding(6)
+                .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        } trailing: {
             Toggle(isOn: Binding(
                 get: { store.status?.remoteEnabled ?? false },
                 set: { store.toggleRemote($0) }
@@ -65,56 +66,33 @@ struct MenuBarPanelView: View {
         }
     }
 
-    private func errorBanner(_ message: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(MacLinkTheme.attention)
-                .font(.caption)
-                .padding(.top, 2)
-            Text(message)
-                .font(.caption)
-                .foregroundStyle(.primary)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer()
-            Button {
-                store.errorMessage = nil
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.caption2)
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(MacLinkTheme.muted)
-        }
-        .padding(10)
-        .background(MacLinkTheme.attentionSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
-
     private func oplAppSection(_ oplApp: HostOplAppSummary) -> some View {
-        MenuBarCard {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: "macwindow")
                     .foregroundStyle(MacLinkTheme.accent)
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text("One Person Lab 正在运行")
                         .font(.subheadline.weight(.semibold))
                     Text(oplApp.runningCount > 0 ? "运行中任务：\(oplApp.runningCount)" : (oplApp.windowVisible ? "主窗口已显示" : "主窗口已隐藏到菜单栏"))
                         .font(.caption)
-                        .foregroundStyle(MacLinkTheme.muted)
+                        .foregroundStyle(.secondary)
                 }
                 Spacer()
                 Menu {
                     Button("打开运行状态") { store.triggerOplAppAction("openRuntime") }
                     Button("打开 OPL Link 设置") { store.triggerOplAppAction("openLinkSettings") }
-                    Button("检查更新") { store.triggerOplAppAction("checkForUpdates") }
+                    Button("检查 OPL App 更新") { store.triggerOplAppAction("checkForUpdates") }
                     Divider()
                     Button("重新启动 One Person Lab") { store.triggerOplAppAction("restart") }
                     Button("退出 One Person Lab（保留手机远程）") { store.triggerOplAppAction("quit") }
                 } label: {
                     Image(systemName: "ellipsis.circle")
                         .font(.body)
-                        .foregroundStyle(MacLinkTheme.muted)
+                        .foregroundStyle(.secondary)
                 }
                 .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
                 .fixedSize()
             }
 
@@ -168,7 +146,7 @@ struct MenuBarPanelView: View {
                                         Spacer()
                                         Image(systemName: "arrow.up.forward")
                                             .font(.caption2)
-                                            .foregroundStyle(MacLinkTheme.muted)
+                                            .foregroundStyle(.secondary)
                                     }
                                     .padding(.vertical, 3)
                                     .contentShape(Rectangle())
@@ -181,11 +159,12 @@ struct MenuBarPanelView: View {
                     label: {
                         Text("最近任务（\(oplApp.recentThreads.count)）")
                             .font(.caption.weight(.medium))
-                            .foregroundStyle(MacLinkTheme.muted)
+                            .foregroundStyle(.secondary)
                     }
                 )
             }
         }
+        .padding(OPLMenuBarStyle.sectionPadding)
     }
 
     @ViewBuilder
@@ -193,19 +172,25 @@ struct MenuBarPanelView: View {
         let account = store.status?.account
         let relayStatus = store.status?.relay.status ?? "stopped"
         let needsAuth = relayStatus == "account_required" || (account?.signedIn == false && (store.status?.pairedDevices ?? 0) == 0)
+        let highlight = relayStatus == "account_required" && (store.status?.remoteEnabled ?? false)
 
-        MenuBarCard(highlight: relayStatus == "account_required" && (store.status?.remoteEnabled ?? false)) {
+        VStack(alignment: .leading, spacing: 10) {
             if account?.signedIn == true && !store.showSignInForm {
                 HStack(spacing: 8) {
                     Image(systemName: "person.crop.circle")
                         .foregroundStyle(MacLinkTheme.accent)
-                    VStack(alignment: .leading, spacing: 1) {
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(account?.email ?? "OPL 账号已授权")
                             .font(.subheadline.weight(.medium))
                             .lineLimit(1)
-                        Text(relayStatusText(relayStatus, reasonCode: store.status?.relay.reasonCode))
-                            .font(.caption)
-                            .foregroundStyle(MacLinkTheme.muted)
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(relayStatusColor(relayStatus))
+                                .frame(width: OPLMenuBarStyle.statusDotSize, height: OPLMenuBarStyle.statusDotSize)
+                            Text(relayStatusText(relayStatus, reasonCode: store.status?.relay.reasonCode))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     Spacer()
                     if relayStatus != "ready" {
@@ -224,101 +209,107 @@ struct MenuBarPanelView: View {
                         Button("更换账号（退出当前授权）", role: .destructive) { store.signOutAccount() }
                     } label: {
                         Image(systemName: "ellipsis")
-                            .foregroundStyle(MacLinkTheme.muted)
+                            .foregroundStyle(.secondary)
                     }
                     .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
                     .fixedSize()
                 }
             } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Label("OPL 账号发现（推荐）", systemImage: "person.crop.circle.badge.checkmark")
-                            .font(.subheadline.weight(.semibold))
-                        Spacer()
-                        if store.status == nil && !store.isStartingHost {
-                            Button("启动后台") {
-                                Task { await store.bootDaemon() }
+                HStack {
+                    Label("OPL 账号发现（推荐）", systemImage: "person.crop.circle.badge.checkmark")
+                        .font(.subheadline.weight(.semibold))
+                    Spacer()
+                    if store.status == nil && !store.isStartingHost {
+                        Button("启动后台") {
+                            Task { await store.bootDaemon() }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(MacLinkTheme.accent)
+                        .controlSize(.small)
+                    }
+                }
+
+                if needsAuth {
+                    Text("绑定同一个 OPL 账号后，手机打开 OPL Link 就能自动找到这台电脑。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if !store.showSignInForm {
+                    HStack(spacing: 6) {
+                        if account?.oplCliAvailable == true {
+                            Button("复用本机 OPL 账号") {
+                                store.reuseOplAccount()
                             }
                             .buttonStyle(.borderedProminent)
                             .tint(MacLinkTheme.accent)
                             .controlSize(.small)
+                            .disabled(store.isMutating)
                         }
-                    }
-
-                    if needsAuth {
-                        Text("绑定同一个 OPL 账号后，手机打开 OPL Link 就能自动找到这台电脑。")
-                            .font(.caption)
-                            .foregroundStyle(MacLinkTheme.muted)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    if !store.showSignInForm {
-                        HStack(spacing: 6) {
-                            if account?.oplCliAvailable == true {
-                                Button("复用本机 OPL 账号") {
-                                    store.reuseOplAccount()
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .tint(MacLinkTheme.accent)
-                                .controlSize(.small)
-                                .disabled(store.isMutating)
-                            }
-                            Button("账号密码登录") {
-                                store.showSignInForm = true
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .disabled(store.isMutating || store.status == nil)
-
-                            Button("注册/管理") {
-                                store.openGatewayPortal()
-                            }
-                            .buttonStyle(.borderless)
-                            .controlSize(.small)
+                        Button("账号密码登录") {
+                            store.showSignInForm = true
                         }
-                    } else {
-                        AccountSignInCard(store: store)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(store.isMutating || store.status == nil)
+
+                        Button("注册/管理") {
+                            store.openGatewayPortal()
+                        }
+                        .buttonStyle(.borderless)
+                        .controlSize(.small)
                     }
+                } else {
+                    AccountSignInCard(store: store)
                 }
             }
         }
+        .padding(OPLMenuBarStyle.sectionPadding)
+        .background(highlight ? MacLinkTheme.attentionSurface : Color.clear)
     }
 
     private var harnessesSection: some View {
         let rows = MenuBarStatusLogic.displayHarnesses(from: store.status?.harnesses ?? [])
-        return MenuBarCard {
+        return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("可远程访问的工具")
+                Label("可远程访问的工具", systemImage: "cpu")
                     .font(.subheadline.weight(.semibold))
                 Spacer()
                 if !rows.isEmpty {
                     let total = rows.filter { $0.isEnabled && $0.online }.count
                     Text("\(total) 个在线")
                         .font(.caption)
-                        .foregroundStyle(MacLinkTheme.muted)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
                 }
             }
 
             if !rows.isEmpty {
                 VStack(spacing: 8) {
                     ForEach(rows) { item in
-                        HStack(spacing: 8) {
+                        HStack(spacing: 10) {
+                            Circle()
+                                .fill(item.online ? .green : (item.isEnabled ? .orange : .secondary))
+                                .frame(width: OPLMenuBarStyle.statusDotSize, height: OPLMenuBarStyle.statusDotSize)
+
                             VStack(alignment: .leading, spacing: 1) {
                                 HStack(spacing: 6) {
                                     Text(item.name)
-                                        .font(.subheadline)
+                                        .font(.subheadline.weight(.medium))
                                     if item.isReadOnly {
                                         Text("只读")
                                             .font(.caption2.weight(.medium))
-                                            .foregroundStyle(MacLinkTheme.muted)
+                                            .foregroundStyle(.secondary)
                                             .padding(.horizontal, 5)
                                             .padding(.vertical, 1)
-                                            .background(MacLinkTheme.inset, in: Capsule())
+                                            .background(.quaternary, in: Capsule())
                                     }
                                 }
                                 Text(item.statusLabel)
                                     .font(.caption2)
-                                    .foregroundStyle(item.online ? MacLinkTheme.accent : MacLinkTheme.muted)
+                                    .foregroundStyle(item.online ? MacLinkTheme.accent : .secondary)
                                     .lineLimit(1)
                             }
                             Spacer()
@@ -338,31 +329,33 @@ struct MenuBarPanelView: View {
             } else {
                 Text("正在检测本机 Codex、Antigravity 与 DSH 环境…")
                     .font(.caption)
-                    .foregroundStyle(MacLinkTheme.muted)
+                    .foregroundStyle(.secondary)
             }
         }
+        .padding(OPLMenuBarStyle.sectionPadding)
     }
 
     private var pairingAndDevicesSection: some View {
         let devices = store.status?.devices ?? []
         let onlineCount = devices.filter(\.isConnected).count
         let subtitle: String = if devices.isEmpty {
-            "当前无已连接设备 · 同账号登录自动发现，免登录时可扫码"
+            "当前无已连接设备 · 同账号登录自动发现，免登录可扫码"
         } else if onlineCount == devices.count {
-            "当前在线 \(onlineCount) 台设备 · 同账号自动发现，免登录时可扫码"
+            "当前在线 \(onlineCount) 台设备 · 同账号自动发现，免登录可扫码"
         } else if onlineCount > 0 {
-            "当前在线 \(onlineCount) 台（共 \(devices.count) 台已授权）· 同账号自动发现，免登录时可扫码"
+            "当前在线 \(onlineCount) 台（共 \(devices.count) 台已授权）· 同账号自动发现"
         } else {
-            "当前无在线设备（\(devices.count) 台已授权）· 同账号自动发现，免登录时可扫码"
+            "当前无在线设备（\(devices.count) 台已授权）· 同账号自动发现"
         }
-        return MenuBarCard {
-            HStack {
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("设备与临时配对")
+                    Label("设备与临时配对", systemImage: "iphone.and.arrow.forward")
                         .font(.subheadline.weight(.semibold))
                     Text(subtitle)
                         .font(.caption)
-                        .foregroundStyle(MacLinkTheme.muted)
+                        .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
@@ -398,12 +391,13 @@ struct MenuBarPanelView: View {
                     ScrollView {
                         deviceRows(devices)
                     }
-                    .frame(height: 220)
+                    .frame(height: 190)
                 } else {
                     deviceRows(devices)
                 }
             }
         }
+        .padding(OPLMenuBarStyle.sectionPadding)
     }
 
     private func deviceRows(_ devices: [HostPairedDevice]) -> some View {
@@ -416,14 +410,14 @@ struct MenuBarPanelView: View {
                 let isWeb = device.name.localizedCaseInsensitiveContains("web")
                 HStack(spacing: 8) {
                     Image(systemName: isWeb ? "globe" : "iphone")
-                        .foregroundStyle(device.isConnected ? MacLinkTheme.accent : MacLinkTheme.muted)
+                        .foregroundStyle(device.isConnected ? MacLinkTheme.accent : .secondary)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(device.name)
                             .font(.caption.weight(.medium))
                             .lineLimit(1)
                         Text(device.isConnected ? "在线" : "上次连接：" + Self.relativeDate(device.lastSeenAt))
                             .font(.caption2)
-                            .foregroundStyle(device.isConnected ? MacLinkTheme.accent : MacLinkTheme.muted)
+                            .foregroundStyle(device.isConnected ? MacLinkTheme.accent : .secondary)
                     }
                     Spacer()
                     Button(device.isConnected ? "断开" : "移除") {
@@ -438,77 +432,76 @@ struct MenuBarPanelView: View {
     }
 
     private var footerSection: some View {
-        HStack(spacing: 8) {
-            Toggle("登录时自动启动", isOn: Binding(
-                get: { store.status?.service.installed ?? false },
-                set: { store.toggleLaunchAtLogin($0) }
-            ))
-            .toggleStyle(.checkbox)
-            .font(.caption)
-            .disabled(store.isMutating)
-
-            if let label = updater.availableUpdateDisplayLabel {
-                Button("有新版本 \(label)") {
-                    updater.checkForUpdates()
-                }
-                .buttonStyle(.borderless)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(MacLinkTheme.accent)
-            }
-
-            Spacer()
-
-            if store.isOplAppInstalled && store.status?.oplApp?.connected != true {
-                Button("打开 OPL App") {
-                    store.openOplApp()
-                }
-                .buttonStyle(.bordered)
+        OPLMenuBarFooter(
+            updater: updater,
+            appName: "OPL Link",
+            onQuit: { store.quitEverything() }
+        ) {
+            HStack(spacing: 8) {
+                Toggle("登录时启动", isOn: Binding(
+                    get: { store.status?.service.installed ?? false },
+                    set: { store.toggleLaunchAtLogin($0) }
+                ))
+                .toggleStyle(.switch)
                 .controlSize(.small)
-            }
+                .disabled(store.isMutating)
 
-            Menu {
-                if store.status?.oplApp?.connected == true {
-                    Button("打开 OPL App 远程设置") {
-                        store.triggerOplAppAction("openLinkSettings")
+                if store.isOplAppInstalled && store.status?.oplApp?.connected != true {
+                    Button("打开 OPL App") {
+                        store.openOplApp()
                     }
-                    Toggle("与 OPL App 共用状态栏图标", isOn: Binding(
-                        get: { store.singleIconCooperation },
-                        set: { store.toggleSingleIconCooperation($0) }
-                    ))
-                    Divider()
-                } else {
-                    Toggle("运行 OPL App 时合并为单图标", isOn: Binding(
-                        get: { store.singleIconCooperation },
-                        set: { store.toggleSingleIconCooperation($0) }
-                    ))
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
-                Button("隐藏状态栏图标（后台继续运行）") {
-                    store.hideMenuBarIcon()
-                }
-                if updater.isConfigured {
-                    Button("检查更新…") {
-                        updater.checkForUpdates()
-                    }
-                    .disabled(!updater.canCheckForUpdates)
-                }
-                Button("查看诊断日志") {
-                    store.openHostLogs()
-                }
-                Button("重启远程后台") {
-                    store.restartDaemon()
-                }
-                Divider()
-                Button("退出 OPL Link", role: .destructive) {
-                    store.quitEverything()
-                }
-            } label: {
-                Image(systemName: "gearshape")
-                    .font(.body)
             }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
+        } moreMenu: {
+            if store.status?.oplApp?.connected == true {
+                Button("打开 OPL App 远程设置") {
+                    store.triggerOplAppAction("openLinkSettings")
+                }
+                Toggle("与 OPL App 共用状态栏图标", isOn: Binding(
+                    get: { store.singleIconCooperation },
+                    set: { store.toggleSingleIconCooperation($0) }
+                ))
+                Divider()
+            } else {
+                Toggle("运行 OPL App 时合并为单图标", isOn: Binding(
+                    get: { store.singleIconCooperation },
+                    set: { store.toggleSingleIconCooperation($0) }
+                ))
+            }
+            Button("隐藏状态栏图标（后台继续运行）") {
+                store.hideMenuBarIcon()
+            }
+            Button("查看诊断日志") {
+                store.openHostLogs()
+            }
+            Button("重启远程后台") {
+                store.restartDaemon()
+            }
         }
-        .padding(.top, 2)
+    }
+
+    private var headerStatusColor: Color {
+        switch store.visualMode {
+        case .linkOnlyReady, .appAndLinkActive:
+            return .green
+        case .linkConnecting:
+            return .blue
+        case .linkPaused, .appActiveLinkPaused:
+            return .secondary
+        case .linkAttention:
+            return .orange
+        }
+    }
+
+    private func relayStatusColor(_ status: String) -> Color {
+        switch status {
+        case "ready": return .green
+        case "connecting", "reconnecting": return .blue
+        case "disabled": return .secondary
+        default: return .orange
+        }
     }
 
     private func relayStatusText(_ status: String, reasonCode: String?) -> String {

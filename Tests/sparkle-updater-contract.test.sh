@@ -35,7 +35,9 @@ sparkle_targets = [
 assert sparkle_targets == ["OPLLinkMenuBar"], sparkle_targets
 '
 
-grep -Fq 'SPUStandardUpdaterController' Sources/OPLLinkMenuBar/AppUpdater.swift
+grep -Fq 'opl-mac-menubar-kit' Package.swift
+grep -Fq 'OPLAppUpdater' Sources/OPLLinkMenuBar/AppUpdater.swift
+grep -Fq 'OPLMenuBarFooter' Sources/OPLLinkMenuBar/MenuBarPanelView.swift
 grep -Fq '@ObservedObject var updater: AppUpdater' Sources/OPLLinkMenuBar/MenuBarPanelView.swift
 grep -Fq 'MenuBarPanelView(store: store, updater: updater)' Sources/OPLLinkMenuBar/OPLLinkMenuBarApp.swift
 for component in Sparkle.framework Installer.xpc Downloader.xpc Autoupdate Updater.app; do

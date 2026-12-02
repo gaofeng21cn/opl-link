@@ -258,6 +258,12 @@ final class MenuBarStateTests: XCTestCase {
         XCTAssertGreaterThan(fittingHeight, 0)
         XCTAssertGreaterThan(intrinsicHeight, 0)
         XCTAssertLessThanOrEqual(abs(fittingHeight - intrinsicHeight), 1)
+
+        let withUpdateHost = NSHostingView(rootView: MenuBarPanelView(
+            store: store,
+            updater: AppUpdater(isConfigured: true, canCheckForUpdates: true, availableUpdateVersion: "0.2.2")
+        ))
+        XCTAssertGreaterThan(withUpdateHost.fittingSize.height, fittingHeight)
     }
 }
 #endif

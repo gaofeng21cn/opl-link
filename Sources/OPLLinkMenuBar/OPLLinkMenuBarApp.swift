@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import OPLMacMenuBarKit
 import SwiftUI
 
 final class MenuBarAppDelegate: NSObject, NSApplicationDelegate {
@@ -55,29 +56,21 @@ struct OPLLinkMenuBarApp: App {
                 }
             )
         ) {
-            menuBarPanel
+            MenuBarPanelView(store: store, updater: updater)
+                .oplMenuBarSurface()
         } label: {
-            HStack(spacing: 4) {
-                Image(nsImage: MenuBarIconRenderer.render(mode: store.visualMode))
-                if store.visualMode == .appAndLinkActive && store.runningCount > 0 {
-                    Text("\(store.runningCount)")
-                        .font(.caption.monospacedDigit())
+            OPLMenuBarBadgedLabel(hasUpdate: updater.hasAvailableUpdate) {
+                HStack(spacing: 4) {
+                    Image(nsImage: MenuBarIconRenderer.render(mode: store.visualMode))
+                    if store.visualMode == .appAndLinkActive && store.runningCount > 0 {
+                        Text("\(store.runningCount)")
+                            .font(.caption.monospacedDigit())
+                    }
                 }
             }
-            .accessibilityLabel(store.toolTipText)
+            .accessibilityLabel(updater.tooltip(base: store.toolTipText))
         }
         .menuBarExtraStyle(.window)
-    }
-
-    @ViewBuilder
-    private var menuBarPanel: some View {
-        if #available(macOS 15.0, *) {
-            MenuBarPanelView(store: store, updater: updater)
-                .containerBackground(MacLinkTheme.canvas, for: .window)
-        } else {
-            MenuBarPanelView(store: store, updater: updater)
-                .background(MacLinkTheme.canvas)
-        }
     }
 }
 #endif
