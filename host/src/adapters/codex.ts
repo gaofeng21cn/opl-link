@@ -5,7 +5,7 @@ import { stat } from "node:fs/promises";
 import { findBinary } from "../runtime.js";
 import { LinkError, array, fields, string, threadNotFound } from "../types.js";
 import type { CanonicalThread, Fields, HarnessDescriptor, PendingRequest, ThreadQuery, TurnInput } from "../types.js";
-import { AdapterEvents, WORKSPACE_CAPABILITIES, queryThreads, threadFields } from "./common.js";
+import { AdapterEvents, WORKSPACE_CAPABILITIES, preferCanonicalThread, queryThreads, threadFields } from "./common.js";
 import { OwnerRpc } from "./process.js";
 
 const CAPABILITIES = ["listThreads", "readThread", "startTurn", "steerTurn", "interruptTurn",
@@ -65,6 +65,7 @@ export class CodexAdapter extends AdapterEvents {
   private reconnectTimer?: NodeJS.Timeout;
   private stopped = false;
   private statusDetail?: string;
+  private stateDbOnlySupported = true;
   private readonly pending = new Map<PendingRequest["id"], PendingRequest>();
   private readonly archived = new Map<string, boolean>();
 
@@ -106,6 +107,7 @@ export class CodexAdapter extends AdapterEvents {
         if (this.stopped) { await current.close(); return; }
       } catch { await current.close(); continue; }
       this.rpc = current;
+      this.stateDbOnlySupported = true;
       this.statusDetail = args[0] === "proxy" ? "Shared app-server proxy" : "App-server stdio";
       current.on("message", (message: Fields) => { if (this.rpc === current) this.message(message); });
       current.once("disconnected", () => {
@@ -176,23 +178,46 @@ export class CodexAdapter extends AdapterEvents {
     if (!this.rpc) throw new LinkError("link_harness_offline", this.statusDetail ?? "Codex is offline", 503);
     return this.rpc.request(method, params);
   }
+  private async listThreadPage(params: Fields) {
+    if (!this.stateDbOnlySupported) return this.request("thread/list", params);
+    try {
+      return await this.request("thread/list", { ...params, useStateDbOnly: true });
+    } catch (error) {
+      const err = fields(error);
+      const reason = typeof err.ownerReason === "string" ? err.ownerReason : "";
+      if (err.ownerCode === -32602 || /invalid params|unknown field|useStateDbOnly/i.test(reason)) {
+        this.stateDbOnlySupported = false;
+        return this.request("thread/list", params);
+      }
+      throw error;
+    }
+  }
   async listThreads(query: ThreadQuery = {}) {
     const limit = query.limit ?? 100;
-    const data: CanonicalThread[] = [];
+    const byId = new Map<string, CanonicalThread>();
     for (const archived of query.archived === undefined ? [false, true] : [query.archived]) {
       let cursor: string | undefined;
-      for (let page = 0; page < 5 && data.filter(thread => thread.archived === archived).length < limit; page++) {
-        const result = fields(await this.request("thread/list", { archived, limit, cursor, sortKey: "updated_at",
-          ...(query.searchTerm ? { searchTerm: query.searchTerm } : {}), ...(query.workspace ? { cwd: query.workspace } : {}) }));
-        const rows = array(result.data).map(thread => threadFields({ ...fields(thread), archived }, this.descriptor())).filter(thread => thread.id);
-        for (const thread of rows) this.archived.set(thread.id, archived);
-        data.push(...queryThreads(rows, query));
+      const seenForBucket = new Set<string>();
+      for (let page = 0; page < 5 && seenForBucket.size < limit; page++) {
+        const result = fields(await this.listThreadPage({
+          archived, limit, cursor, sortKey: "updated_at",
+          ...(query.searchTerm ? { searchTerm: query.searchTerm } : {}), ...(query.workspace ? { cwd: query.workspace } : {}),
+        }));
+        const rows = array(result.data)
+          .map(thread => threadFields({ ...fields(thread), archived }, this.descriptor()))
+          .filter(thread => thread.id);
+        for (const thread of queryThreads(rows, { ...query, archived, limit: Number.MAX_SAFE_INTEGER })) {
+          const existing = byId.get(thread.id);
+          byId.set(thread.id, existing ? preferCanonicalThread(existing, thread) : thread);
+          seenForBucket.add(thread.id);
+        }
         const next = string(result.nextCursor);
         if (!next || next === cursor) break;
         cursor = next;
       }
     }
-    return { data: queryThreads(data, query) };
+    for (const thread of byId.values()) this.archived.set(thread.id, thread.archived);
+    return { data: queryThreads([...byId.values()], query) };
   }
   async readThread(threadId: string) {
     let reply;

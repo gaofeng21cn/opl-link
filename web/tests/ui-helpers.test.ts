@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  buildCockpitSummary, canArchiveThread, canRenameThread, classifyDiffLines, describeHarnessModelBehavior,
+  buildCockpitSummary, canArchiveThread, canRenameThread, classifyDiffLines, dedupeThreads, describeHarnessModelBehavior,
   describePendingRequest, disambiguateHostLabel, draftStorageKey, formatByteSize, formatEffortLabel,
   formatHarnessShortName, groupThreads, groupTurnItems, harnessFilterOptions, hasReadableApprovalScope, hostsEquivalent,
   matchesHarnessFilter, normalizeDisplayHosts, normalizeModels, parseMarkdownBlocks, pickPreferredHost, prependOlderTurns,
@@ -390,4 +390,43 @@ test("formatByteSize, describePendingRequest, classifyDiffLines, draftStorageKey
   assert.deepEqual(summary.pendingRequests.map(item => `${item.hostId}:${item.threadTitle}`), ["h1:修复审批", "h2:远端编译"]);
   assert.deepEqual(summary.runningThreads.map(item => item.thread.id), ["t1", "t9"]);
   assert.deepEqual(summary.recentThreads.map(item => item.thread.id), ["t2"]);
+});
+
+test("dedupeThreads and groupThreads collapse duplicated segmented Codex rollouts while keeping distinct harnesses", () => {
+  const mkMailSegment = (updatedAt: number, overrides: Partial<ThreadSummary> = {}): ThreadSummary => ({
+    id: "019fa63d-aa6b-7cb0-8e40-5db43db6dc03",
+    name: "邮件工作台（长线任务）",
+    preview: `segment-${updatedAt}`,
+    cwd: "/Users/gaofeng/workspace/opl-relay",
+    workspace: "/Users/gaofeng/workspace/opl-relay",
+    createdAt: updatedAt - 100,
+    updatedAt,
+    archived: false,
+    status: { type: "notLoaded" },
+    harnessId: "codex",
+    harnessKind: "codex",
+    harnessName: "Codex",
+    readOnly: false,
+    ...overrides,
+  });
+
+  const deduped = dedupeThreads([
+    mkMailSegment(100, { preview: "older-preview" }),
+    mkMailSegment(600, { name: "", preview: "" }),
+    mkMailSegment(300, { preview: "mid-preview" }),
+    mkMailSegment(200, { harnessId: "antigravity-cli", harnessKind: "antigravity", harnessName: "Antigravity" }),
+  ]);
+
+  assert.equal(deduped.length, 2);
+  const codexWinner = deduped.find(item => item.harnessId === "codex")!;
+  assert.equal(codexWinner.updatedAt, 600);
+  assert.equal(codexWinner.name, "邮件工作台（长线任务）");
+  assert.equal(codexWinner.preview, "mid-preview");
+
+  const sixSegments = [100, 200, 300, 400, 500, 600].map(ts => mkMailSegment(ts));
+  const groups = groupThreads(sixSegments);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].label, "opl-relay");
+  assert.equal(groups[0].items.length, 1);
+  assert.equal(groups[0].items[0].updatedAt, 600);
 });

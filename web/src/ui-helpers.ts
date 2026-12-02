@@ -358,10 +358,54 @@ function pathBase(value: string): string {
   return value.split(/[\\/]/).filter(Boolean).pop() || value;
 }
 
+function preferThreadSummary(existing: ThreadSummary, candidate: ThreadSummary): ThreadSummary {
+  const existingAt = existing.updatedAt ?? 0;
+  const candidateAt = candidate.updatedAt ?? 0;
+  const sameTime = candidateAt === existingAt;
+  const candidateWins = candidateAt > existingAt || (sameTime && (
+    (existing.archived && !candidate.archived)
+    || (existing.archived === candidate.archived && existing.status?.type === "notLoaded" && candidate.status?.type !== "notLoaded")
+    || (existing.archived === candidate.archived && !existing.name && Boolean(candidate.name))
+  ));
+  const winner = candidateWins ? candidate : existing;
+  const loser = candidateWins ? existing : candidate;
+  const name = winner.name || loser.name;
+  const preview = winner.preview || loser.preview;
+  const workspace = winner.workspace || loser.workspace;
+  const cwd = winner.cwd || loser.cwd;
+  if (name === winner.name && preview === winner.preview && workspace === winner.workspace && cwd === winner.cwd) {
+    return winner;
+  }
+  return { ...winner, name, preview, workspace, cwd };
+}
+
+export function dedupeThreads(threads: ThreadSummary[]): ThreadSummary[] {
+  const groups = new Map<string, ThreadSummary[]>();
+  for (let i = 0; i < threads.length; i++) {
+    const thread = threads[i];
+    const key = thread.id ? `${thread.harnessId || ""}\0${thread.id}` : `__empty:${i}`;
+    const list = groups.get(key);
+    if (list) list.push(thread);
+    else groups.set(key, [thread]);
+  }
+  const result: ThreadSummary[] = [];
+  for (const list of groups.values()) {
+    if (list.length === 1) {
+      result.push(list[0]);
+      continue;
+    }
+    const ordered = [...list].sort((a, b) => ((b.updatedAt ?? 0) - (a.updatedAt ?? 0)) || (Number(a.archived) - Number(b.archived)));
+    let winner = ordered[0];
+    for (let i = 1; i < ordered.length; i++) winner = preferThreadSummary(winner, ordered[i]);
+    result.push(winner);
+  }
+  return result;
+}
+
 export function groupThreads(threads: ThreadSummary[]): ThreadGroup[] {
   const map = new Map<string, ThreadGroup>();
   const latestByGroup = new Map<string, number>();
-  const sorted = [...threads].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || a.id.localeCompare(b.id));
+  const sorted = dedupeThreads(threads).sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || a.id.localeCompare(b.id));
   for (const t of sorted) {
     const extra = t.extra && typeof t.extra === "object" ? (t.extra as Fields) : undefined;
     const canonicalProjectId = firstString([t.canonicalProjectId, t.canonical_project_id, extra?.canonicalProjectId, extra?.canonical_project_id, t.projectId]);

@@ -120,3 +120,93 @@ test("Codex readModels overlays config/read default model and reasoning effort o
   assert.deepEqual(untouched, { data: [{ id: "m1" }] });
 });
 
+test("Codex listThreads sends useStateDbOnly, falls back on -32602, and deduplicates segmented rollouts across pages", async t => {
+  const segServer = [
+    'const { createInterface } = require("node:readline");',
+    'const send = value => process.stdout.write(JSON.stringify(value) + "\\n");',
+    'const mode = process.env.TEST_MODE || "dedupe";',
+    'createInterface({ input: process.stdin }).on("line", line => {',
+    ' const p = JSON.parse(line);',
+    ' if (p.method === "initialized") return;',
+    ' if (p.method === "thread/list") {',
+    '  if (mode === "legacy" && "useStateDbOnly" in (p.params || {})) {',
+    '   send({ id: p.id, error: { code: -32602, message: "unknown field `useStateDbOnly`" } });',
+    '   return;',
+    '  }',
+    '  if (mode === "legacy") {',
+    '   send({ id: p.id, result: { data: [{ id: "legacy-1", name: "legacy", cwd: process.cwd(), updatedAt: 100 }] } });',
+    '   return;',
+    '  }',
+    '  if (p.params.archived) { send({ id: p.id, result: { data: [] } }); return; }',
+    '  if (!p.params.useStateDbOnly) { send({ id: p.id, error: { code: -32602, message: "expected useStateDbOnly" } }); return; }',
+    '  if (!p.params.cursor) {',
+    '   send({ id: p.id, result: { data: [',
+    '    { id: "mail-1", name: "邮件工作台（长线任务）", preview: "seg-old-1", cwd: process.cwd(), updatedAt: 100 },',
+    '    { id: "mail-1", name: "", preview: "seg-newest", cwd: process.cwd(), updatedAt: 300 },',
+    '    { id: "other-1", name: "Other 1", cwd: process.cwd(), updatedAt: 250 }',
+    '   ], nextCursor: "page-2" } });',
+    '   return;',
+    '  }',
+    '  send({ id: p.id, result: { data: [',
+    '   { id: "mail-1", name: "邮件工作台（长线任务）", preview: "seg-page-2", cwd: process.cwd(), updatedAt: 200 },',
+    '   { id: "other-2", name: "Other 2", cwd: process.cwd(), updatedAt: 150 }',
+    '  ], nextCursor: null } });',
+    '  return;',
+    ' }',
+    ' send({ id: p.id, result: {} });',
+    '});',
+  ].join("\n");
+
+  const home = await temporary(t);
+  const binary = await mockBinary(home, "codex", segServer);
+  const adapter = new CodexAdapter({ home, cwd: home, env: { ...process.env, OPL_CODEX_BIN: binary, TEST_MODE: "dedupe" } });
+  t.after(() => adapter.stop());
+  await adapter.start();
+
+  const listed = (await adapter.listThreads({ archived: false, limit: 3 })).data;
+  assert.deepEqual(listed.map(item => item.id), ["mail-1", "other-1", "other-2"]);
+  assert.equal(listed[0].updatedAt, 300);
+  assert.equal(listed[0].preview, "seg-newest");
+  assert.equal(listed[0].name, "邮件工作台（长线任务）");
+
+  const legacyHome = await temporary(t);
+  const legacyServer = [
+    'const { createInterface } = require("node:readline");',
+    'const fs = require("node:fs");',
+    'const send = value => process.stdout.write(JSON.stringify(value) + "\\n");',
+    'createInterface({ input: process.stdin }).on("line", line => {',
+    ' const p = JSON.parse(line);',
+    ' if (p.method === "initialized") return;',
+    ' if (p.method === "thread/list") {',
+    '  fs.appendFileSync(process.env.CALL_LOG, JSON.stringify(p.params) + "\\n");',
+    '  if ("useStateDbOnly" in (p.params || {})) {',
+    '   send({ id: p.id, error: { code: -32602, message: "unknown field `useStateDbOnly`" } });',
+    '   return;',
+    '  }',
+    '  send({ id: p.id, result: { data: [{ id: "legacy-1", name: "legacy", cwd: process.cwd(), updatedAt: 100 }] } });',
+    '  return;',
+    ' }',
+    ' send({ id: p.id, result: {} });',
+    '});',
+  ].join("\n");
+  const callLog = join(legacyHome, "calls.jsonl");
+  const legacyBin = await mockBinary(legacyHome, "codex", legacyServer);
+  const legacyAdapter = new CodexAdapter({
+    home: legacyHome,
+    cwd: legacyHome,
+    env: { ...process.env, OPL_CODEX_BIN: legacyBin, CALL_LOG: callLog },
+  });
+  t.after(() => legacyAdapter.stop());
+  await legacyAdapter.start();
+
+  assert.deepEqual((await legacyAdapter.listThreads({ archived: false })).data.map(item => item.id), ["legacy-1"]);
+  assert.deepEqual((await legacyAdapter.listThreads({ archived: false })).data.map(item => item.id), ["legacy-1"]);
+  const { readFile } = await import("node:fs/promises");
+  const logged = (await readFile(callLog, "utf8")).trim().split("\n").map(line => JSON.parse(line));
+  assert.equal(logged.length, 3);
+  assert.equal(logged[0].useStateDbOnly, true);
+  assert.equal("useStateDbOnly" in logged[1], false);
+  assert.equal("useStateDbOnly" in logged[2], false);
+});
+
+

@@ -19,7 +19,7 @@ import { RenameThreadDialog } from "./components/RenameThreadDialog.tsx";
 import { SignInView } from "./components/SignInView.tsx";
 import { WorkspaceInspector, type InspectorTabKey } from "./components/WorkspaceInspector.tsx";
 import {
-  buildCockpitSummary, canArchiveThread, canRenameThread, describePendingRequest, describeProcessItem,
+  buildCockpitSummary, canArchiveThread, canRenameThread, dedupeThreads, describePendingRequest, describeProcessItem,
   disambiguateHostLabel, draftStorageKey, extractText, formatHarnessShortName, formatRelativeTime, groupThreads,
   groupTurnItems, harnessFilterOptions, hostsEquivalent, matchesHarnessFilter, normalizeDisplayHosts, normalizeModels,
   pickPreferredHost, prependOlderTurns, readCumulativeRelayBytes, resolveEffortChoices, sanitizeDisplayText,
@@ -345,7 +345,7 @@ export default function App() {
       client.listThreads({ limit: 150, archived }),
       client.listPendingRequests().catch(() => []),
     ]);
-    const list = Array.isArray(listRes?.data) ? listRes.data : [];
+    const list = dedupeThreads(Array.isArray(listRes?.data) ? listRes.data : []);
     const reqs = Array.isArray(reqRes) ? reqRes : [];
     const cached = ensureHostCache(hostId);
     if (archived) cached.archivedThreads = list;
