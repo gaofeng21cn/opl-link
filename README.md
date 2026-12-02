@@ -56,7 +56,7 @@ OPL Link brings your computers' local AI coding and research sessions to your iP
   3. **Turn Pagination & Active-Tail Sync**: Opens the latest turn window immediately (`tailTurns`), loads older turns cleanly upward (`beforeTurnId`), and coalesces live streaming events into lightweight active-tail refreshes (`afterTurnId` / `ifRevision`) instead of re-fetching full history.
   4. **Encrypted Read-Through Cache**: Per-host LRU cache (`50 MiB` / `100` threads, `.completeFileProtection` on iOS) renders threads immediately on tap, validates `revision` with the online host, and clears cleanly on disconnect or sign-out.
 - **Readable Mobile Native UI**: Native GitHub Flavored Markdown rendering, horizontal scrolling for wide code blocks and tables, adaptive iPhone / foldable / iPad layouts, Light/Dark mode, Dynamic Type, and VoiceOver support.
-- **Safe Approvals & Prompts**: File-change and command approvals open in a bottom sheet that refuses one-tap approval if diffs are incomplete or truncated.
+- **Safe Approvals & Prompts**: File-change and command approvals open in a bottom sheet; if a diff is oversized (`> 64 KiB`) or only partially retrieved, a clear notice is shown while still allowing one-tap approval or desktop review.
 - **Workspace File Delivery**: Ranged `If-Match` downloads up to 256 MiB, native Markdown reading, QuickLook preview, and iOS Share Sheet export.
 - **Optional Phone Capabilities (Off by Default)**: Explicitly attach one-shot context from Calendar, Reminders, Location/Maps, Photos, Music, HealthKit summary, or iOS 26+ AlarmKit for a single message and clear immediately after send.
 
