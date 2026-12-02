@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { request as httpRequest } from "node:http";
 import test, { type TestContext } from "node:test";
 import { x25519 } from "@noble/curves/ed25519";
@@ -62,6 +62,8 @@ async function fixture(t: TestContext, { secure = false, grantSoon = false, lega
   await mkdir(join(staticRoot, "assets"));
   await writeFile(join(staticRoot, "index.html"), "<!doctype html><title>Fixture</title>");
   await writeFile(join(staticRoot, "assets", "fixture.js"), "export {};");
+  await writeFile(join(staticRoot, "manifest.webmanifest"), JSON.stringify({ display: "standalone", start_url: "/" }));
+  await writeFile(join(staticRoot, "icon-192.png"), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
   const config = readConfig({ NODE_ENV: "test", OPL_WEB_ALLOW_LOOPBACK_UPSTREAMS: "1",
     OPL_GATEWAY_ORIGIN: gatewayOrigin, OPL_CLOUD_ORIGIN: cloudOrigin, OPL_LINK_RELAY_ORIGIN: relayOrigin,
     OPL_WEB_SESSION_SECRET: randomBytes(32).toString("hex"), ...(secure ? { OPL_WEB_PUBLIC_ORIGIN: publicOrigin } : {}) });
@@ -171,6 +173,33 @@ test("BFF rejects cross-site API requests before auth, validates Origin and Host
     assert.equal((await headRes.text()).length, 0);
   }
   assert.equal((await request("/missing.js", undefined, {}, undefined, "HEAD")).status, 404);
+});
+
+test("BFF serves PWA manifest and PNG icons, and the public manifest references its icons", async t => {
+  const { request } = await fixture(t);
+  const manifest = await request("/manifest.webmanifest");
+  assert.equal(manifest.status, 200);
+  assert.equal(manifest.headers.get("content-type"), "application/manifest+json");
+  assert.equal(manifest.headers.get("cache-control"), "no-cache");
+  assert.deepEqual(await manifest.json(), { display: "standalone", start_url: "/" });
+
+  const icon = await request("/icon-192.png");
+  assert.equal(icon.status, 200);
+  assert.equal(icon.headers.get("content-type"), "image/png");
+
+  const publicRoot = resolve(import.meta.dirname, "../public");
+  const publicManifest = JSON.parse(await readFile(join(publicRoot, "manifest.webmanifest"), "utf8")) as {
+    display?: string;
+    start_url?: string;
+    icons?: { src?: string }[];
+  };
+  assert.equal(publicManifest.display, "standalone");
+  assert.equal(publicManifest.start_url, "/");
+  assert.ok(Array.isArray(publicManifest.icons) && publicManifest.icons.length > 0);
+  for (const entry of publicManifest.icons) {
+    assert.ok(typeof entry.src === "string" && entry.src.startsWith("/"));
+    assert.equal((await stat(resolve(publicRoot, "." + entry.src))).isFile(), true);
+  }
 });
 
 test("BFF legacy and 5xx Cloud fallback is limited to the canonical Relay", async t => {
