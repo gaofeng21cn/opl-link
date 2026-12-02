@@ -144,6 +144,43 @@ public enum HostProcessSupervisor {
         return status.service.installed ? .service : .standalone
     }
 
+    static func launchAgentNeedsReinstall(
+        plistData: Data?,
+        expectedNode: String,
+        expectedCli: String
+    ) -> Bool {
+        guard let plistData,
+              let plist = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any],
+              let args = plist["ProgramArguments"] as? [String],
+              args.count >= 2 else {
+            return true
+        }
+        return args[0] != expectedNode || args[1] != expectedCli
+    }
+
+    private static func runServiceCommand(
+        node: String,
+        cli: String,
+        action: String,
+        dataDir: String
+    ) async throws -> Int32 {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: node)
+        process.arguments = [cli, "service", action, "--data-dir", dataDir]
+        process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
+        var env = ProcessInfo.processInfo.environment
+        env["PATH"] = buildDaemonPATH(nodeBinary: node, basePath: env["PATH"])
+        process.environment = env
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        return try await withCheckedThrowingContinuation { continuation in
+            process.terminationHandler = { continuation.resume(returning: $0.terminationStatus) }
+            do { try process.run() }
+            catch { continuation.resume(throwing: error) }
+        }
+    }
+
     static func restartAfterUpdateIfNeeded(snapshot: HostStatusSnapshot, client: ControlSocketClient) async throws {
         let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         let appBuild = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
@@ -153,24 +190,67 @@ public enum HostProcessSupervisor {
             code: "link_host_update_restart_timeout",
             message: "后台服务未能切换到当前应用版本，请点击「查看日志」排查。"
         )
+        let serviceRestartFailed = ControlSocketError(
+            code: "link_host_service_restart_failed",
+            message: "无法重新启动后台服务，请点击「查看日志」排查。"
+        )
+        let oldPID = snapshot.pid.flatMap { pid_t(exactly: $0) }.flatMap { $0 > 0 ? $0 : nil }
         switch restart {
         case .service:
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: node)
-            process.arguments = [cli, "service", "restart", "--data-dir", client.dataDirectoryURL.path]
-            process.standardInput = FileHandle.nullDevice
-            process.standardOutput = FileHandle.nullDevice
-            process.standardError = FileHandle.nullDevice
-            let exitStatus: Int32 = try await withCheckedThrowingContinuation { continuation in
-                process.terminationHandler = { continuation.resume(returning: $0.terminationStatus) }
-                do { try process.run() }
-                catch { continuation.resume(throwing: error) }
-            }
-            guard exitStatus == 0 else {
-                throw ControlSocketError(
-                    code: "link_host_service_restart_failed",
-                    message: "无法重新启动后台服务，请点击「查看日志」排查。"
-                )
+            let plistData = try? Data(contentsOf: launchAgentPlistURL())
+            if launchAgentNeedsReinstall(plistData: plistData, expectedNode: node, expectedCli: cli) {
+                guard try await runServiceCommand(
+                    node: node, cli: cli, action: "uninstall", dataDir: client.dataDirectoryURL.path
+                ) == 0 else {
+                    throw serviceRestartFailed
+                }
+                if !hasStopped(pid: oldPID, client: client) {
+                    try? await client.shutdownHost()
+                    for _ in 0..<25 where !hasStopped(pid: oldPID, client: client) {
+                        try await Task.sleep(nanoseconds: 200_000_000)
+                    }
+                    guard hasStopped(pid: oldPID, client: client) else { throw timeout }
+                }
+                guard try await runServiceCommand(
+                    node: node, cli: cli, action: "install", dataDir: client.dataDirectoryURL.path
+                ) == 0 else {
+                    throw serviceRestartFailed
+                }
+            } else {
+                guard try await runServiceCommand(
+                    node: node, cli: cli, action: "restart", dataDir: client.dataDirectoryURL.path
+                ) == 0 else {
+                    throw serviceRestartFailed
+                }
+                var holderStillMatchesOldPID = false
+                for _ in 0..<10 {
+                    if let current = try? await client.status(timeout: 0.6) {
+                        if current.pid != snapshot.pid, current.appVersion == appVersion, current.appBuild == appBuild {
+                            return
+                        }
+                        holderStillMatchesOldPID = current.pid == snapshot.pid
+                    } else {
+                        holderStillMatchesOldPID = false
+                    }
+                    try await Task.sleep(nanoseconds: 200_000_000)
+                }
+                if holderStillMatchesOldPID || (oldPID.map { kill($0, 0) == 0 } ?? false) {
+                    guard try await runServiceCommand(
+                        node: node, cli: cli, action: "stop", dataDir: client.dataDirectoryURL.path
+                    ) == 0 else {
+                        throw serviceRestartFailed
+                    }
+                    try? await client.shutdownHost()
+                    for _ in 0..<25 where !hasStopped(pid: oldPID, client: client) {
+                        try await Task.sleep(nanoseconds: 200_000_000)
+                    }
+                    guard hasStopped(pid: oldPID, client: client) else { throw timeout }
+                    guard try await runServiceCommand(
+                        node: node, cli: cli, action: "start", dataDir: client.dataDirectoryURL.path
+                    ) == 0 else {
+                        throw serviceRestartFailed
+                    }
+                }
             }
             for _ in 0..<25 {
                 if let current = try? await client.status(timeout: 0.6),
@@ -183,7 +263,6 @@ public enum HostProcessSupervisor {
         case .standalone:
             try await client.shutdownHost()
             // The socket can disappear before the old process finishes closing its stores.
-            let oldPID = snapshot.pid.flatMap { pid_t(exactly: $0) }.flatMap { $0 > 0 ? $0 : nil }
             for _ in 0..<25 where !hasStopped(pid: oldPID, client: client) {
                 try await Task.sleep(nanoseconds: 200_000_000)
             }
@@ -225,6 +304,32 @@ public enum HostProcessSupervisor {
         let (cli, node) = try hostExecutables()
         let dir = client.dataDirectoryURL
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+
+        let plistURL = launchAgentPlistURL()
+        if FileManager.default.fileExists(atPath: plistURL.path) {
+            let serviceStartFailed = ControlSocketError(
+                code: "link_host_service_restart_failed",
+                message: "无法启动已安装的后台服务，请点击「查看日志」排查。"
+            )
+            let plistData = try? Data(contentsOf: plistURL)
+            if launchAgentNeedsReinstall(plistData: plistData, expectedNode: node, expectedCli: cli) {
+                guard try await runServiceCommand(node: node, cli: cli, action: "uninstall", dataDir: dir.path) == 0,
+                      try await runServiceCommand(node: node, cli: cli, action: "install", dataDir: dir.path) == 0 else {
+                    throw serviceStartFailed
+                }
+            } else {
+                guard try await runServiceCommand(node: node, cli: cli, action: "start", dataDir: dir.path) == 0 else {
+                    throw serviceStartFailed
+                }
+            }
+            for _ in 0..<25 {
+                if let status = try? await client.status(timeout: 0.6) {
+                    return status
+                }
+                try await Task.sleep(nanoseconds: 200_000_000)
+            }
+            throw ControlSocketError(code: "link_host_start_timeout", message: "后台服务启动超时，请点击「查看日志」排查。")
+        }
 
         let logPath = hostLogURL(dataDirectory: dir).path
         if !FileManager.default.fileExists(atPath: logPath) {

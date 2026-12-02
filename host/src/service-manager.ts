@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
@@ -9,9 +10,21 @@ import { LinkError } from "./types.js";
 const run = promisify(execFile);
 const LAUNCH_LABEL = "com.onepersonlab.link-host";
 const SYSTEMD_UNIT = "opl-link-host.service";
+const HOMEBREW_CELLAR_NODE = /^(\/opt\/homebrew|\/usr\/local)\/Cellar\/(node(?:@[^/]+)?)\/[^/]+\/bin\/node$/;
 export type ServiceAction = "install" | "uninstall" | "start" | "stop" | "restart" | "status";
 export interface ServiceOptions { node: string; cli: string; dataDir: string; args?: string[]; path?: string; cwd?: string }
 export interface ServiceBehavior { deferStart?: boolean }
+
+export function stableNodeExecutable(nodePath: string, exists: (path: string) => boolean = existsSync): string {
+  const match = HOMEBREW_CELLAR_NODE.exec(nodePath);
+  if (!match) return nodePath;
+  const stable = `${match[1]}/opt/${match[2]}/bin/node`;
+  return exists(stable) ? stable : nodePath;
+}
+
+export function isLaunchAgentRunning(printOutput: string): boolean {
+  return /^\s*state\s*=\s*running\b/m.test(printOutput) && !/^\s*active count\s*=\s*0\b/m.test(printOutput);
+}
 
 export function normalizeServicePath(
   rawPath: string | undefined,
@@ -126,7 +139,10 @@ export async function manageService(
   if (action === "status") {
     const installed = await present() !== undefined;
     if (!installed) return { file, installed, active: false };
-    if (mac) return { file, installed, active: await registered() };
+    if (mac) {
+      const active = await control("print", target).then(({ stdout }) => isLaunchAgentRunning(stdout), () => false);
+      return { file, installed, active };
+    }
     return { file, installed, active: await control("is-active", "--quiet", SYSTEMD_UNIT).then(() => true, () => false) };
   }
   if (action === "uninstall") {

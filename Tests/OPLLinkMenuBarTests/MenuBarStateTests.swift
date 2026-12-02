@@ -265,5 +265,44 @@ final class MenuBarStateTests: XCTestCase {
         ))
         XCTAssertGreaterThan(withUpdateHost.fittingSize.height, fittingHeight)
     }
+
+    func testLaunchAgentNeedsReinstallDetectsDriftedNodeOrCli() throws {
+        let node = "/Applications/OPL Link.app/Contents/Resources/runtime/node"
+        let cli = "/Applications/OPL Link.app/Contents/Resources/host/dist/cli.js"
+
+        func plistData(args: [String]) throws -> Data {
+            try PropertyListSerialization.data(
+                fromPropertyList: ["Label": "com.onepersonlab.link-host", "ProgramArguments": args],
+                format: .xml,
+                options: 0
+            )
+        }
+
+        XCTAssertFalse(HostProcessSupervisor.launchAgentNeedsReinstall(
+            plistData: try plistData(args: [node, cli, "start", "--data-dir", "/Users/example/.opl-link-host"]),
+            expectedNode: node,
+            expectedCli: cli
+        ))
+        XCTAssertTrue(HostProcessSupervisor.launchAgentNeedsReinstall(
+            plistData: try plistData(args: ["/opt/homebrew/Cellar/node@24/24.22.3_2/bin/node", cli, "start"]),
+            expectedNode: node,
+            expectedCli: cli
+        ))
+        XCTAssertTrue(HostProcessSupervisor.launchAgentNeedsReinstall(
+            plistData: try plistData(args: [node, "/tmp/old/host/dist/cli.js", "start"]),
+            expectedNode: node,
+            expectedCli: cli
+        ))
+        XCTAssertTrue(HostProcessSupervisor.launchAgentNeedsReinstall(
+            plistData: nil,
+            expectedNode: node,
+            expectedCli: cli
+        ))
+        XCTAssertTrue(HostProcessSupervisor.launchAgentNeedsReinstall(
+            plistData: Data("not-a-plist".utf8),
+            expectedNode: node,
+            expectedCli: cli
+        ))
+    }
 }
 #endif

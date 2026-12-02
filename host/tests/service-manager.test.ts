@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { launchAgentPlist, manageService, normalizeServicePath, systemdServiceUnit } from "../dist/service-manager.js";
+import { isLaunchAgentRunning, launchAgentPlist, manageService, normalizeServicePath, stableNodeExecutable, systemdServiceUnit } from "../dist/service-manager.js";
 import { temporary } from "./helpers.ts";
 
 const run = promisify(execFile);
@@ -64,3 +64,42 @@ test("manageService install with deferStart writes darwin launchd plist without 
   assert.match(written, /ProgramArguments/);
 });
 
+test("stableNodeExecutable rewrites ephemeral Homebrew Cellar paths when stable opt symlink exists", () => {
+  assert.equal(
+    stableNodeExecutable("/opt/homebrew/Cellar/node@24/24.22.3_2/bin/node", p => p === "/opt/homebrew/opt/node@24/bin/node"),
+    "/opt/homebrew/opt/node@24/bin/node"
+  );
+  assert.equal(
+    stableNodeExecutable("/usr/local/Cellar/node/24.1.0/bin/node", p => p === "/usr/local/opt/node/bin/node"),
+    "/usr/local/opt/node/bin/node"
+  );
+  assert.equal(
+    stableNodeExecutable("/opt/homebrew/Cellar/node@24/24.22.3_2/bin/node", () => false),
+    "/opt/homebrew/Cellar/node@24/24.22.3_2/bin/node"
+  );
+  assert.equal(
+    stableNodeExecutable("/Applications/OPL Link.app/Contents/Resources/runtime/node", () => true),
+    "/Applications/OPL Link.app/Contents/Resources/runtime/node"
+  );
+});
+
+test("isLaunchAgentRunning distinguishes running launchd services from crash loops", () => {
+  const runningPrint = [
+    "gui/501/com.onepersonlab.link-host = {",
+    "\tactive count = 1",
+    "\tstate = running",
+    "\truns = 1",
+    "}",
+  ].join("\n");
+  const crashLoopPrint = [
+    "gui/501/com.onepersonlab.link-host = {",
+    "\tactive count = 0",
+    "\tstate = spawn scheduled",
+    "\truns = 304",
+    "\tlast exit code = 1",
+    "}",
+  ].join("\n");
+  assert.equal(isLaunchAgentRunning(runningPrint), true);
+  assert.equal(isLaunchAgentRunning(crashLoopPrint), false);
+  assert.equal(isLaunchAgentRunning(""), false);
+});
