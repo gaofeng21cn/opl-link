@@ -15,7 +15,7 @@ settings:
     SWIFT_VERSION: "5.0"
     CODE_SIGN_STYLE: Automatic
     MARKETING_VERSION: "2.0.0"
-    CURRENT_PROJECT_VERSION: "19"
+    CURRENT_PROJECT_VERSION: "20"
 targets:
   OPLLink:
     type: application
@@ -35,6 +35,7 @@ targets:
     info:
       path: Sources/OPLLink/Info.plist
       properties:
+        CFBundleDisplayName: "OPL Link"
         OPLLinkPushKeychainAccessGroup: "$(AppIdentifierPrefix)com.onepersonlab.link.shared"
         NSCameraUsageDescription: 用于扫描电脑 OPL App 生成的一次性配对二维码。
         NSLocalNetworkUsageDescription: 在你明确连接电脑时访问本地 OPL App。
@@ -108,6 +109,7 @@ targets:
     info:
       path: Sources/OPLLinkNotificationExtension/Info.plist
       properties:
+        CFBundleDisplayName: "OPL Link"
         OPLLinkPushKeychainAccessGroup: "$(AppIdentifierPrefix)com.onepersonlab.link.shared"
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
