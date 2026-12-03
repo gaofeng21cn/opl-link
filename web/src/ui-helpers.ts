@@ -58,8 +58,24 @@ export function formatHarnessDisplayName(
   }
 }
 
+export function formatHarnessExecutionName(
+  harness: { id?: string; name?: string } | null | undefined,
+): string {
+  if (!harness) return "默认 Agent";
+  if (harness.id === "antigravity-cli") return "Antigravity CLI";
+  if (harness.id === "antigravity-desktop") return "Antigravity 桌面版";
+  return formatHarnessDisplayName(harness);
+}
+
 export function formatHarnessShortName(harness: Pick<HarnessDescriptor, "id" | "name">): string {
   return formatHarnessDisplayName(harness);
+}
+
+export function formatHostDirectoryError(err: unknown): string {
+  const raw = err instanceof Error ? err.message.trim() : "";
+  if (raw === "relay_request_failed") return "中继目录同步暂时失败，正在自动重试";
+  if (raw === "upstream_unavailable") return "中继服务暂时不可达，正在自动重试";
+  return raw || "读取电脑目录失败";
 }
 
 export function harnessFilterOptions(
@@ -1062,7 +1078,8 @@ export function resolveEffortChoices(
 }
 
 export function describeHarnessModelBehavior(harness: HarnessDescriptor | null | undefined): string {
-  if (harness?.id === "antigravity-cli" || harness?.kind === "antigravity") return "沿用本机 Antigravity 默认模型";
+  if (harness?.id === "antigravity-cli") return "走本机 agy CLI（独立 API Key / 凭据），沿用 CLI 默认模型";
+  if (harness?.kind === "antigravity") return "沿用本机 Antigravity 默认模型";
   if (harness?.id === "claude" || harness?.kind === "claude") return "沿用本机 Claude Code 默认模型";
   if (harness?.kind === "dsh") return "沿用本机 DeepSeek Harness 默认配置";
   return "沿用本机默认模型";

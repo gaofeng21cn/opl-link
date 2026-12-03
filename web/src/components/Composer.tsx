@@ -1,7 +1,7 @@
 import { useId, useRef, type RefObject } from "react";
 import type { HarnessDescriptor } from "../protocol/index.ts";
 import {
-  describeHarnessModelBehavior, formatByteSize, formatEffortLabel, formatHarnessDisplayName, getDefaultModelChoice,
+  describeHarnessModelBehavior, formatByteSize, formatEffortLabel, formatHarnessExecutionName, getDefaultModelChoice,
   resolveEffortChoices, supportsHarnessModels, type ModelChoice,
 } from "../ui-helpers.ts";
 import {
@@ -151,10 +151,10 @@ export function Composer({
       ? `默认 (${formatEffortLabel(effortInfo.defaultEffort)})`
       : "默认";
 
-  const harnessLabel = activeHarness ? formatHarnessDisplayName(activeHarness) : "选择 Agent";
+  const harnessLabel = activeHarness ? formatHarnessExecutionName(activeHarness) : "选择 Agent";
   const placeholder = activeTurnRunning
     ? "任务进行中，输入补充指令…"
-    : `向 ${activeHarness ? formatHarnessDisplayName(activeHarness) : "电脑 Agent"} 发送指令…`;
+    : `向 ${activeHarness ? formatHarnessExecutionName(activeHarness) : "电脑 Agent"} 发送指令…`;
 
   const activeProject = projectOptions.find(opt => opt.path === selectedProjectPath) ?? projectOptions[0] ?? null;
 
@@ -246,7 +246,7 @@ export function Composer({
                     >
                       <span className="popover-item-check">{chosen ? <IconCheck /> : null}</span>
                       <span className="popover-item-body">
-                        <span className="popover-item-title">{formatHarnessDisplayName(h)}</span>
+                        <span className="popover-item-title">{formatHarnessExecutionName(h)}</span>
                         <span className="popover-item-desc">
                           {supportsHarnessModels(h) ? "支持指定模型与思考深度" : describeHarnessModelBehavior(h)}
                         </span>
@@ -257,7 +257,7 @@ export function Composer({
               </div>
             </>
           ) : (
-            <span className="tool-chip" title={`当前对话绑定 Agent：${formatHarnessDisplayName(activeHarness)}`}>
+            <span className="tool-chip" title={`当前对话绑定 Agent：${formatHarnessExecutionName(activeHarness)}`}>
               <IconTerminal />
               <span>{harnessLabel}</span>
             </span>

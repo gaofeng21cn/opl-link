@@ -3,7 +3,8 @@ import test from "node:test";
 import {
   buildCockpitSummary, canArchiveThread, canRenameThread, captureGroupLayoutSnapshot, classifyDiffLines,
   createThreadOrderState, dedupeThreads, describeHarnessModelBehavior, describePendingRequest, disambiguateHostLabel,
-  draftStorageKey, formatByteSize, formatEffortLabel, formatHarnessDisplayName, formatHarnessShortName, groupThreads,
+  draftStorageKey, formatByteSize, formatEffortLabel, formatHarnessDisplayName, formatHarnessExecutionName,
+  formatHarnessShortName, formatHostDirectoryError, groupThreads,
   groupTurnItems, harnessFilterOptions, hasReadableApprovalScope, hostsEquivalent, isThreadUnreadCompleted,
   markThreadOrderRead, matchesHarnessFilter, normalizeDisplayHosts, normalizeModels, parseMarkdownBlocks,
   pickPreferredHost, prependOlderTurns, readCumulativeRelayBytes, reconcileThreadOrderState, requestsEquivalent,
@@ -193,13 +194,20 @@ test("normalizeModels, full Agent display names, filter dropdown counts and deco
   assert.equal(supportsHarnessModels(harnesses[1]), false);
   assert.equal(supportsHarnessModels(harnesses[2]), false);
 
-  assert.equal(describeHarnessModelBehavior(harnesses[1]), "沿用本机 Antigravity 默认模型");
+  assert.equal(describeHarnessModelBehavior(harnesses[1]), "走本机 agy CLI（独立 API Key / 凭据），沿用 CLI 默认模型");
+  assert.equal(describeHarnessModelBehavior(harnesses[2]), "沿用本机 Antigravity 默认模型");
   assert.equal(describeHarnessModelBehavior(harnesses[3]), "沿用本机 Claude Code 默认模型");
   assert.equal(describeHarnessModelBehavior(harnesses[4]), "沿用本机 DeepSeek Harness 默认配置");
 
+  assert.equal(formatHarnessExecutionName(harnesses[0]), "Codex");
+  assert.equal(formatHarnessExecutionName(harnesses[1]), "Antigravity CLI");
+  assert.equal(formatHarnessExecutionName(harnesses[2]), "Antigravity 桌面版");
   assert.equal(formatHarnessShortName(harnesses[1]), "Antigravity");
   assert.equal(formatHarnessDisplayName(harnesses[3]), "Claude Code");
   assert.equal(formatHarnessDisplayName(harnesses[4]), "DeepSeek Harness");
+  assert.equal(formatHostDirectoryError(new Error("relay_request_failed")), "中继目录同步暂时失败，正在自动重试");
+  assert.equal(formatHostDirectoryError(new Error("upstream_unavailable")), "中继服务暂时不可达，正在自动重试");
+  assert.equal(formatHostDirectoryError(new Error("custom_err")), "custom_err");
 
   // Without threads argument, returns all registered groups with full names
   const rawOptions = harnessFilterOptions(harnesses);

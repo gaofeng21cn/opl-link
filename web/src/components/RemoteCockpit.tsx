@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import type { HarnessDescriptor, ThreadSummary } from "../protocol/index.ts";
 import {
-  describePendingRequest, formatHarnessDisplayName, formatRelativeTime, threadDisplayInfo, threadSourceBadge,
+  describePendingRequest, formatHarnessExecutionName, formatRelativeTime, threadDisplayInfo, threadSourceBadge,
   type CockpitPendingItem, type CockpitSummary,
 } from "../ui-helpers.ts";
 import type { ConnectionPhase } from "./ConnectionStatusPopover.tsx";
@@ -53,7 +53,7 @@ export function RemoteCockpit({
     pendingCount > 0 ? `${pendingCount} 项待审批` : "",
     runningCount > 0 ? `${runningCount} 项运行中` : "",
     pendingCount === 0 && runningCount === 0 && effectiveWorkspaceName ? `默认目录 ${effectiveWorkspaceName}` : "",
-    pendingCount === 0 && runningCount === 0 && activeHarness ? `默认 Agent · ${formatHarnessDisplayName(activeHarness)}` : "",
+    pendingCount === 0 && runningCount === 0 && activeHarness ? `默认 Agent · ${formatHarnessExecutionName(activeHarness)}` : "",
   ].filter(Boolean);
 
   return (

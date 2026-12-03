@@ -21,7 +21,7 @@ import { WorkspaceInspector, type InspectorTabKey } from "./components/Workspace
 import {
   applyStreamingDraftToSnapshot, buildCockpitSummary, canArchiveThread, canRenameThread, captureGroupLayoutSnapshot,
   createThreadOrderState, dedupeThreads, describePendingRequest, describeProcessItem, disambiguateHostLabel,
-  draftStorageKey, extractText, formatHarnessDisplayName, formatRelativeTime, groupThreads, groupTurnItems,
+  draftStorageKey, extractText, formatHarnessDisplayName, formatHostDirectoryError, formatRelativeTime, groupThreads, groupTurnItems,
   harnessFilterOptions, hostsEquivalent, isThreadUnreadCompleted, markThreadOrderRead, matchesHarnessFilter,
   normalizeDisplayHosts, normalizeModels, pickPreferredHost, prependOlderTurns, readCumulativeRelayBytes,
   reconcileThreadOrderState, requestsEquivalent, resolveContextualNewHarness, resolveEffortChoices, sanitizeDisplayText,
@@ -305,6 +305,9 @@ export default function App() {
   const showArchivedRef = useRef(false);
   const selectedHostIdRef = useRef<string | null>(null);
   const preferredHarnessRef = useRef("codex");
+  const connectionStateRef = useRef<ConnectionState>("idle");
+  const hostDirectoryFailuresRef = useRef(0);
+  const hostDirectoryErrorRef = useRef<string | null>(null);
   const hostCacheRef = useRef(new Map<string, HostCacheEntry>());
   const lastSessionRelayBytesRef = useRef(0);
   const messagesScrollRef = useRef<HTMLDivElement | null>(null);
@@ -335,6 +338,7 @@ export default function App() {
   showArchivedRef.current = showArchived;
   selectedHostIdRef.current = selectedHostId;
   preferredHarnessRef.current = preferredHarnessId;
+  connectionStateRef.current = connectionState;
 
   const activeDraftKey = draftStorageKey(selectedHostId, selectedThreadId);
   const draft = draftsByKey[activeDraftKey] ?? "";
@@ -368,14 +372,27 @@ export default function App() {
     return () => { active = false; };
   }, [session]);
 
-  const refreshHosts = useCallback(async () => {
+  const refreshHosts = useCallback(async (options?: { manual?: boolean }) => {
     try {
       const directory = await session.fetchHosts();
       const displayHosts = normalizeDisplayHosts(directory.items);
       setHosts(prev => (hostsEquivalent(prev, displayHosts) ? prev : displayHosts));
       setSelectedHostId(prev => pickPreferredHost(displayHosts, prev));
+      hostDirectoryFailuresRef.current = 0;
+      const prevDirError = hostDirectoryErrorRef.current;
+      if (prevDirError) {
+        hostDirectoryErrorRef.current = null;
+        setHostError(curr => (curr === prevDirError ? null : curr));
+      }
     } catch (err) {
-      setHostError(err instanceof Error ? err.message : "读取电脑目录失败");
+      hostDirectoryFailuresRef.current += 1;
+      const transientWhileConnected = !options?.manual
+        && connectionStateRef.current === "connected"
+        && hostDirectoryFailuresRef.current < 3;
+      if (transientWhileConnected) return;
+      const message = formatHostDirectoryError(err);
+      hostDirectoryErrorRef.current = message;
+      setHostError(message);
     }
   }, [session]);
 
@@ -1679,7 +1696,7 @@ export default function App() {
               type="button"
               className="popover-item"
               onClick={() => {
-                void refreshHosts();
+                void refreshHosts({ manual: true });
                 hidePopoverSafe(hostPopRef.current);
               }}
             >
@@ -2205,7 +2222,7 @@ export default function App() {
               <div className="empty-center">
                 <h2>尚未发现可连接的电脑</h2>
                 <p>在你的 Mac 或 Linux 工作站登录同一个 OPL 账号并启用 OPL Link，电脑上线后会自动出现。</p>
-                <button type="button" className="btn btn-primary" onClick={() => void refreshHosts()}>
+                <button type="button" className="btn btn-primary" onClick={() => void refreshHosts({ manual: true })}>
                   立即检查在线电脑
                 </button>
               </div>
