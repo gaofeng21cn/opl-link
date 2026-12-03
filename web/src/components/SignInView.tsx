@@ -12,6 +12,9 @@ function errorCopy(err: unknown): string {
     if (err.status === 401 || err.code === "invalid_credentials" || err.code === "AUTH_INVALID") {
       return "邮箱、密码或动态验证码不正确。";
     }
+    if (err.code === "link_relay_not_entitled") {
+      return "当前账号未开通 OPL Link 云端中转权限，网页端无法连接；直连 / P2P 请使用 OPL Link 客户端，或联系管理员开通中转权限。";
+    }
     if (err.status === 403 || err.code === "service_not_entitled") {
       return "当前 OPL Gateway 账号未启用 Link 远程服务权限。";
     }

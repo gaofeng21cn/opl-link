@@ -22,6 +22,7 @@ function signGrantToken(options: {
   iat?: number;
   exp?: number;
   jti?: string;
+  limits?: unknown;
 }) {
   const now = Math.floor(Date.now() / 1000);
   const header = Buffer.from(JSON.stringify({
@@ -37,6 +38,7 @@ function signGrantToken(options: {
     service: options.service ?? 'link_relay',
     scope: options.scope ?? 'console:login',
     role: options.role ?? 'user',
+    ...(options.limits !== undefined ? { limits: options.limits } : {}),
     iat: options.iat ?? now - 5,
     exp: options.exp ?? now + 115,
     jti: options.jti ?? 'grant-jti-1',
@@ -206,3 +208,121 @@ async function registerHostWithToken(origin: string, token: string): Promise<Tes
   host.credentials = res.data;
   return host;
 }
+
+test('Cloud grant rejects malformed limits and enforces two-tier Remote control vs metered Relay/TURN forwarding', async () => {
+  const signer = generateKeyPairSync('ed25519');
+  const pem = signer.publicKey.export({ format: 'pem', type: 'spki' }).toString();
+  const origin = await startService({
+    cloudGrant: {
+      issuer: 'https://cloud.example.test',
+      audience: 'opl-link-relay',
+      service: 'link_relay',
+      publicKeyRaw: pem,
+      allowGatewayFallback: false,
+    },
+    ice: {
+      stunUrls: ['stun:stun.example.test:3478'],
+      turnUrls: ['turn:turn.example.test:3478', 'turns:turns.example.test:5349'],
+      turnSecret: 'turn-shared-secret-with-at-least-32-bytes',
+      turnUsername: undefined,
+      turnPassword: undefined,
+      turnTtlSeconds: 300,
+    },
+  });
+
+  // Malformed limits claims fail authentication cleanly.
+  for (const badLimits of ['invalid', ['relay'], { relay_data_enabled: 'yes' }, { turn_enabled: 1 }]) {
+    const badToken = signGrantToken({ privateKey: signer.privateKey, sub: '2048', limits: badLimits });
+    assert.equal((await api(origin, '/api/v1/link/account/hosts', { token: badToken })).status, 401);
+  }
+
+  // Active account with Remote control enabled and Relay/TURN disabled.
+  const remoteOnlyToken = signGrantToken({
+    privateKey: signer.privateKey,
+    sub: '2048',
+    limits: { relay_data_enabled: false, turn_enabled: false },
+  });
+  const host = await registerHostWithToken(origin, remoteOnlyToken);
+  const enableHost = await api(origin, '/api/v1/link/account/host', {
+    method: 'PUT',
+    body: { enabled: true },
+    token: host.credentials!.accessToken,
+    scope: host.credentials!.accountScope,
+  });
+  assert.equal(enableHost.status, 200);
+
+  const h = await connectDevice(origin, host);
+  wires.push(h);
+
+  const hostsList = await api(origin, '/api/v1/link/account/hosts', { token: remoteOnlyToken });
+  assert.equal(hostsList.status, 200);
+  assert.equal(hostsList.data.items.length, 1);
+
+  const client = makeDevice('client');
+  const enrollRes = await api(origin, '/api/v1/link/account/enroll', {
+    method: 'POST',
+    body: { hostDeviceId: host.deviceId, device: descriptor(client) },
+    token: remoteOnlyToken,
+  });
+  assert.equal(enrollRes.status, 200);
+  client.credentials = enrollRes.data;
+
+  const c = await connectDevice(origin, client);
+  wires.push(c);
+
+  // Relay-only connect.request is denied with RELAY_NOT_ENTITLED without disconnecting client or host.
+  c.send('connect.request', { hostDeviceId: host.deviceId, preferredTransports: ['relay'] });
+  const relayOnlyDenied = await c.next('error');
+  assert.equal(relayOnlyDenied.code, 'RELAY_NOT_ENTITLED');
+  assert.equal(relayOnlyDenied.retryable, false);
+
+  // Control plane LAN/P2P + public STUN still work.
+  c.send('connect.request', { hostDeviceId: host.deviceId, preferredTransports: ['lan', 'p2p', 'relay'] });
+  const incoming = await h.next('connect.incoming');
+  h.send('connect.accepted', { connectionId: incoming.connectionId });
+  const accepted = await c.next('connect.accepted');
+  const connectionId = accepted.connectionId as string;
+
+  const iceRes = await api(origin, `/api/v1/turn/credentials?connection_id=${encodeURIComponent(connectionId)}`, {
+    token: client.credentials!.accessToken,
+    scope: client.credentials!.accountScope,
+  });
+  assert.equal(iceRes.status, 200);
+  const urls = (iceRes.data.iceServers as Array<{ urls: string | string[] }>).flatMap(s => Array.isArray(s.urls) ? s.urls : [s.urls]);
+  assert.deepEqual(urls, ['stun:stun.example.test:3478']);
+
+  // Disallowed transport.selected ('turn' / 'relay') and relay forwarding frames return RELAY_NOT_ENTITLED while keeping Host alive.
+  for (const transport of ['turn', 'relay'] as const) {
+    c.send('transport.selected', { connectionId, targetDeviceId: host.deviceId, transport });
+    const errFrame = await c.next('error');
+    assert.equal(errFrame.code, 'RELAY_NOT_ENTITLED');
+    assert.equal(errFrame.retryable, false);
+    assert.equal(errFrame.connectionId, connectionId);
+  }
+  c.send('relay', { connectionId, targetDeviceId: host.deviceId, counter: 0, ciphertext: 'AAAA' });
+  const relayFrameErr = await c.next('error');
+  assert.equal(relayFrameErr.code, 'RELAY_NOT_ENTITLED');
+  assert.equal(relayFrameErr.retryable, false);
+
+  h.send('ping', { nonce: 'host-alive-check' });
+  assert.equal((await h.next('pong')).nonce, 'host-alive-check');
+
+  // Re-authenticating with full Relay/TURN entitlement immediately enables TURN URLs and WSS relay forwarding.
+  const entitledToken = signGrantToken({
+    privateKey: signer.privateKey,
+    sub: '2048',
+    limits: { relay_data_enabled: true, turn_enabled: true },
+  });
+  const upgradedHosts = await api(origin, '/api/v1/link/account/hosts', { token: entitledToken });
+  assert.equal(upgradedHosts.status, 200);
+
+  const upgradedIce = await api(origin, `/api/v1/turn/credentials?connection_id=${encodeURIComponent(connectionId)}`, {
+    token: client.credentials!.accessToken,
+    scope: client.credentials!.accountScope,
+  });
+  assert.equal(upgradedIce.status, 200);
+  const upgradedUrls = (upgradedIce.data.iceServers as Array<{ urls: string | string[] }>).flatMap(s => Array.isArray(s.urls) ? s.urls : [s.urls]);
+  assert.ok(upgradedUrls.some(u => u.startsWith('turn:')));
+
+  await encryptedRoundTrip(host, client, h, c);
+});

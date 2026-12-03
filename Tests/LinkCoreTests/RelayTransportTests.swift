@@ -54,12 +54,14 @@ private final class FixtureRelaySocket: RelaySocket, @unchecked Sendable {
     private let answerPing: Bool
     private let dropReuse: Bool
     private let stallDirectNoise: Bool
+    private let rejectRelayNotEntitled: Bool
     private var selectedTransport: String?
 
-    init(host: RemoteAccount, phone: RemoteAccount, rtcAvailable: Bool, answerPing: Bool, dropReuse: Bool, stallDirectNoise: Bool) {
+    init(host: RemoteAccount, phone: RemoteAccount, rtcAvailable: Bool, answerPing: Bool, dropReuse: Bool, stallDirectNoise: Bool, rejectRelayNotEntitled: Bool = false) {
         self.host = host; self.phone = phone
         self.rtcAvailable = rtcAvailable; self.answerPing = answerPing; self.dropReuse = dropReuse
         self.stallDirectNoise = stallDirectNoise
+        self.rejectRelayNotEntitled = rejectRelayNotEntitled
     }
     var state: URLSessionTask.State { lock.withLock { running ? .running : .completed } }
     var types: [String] { lock.withLock { frames.map(\.0) } }
@@ -90,6 +92,10 @@ private final class FixtureRelaySocket: RelaySocket, @unchecked Sendable {
                     "webrtcEnabled": .bool(rtcAvailable), "webrtcFallbackTimeoutMs": .number(12000)
                 ])
             case "connect.request":
+                if rejectRelayNotEntitled, payload["preferredTransports"].array.compactMap(\.string) == ["relay"] {
+                    try emit("error", ["code": .string("RELAY_NOT_ENTITLED"), "message": .string("Cloud relay forwarding is not enabled."), "retryable": .bool(false)])
+                    return
+                }
                 if let old = lastID {
                     if dropReuse { throw LinkError.disconnected }
                     try emit("error", ["code": .string("CONNECTION_REPLACED"), "connectionId": .string(old)])
@@ -136,7 +142,7 @@ private final class SocketRecorder: @unchecked Sendable {
 final class RelayTransportTests: XCTestCase {
     private func fixture(
         slowRTC: Bool, rtcAvailable: Bool = true, answerPing: Bool = true, dropReuse: Bool = false,
-        stallDirectNoise: Bool = false
+        stallDirectNoise: Bool = false, rejectRelayNotEntitled: Bool = false
     ) async throws -> (RelayTransport, SocketRecorder, FixtureRTC) {
         let host = RemoteAccount()
         var phone = RemoteAccount()
@@ -159,7 +165,8 @@ final class RelayTransportTests: XCTestCase {
         let transport = RelayTransport(peer: peer, accounts: accounts, session: session, directNegotiateTimeoutSeconds: 0.075,
             noiseHandshakeTimeoutSeconds: stallDirectNoise ? 0.05 : 15,
             socketFactory: { _ in sockets.add(FixtureRelaySocket(host: host, phone: identity, rtcAvailable: rtcAvailable,
-                answerPing: answerPing, dropReuse: dropReuse, stallDirectNoise: stallDirectNoise)) }, rtcFactory: { rtc })
+                answerPing: answerPing, dropReuse: dropReuse, stallDirectNoise: stallDirectNoise,
+                rejectRelayNotEntitled: rejectRelayNotEntitled)) }, rtcFactory: { rtc })
         return (transport, sockets, rtc)
     }
 
@@ -230,6 +237,21 @@ final class RelayTransportTests: XCTestCase {
         XCTAssertEqual(sockets.snapshot.count, 2)
         XCTAssertEqual(sockets.snapshot.first?.state, .completed)
         XCTAssertEqual(sockets.snapshot.first?.types.filter { $0 == "ping" }.count, 1)
+        await transport.close()
+    }
+
+    func testRelayNotEntitledStopsFallbackWithClearMessage() async throws {
+        let (transport, sockets, _) = try await fixture(slowRTC: true, rejectRelayNotEntitled: true)
+        do {
+            _ = try await transport.sessionEpoch()
+            XCTFail("Expected RELAY_NOT_ENTITLED error")
+        } catch let error as LinkError {
+            XCTAssertEqual(
+                error,
+                .server(403, "RELAY_NOT_ENTITLED", "直连或 P2P 未能建立，当前账号未开通云端中转（Relay/TURN），请联系管理员开通。")
+            )
+        }
+        XCTAssertEqual(sockets.snapshot.count, 1)
         await transport.close()
     }
 }

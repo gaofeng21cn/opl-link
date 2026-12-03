@@ -86,6 +86,8 @@ export class GatewayClient {
     if (!response.ok || value.service !== "link_relay" || value.enabled !== true || value.actor_id !== actorId ||
         value.origin !== this.origins.relayOrigin || !bearer(value.grant_token) ||
         !Number.isSafeInteger(grantExpiresAt) || grantExpiresAt <= Date.now()) throw new HTTPError(403, "link_service_not_entitled");
+    const limits = fields(value.limits);
+    if (limits.relay_data_enabled === false) throw new HTTPError(403, "link_relay_not_entitled");
     return { grantToken: value.grant_token, grantExpiresAt };
   }
 

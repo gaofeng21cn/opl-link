@@ -584,6 +584,7 @@ actor RelayTransport {
     static let loopbackHeaderRejection = LinkError.server(503, "INVALID_MESSAGE", "Unsupported or duplicate request header.")
     private func serviceError(_ payload: JSONValue) -> LinkError {
         let code = payload["code"].string ?? "remote_error"
+        if code == "RELAY_NOT_ENTITLED" { return .server(403, code, "直连或 P2P 未能建立，当前账号未开通云端中转（Relay/TURN），请联系管理员开通。") }
         if ["HOST_OFFLINE", "DEVICE_OFFLINE", "HOST_UNAVAILABLE"].contains(code) { return .hostOffline }
         if code == "PEER_IDENTITY_MISMATCH" { return .identityChanged }
         if ["UNAUTHORIZED", "AUTH_FAILED", "AUTH_INVALID", "AUTH_REQUIRED", "TOKEN_EXPIRED", "DEVICE_REVOKED", "MEMBERSHIP_REQUIRED", "FORBIDDEN", "AUTHORIZATION_REQUIRED"].contains(code) { return .server(401, code, "连接已失效，请重新扫码连接。") }

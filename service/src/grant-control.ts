@@ -1,14 +1,26 @@
 import { WebSocket, type RawData } from 'ws';
 import type { Gateway } from '../vendor/dsh-remote/apps/server/src/gateway.js';
-import { createControlFrame, decodeControlFrame, MAX_CONTROL_FRAME_BYTES } from '../vendor/dsh-remote/packages/protocol/src/index.js';
+import { createControlFrame, decodeControlFrame, MAX_CONTROL_FRAME_BYTES, MAX_RELAY_FRAME_BYTES } from '../vendor/dsh-remote/packages/protocol/src/index.js';
 import { peerHeartbeatExpired } from './role-heartbeat.js';
+
+export interface TransportPolicy {
+  relayDataEnabled: boolean;
+  turnEnabled: boolean;
+}
+
+const DEFAULT_TRANSPORT_POLICY: TransportPolicy = { relayDataEnabled: true, turnEnabled: true };
 
 /**
  * Compose the pinned Gateway's public peer registry with its public WebSocket
  * message boundary. The original listener retains protocol, lifecycle, timing
- * and transport ownership; only new client-to-host connections add OPL grants.
+ * and transport ownership; only new client-to-host connections and metered
+ * relay/TURN data-plane actions add OPL authorization gates.
  */
-export function requireHostGrant(gateway: Gateway, allowed: (clientId: string, hostId: string) => boolean): void {
+export function requireHostGrant(
+  gateway: Gateway,
+  allowed: (clientId: string, hostId: string) => boolean,
+  policy?: (deviceId: string) => TransportPolicy,
+): void {
   const register = gateway.peers.set.bind(gateway.peers);
   gateway.peers.set = (deviceId, peer) => {
     const listeners = peer.ws.listeners('message');
@@ -27,13 +39,29 @@ export function requireHostGrant(gateway: Gateway, allowed: (clientId: string, h
         }
         gateway.disconnect(deviceId, code);
       };
+      const rejectRelayNotEntitled = (connectionId?: string): void => {
+        if (gateway.peers.get(deviceId) !== peer) return;
+        if (peer.ws.readyState === WebSocket.OPEN) {
+          try {
+            peer.ws.send(JSON.stringify(createControlFrame('error', {
+              code: 'RELAY_NOT_ENTITLED',
+              message: 'Cloud relay forwarding is not enabled for this account.',
+              retryable: false,
+              ...(connectionId ? { connectionId } : {}),
+            })));
+          } catch { /* keep Host and peer control sockets intact on error delivery failure */ }
+        }
+      };
       try {
         const frameBytes = Array.isArray(raw) ? raw.reduce((total, chunk) => total + chunk.byteLength, 0) : raw.byteLength;
-        if (!binary && frameBytes <= MAX_CONTROL_FRAME_BYTES) {
+        const transportPolicy = policy ? policy(deviceId) : DEFAULT_TRANSPORT_POLICY;
+        const inspectLimit = transportPolicy.relayDataEnabled ? MAX_CONTROL_FRAME_BYTES : MAX_RELAY_FRAME_BYTES;
+        if (!binary && frameBytes <= inspectLimit) {
           let frame;
           try { frame = decodeControlFrame(raw.toString()); } catch { /* upstream owns malformed messages */ }
           if (frame?.type === 'connect.request' && peer.role === 'client') {
-            const hostId = (frame.payload as { hostDeviceId: string }).hostDeviceId;
+            const payload = frame.payload as { hostDeviceId: string; preferredTransports: string[] };
+            const hostId = payload.hostDeviceId;
             // Unknown/offline hosts retain the upstream HOST_OFFLINE response.
             const host = gateway.peers.get(hostId);
             if (host?.role === 'host' && peerHeartbeatExpired(host, Date.now())) gateway.disconnect(hostId, 'CONNECTION_FAILED');
@@ -41,6 +69,23 @@ export function requireHostGrant(gateway: Gateway, allowed: (clientId: string, h
               reject('MEMBERSHIP_REQUIRED');
               return;
             }
+            if (!transportPolicy.relayDataEnabled && payload.preferredTransports.length > 0 && payload.preferredTransports.every(t => t === 'relay')) {
+              rejectRelayNotEntitled();
+              return;
+            }
+          } else if (frame?.type === 'transport.selected' && peer.role === 'client') {
+            const payload = frame.payload as { connectionId: string; transport: string };
+            if (
+              (payload.transport === 'relay' && !transportPolicy.relayDataEnabled) ||
+              (payload.transport === 'turn' && !transportPolicy.turnEnabled)
+            ) {
+              rejectRelayNotEntitled(payload.connectionId);
+              return;
+            }
+          } else if (frame?.type === 'relay' && !transportPolicy.relayDataEnabled) {
+            const payload = frame.payload as { connectionId: string };
+            rejectRelayNotEntitled(payload.connectionId);
+            return;
           }
         }
         const result = upstream.call(this, raw, binary);
