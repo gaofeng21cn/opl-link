@@ -12,7 +12,7 @@
 
 <h1 align="center">OPL Link</h1>
 
-<p align="center"><strong>面向 Codex、Antigravity、OPL DSH 与 One Person Lab App 的通用手机端远程伴侣</strong></p>
+<p align="center"><strong>面向 Codex、Claude Code、Antigravity 与 One Person Lab App 的通用手机端远程伴侣</strong></p>
 <p align="center">随时查看电脑端多引擎进展 · 加密本地缓存秒开与分页加载 · 回复审批与预览成果 · 全程端到端加密</p>
 
 <p align="center">
@@ -36,7 +36,7 @@ OPL Link 让你的 iPhone 和 iPad 随时接管自己电脑上的 AI 工作流�
   <tr>
     <td width="33%" valign="top">
       <strong>多电脑、多 Harness 统一聚合</strong><br/>
-      一台手机同时汇聚 Mac、Windows 与无界面 Linux 主机上的对话，可按 <strong>Codex</strong>、<strong>Antigravity</strong>、<strong>OPL DSH</strong> 一键筛选，并按目标引擎新建对话。
+      一台手机同时汇聚 Mac、Windows 与无界面 Linux 主机上的对话，可按 <strong>Codex</strong>、<strong>Claude Code</strong>、<strong>Antigravity</strong> 一键筛选，并按目标引擎新建对话。
     </td>
     <td width="33%" valign="top">
       <strong>专为移动网络优化的加载体验</strong><br/>
@@ -53,7 +53,7 @@ OPL Link 让你的 iPhone 和 iPad 随时接管自己电脑上的 AI 工作流�
 
 ## 核心功能
 
-- **多机聚合与引擎筛选**：默认在「全部电脑」中按设备和项目浏览对话，多引擎上线时可按 `全部` · `Codex` · `Antigravity` · `OPL DSH` 快速筛选，新建对话时自由指定目标电脑与执行引擎。
+- **多机聚合与引擎筛选**：默认在「全部电脑」中按设备和项目浏览对话，多引擎上线时可按 `全部` · `Codex` · `Claude Code` · `Antigravity` 快速筛选，新建对话时自由指定目标电脑与执行引擎。
 - **四层移动加载优化（38 MB 超长对话直降至几百 KB）**：
   1. **过程瘦身 + 按需展开 (`readThreadItem`)**：历史轮次冗长的命令输出、终端日志与 diff 默认只传摘要预览（同时保证进行中的待审批文件 diff `<= 64 KiB` 100% 完整）；需要排查细节时再点击「查看完整内容」单独拉取该步骤全文。
   2. **JSON 响应 `gzip` 压缩**：在直接 HTTP 与托管 Noise Loopback 隧道间自动协商 `gzip` 压缩，显著节省移动流量与中继延迟。
@@ -74,7 +74,6 @@ OPL Link 让你的 iPhone 和 iPad 随时接管自己电脑上的 AI 工作流�
 | **Codex / OPL App** | 完整读写 | 优先接入本机共享 `codex app-server daemon`（`proxy --sock`），兼容回退 `codex app-server --stdio` | 全功能：历史读取、新建、续聊、run 中插话（steer）、停止、审批/问答、模型选择、工作区浏览下载、重命名、归档 |
 | **Antigravity CLI (`agy`)** | 完整读写 | 对接官方 `agy acp --stdio`（`session/list` / `load` / `new` / `prompt` / `cancel`） | 列出历史、新建与续聊、实时思考/工具流监控、停止执行、工作区文件浏览与接力 |
 | **Antigravity 桌面端 2.0** | 实时只读监控 | 合规只读监听本地桌面会话 `transcript.jsonl` 与产物目录 | 实时监控对话与进度、查看历史与产物文件；当同机 `agy CLI` 在线时提供一键**「CLI 接力」**继续工作 |
-| **OPL DSH** | 完整读写 | 读取 `~/.dsh/sessions`（Node 24 原生 zstd 解压）+ 官方 `dsh --profile headless --json` | 查看 DSH 历史会话（含内配 DeepSeek / Claude / Grok 等模型组合）、续聊与新建、停止、文件预览 |
 
 ---
 
@@ -85,7 +84,7 @@ OPL Link 让你的 iPhone 和 iPad 随时接管自己电脑上的 AI 工作流�
 在 macOS 上直接打开轻量原生菜单栏助手 **`OPL Link.app`**（源码位于 `Sources/OPLLinkMenuBar/`，可通过 `scripts/build-macos-app.sh` 一键打包），自动拉起并托管唯一的 `opl-link-host` 后台，无需终端敲命令：
 
 - **点击即连**：一键复用本机 OPL 登录态、支持邮箱密码/2FA 直接登录 OPL 账号，或在弹窗内直接展示 120 秒配对二维码与安全指纹，管理已配对手机与开机自启。
-- **按引擎单独开关**：Codex、Antigravity CLI、Antigravity 桌面（只读）与 OPL DSH 状态一目了然、随时单独启停。
+- **按引擎单独开关**：Codex、Claude Code、Antigravity CLI 与 Antigravity 桌面（只读）状态一目了然、随时单独启停。
 - **与 OPL App 的“四态单图标协同”**：
   - **只用 OPL App（不开常驻远程）**：保留 OPL App 原生托盘图标，退出即彻底退出、零残留后台；
   - **只用 OPL Link（未开 OPL App）**：右上角只显示简洁双相接几何环（带连接中/已暂停/需登录徽标），弹窗无任何冗余内容；
@@ -136,7 +135,7 @@ node dist/cli.js pair
 | --- | --- | --- |
 | **iPhone & iPad (iOS 17+)** | 外部测试 / 源码构建 | 面向 TestFlight 分发或 Xcode 16+ 本地打包 |
 | **浏览器云端工作台 (`web/`)** | Web / Cloud Run | 无状态 Auth BFF + 浏览器内存 Noise IK 端到端加密直连中继 |
-| **独立后台宿主 (`host/`)** | Node.js 24+ (`macOS` / `Linux`) | 常驻后台多 Harness 守护进程，统一接入 Codex、Antigravity 与 OPL DSH |
+| **独立后台宿主 (`host/`)** | Node.js 24+ (`macOS` / `Linux`) | 常驻后台多 Harness 守护进程，统一接入 Codex、Claude Code 与 Antigravity |
 | **Relay 中继服务 (`service/`)** | 单容器镜像 | 集成 Node Relay 与官方 coturn，用于托管服务或自行部署 |
 | **Android** | 早期开发中 | 蓝图与跨端协议规划见独立仓库 [`opl-link-android`](https://github.com/gaofeng21cn/opl-link-android) |
 

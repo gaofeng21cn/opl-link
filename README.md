@@ -12,7 +12,7 @@
 
 <h1 align="center">OPL Link</h1>
 
-<p align="center"><strong>Universal mobile companion for Codex, Antigravity, OPL DSH, and One Person Lab App</strong></p>
+<p align="center"><strong>Universal mobile companion for Codex, Claude Code, Antigravity, and One Person Lab App</strong></p>
 <p align="center">Continue live desktop &amp; CLI sessions · Instant mobile cache &amp; pagination · Approvals &amp; file delivery · End-to-end encrypted</p>
 
 <p align="center">
@@ -36,7 +36,7 @@ OPL Link brings your computers' local AI coding and research sessions to your iP
   <tr>
     <td width="33%" valign="top">
       <strong>Multi-Computer, Multi-Harness</strong><br/>
-      Aggregate sessions across your Mac, Windows, and headless Linux hosts, filter by Codex, Antigravity, or OPL DSH, and launch new sessions on any writable target.
+      Aggregate sessions across your Mac, Windows, and headless Linux hosts, filter by Codex, Claude Code, or Antigravity, and launch new sessions on any writable target.
     </td>
     <td width="33%" valign="top">
       <strong>Built for Mobile Bandwidth</strong><br/>
@@ -53,7 +53,7 @@ OPL Link brings your computers' local AI coding and research sessions to your iP
 
 ## Features
 
-- **Unified or Filtered Directory**: Browse conversations across **All Computers** at once, filter to one computer, or filter across **Codex**, **Antigravity**, and **OPL DSH**.
+- **Unified or Filtered Directory**: Browse conversations across **All Computers** at once, filter to one computer, or filter across **Codex**, **Claude Code**, and **Antigravity**.
 - **Four-Layer Mobile Speed Optimization**:
   1. **Host Slim Projection**: Oversized command outputs, diffs, and reasoning traces are trimmed to previews (`truncated: true`) while keeping user/assistant replies and active pending approval diffs (`<= 64 KiB`) intact; tap **"查看完整内容"** to load the full step via `readThreadItem` on demand.
   2. **JSON `gzip` Compression**: Automatic `Accept-Encoding: gzip` negotiation over both direct HTTP and Noise `LinkLoopback`.
@@ -75,7 +75,6 @@ When running the standalone **`opl-link-host`** daemon (`host/`), each computer 
 | **Codex / OPL App** | Read / Write | Shared `codex app-server daemon` (`proxy --sock`) or `codex app-server --stdio` | Full control: list, read, start, steer, stop, approvals, questions, models, workspace files, rename, archive |
 | **Antigravity CLI (`agy`)** | Read / Write | Official `agy acp --stdio` (`session/list`, `load`, `new`, `prompt`, `cancel`) | List, read, start & continue sessions, live tool/thinking stream, stop, workspace files, CLI handoff |
 | **Antigravity Desktop 2.0** | Read-Only Monitor | Read-only tail watcher over local desktop `transcript.jsonl` logs | Live read-only monitoring, history, workspace files, plus one-tap **"CLI 接力"** into `antigravity-cli` |
-| **OPL DSH** | Read / Write | Local `~/.dsh/sessions` (Node 24 zstd) + official `dsh --profile headless --json` | List, read, start & continue DSH sessions (including configured DSH model combinations), stop, files |
 
 ---
 
@@ -86,7 +85,7 @@ When running the standalone **`opl-link-host`** daemon (`host/`), each computer 
 On macOS, launch **`OPL Link.app`** (packaged from `Sources/OPLLinkMenuBar` via `scripts/build-macos-app.sh`) for a lightweight menu bar icon that manages `opl-link-host` automatically without any terminal commands:
 
 - **One-click account & QR setup**: Reuse an existing local OPL session, sign in with your OPL account (with 2FA support), or pop open a 120-second QR code and fingerprint directly inside the menu bar card.
-- **Per-Harness toggles & Launch at Login**: Enable or pause remote access and toggle Codex, Antigravity CLI, Antigravity Desktop (read-only), or OPL DSH individually.
+- **Per-Harness toggles & Launch at Login**: Enable or pause remote access and toggle Codex, Claude Code, Antigravity CLI, or Antigravity Desktop (read-only) individually.
 - **Sparkle 2 updates**: The signed universal macOS app checks for Ed25519-verified updates through the GitHub Releases feed.
 - **Four-state single-icon cooperation with OPL App**:
   - When **only OPL App** is used (without background Link), OPL App keeps its standard Electron tray and quits cleanly with zero background processes.
@@ -132,7 +131,7 @@ node dist/cli.js pair
 | --- | --- | --- |
 | **iPhone & iPad (iOS 17+)** | External Beta / Source Build | TestFlight beta distribution or local Xcode 16+ build |
 | **Cloud Web Workbench (`web/`)** | Browser / Cloud Run | Stateless Auth BFF + browser-side Noise IK E2EE direct to Relay (`wss://`) |
-| **Standalone Host (`host/`)** | Node.js 24+ (`macOS` / `Linux`) | Cross-platform background daemon for Codex, Antigravity CLI/Desktop, and OPL DSH |
+| **Standalone Host (`host/`)** | Node.js 24+ (`macOS` / `Linux`) | Cross-platform background daemon for Codex, Claude Code, and Antigravity CLI/Desktop |
 | **Relay Service (`service/`)** | Containerized | Single container bundling the Node Relay + coturn for hosted or self-hosted deployments |
 | **Android** | Early Development | Tracked separately in [`opl-link-android`](https://github.com/gaofeng21cn/opl-link-android) |
 

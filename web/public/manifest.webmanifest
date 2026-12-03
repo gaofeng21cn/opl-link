@@ -2,7 +2,7 @@
   "id": "/",
   "name": "OPL Link",
   "short_name": "OPL Link",
-  "description": "Remote companion for Codex, Antigravity, OPL DSH, and One Person Lab App",
+  "description": "Remote companion for Codex, Claude Code, Antigravity, and One Person Lab App",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
