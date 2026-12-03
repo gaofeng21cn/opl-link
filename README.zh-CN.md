@@ -1,5 +1,9 @@
 <p align="center">
-  <img src="assets/branding/opl-link-logo.png" alt="OPL Link logo" width="120" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/opl-link-logo-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/branding/opl-link-logo.png" />
+    <img src="assets/branding/opl-link-logo.png" alt="OPL Link logo" width="120" />
+  </picture>
 </p>
 
 <p align="center">
