@@ -310,6 +310,44 @@ export function hostsEquivalent(a: AccountHostSummary[], b: AccountHostSummary[]
   });
 }
 
+export function threadsEquivalent(a: ThreadSummary[], b: ThreadSummary[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  return a.every((thread, idx) => {
+    const other = b[idx];
+    return thread.id === other.id
+      && thread.harnessId === other.harnessId
+      && thread.harnessKind === other.harnessKind
+      && thread.harnessName === other.harnessName
+      && thread.name === other.name
+      && thread.preview === other.preview
+      && thread.cwd === other.cwd
+      && thread.workspace === other.workspace
+      && thread.canonicalProjectId === other.canonicalProjectId
+      && thread.canonical_project_id === other.canonical_project_id
+      && thread.projectId === other.projectId
+      && thread.projectLabel === other.projectLabel
+      && thread.projectName === other.projectName
+      && thread.isTemporaryWorkspace === other.isTemporaryWorkspace
+      && thread.is_temporary_workspace === other.is_temporary_workspace
+      && thread.updatedAt === other.updatedAt
+      && thread.archived === other.archived
+      && thread.readOnly === other.readOnly
+      && thread.status?.type === other.status?.type;
+  });
+}
+
+export function requestsEquivalent(a: PendingServerRequest[], b: PendingServerRequest[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  return a.every((req, idx) => {
+    const other = b[idx];
+    return req.id === other.id
+      && req.method === other.method
+      && JSON.stringify(req.params ?? null) === JSON.stringify(other.params ?? null);
+  });
+}
+
 export function disambiguateHostLabel(host: Pick<AccountHostSummary, "deviceId" | "name">, allHosts: Pick<AccountHostSummary, "name">[]): string {
   const base = host.name.trim() || host.deviceId;
   const duplicates = allHosts.filter(entry => (entry.name.trim() || "") === host.name.trim()).length;

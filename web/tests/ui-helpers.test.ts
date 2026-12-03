@@ -5,8 +5,8 @@ import {
   describePendingRequest, disambiguateHostLabel, draftStorageKey, formatByteSize, formatEffortLabel,
   formatHarnessShortName, groupThreads, groupTurnItems, harnessFilterOptions, hasReadableApprovalScope, hostsEquivalent,
   matchesHarnessFilter, normalizeDisplayHosts, normalizeModels, parseMarkdownBlocks, pickPreferredHost, prependOlderTurns,
-  readCumulativeRelayBytes, resolveEffortChoices, sanitizeDisplayText, sanitizeExternalUrl, supportsHarnessModels,
-  syncNewHarnessWithFilter, threadDisplayInfo, threadSourceBadge, tokenizeInline, writeCumulativeRelayBytes,
+  readCumulativeRelayBytes, requestsEquivalent, resolveEffortChoices, sanitizeDisplayText, sanitizeExternalUrl, supportsHarnessModels,
+  syncNewHarnessWithFilter, threadDisplayInfo, threadSourceBadge, threadsEquivalent, tokenizeInline, writeCumulativeRelayBytes,
 } from "../src/ui-helpers.ts";
 import type {
   AccountHostSummary, HarnessDescriptor, PendingServerRequest, ThreadItem, ThreadSnapshot, ThreadSummary,
@@ -429,4 +429,48 @@ test("dedupeThreads and groupThreads collapse duplicated segmented Codex rollout
   assert.equal(groups[0].label, "opl-relay");
   assert.equal(groups[0].items.length, 1);
   assert.equal(groups[0].items[0].updatedAt, 600);
+});
+
+test("threadsEquivalent and requestsEquivalent short-circuit identical polling payloads and detect real changes", () => {
+  const mkThread = (id: string, overrides: Partial<ThreadSummary> = {}): ThreadSummary => ({
+    id,
+    name: `Thread ${id}`,
+    preview: `Preview ${id}`,
+    cwd: "/work/opl",
+    workspace: "/work/opl",
+    createdAt: 10,
+    updatedAt: 20,
+    archived: false,
+    status: { type: "idle" },
+    harnessId: "codex",
+    harnessKind: "codex",
+    harnessName: "Codex",
+    readOnly: false,
+    ...overrides,
+  });
+
+  const baseA = [mkThread("t1"), mkThread("t2")];
+  const baseB = [mkThread("t1"), mkThread("t2")];
+  assert.equal(threadsEquivalent(baseA, baseA), true);
+  assert.equal(threadsEquivalent(baseA, baseB), true);
+  assert.equal(threadsEquivalent(baseA, [mkThread("t1")]), false);
+  assert.equal(threadsEquivalent(baseA, [mkThread("t2"), mkThread("t1")]), false);
+  assert.equal(threadsEquivalent(baseA, [mkThread("t1", { name: "Renamed" }), mkThread("t2")]), false);
+  assert.equal(threadsEquivalent(baseA, [mkThread("t1", { updatedAt: 21 }), mkThread("t2")]), false);
+  assert.equal(threadsEquivalent(baseA, [mkThread("t1", { archived: true }), mkThread("t2")]), false);
+  assert.equal(threadsEquivalent(baseA, [mkThread("t1", { status: { type: "active" } }), mkThread("t2")]), false);
+  assert.equal(threadsEquivalent(baseA, [mkThread("t1", { workspace: "/work/other" }), mkThread("t2")]), false);
+
+  const reqA: PendingServerRequest[] = [
+    { id: "r1", method: "item/commandExecution/requestApproval", harnessId: "codex", params: { threadId: "t1", command: "ls" } },
+  ];
+  const reqB: PendingServerRequest[] = [
+    { id: "r1", method: "item/commandExecution/requestApproval", harnessId: "codex", params: { threadId: "t1", command: "ls" } },
+  ];
+  assert.equal(requestsEquivalent(reqA, reqA), true);
+  assert.equal(requestsEquivalent(reqA, reqB), true);
+  assert.equal(requestsEquivalent(reqA, []), false);
+  assert.equal(requestsEquivalent(reqA, [{ ...reqA[0], id: "r2" }]), false);
+  assert.equal(requestsEquivalent(reqA, [{ ...reqA[0], method: "item/fileChange/requestApproval" }]), false);
+  assert.equal(requestsEquivalent(reqA, [{ ...reqA[0], params: { threadId: "t1", command: "pwd" } }]), false);
 });

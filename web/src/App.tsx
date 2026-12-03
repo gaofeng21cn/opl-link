@@ -22,8 +22,8 @@ import {
   buildCockpitSummary, canArchiveThread, canRenameThread, dedupeThreads, describePendingRequest, describeProcessItem,
   disambiguateHostLabel, draftStorageKey, extractText, formatHarnessShortName, formatRelativeTime, groupThreads,
   groupTurnItems, harnessFilterOptions, hostsEquivalent, matchesHarnessFilter, normalizeDisplayHosts, normalizeModels,
-  pickPreferredHost, prependOlderTurns, readCumulativeRelayBytes, resolveEffortChoices, sanitizeDisplayText,
-  supportsHarnessModels, syncNewHarnessWithFilter, threadDisplayInfo, threadSourceBadge, writeCumulativeRelayBytes,
+  pickPreferredHost, prependOlderTurns, readCumulativeRelayBytes, requestsEquivalent, resolveEffortChoices, sanitizeDisplayText,
+  supportsHarnessModels, syncNewHarnessWithFilter, threadDisplayInfo, threadSourceBadge, threadsEquivalent, writeCumulativeRelayBytes,
   type CockpitPendingItem, type ModelChoice,
 } from "./ui-helpers.ts";
 
@@ -276,6 +276,13 @@ export default function App() {
   const stickToBottomRef = useRef(true);
   const prevThreadKeyRef = useRef<string | null>(null);
   const pendingScrollAnchorRef = useRef<{ scrollTop: number; scrollHeight: number } | null>(null);
+  const threadListRef = useRef<HTMLDivElement | null>(null);
+  const pendingSidebarAnchorRef = useRef<{
+    hostId: string;
+    archived: boolean;
+    scrollTop: number;
+    candidates: { key: string; prevIndex: number; offsetTop: number }[];
+  } | null>(null);
   const pendingJumpRequestRef = useRef<CockpitPendingItem | null>(null);
   const sidebarRef = useRef<HTMLElement | null>(null);
   const inspectorRef = useRef<HTMLElement | null>(null);
@@ -345,6 +352,25 @@ export default function App() {
     return () => clearInterval(timer);
   }, [accountEmail, refreshHosts]);
 
+  const captureSidebarAnchor = useCallback((hostId: string, archived: boolean) => {
+    const el = threadListRef.current;
+    if (!el || el.scrollTop <= 0) return null;
+    const containerRect = el.getBoundingClientRect();
+    const sections = el.querySelectorAll<HTMLElement>(":scope > section[data-group-key]");
+    const candidates: { key: string; prevIndex: number; offsetTop: number }[] = [];
+    for (let idx = 0; idx < sections.length; idx++) {
+      const section = sections[idx];
+      const key = section.dataset.groupKey;
+      if (!key) continue;
+      const rect = section.getBoundingClientRect();
+      if (rect.bottom > containerRect.top && rect.top < containerRect.bottom) {
+        candidates.push({ key, prevIndex: idx, offsetTop: rect.top - containerRect.top });
+        if (candidates.length >= 8) break;
+      }
+    }
+    return { hostId, archived, scrollTop: el.scrollTop, candidates };
+  }, []);
+
   const refreshDirectoryAndRequests = useCallback(async (client: LinkAPI, hostId: string, archived = showArchivedRef.current) => {
     const [listRes, reqRes] = await Promise.all([
       client.listThreads({ limit: 150, archived }),
@@ -353,14 +379,25 @@ export default function App() {
     const list = dedupeThreads(Array.isArray(listRes?.data) ? listRes.data : []);
     const reqs = Array.isArray(reqRes) ? reqRes : [];
     const cached = ensureHostCache(hostId);
-    if (archived) cached.archivedThreads = list;
-    else cached.recentThreads = list;
-    cached.requests = reqs;
+    const prevList = archived ? cached.archivedThreads : cached.recentThreads;
+    const threadsChanged = !threadsEquivalent(prevList, list);
+    const requestsChanged = !requestsEquivalent(cached.requests, reqs);
+    if (!threadsChanged && !requestsChanged) return;
+    if (threadsChanged) {
+      if (archived) cached.archivedThreads = list;
+      else cached.recentThreads = list;
+    }
+    if (requestsChanged) {
+      cached.requests = reqs;
+    }
     bumpCacheVersion();
     if (selectedHostIdRef.current !== hostId) return;
-    if (showArchivedRef.current === archived) setThreads(list);
-    setRequests(reqs);
-  }, [ensureHostCache, bumpCacheVersion]);
+    if (threadsChanged && showArchivedRef.current === archived) {
+      pendingSidebarAnchorRef.current = captureSidebarAnchor(hostId, archived);
+      setThreads(list);
+    }
+    if (requestsChanged) setRequests(reqs);
+  }, [ensureHostCache, bumpCacheVersion, captureSidebarAnchor]);
 
   const refreshActiveTail = useCallback(async (client: LinkAPI, hostId: string, threadId: string) => {
     const current = snapshotRef.current;
@@ -456,7 +493,7 @@ export default function App() {
       dirTimer = setTimeout(() => {
         dirTimer = undefined;
         if (!cancelled) void refreshDirectoryAndRequests(client, hostId, showArchivedRef.current).catch(() => {});
-      }, 450);
+      }, 1200);
     };
 
     setConnectionState("connecting");
@@ -579,10 +616,6 @@ export default function App() {
         if (
           prev.state === nextDisplay.state
           && prev.mode === nextDisplay.mode
-          && prev.connectedAt === nextDisplay.connectedAt
-          && prev.connectionSentBytes === nextDisplay.connectionSentBytes
-          && prev.connectionReceivedBytes === nextDisplay.connectionReceivedBytes
-          && prev.connectionRelayBytes === nextDisplay.connectionRelayBytes
           && prev.sessionRelayBytes === nextDisplay.sessionRelayBytes
         ) {
           return prev;
@@ -1261,6 +1294,33 @@ export default function App() {
   }, [threads, showArchived, harnessFilter, searchTerm]);
 
   const groups = useMemo(() => groupThreads(filteredThreads), [filteredThreads]);
+
+  useLayoutEffect(() => {
+    const anchor = pendingSidebarAnchorRef.current;
+    pendingSidebarAnchorRef.current = null;
+    if (!anchor || anchor.hostId !== selectedHostId || anchor.archived !== showArchived) return;
+    const el = threadListRef.current;
+    if (!el) return;
+    const sections = el.querySelectorAll<HTMLElement>(":scope > section[data-group-key]");
+    const byKey = new Map<string, { node: HTMLElement; index: number }>();
+    for (let idx = 0; idx < sections.length; idx++) {
+      const node = sections[idx];
+      const key = node.dataset.groupKey;
+      if (key) byKey.set(key, { node, index: idx });
+    }
+    const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+    const stationary = anchor.candidates.find(candidate => {
+      const entry = byKey.get(candidate.key);
+      return entry !== undefined && entry.index >= candidate.prevIndex;
+    });
+    if (stationary) {
+      const entry = byKey.get(stationary.key)!;
+      const delta = (entry.node.getBoundingClientRect().top - el.getBoundingClientRect().top) - stationary.offsetTop;
+      el.scrollTop = Math.max(0, Math.min(maxScroll, anchor.scrollTop + delta));
+    } else {
+      el.scrollTop = Math.max(0, Math.min(maxScroll, anchor.scrollTop));
+    }
+  }, [groups, selectedHostId, showArchived]);
   const projectOptions = useMemo<ProjectDirectoryOption[]>(() => {
     const seen = new Set<string>();
     const options: ProjectDirectoryOption[] = [];
@@ -1492,7 +1552,7 @@ export default function App() {
           )}
         </div>
 
-        <div className="thread-list scroller">
+        <div ref={threadListRef} className="thread-list scroller">
           {showArchived && (
             <div className="archived-view-banner">
               <span>正在查看已归档对话</span>
@@ -1515,7 +1575,7 @@ export default function App() {
                 0,
               );
               return (
-                <section key={group.key} className={sectionClass}>
+                <section key={group.key} data-group-key={group.key} className={sectionClass}>
                   <div className={`group-header-row${canCreateInGroup ? " can-create" : ""}`}>
                     <button
                       type="button"
