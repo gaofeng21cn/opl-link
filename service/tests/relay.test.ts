@@ -71,6 +71,7 @@ beforeEach(async () => {
   config = {
     publicOrigin: 'http://127.0.0.1:0', dataDir: temporary, serverSecret: randomBytes(32),
     gatewayOrigin: 'https://gateway.example', allowInsecureLoopbackForTests: true, logLevel: 'silent',
+    push: { config: {} },
     gatewayFetch: async (url, init) => {
       assert.equal(url, 'https://gateway.example/api/v1/auth/me'); assert.equal(init.redirect, 'error');
       const token = (init.headers as Record<string, string>).Authorization;
@@ -357,7 +358,7 @@ test('configured web origin receives CORS headers on preflight, health and authe
   assert.equal(await preflight.text(), '');
   const health = await fetch(`${base}/healthz`, { headers: webHeaders });
   assertCors(health, 200);
-  assert.deepEqual(await health.json(), { status: 'ok' });
+  assert.deepEqual(await health.json(), { status: 'ok', pushEnabled: false });
 
   const host = await onlineHost(); const hostWire = wires.at(-1)!;
   assert.equal((await advertise(host, true)).status, 200);

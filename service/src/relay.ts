@@ -12,6 +12,7 @@ import { requireHostGrant } from './grant-control.js';
 import { CLIENT_OWNER_QUIET_MS, disconnectExpiredPeers } from './role-heartbeat.js';
 import { CloudGrantVerifier, type CloudGrantConfig } from './cloud-grant.js';
 import { hostDeviceDescriptorSchema, clientDeviceDescriptorSchema, deviceRegistrationRequestSchema, deviceRefreshRequestSchema, parseWireJson, type AccountDeviceDescriptor } from '../vendor/dsh-remote/packages/protocol/src/index.js';
+import { createPushForwarder, pushRequestSchema, type APNsConfig, type APNsSender } from './push.js';
 
 const SCOPE = /^[A-Za-z0-9_-]{43}$/;
 const MAX_BODY = 16 * 1024;
@@ -58,6 +59,7 @@ export interface RelayConfig {
   allowedWebOrigins?: string[];
   /** Programmatic test harness only. The production executable never enables it. */
   allowInsecureLoopbackForTests?: boolean;
+  push?: { config?: APNsConfig; sender?: APNsSender; now?: () => number };
 }
 
 function origin(value: string, allowLoopback = false): string {
@@ -165,6 +167,7 @@ export function createRelayService(config: RelayConfig) {
   let closed = false;
   const lifetime = new AbortController();
   const logger = new Logger('opl-link-relay', config.logLevel ?? 'info');
+  const push = createPushForwarder(config.push);
   const fetchIdentity = config.gatewayFetch ?? ((url: string, init: RequestInit) => fetch(url, init));
   const server = createServer({ requestTimeout: 15_000, headersTimeout: 10_000, maxHeaderSize: 16 * 1024 }, (req, res) => {
     void route(req, res).catch(error => {
@@ -398,7 +401,7 @@ export function createRelayService(config: RelayConfig) {
     const reply = (status: number, value: unknown): void => json(res, status, value, headers);
     const url = new URL(req.url ?? '/', 'http://relay.invalid');
     const method = req.method;
-    if (method === 'GET' && ['/healthz', '/readyz'].includes(url.pathname) && !url.search) { reply(200, { status: 'ok' }); return; }
+    if (method === 'GET' && ['/healthz', '/readyz'].includes(url.pathname) && !url.search) { reply(200, { status: 'ok', pushEnabled: push.isPushConfigured() }); return; }
     rate(req, 'api', 1200);
     if (method === 'POST' && url.pathname === '/api/v1/devices/register' && !url.search) {
       const body = deviceRegistrationRequestSchema.parse(await readBody(req));
@@ -460,6 +463,16 @@ export function createRelayService(config: RelayConfig) {
       reply(200, response); return;
     }
     const { hub, device } = authenticated(req);
+    if (method === 'POST' && url.pathname === '/api/v1/link/push/send' && !url.search) {
+      if (device.descriptor.role !== 'host') throw apiError('DEVICE_SCOPE_REQUIRED', 403);
+      if (!push.isPushConfigured()) { reply(503, { error: 'PUSH_UNCONFIGURED' }); return; }
+      const body = pushRequestSchema.parse(await readBody(req));
+      if (authenticated(req).device.descriptor.role !== 'host') throw apiError('DEVICE_SCOPE_REQUIRED', 403);
+      const status = await push.forward(body);
+      if (status === 413) { reply(413, { error: 'PUSH_PAYLOAD_TOO_LARGE' }); return; }
+      if (status < 200 || status >= 300) throw apiError('PUSH_APNS_REJECTED', 503);
+      reply(200, { delivered: true }); return;
+    }
     if (method === 'PUT' && url.pathname === '/api/v1/link/account/host' && !url.search) {
       if (device.descriptor.role !== 'host') throw apiError('DEVICE_SCOPE_REQUIRED', 403);
       const { enabled } = z.object({ enabled: z.boolean() }).strict().parse(await readBody(req));

@@ -13,7 +13,6 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Automatic
     MARKETING_VERSION: "2.0.0"
     CURRENT_PROJECT_VERSION: "18"
@@ -27,6 +26,8 @@ targets:
         excludes:
           - OPLLinkMenuBar
     dependencies:
+      - target: OPLLinkNotificationExtension
+        embed: true
       - package: LinkCore
         product: LinkCore
       - package: MarkdownUI
@@ -86,6 +87,32 @@ targets:
     scheme:
       testTargets:
         - OPLLinkCoreTests
+  OPLLinkNotificationExtension:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - Sources/OPLLinkNotificationExtension
+    dependencies:
+      - package: LinkCore
+        product: LinkCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.onepersonlab.link.notification-service
+        PRODUCT_MODULE_NAME: OPLLinkNotificationExtension
+        PRODUCT_NAME: OPLLinkNotificationExtension
+        TARGETED_DEVICE_FAMILY: "1,2"
+        APPLICATION_EXTENSION_API_ONLY: YES
+        CODE_SIGN_ENTITLEMENTS: Sources/OPLLinkNotificationExtension/OPLLinkNotificationExtension.entitlements
+    info:
+      path: Sources/OPLLinkNotificationExtension/Info.plist
+      properties:
+        OPLLinkPushKeychainAccessGroup: "$(AppIdentifierPrefix)com.onepersonlab.link.shared"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
   OPLLinkUITests:
     type: bundle.ui-testing
     platform: iOS

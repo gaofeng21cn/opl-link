@@ -6,7 +6,8 @@ import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import type { LinkHandler, LinkRequest, LinkResponse, PeerContext } from "./loopback.js";
-import { LINK_METHODS, MUTATIONS, type LinkMethod, type MultiHarnessRouter, validatePayload } from "./router.js";
+import { parsePushRegistration, pushPlaintext, PushRegistrations, sealPushDelivery, type PushDelivery } from "./push.js";
+import { LINK_METHODS, MUTATIONS, type LinkMethod, type MultiHarnessRouter, ownerEventThreadId, validatePayload } from "./router.js";
 import { errorCode, privateDirectory, readPrivateJson, sha256, stableJson, writePrivateJson } from "./runtime.js";
 import { LinkUploads, type UploadScope } from "./uploads.js";
 import { LinkError, array, fields, isRecord, required, string, type Fields, type OwnerEvent } from "./types.js";
@@ -15,7 +16,7 @@ import { CHUNK_BYTES } from "./workspace.js";
 export { LINK_METHODS } from "./router.js";
 export const LINK_SCHEMA = "opl_link_studio_wire.v2";
 export const DEVICE_STATE = "link-host-devices.json";
-const FEATURES = ["readThreadWindow", "readThreadSlim", "gzipResponse", "multiHarness", "streamingDrafts", "resumableEvents"];
+const FEATURES = ["readThreadWindow", "readThreadSlim", "gzipResponse", "multiHarness", "streamingDrafts", "resumableEvents", "e2eePush"];
 const PAIR_TTL = 120_000;
 const DEVICE_TTL = 30 * 24 * 60 * 60_000;
 export const EPHEMERAL_IDLE_TTL = 30_000;
@@ -30,6 +31,7 @@ export interface LinkInternet {
   createInvitation(): Promise<{ serverUrl: string; accountScope: string; hostDeviceId: string; hostIdentityKey: string; enrollmentToken: string; expiresAt: number }>;
   verifyAccountGrant(context: PeerContext): Promise<void>;
   revoke(deviceId: string): Promise<void>;
+  sendPush?(delivery: PushDelivery): Promise<void>;
 }
 interface Device {
   id: string; name: string; createdAt: string; lastSeenAt: string; expiresAt: string; tokenHash: string;
@@ -126,6 +128,7 @@ export async function createLinkCompanion({ hostCore, dataDir, now = Date.now, h
   const durableEvents: DurableEvent[] = [];
   const drafts = new Map<string, DraftState>();
   const cleanupTimers = new Map<string, NodeJS.Timeout>();
+  const pushRegistrations = await PushRegistrations.open(dataDir);
   const uploads = await LinkUploads.open(join(dataDir, "uploads"), now);
   const capabilities = [...LINK_METHODS, ...FEATURES];
   let closed = false;
@@ -138,8 +141,8 @@ export async function createLinkCompanion({ hostCore, dataDir, now = Date.now, h
   ]);
   const isDurable = (method: string) => durableMethods.has(method) || method.startsWith("thread/");
   const draftKey = (threadId: string, turnId: string) => threadId + "\u0000" + turnId;
-  const threadIdFrom = (event: OwnerEvent) => string(event.params.threadId) || string(fields(event.params.turn).threadId);
-  const turnIdFrom = (event: OwnerEvent) => string(event.params.turnId) || string(fields(event.params.turn).id) || string(fields(event.params.turn).turnId);
+  const turnIdFrom = (event: OwnerEvent) => string(event.params.turnId) || string(fields(event.params.turn).id) ||
+    string(fields(event.params.turn).turnId) || string(fields(event.params.params).turnId);
   const oldestSeq = () => durableEvents[0]?.seq ?? 0;
 
   function rememberDurable(event: OwnerEvent): DurableEvent {
@@ -191,7 +194,7 @@ export async function createLinkCompanion({ hostCore, dataDir, now = Date.now, h
   }
 
   function updateDraft(event: OwnerEvent) {
-    const threadId = threadIdFrom(event), turnId = turnIdFrom(event);
+    const threadId = ownerEventThreadId(event), turnId = turnIdFrom(event);
     if (!threadId || !turnId) return;
     const key = draftKey(threadId, turnId);
     let state = drafts.get(key);
@@ -206,7 +209,7 @@ export async function createLinkCompanion({ hostCore, dataDir, now = Date.now, h
 
   function seedDraft(event: OwnerEvent) {
     if (event.method !== "turn/started") return;
-    const threadId = threadIdFrom(event), turn = fields(event.params.turn), turnId = turnIdFrom(event);
+    const threadId = ownerEventThreadId(event), turn = fields(event.params.turn), turnId = turnIdFrom(event);
     if (!threadId || !turnId) return;
     const state: DraftState = { threadId, turnId, text: "", reasoning: "" };
     for (const raw of array(turn.items)) {
@@ -236,6 +239,7 @@ export async function createLinkCompanion({ hostCore, dataDir, now = Date.now, h
   function removeDeviceRecord(id: string) {
     cancelCleanup(id);
     if (!devices.delete(id)) return false;
+    void pushRegistrations.update(id).catch(() => {});
     for (const key of operations.keys()) if (key.startsWith(id + ":")) operations.delete(key);
     return true;
   }
@@ -376,6 +380,7 @@ export async function createLinkCompanion({ hostCore, dataDir, now = Date.now, h
     for (const [res, stream] of streams) if (stream.device.id === id) closeStream(res, true);
     for (const key of operations.keys()) if (key.startsWith(id + ":")) operations.delete(key);
     await persist();
+    await pushRegistrations.update(id);
     await uploads.revoke(id);
     if (relay && device.remotePeerId) await internet?.revoke(device.remotePeerId);
     return { id, revoked: true };
@@ -507,13 +512,24 @@ export async function createLinkCompanion({ hostCore, dataDir, now = Date.now, h
   const onEvent = (event: OwnerEvent) => {
     if (event.method === "item/agentMessage/delta" || event.method === "item/reasoning/textDelta") updateDraft(event);
     if (event.method === "turn/started") seedDraft(event);
-    const threadId = threadIdFrom(event), turnId = turnIdFrom(event);
+    const threadId = ownerEventThreadId(event), turnId = turnIdFrom(event);
+    const hasSubscriber = [...streams].some(([res, stream]) => stream.events && deviceActive(stream.device) &&
+      !res.destroyed && !res.writableEnded);
     if (event.method === "turn/completed" && threadId && turnId) clearDraft(threadId, turnId);
     const durable = isDurable(event.method) ? rememberDurable(event) : undefined;
     const data = durable ? "id: " + durable.seq + "\n" + "data: " + JSON.stringify(durable) + "\n\n" : "data: " + JSON.stringify(event) + "\n\n";
     for (const [res, stream] of streams) {
       if (!deviceActive(stream.device)) closeStream(res, true);
       else if (stream.events && !(stream.partial && (event.method === "item/agentMessage/delta" || event.method === "item/reasoning/textDelta"))) frame(res, data);
+    }
+    if (durable && !hasSubscriber && internet?.sendPush && internet.status().enabled !== false) {
+      const plaintext = pushPlaintext(durable, host.id, threadId, turnId);
+      if (plaintext) for (const [id, registration] of pushRegistrations.entries()) {
+        const device = devices.get(id);
+        if (!device || !deviceActive(device)) continue;
+        try { void internet.sendPush(sealPushDelivery(plaintext, registration)).catch(() => {}); }
+        catch { /* Push is best-effort and must not interrupt the owner event stream. */ }
+      }
     }
   };
   hostCore.on("event", onEvent);
@@ -582,6 +598,14 @@ export async function createLinkCompanion({ hostCore, dataDir, now = Date.now, h
         return;
       }
       if (suffix === "/disconnect" && req.method === "POST") { await json(await revokeDevice(device.id, false)); return; }
+      if (suffix === "/push/register" && (req.method === "POST" || req.method === "DELETE")) {
+        const registration = req.method === "POST" ? parsePushRegistration(await readJson(req)) : undefined;
+        await pushRegistrations.update(device.id, registration, () => {
+          if (closed || !deviceActive(device)) throw unauthenticated();
+        });
+        await json({ registered: registration !== undefined });
+        return;
+      }
       if (suffix === "/events" && req.method === "GET") { events(res, device, req); return; }
       if (suffix === "/download" && (req.method === "GET" || req.method === "POST")) {
         await download(req, res, target, device); return;
@@ -622,6 +646,7 @@ export async function createLinkCompanion({ hostCore, dataDir, now = Date.now, h
     for (const res of streams.keys()) closeStream(res, true);
     await Promise.all([...accountClaims.values()].map(claim => claim.catch(() => {})));
     await uploads.close();
+    await pushRegistrations.close();
     await writes.catch(() => {});
   }
   return { host, handle, createPairing, readDevices, revokeDevice, close };

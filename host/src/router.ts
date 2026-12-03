@@ -19,6 +19,11 @@ export const READ_METHODS = ["listThreads", "readThread", "readThreadItem", "lis
 export const MUTATIONS = ["startTurn", "steerTurn", "interruptTurn", "respondToServerRequest", "renameThread", "setArchived"] as const;
 export const LINK_METHODS = [...READ_METHODS, ...MUTATIONS];
 export type LinkMethod = typeof LINK_METHODS[number];
+
+export function ownerEventThreadId(event: OwnerEvent): string {
+  const { params } = event;
+  return string(params.threadId) || string(fields(params.params).threadId) || string(fields(params.turn).threadId);
+}
 const payloadKeys: Record<LinkMethod, readonly string[]> = {
   listThreads: ["archived", "limit", "searchTerm", "workspace", "projectKey"],
   readThread: ["threadId", "includeTurns", "slim", "tailTurns", "beforeTurnId", "afterTurnId", "ifRevision"],
@@ -84,7 +89,7 @@ export class MultiHarnessRouter extends EventEmitter {
     this.adapters.set(id, adapter);
     adapter.on("event", (event: OwnerEvent) => {
       if (!this.isEnabled(id)) return;
-      const threadId = event.params.threadId || string(fields(event.params.params).threadId);
+      const threadId = ownerEventThreadId(event);
       if (threadId) this.remember(threadId, id);
       if (event.method === "codex/server-request") this.rememberRequest(event.params.id, id);
       if (event.method === "codex/server-requests-cleared") {
