@@ -8,7 +8,7 @@ import { Gateway } from '../vendor/dsh-remote/apps/server/src/gateway.js';
 import { Store, ApiError, hash } from '../vendor/dsh-remote/apps/server/src/store.js';
 import { Logger } from '../vendor/dsh-remote/apps/server/src/logger.js';
 import { buildIceServers, parseIceConfig, type IceConfig } from '../vendor/dsh-remote/apps/server/src/ice.js';
-import { requireHostGrant } from './grant-control.js';
+import { requireHostGrant, type TransportPolicy } from './grant-control.js';
 import { CLIENT_OWNER_QUIET_MS, disconnectExpiredPeers } from './role-heartbeat.js';
 import { CloudGrantVerifier, type CloudGrantConfig } from './cloud-grant.js';
 import { hostDeviceDescriptorSchema, clientDeviceDescriptorSchema, deviceRegistrationRequestSchema, deviceRefreshRequestSchema, parseWireJson, type AccountDeviceDescriptor } from '../vendor/dsh-remote/packages/protocol/src/index.js';
@@ -27,12 +27,18 @@ const accountAccessSchema = z.object({
   hosts: z.record(z.string(), z.literal(true)),
   grants: z.record(z.string(), z.object({ hostDeviceId: z.string(), active: z.boolean() }).strict()),
 }).strict();
+const transportPolicySchema = z.object({
+  version: z.literal(1),
+  relayDataEnabled: z.boolean(),
+  turnEnabled: z.boolean(),
+}).strict();
 const accountEnrollmentSchema = z.object({
   hostDeviceId: z.string().min(1).max(36).regex(/^[0-9A-Za-z-]+$/),
   device: clientDeviceDescriptorSchema,
 }).strict();
 type Meta = z.infer<typeof metaSchema>;
 type AccountAccess = z.infer<typeof accountAccessSchema>;
+type StoredTransportPolicy = z.infer<typeof transportPolicySchema>;
 type Credentials = ReturnType<Store['register']>;
 type EnrollmentResponse = Credentials & { serverUrl: string; accountScope: string; hostDeviceId: string };
 interface CachedEnrollment { signature: string; expiresAt: number; response: EnrollmentResponse }
@@ -40,6 +46,7 @@ interface Hub {
   scope: string; store: Store; gateway: Gateway; transport: Server;
   meta: Meta; metaFile: string; sockets: Set<Duplex>; lastUsed: number;
   accountAccess: AccountAccess; accountAccessFile: string;
+  transportPolicy: StoredTransportPolicy; transportPolicyFile: string;
   enrollmentResponses: Map<string, CachedEnrollment>;
 }
 
@@ -208,6 +215,16 @@ export function createRelayService(config: RelayConfig) {
     atomicJson(hub.accountAccessFile, next);
     hub.accountAccess = next;
   }
+  function saveTransportPolicy(hub: Hub, next: TransportPolicy): void {
+    if (hub.transportPolicy.relayDataEnabled === next.relayDataEnabled && hub.transportPolicy.turnEnabled === next.turnEnabled) return;
+    const stored: StoredTransportPolicy = {
+      version: 1,
+      relayDataEnabled: next.relayDataEnabled,
+      turnEnabled: next.turnEnabled,
+    };
+    atomicJson(hub.transportPolicyFile, stored);
+    hub.transportPolicy = stored;
+  }
   function cleanInvitations(hub: Hub): void {
     const now = Date.now(); let changed = false;
     for (const [key, item] of Object.entries(hub.meta.invitations)) if (item.expiresAt <= now) { delete hub.meta.invitations[key]; changed = true; }
@@ -228,9 +245,11 @@ export function createRelayService(config: RelayConfig) {
     const stateFile = path.join(directory, 'state.json');
     const metaFile = path.join(directory, 'grants.json');
     const accountAccessFile = path.join(directory, 'account-access.json');
-    for (const file of [stateFile, metaFile, accountAccessFile]) if (existsSync(file) && (lstatSync(file).isSymbolicLink() || !lstatSync(file).isFile())) throw apiError('STORE_UNAVAILABLE', 503);
+    const transportPolicyFile = path.join(directory, 'transport-policy.json');
+    for (const file of [stateFile, metaFile, accountAccessFile, transportPolicyFile]) if (existsSync(file) && (lstatSync(file).isSymbolicLink() || !lstatSync(file).isFile())) throw apiError('STORE_UNAVAILABLE', 503);
     const meta = existsSync(metaFile) ? metaSchema.parse(JSON.parse(readFileSync(metaFile, 'utf8'))) : { version: 1 as const, grants: {}, invitations: {} };
     const accountAccess = existsSync(accountAccessFile) ? accountAccessSchema.parse(JSON.parse(readFileSync(accountAccessFile, 'utf8'))) : { version: 1 as const, hosts: {}, grants: {} };
+    const transportPolicy = existsSync(transportPolicyFile) ? transportPolicySchema.parse(JSON.parse(readFileSync(transportPolicyFile, 'utf8'))) : { version: 1 as const, relayDataEnabled: true, turnEnabled: true };
     const password = createHmac('sha256', secret).update(`opl-link-store\0${scope}`).digest('base64url');
     const store = new Store(stateFile, scope, password);
     const transport = createServer(); // Mounted through public HTTP upgrade events; never listens on a port.
@@ -244,9 +263,9 @@ export function createRelayService(config: RelayConfig) {
     const gateway = new Gateway(transport, store, currentOrigin(), {
       logger: gatewayLogger, turnEnabled: ice.turnUrls.length > 0, heartbeatDisconnectMs: CLIENT_OWNER_QUIET_MS,
     });
-    hub = { scope, store, gateway, transport, meta, metaFile, accountAccess, accountAccessFile, sockets: new Set(), lastUsed: Date.now(), enrollmentResponses: new Map() };
+    hub = { scope, store, gateway, transport, meta, metaFile, accountAccess, accountAccessFile, transportPolicy, transportPolicyFile, sockets: new Set(), lastUsed: Date.now(), enrollmentResponses: new Map() };
     const accountHub = hub;
-    requireHostGrant(gateway, (clientId, hostId) => grantedHost(accountHub, clientId) === hostId);
+    requireHostGrant(gateway, (clientId, hostId) => grantedHost(accountHub, clientId) === hostId, () => accountHub.transportPolicy);
     writeMeta(hub);
     knownScopes.add(scope); hubs.set(scope, hub);
     return hub;
@@ -320,16 +339,22 @@ export function createRelayService(config: RelayConfig) {
       writeMeta(hub);
     }
   }
-  async function verifyGateway(req: IncomingMessage): Promise<string> {
+  async function verifyGateway(req: IncomingMessage): Promise<{ scope: string; policy?: TransportPolicy }> {
     rate(req, 'identity', 60);
     const token = bearer(req);
     if (cloudGrantVerifier) {
       if (token.split('.').length === 3) {
         const verified = await cloudGrantVerifier.verify(token);
         if (verified) {
-          return createHmac('sha256', secret)
-            .update(`opl-link-account\0${cloudGrantScopeOrigin}\0${verified.actorId}`)
-            .digest('base64url');
+          return {
+            scope: createHmac('sha256', secret)
+              .update(`opl-link-account\0${cloudGrantScopeOrigin}\0${verified.actorId}`)
+              .digest('base64url'),
+            policy: {
+              relayDataEnabled: verified.relayDataEnabled,
+              turnEnabled: verified.turnEnabled,
+            },
+          };
         }
       }
       if (config.cloudGrant?.allowGatewayFallback === false) {
@@ -346,16 +371,18 @@ export function createRelayService(config: RelayConfig) {
       if (closed) throw apiError('SERVICE_UNAVAILABLE', 503);
       const envelope = z.object({ code: z.literal(0), data: z.object({ id: z.number().int().positive().safe(), email: z.string().email().max(320), status: z.literal('active'), role: z.enum(['user', 'admin']) }) }).safeParse(value);
       if (!envelope.success) throw apiError('AUTH_INVALID', 401);
-      return createHmac('sha256', secret).update(`opl-link-account\0${gatewayOrigin}\0${envelope.data.data.id}`).digest('base64url');
+      return {
+        scope: createHmac('sha256', secret).update(`opl-link-account\0${gatewayOrigin}\0${envelope.data.data.id}`).digest('base64url'),
+      };
     } catch (error) {
       if (error instanceof ApiError) throw error;
       throw apiError('IDENTITY_UNAVAILABLE', 503);
     } finally { activeGatewayRequests--; }
   }
-  async function verifiedAccountScope(req: IncomingMessage): Promise<string> {
-    const scope = await verifyGateway(req);
-    if (req.headers['x-opl-account'] !== undefined && req.headers['x-opl-account'] !== scope) throw apiError('AUTH_INVALID', 403);
-    return scope;
+  async function verifiedAccountScope(req: IncomingMessage): Promise<{ scope: string; policy?: TransportPolicy }> {
+    const verified = await verifyGateway(req);
+    if (req.headers['x-opl-account'] !== undefined && req.headers['x-opl-account'] !== verified.scope) throw apiError('AUTH_INVALID', 403);
+    return verified;
   }
   function enrollAccountClient(hub: Hub, enrollment: z.infer<typeof accountEnrollmentSchema>): EnrollmentResponse {
     const { hostDeviceId, device } = enrollment;
@@ -403,13 +430,15 @@ export function createRelayService(config: RelayConfig) {
     if (method === 'POST' && url.pathname === '/api/v1/devices/register' && !url.search) {
       const body = deviceRegistrationRequestSchema.parse(await readBody(req));
       if (body.device.role !== 'host') throw apiError('DEVICE_SCOPE_REQUIRED', 403);
-      const scope = await verifiedAccountScope(req);
+      const { scope, policy } = await verifiedAccountScope(req);
       const hub = loadHub(scope, true);
+      if (policy) saveTransportPolicy(hub, policy);
       reply(200, { ...hub.store.register(hostDeviceDescriptorSchema.parse(body.device)), serverUrl: currentOrigin(), accountScope: scope }); return;
     }
     if (method === 'GET' && url.pathname === '/api/v1/link/account/hosts' && !url.search) {
-      const accountScope = await verifiedAccountScope(req);
+      const { scope: accountScope, policy } = await verifiedAccountScope(req);
       const hub = knownScopes.has(accountScope) ? loadHub(accountScope) : undefined;
+      if (hub && policy) saveTransportPolicy(hub, policy);
       const offlineSince = Date.now() - 24 * 60 * 60_000;
       const items = hub?.store.list().filter(({ descriptor, lastSeenAt }) => descriptor.role === 'host' && Object.hasOwn(hub.accountAccess.hosts, descriptor.deviceId)
         && (lastSeenAt >= offlineSince || hub.gateway.peers.has(descriptor.deviceId))).map(host => {
@@ -420,9 +449,11 @@ export function createRelayService(config: RelayConfig) {
     }
     if (method === 'POST' && url.pathname === '/api/v1/link/account/enroll' && !url.search) {
       const enrollment = accountEnrollmentSchema.parse(await readBody(req));
-      const scope = await verifiedAccountScope(req);
+      const { scope, policy } = await verifiedAccountScope(req);
       if (!knownScopes.has(scope)) throw apiError('DEVICE_NOT_FOUND', 404);
-      reply(200, enrollAccountClient(loadHub(scope), enrollment)); return;
+      const hub = loadHub(scope);
+      if (policy) saveTransportPolicy(hub, policy);
+      reply(200, enrollAccountClient(hub, enrollment)); return;
     }
     if (method === 'POST' && url.pathname === '/api/v1/auth/refresh' && !url.search) {
       const hub = loadHub(scopeFrom(req));
@@ -497,7 +528,10 @@ export function createRelayService(config: RelayConfig) {
         try { return peerAllowed(hub, device.descriptor, hub.store.get(id).descriptor); } catch { return false; }
       });
       if (!granted) throw apiError('CONNECTION_NOT_FOUND', 404);
-      reply(200, { iceServers: buildIceServers(ice, device.descriptor.deviceId) }); return;
+      const effectiveIce = hub.transportPolicy.turnEnabled
+        ? ice
+        : { ...ice, turnUrls: [], turnSecret: undefined, turnUsername: undefined, turnPassword: undefined };
+      reply(200, { iceServers: buildIceServers(effectiveIce, device.descriptor.deviceId) }); return;
     }
     if (method === 'GET' && url.pathname === '/api/v1/me' && !url.search) { reply(200, describe(hub, device)); return; }
     if (method === 'POST' && url.pathname === '/api/v1/link/invitations' && !url.search) {

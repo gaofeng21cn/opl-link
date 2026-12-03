@@ -22,6 +22,8 @@ export interface VerifiedCloudGrant {
   email: string;
   role: 'owner' | 'admin' | 'user';
   scope: string;
+  relayDataEnabled: boolean;
+  turnEnabled: boolean;
 }
 
 interface JwkEntry {
@@ -347,6 +349,23 @@ export class CloudGrantVerifier {
       return null;
     }
 
-    return { actorId: claims.sub, email, role: claims.role, scope };
+    let relayDataEnabled = true;
+    let turnEnabled = true;
+    if (claims.limits !== undefined) {
+      if (claims.limits === null || typeof claims.limits !== 'object' || Array.isArray(claims.limits)) {
+        return null;
+      }
+      const limits = claims.limits as Record<string, unknown>;
+      if (limits.relay_data_enabled !== undefined) {
+        if (typeof limits.relay_data_enabled !== 'boolean') return null;
+        relayDataEnabled = limits.relay_data_enabled;
+      }
+      if (limits.turn_enabled !== undefined) {
+        if (typeof limits.turn_enabled !== 'boolean') return null;
+        turnEnabled = limits.turn_enabled;
+      }
+    }
+
+    return { actorId: claims.sub, email, role: claims.role, scope, relayDataEnabled, turnEnabled };
   }
 }

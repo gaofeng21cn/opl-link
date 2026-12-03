@@ -17,7 +17,7 @@ const relayAccess = "fixture-relay-access-token";
 const verification = "fixture-temporary-token";
 const publicOrigin = "https://web.example.test";
 
-async function fixture(t: TestContext, { secure = false, grantSoon = false, legacy = false as boolean | number } = {}) {
+async function fixture(t: TestContext, { secure = false, grantSoon = false, legacy = false as boolean | number, relayDataEnabled = undefined as boolean | undefined } = {}) {
   const calls: { url: string; authorization?: string; scope?: string }[] = [];
   let grants = 0;
   const relayOrigin = await listen(t, mockUpstream((req, res, body) => {
@@ -55,6 +55,7 @@ async function fixture(t: TestContext, { secure = false, grantSoon = false, lega
     if (legacy) return respond(res, typeof legacy === "number" ? legacy : 404, { error: legacy === 503 ? "unavailable" : "unknown_service" });
     grants++;
     respond(res, 200, { service: "link_relay", enabled: true, actor_id: "42", origin: relayOrigin, grant_token: "fixture-grant-" + grants,
+      ...(relayDataEnabled !== undefined ? { limits: { relay_data_enabled: relayDataEnabled, turn_enabled: relayDataEnabled } } : {}),
       expires_at: new Date(Date.now() + (grantSoon && grants === 1 ? 15_000 : 60_000)).toISOString() });
   }));
   const staticRoot = await mkdtemp(join(tmpdir(), "opl-web-static-"));
@@ -216,4 +217,11 @@ test("BFF legacy and 5xx Cloud fallback is limited to the canonical Relay", asyn
   const canonicalUnavailable = await listen(t, createWebServer({ ...unavailable.config, relayOrigin: "https://link.medopl.com" }, unavailable.options));
   const fallback503 = await unavailable.request("/api/auth/login", loginBody, {}, canonicalUnavailable);
   assert.equal(fallback503.status, 200);
+});
+
+test("BFF refuses Web sign-in when grant limits disable relay forwarding", async t => {
+  const { request } = await fixture(t, { relayDataEnabled: false });
+  const denied = await request("/api/auth/login", loginBody);
+  assert.equal(denied.status, 403);
+  assert.deepEqual(await denied.json(), { error: "link_relay_not_entitled" });
 });
