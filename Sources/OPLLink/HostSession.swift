@@ -533,9 +533,6 @@ final class HostSession {
         if let summary {
             orderState.markRead(summary.compositeKey)
         }
-        if let resolvedHarnessID = harnessID ?? summary?.harnessID {
-            selectedHarnessID = resolvedHarnessID
-        }
         projection.selected = summary
         if !demo {
             let epoch = generation

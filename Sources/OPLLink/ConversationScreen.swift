@@ -26,13 +26,13 @@ struct ConversationScreen: View {
         guard model.online else { return "\(model.deviceName) · 连接已断开" }
         let stateLabel = conversation?.state.label ?? "已连接"
         if let conversation, model.multiHarnessSupported || conversation.harnessID != nil {
-            let hName = model.harness(for: conversation)?.displayName ?? conversation.harnessDisplayName
+            let hName = model.harness(for: conversation)?.executionDisplayName ?? conversation.harnessExecutionName
             if conversation.readOnly {
                 return "\(model.deviceName) · \(hName) · 只读"
             }
             return "\(model.deviceName) · \(hName) · \(stateLabel)"
         } else if conversation == nil, model.multiHarnessSupported, let active = model.activeHarness {
-            return "\(model.deviceName) · \(active.displayName) · \(stateLabel)"
+            return "\(model.deviceName) · \(active.executionDisplayName) · \(stateLabel)"
         }
         return "\(model.deviceName) · \(stateLabel)"
     }
@@ -196,52 +196,60 @@ struct ConversationScreen: View {
             Image(systemName: "sparkle").font(.system(size: 34, weight: .light)).padding(.top, 50)
             Text("接下来，做点什么？").font(.largeTitle.bold())
             Text("沿用电脑当前的工作环境。\n你可以发送说明，也可以附上材料。").font(.body).foregroundStyle(LinkTheme.muted).lineSpacing(5)
-            HStack(spacing: 10) {
-                if model.writableHarnesses.count > 1 {
-                    Menu {
-                        ForEach(model.writableHarnesses) { harness in
-                            Button {
-                                model.selectedHarnessID = harness.id
-                            } label: {
-                                Label(harness.displayName, systemImage: model.activeHarness?.id == harness.id ? "checkmark" : "cpu")
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    if model.writableHarnesses.count > 1 {
+                        Menu {
+                            ForEach(model.writableHarnesses) { harness in
+                                Button {
+                                    model.selectedHarnessID = harness.id
+                                } label: {
+                                    Label(harness.executionDisplayName, systemImage: model.activeHarness?.id == harness.id ? "checkmark" : "cpu")
+                                    Text(harness.supportsModels ? "支持指定模型与思考深度" : harness.modelBehaviorDescription)
+                                }
                             }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "desktopcomputer")
+                                Text("\(model.deviceName) · \(model.activeHarness?.executionDisplayName ?? "Codex")")
+                                    .lineLimit(1)
+                                Image(systemName: "chevron.up.chevron.down").font(.caption2)
+                            }
+                            .font(.subheadline.weight(.medium))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .foregroundStyle(LinkTheme.ink)
+                            .background(LinkTheme.surface, in: Capsule())
                         }
-                    } label: {
+                        .accessibilityIdentifier("newConversationAgentPicker")
+                    } else if !model.deviceName.isEmpty {
+                        let labelText = if model.multiHarnessSupported, let harnessName = model.activeHarness?.executionDisplayName {
+                            "\(model.deviceName) · \(harnessName)"
+                        } else {
+                            model.deviceName
+                        }
+                        Label(labelText, systemImage: "desktopcomputer")
+                            .font(.subheadline).foregroundStyle(LinkTheme.muted)
+                    }
+                    if let cwd = model.newConversationCwd, !cwd.isEmpty {
                         HStack(spacing: 6) {
-                            Image(systemName: "desktopcomputer")
-                            Text("\(model.deviceName) · \(model.activeHarness?.displayName ?? "Codex")")
-                                .lineLimit(1)
-                            Image(systemName: "chevron.up.chevron.down").font(.caption2)
+                            Image(systemName: "folder")
+                            Text(URL(fileURLWithPath: cwd).lastPathComponent).lineLimit(1)
+                            Button { model.newConversationCwd = nil } label: {
+                                Image(systemName: "xmark.circle.fill")
+                            }.accessibilityLabel("恢复默认工作目录")
                         }
-                        .font(.subheadline.weight(.medium))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .foregroundStyle(LinkTheme.ink)
-                        .background(LinkTheme.surface, in: Capsule())
+                        .font(.caption.weight(.medium))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .foregroundStyle(LinkTheme.muted)
+                        .background(LinkTheme.inset, in: Capsule())
                     }
-                    .accessibilityIdentifier("newConversationAgentPicker")
-                } else if !model.deviceName.isEmpty {
-                    let labelText = if model.multiHarnessSupported, let harnessName = model.activeHarness?.displayName {
-                        "\(model.deviceName) · \(harnessName)"
-                    } else {
-                        model.deviceName
-                    }
-                    Label(labelText, systemImage: "desktopcomputer")
-                        .font(.subheadline).foregroundStyle(LinkTheme.muted)
                 }
-                if let cwd = model.newConversationCwd, !cwd.isEmpty {
-                    HStack(spacing: 6) {
-                        Image(systemName: "folder")
-                        Text(URL(fileURLWithPath: cwd).lastPathComponent).lineLimit(1)
-                        Button { model.newConversationCwd = nil } label: {
-                            Image(systemName: "xmark.circle.fill")
-                        }.accessibilityLabel("恢复默认工作目录")
-                    }
-                    .font(.caption.weight(.medium))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .foregroundStyle(LinkTheme.muted)
-                    .background(LinkTheme.inset, in: Capsule())
+                if model.multiHarnessSupported, let active = model.activeHarness, !active.supportsModels {
+                    Text(active.modelBehaviorDescription)
+                        .font(.caption)
+                        .foregroundStyle(LinkTheme.muted)
                 }
             }
             .padding(.top, 4)
@@ -259,7 +267,7 @@ struct ConversationScreen: View {
             HStack(spacing: 10) {
                 Image(systemName: "eye").foregroundStyle(LinkTheme.muted)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("\(model.activeHarness?.displayName ?? conversation?.harnessDisplayName ?? "当前 Agent") 只读会话").font(.subheadline.weight(.medium))
+                    Text("\(model.activeHarness?.executionDisplayName ?? conversation?.harnessExecutionName ?? "当前 Agent") 只读会话").font(.subheadline.weight(.medium))
                     Text(model.canHandoffToAgyCLI ? "可实时查看进度与文件产物；如需继续发送消息，可一键接力。" : "可实时查看进度与文件产物。")
                         .font(.caption).foregroundStyle(LinkTheme.muted)
                 }
@@ -315,10 +323,11 @@ struct ConversationScreen: View {
                                     model.selectedHarnessID = harness.id
                                 } label: {
                                     if model.activeHarness?.id == harness.id {
-                                        Label(harness.displayName, systemImage: "checkmark")
+                                        Label(harness.executionDisplayName, systemImage: "checkmark")
                                     } else {
-                                        Text(harness.displayName)
+                                        Text(harness.executionDisplayName)
                                     }
+                                    Text(harness.supportsModels ? "支持指定模型与思考深度" : harness.modelBehaviorDescription)
                                 }
                             }
                         }
@@ -361,7 +370,10 @@ struct ConversationScreen: View {
         }.padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 8).frame(maxWidth: 760).frame(maxWidth: .infinity).background(.bar)
     }
     private var composerPlaceholder: String {
-        let agentName = model.activeHarness?.displayName ?? "Codex"
+        if conversation?.activeTurnID != nil && model.supportsSteer {
+            return "任务进行中，输入补充指令…"
+        }
+        let agentName = model.activeHarness?.executionDisplayName ?? "Codex"
         return "给电脑上的 \(agentName) 发消息…"
     }
     @ViewBuilder private func artifactList(for conversation: Conversation) -> some View {

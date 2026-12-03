@@ -96,7 +96,7 @@ struct RootView: View {
                 .background(LinkTheme.canvas)
                 .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 320)
                 .searchable(text: $model.search, prompt: "搜索已载入的对话")
-                .refreshable { await model.refresh() }
+                .refreshable { await model.refresh(manual: true) }
                 .navigationTitle("OPL Link")
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
@@ -606,6 +606,7 @@ struct WorkspaceOverviewScreen: View {
 
     private var runningItems: [AppModel.OverviewConversationItem] { model.runningOverviewItems }
     private var unreadItems: [AppModel.OverviewConversationItem] { model.unreadCompletedOverviewItems }
+    private var recentItems: [AppModel.OverviewConversationItem] { model.recentOverviewItems }
 
     var body: some View {
         ScrollView {
@@ -630,7 +631,14 @@ struct WorkspaceOverviewScreen: View {
                         items: unreadItems
                     )
                 }
-                if pendingRequests.isEmpty && runningItems.isEmpty && unreadItems.isEmpty {
+                if !recentItems.isEmpty {
+                    conversationSection(
+                        title: "最近对话",
+                        symbol: "clock",
+                        items: recentItems
+                    )
+                }
+                if pendingRequests.isEmpty && runningItems.isEmpty && unreadItems.isEmpty && recentItems.isEmpty {
                     quietStateCard
                 }
             }
@@ -689,6 +697,10 @@ struct WorkspaceOverviewScreen: View {
             return "\(model.connectedCount) 台电脑已连接 · \(agentScope)"
         }
         if let session = model.visibleSessions.first {
+            if pendingRequests.isEmpty, runningItems.isEmpty, let preferredID = model.preferredHarnessID(on: session),
+               let preferred = session.harnesses.first(where: { $0.id == preferredID }) {
+                return "\(session.connectionStatus) · 默认 Agent · \(preferred.executionDisplayName)"
+            }
             return "\(session.connectionStatus) · \(agentScope)"
         }
         return agentScope
@@ -785,7 +797,7 @@ struct WorkspaceOverviewScreen: View {
                 .foregroundStyle(LinkTheme.ink)
             ForEach(items) { item in
                 let hostName = model.sessionDisplayName(item.session)
-                let agentName = item.conversation.harnessDisplayName
+                let agentName = item.conversation.harnessExecutionName
                 Button {
                     onOpenConversation(item.session, item.conversation)
                 } label: {
@@ -893,7 +905,7 @@ struct ConnectWelcome: View {
                 }
             }.padding(28).frame(maxWidth: 560).frame(maxWidth: .infinity)
         }
-        .refreshable { await model.refreshGatewayHosts() }
+        .refreshable { await model.refreshGatewayHosts(manual: true) }
         .navigationTitle("OPL Link").navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -974,7 +986,7 @@ private struct GatewayComputers: View {
                 }
             }
         }
-        Button("刷新电脑", systemImage: "arrow.clockwise") { Task { await model.refreshGatewayHosts() } }
+        Button("刷新电脑", systemImage: "arrow.clockwise") { Task { await model.refreshGatewayHosts(manual: true) } }
             .disabled(model.gatewayRefreshing || model.gatewaySigningOut)
     }
 }

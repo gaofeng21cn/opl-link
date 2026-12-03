@@ -121,6 +121,11 @@ final class AppModel {
                 return OverviewConversationItem(session: session, conversation: conv, unreadCompleted: false)
             }
         }.sorted { a, b in
+            let pinA = a.session.orderState.activePinSequence(for: a.conversation)
+            let pinB = b.session.orderState.activePinSequence(for: b.conversation)
+            if a.session === b.session, let pinA, let pinB, pinA != pinB {
+                return pinA < pinB
+            }
             let ad = a.session.orderState.sortDate(for: a.conversation)
             let bd = b.session.orderState.sortDate(for: b.conversation)
             return ad == bd ? a.id < b.id : ad > bd
@@ -139,6 +144,24 @@ final class AppModel {
             let bd = b.session.orderState.sortDate(for: b.conversation)
             return ad == bd ? a.id < b.id : ad > bd
         }
+    }
+    var recentOverviewItems: [OverviewConversationItem] {
+        Array(
+            visibleSessions.flatMap { session -> [OverviewConversationItem] in
+                let pendingIDs = session.pendingThreadIDs
+                return session.projection.conversations.compactMap { conv in
+                    guard !conv.archived else { return nil }
+                    if let harnessFilter, conv.harnessFilterID != harnessFilter { return nil }
+                    let active = conv.state == .running || conv.state == .waiting || pendingIDs.contains(conv.id)
+                    guard !active, !session.isUnreadCompleted(conv) else { return nil }
+                    return OverviewConversationItem(session: session, conversation: conv, unreadCompleted: false)
+                }
+            }.sorted { a, b in
+                let ad = a.session.orderState.sortDate(for: a.conversation)
+                let bd = b.session.orderState.sortDate(for: b.conversation)
+                return ad == bd ? a.id < b.id : ad > bd
+            }.prefix(6)
+        )
     }
     func sessionDisplayName(_ session: HostSession) -> String {
         session.connection?.remote.flatMap { peer in
@@ -168,7 +191,7 @@ final class AppModel {
             let list = session.writableHarnesses.isEmpty ? [HarnessInfo.legacyCodex] : session.writableHarnesses
             let hostName = sessionDisplayName(session)
             return list.map { harness in
-                let label = hostCount > 1 ? "\(hostName) · \(harness.displayName)" : harness.displayName
+                let label = hostCount > 1 ? "\(hostName) · \(harness.executionDisplayName)" : harness.executionDisplayName
                 return LaunchTarget(session: session, harness: harness, label: label)
             }
         }
@@ -282,9 +305,9 @@ final class AppModel {
     var transportUsage: TransportUsage { storage.value.transportUsage ?? TransportUsage() }
     func resetTransportUsage() { var usage = transportUsage; usage.reset(); storage.value.transportUsage = usage; storage.value.save() }
 
-    func refresh() async {
+    func refresh(manual: Bool = false) async {
         await withTaskGroup(of: Void.self) { group in
-            group.addTask { await self.refreshGatewayHosts() }
+            group.addTask { await self.refreshGatewayHosts(manual: manual) }
             for session in visibleSessions { group.addTask { await session.refresh() } }
         }
     }
@@ -302,6 +325,7 @@ final class AppModel {
     private(set) var gatewayHosts: [GatewayHost] = []
     private(set) var hiddenGatewayHosts: [GatewayHost] = []
     private var discoveredGatewayHosts: [GatewayHost] = []
+    private var gatewayDirectoryFailures = 0
     private(set) var gatewayError: String?
     private(set) var gatewayDirectoryError: String?
     private(set) var gatewaySigningIn = false
@@ -447,7 +471,7 @@ final class AppModel {
         }
     }
 
-    func refreshGatewayHosts() async {
+    func refreshGatewayHosts(manual: Bool = false) async {
         #if DEBUG
         if usesComputerFixture { return }
         #endif
@@ -466,6 +490,7 @@ final class AppModel {
             }
             hiddenGatewayHosts = discoveredGatewayHosts.filter { isGatewayHostHidden($0) }
             gatewayHosts = discoveredGatewayHosts.filter { !isGatewayHostHidden($0) }
+            gatewayDirectoryFailures = 0
             gatewayDirectoryError = nil
             let current = Dictionary(uniqueKeysWithValues: hosts.map { ($0.id, $0) })
             for (id, session) in sessions {
@@ -489,12 +514,16 @@ final class AppModel {
         } catch {
             guard epoch == gatewayEpoch, !Task.isCancelled else { return }
             if await processExpiredGatewaySession(error) { return }
-            gatewayDirectoryError = error.localizedDescription
+            gatewayDirectoryFailures += 1
+            if !manual && connectedCount > 0 && gatewayDirectoryFailures < 3 {
+                return
+            }
+            gatewayDirectoryError = HarnessInfo.formatHostDirectoryError(error)
         }
     }
     func refreshGatewayPresence() async {
         if let lastGatewayRefresh, lastGatewayRefresh.duration(to: .now) < .seconds(15) { return }
-        await refreshGatewayHosts()
+        await refreshGatewayHosts(manual: false)
     }
 
     private func startOnlineComputers() {

@@ -18,6 +18,22 @@ public struct HarnessInfo: Identifiable, Equatable, Codable, Sendable {
     public var isReadOnly: Bool { mode == "readonly" }
     public var filterID: String { Self.canonicalFilterID(id: id, kind: kind) }
     public var displayName: String { Self.canonicalDisplayName(id: id, kind: kind, fallback: name) }
+    public var executionDisplayName: String { Self.canonicalExecutionName(id: id, kind: kind, fallback: name) }
+    public var supportsModels: Bool {
+        !isReadOnly && (capabilities.contains("readCodexModels") || capabilities.contains("readModels"))
+    }
+    public var modelBehaviorDescription: String {
+        let rawID = id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if rawID == "antigravity-cli" {
+            return "走本机 agy CLI（独立 API Key / 凭据），沿用 CLI 默认模型"
+        }
+        switch filterID {
+        case "antigravity": return "沿用本机 Antigravity 默认模型"
+        case "claude": return "沿用本机 Claude Code 默认模型"
+        case "dsh": return "沿用本机 DeepSeek Harness 默认配置"
+        default: return "沿用本机默认模型"
+        }
+    }
 
     private static let canonicalFilterOrder = [
         "codex", "claude", "antigravity", "dsh",
@@ -56,6 +72,28 @@ public struct HarnessInfo: Identifiable, Equatable, Codable, Sendable {
             }
             return key.isEmpty ? "Codex" : key
         }
+    }
+
+    public static func canonicalExecutionName(id: String?, kind: String? = nil, fallback: String? = nil) -> String {
+        let rawID = (id ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if rawID == "antigravity-cli" { return "Antigravity CLI" }
+        if rawID == "antigravity-desktop" { return "Antigravity 桌面版" }
+        return canonicalDisplayName(id: id, kind: kind, fallback: fallback)
+    }
+
+    public static func formatHostDirectoryError(_ error: Error) -> String {
+        if case let LinkError.server(_, code, message) = error {
+            if code == "relay_request_failed" || message == "relay_request_failed" {
+                return "中继目录同步暂时失败，正在自动重试"
+            }
+            if code == "upstream_unavailable" || message == "upstream_unavailable" {
+                return "中继服务暂时不可达，正在自动重试"
+            }
+        }
+        let raw = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+        if raw == "relay_request_failed" { return "中继目录同步暂时失败，正在自动重试" }
+        if raw == "upstream_unavailable" { return "中继服务暂时不可达，正在自动重试" }
+        return raw.isEmpty ? "读取电脑目录失败" : raw
     }
 
     public static func filterSortRank(_ filterID: String) -> Int {
@@ -115,6 +153,9 @@ public struct Conversation: Identifiable, Equatable, Codable, Sendable {
     public var harnessDisplayName: String {
         HarnessInfo.canonicalDisplayName(id: harnessID, kind: harnessKind, fallback: harnessName)
     }
+    public var harnessExecutionName: String {
+        HarnessInfo.canonicalExecutionName(id: harnessID, kind: harnessKind, fallback: harnessName)
+    }
     public var compositeKey: String {
         let rawID = (harnessID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let scope = rawID.isEmpty ? harnessFilterID : rawID
@@ -143,7 +184,9 @@ public struct Conversation: Identifiable, Equatable, Codable, Sendable {
     public func sourceBadge(harnessFilter: String?) -> String? {
         if let harnessFilter {
             if harnessFilter == "antigravity" {
-                return harnessID == "antigravity-cli" ? "CLI" : nil
+                if harnessID == "antigravity-cli" { return "CLI" }
+                if harnessID == "antigravity-desktop" { return "桌面" }
+                return nil
             }
             return nil
         }
@@ -728,17 +771,26 @@ public struct ConversationOrderState: Sendable, Equatable {
     public struct Entry: Sendable, Equatable {
         public var sortAt: Date
         public var lastObservedUpdatedAt: Date
+        public var activePinSeq: Int?
         public var lastActive: Bool
         public var unreadCompleted: Bool
-        public init(sortAt: Date, lastObservedUpdatedAt: Date? = nil, lastActive: Bool, unreadCompleted: Bool = false) {
+        public init(
+            sortAt: Date,
+            lastObservedUpdatedAt: Date? = nil,
+            activePinSeq: Int? = nil,
+            lastActive: Bool,
+            unreadCompleted: Bool = false
+        ) {
             self.sortAt = sortAt
             self.lastObservedUpdatedAt = lastObservedUpdatedAt ?? sortAt
+            self.activePinSeq = activePinSeq
             self.lastActive = lastActive
             self.unreadCompleted = unreadCompleted
         }
     }
 
     public private(set) var entries: [String: Entry] = [:]
+    private var nextSeq: Int = 0
 
     public init() {}
 
@@ -747,7 +799,11 @@ public struct ConversationOrderState: Sendable, Equatable {
         selectedKey: String? = nil,
         pendingThreadIDs: Set<String> = []
     ) {
-        for conversation in conversations {
+        let initialHydration = entries.isEmpty && !conversations.isEmpty
+        let ordered = initialHydration
+            ? conversations.sorted { $0.updatedAt == $1.updatedAt ? $0.compositeKey < $1.compositeKey : $0.updatedAt > $1.updatedAt }
+            : conversations
+        for conversation in ordered {
             let key = conversation.compositeKey
             let active = conversation.state == .running
                 || conversation.state == .waiting
@@ -755,15 +811,22 @@ public struct ConversationOrderState: Sendable, Equatable {
             let isSelected = (selectedKey != nil && selectedKey == key)
             if var existing = entries[key] {
                 if active {
-                    existing.unreadCompleted = false
-                } else if existing.lastActive {
-                    existing.unreadCompleted = !isSelected
-                } else {
-                    if conversation.updatedAt > existing.lastObservedUpdatedAt {
-                        existing.sortAt = conversation.updatedAt
+                    if existing.activePinSeq == nil {
+                        nextSeq += 1
+                        existing.activePinSeq = nextSeq
                     }
-                    if isSelected {
-                        existing.unreadCompleted = false
+                    existing.unreadCompleted = false
+                } else {
+                    existing.activePinSeq = nil
+                    if existing.lastActive {
+                        existing.unreadCompleted = !isSelected
+                    } else {
+                        if conversation.updatedAt > existing.lastObservedUpdatedAt {
+                            existing.sortAt = conversation.updatedAt
+                        }
+                        if isSelected {
+                            existing.unreadCompleted = false
+                        }
                     }
                 }
                 if conversation.updatedAt > existing.lastObservedUpdatedAt {
@@ -772,9 +835,17 @@ public struct ConversationOrderState: Sendable, Equatable {
                 existing.lastActive = active
                 entries[key] = existing
             } else {
+                let seq: Int?
+                if active {
+                    nextSeq += 1
+                    seq = nextSeq
+                } else {
+                    seq = nil
+                }
                 entries[key] = Entry(
                     sortAt: conversation.updatedAt,
                     lastObservedUpdatedAt: conversation.updatedAt,
+                    activePinSeq: seq,
                     lastActive: active,
                     unreadCompleted: false
                 )
@@ -787,17 +858,30 @@ public struct ConversationOrderState: Sendable, Equatable {
     }
 
     public mutating func promote(_ compositeKey: String, at date: Date = Date(), active: Bool? = nil) {
+        let isNowActive = active ?? true
         if var existing = entries[compositeKey] {
             if date > existing.sortAt { existing.sortAt = date }
             if date > existing.lastObservedUpdatedAt { existing.lastObservedUpdatedAt = date }
             existing.unreadCompleted = false
             if let active { existing.lastActive = active }
+            if isNowActive, existing.activePinSeq == nil {
+                nextSeq += 1
+                existing.activePinSeq = nextSeq
+            }
             entries[compositeKey] = existing
         } else {
+            let seq: Int?
+            if isNowActive {
+                nextSeq += 1
+                seq = nextSeq
+            } else {
+                seq = nil
+            }
             entries[compositeKey] = Entry(
                 sortAt: date,
                 lastObservedUpdatedAt: date,
-                lastActive: active ?? true,
+                activePinSeq: seq,
+                lastActive: isNowActive,
                 unreadCompleted: false
             )
         }
@@ -805,6 +889,10 @@ public struct ConversationOrderState: Sendable, Equatable {
 
     public func sortDate(for conversation: Conversation) -> Date {
         entries[conversation.compositeKey]?.sortAt ?? conversation.updatedAt
+    }
+
+    public func activePinSequence(for conversation: Conversation) -> Int? {
+        entries[conversation.compositeKey]?.activePinSeq
     }
 
     public func isUnreadCompleted(_ conversation: Conversation) -> Bool {
@@ -867,6 +955,9 @@ public struct WorkspaceGroup: Identifiable, Sendable {
                     let ap = pinned.contains(a.compositeKey) || pinned.contains(a.id)
                     let bp = pinned.contains(b.compositeKey) || pinned.contains(b.id)
                     if ap != bp { return ap }
+                    let aPending = a.state == .waiting || pendingThreadIDs.contains(a.id)
+                    let bPending = b.state == .waiting || pendingThreadIDs.contains(b.id)
+                    if aPending != bPending { return aPending }
                     let ad = orderState?.sortDate(for: a) ?? a.updatedAt
                     let bd = orderState?.sortDate(for: b) ?? b.updatedAt
                     return ad == bd ? a.compositeKey < b.compositeKey : ad > bd

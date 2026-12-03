@@ -307,10 +307,12 @@ final class LinkCoreTests: XCTestCase {
         """#.utf8)
         let threads = Conversation.directory(try JSONValue.decode(data))
         XCTAssertEqual(threads.map(\.title), ["桌面任务", "修复回归"])
-        XCTAssertEqual(threads[0].sourceBadge(harnessFilter: "antigravity"), nil)
+        XCTAssertEqual(threads[0].sourceBadge(harnessFilter: "antigravity"), "桌面")
         XCTAssertEqual(threads[0].sourceBadge(harnessFilter: nil), "Antigravity")
         XCTAssertEqual(threads[1].sourceBadge(harnessFilter: "antigravity"), "CLI")
         XCTAssertEqual(threads[1].sourceBadge(harnessFilter: nil), "Antigravity CLI")
+        XCTAssertEqual(threads[0].harnessExecutionName, "Antigravity 桌面版")
+        XCTAssertEqual(threads[1].harnessExecutionName, "Antigravity CLI")
         let groups = WorkspaceGroup.grouped(threads)
         XCTAssertEqual(groups.count, 1)
         XCTAssertEqual(Set(groups[0].conversations.map(\.title)), Set(["桌面任务", "修复回归"]))
@@ -399,6 +401,18 @@ final class LinkCoreTests: XCTestCase {
         for (id, kind, expected) in cases {
             XCTAssertEqual(HarnessInfo.canonicalDisplayName(id: id, kind: kind), expected)
         }
+        XCTAssertEqual(HarnessInfo.canonicalExecutionName(id: "antigravity-cli", kind: "antigravity"), "Antigravity CLI")
+        XCTAssertEqual(HarnessInfo.canonicalExecutionName(id: "antigravity-desktop", kind: "antigravity"), "Antigravity 桌面版")
+        let agyCLI = HarnessInfo(id: "antigravity-cli", kind: "antigravity", name: "Antigravity CLI", mode: "readwrite", online: true, capabilities: ["startTurn"])
+        XCTAssertEqual(agyCLI.modelBehaviorDescription, "走本机 agy CLI（独立 API Key / 凭据），沿用 CLI 默认模型")
+        XCTAssertEqual(
+            HarnessInfo.formatHostDirectoryError(LinkError.server(502, "relay_request_failed", "relay_request_failed")),
+            "中继目录同步暂时失败，正在自动重试"
+        )
+        XCTAssertEqual(
+            HarnessInfo.formatHostDirectoryError(LinkError.server(503, "upstream_unavailable", "upstream_unavailable")),
+            "中继服务暂时不可达，正在自动重试"
+        )
         let now = Date(timeIntervalSince1970: 10_000)
         XCTAssertEqual(Conversation.relativeTimeLabel(for: Date(timeIntervalSince1970: 9_955), now: now), "刚刚")
         XCTAssertEqual(Conversation.relativeTimeLabel(for: Date(timeIntervalSince1970: 9_700), now: now), "5 分钟前")
