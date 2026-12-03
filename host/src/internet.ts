@@ -6,6 +6,7 @@ import WebSocket from "ws";
 import { stopProcess } from "./adapters/process.js";
 import type { LinkInternet } from "./companion.js";
 import { LinkLoopback, type LinkHandler, type PeerContext } from "./loopback.js";
+import type { PushDelivery } from "./push.js";
 import { errorCode, findOplBinary, privateDirectory, readPrivateJson, writePrivateJson } from "./runtime.js";
 import { LinkError, fields, string, type Fields } from "./types.js";
 import { remoteHost, remoteRtc, type RemoteIdentity } from "./vendor.js";
@@ -289,6 +290,11 @@ export async function createLinkInternet({ dataDir, handle, origin = LINK_SERVIC
     return fields(await response.json());
   }
 
+  async function sendPush(delivery: PushDelivery) {
+    if (!enabled || closed || signedOut || !scope || !api) return;
+    await request("/api/v1/link/push/send", "POST", delivery);
+  }
+
   function publish() {
     if (!available() || published || publication) return publication;
     const current = connection;
@@ -473,6 +479,6 @@ export async function createLinkInternet({ dataDir, handle, origin = LINK_SERVIC
   }
   return { start, close, status, isEnabled: () => enabled && !closed, isRemoteAccessEnabled: available,
     enable, disable, reconnect, identityDescriptor: () => identityDescriptor(identity), installEnrollment, signOut, accountStatus,
-    verifyAccountGrant, createInvitation, revoke };
+    verifyAccountGrant, createInvitation, revoke, sendPush };
 }
 

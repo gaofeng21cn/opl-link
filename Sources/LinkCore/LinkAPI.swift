@@ -146,6 +146,14 @@ public actor LinkAPI {
         let maximum = method == "readThread" ? 64 * 1024 * 1024 : Self.jsonResponseLimit
         return try await json("invoke", body: body, maximum: maximum)["result"]
     }
+    public func registerPush(apnsToken: String, publicKeyBase64: String, sandbox: Bool = false) async throws {
+        _ = try await json("push/register", body: .object([
+            "apnsToken": .string(apnsToken), "publicKey": .string(publicKeyBase64), "sandbox": .bool(sandbox)
+        ]))
+    }
+    public func unregisterPush() async throws {
+        _ = try await json("push/register", method: "DELETE")
+    }
     public func disconnect() async throws {
         _ = try await json("disconnect", body: .object([:]))
         await accounts?.removeGrantAfterLocalConfirmation()

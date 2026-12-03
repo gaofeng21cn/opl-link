@@ -309,6 +309,9 @@ final class HostSession {
             selectedHarnessID = first.id
         }
         connection = connection?.updatingHostName(from: bootstrap)
+        if let token = PushTokenRelay.shared.tokenHex {
+            Task { await self.registerPushIfSupported(token) }
+        }
     }
     private func refreshModels(_ client: LinkAPI, generation current: UUID) {
         modelRefreshTask?.cancel()
@@ -920,6 +923,18 @@ final class HostSession {
         } catch {
             await reconnect()
         }
+    }
+    func registerPushIfSupported(_ apnsToken: String?) async {
+        guard let apnsToken, !apnsToken.isEmpty, capabilities.contains("e2eePush"),
+              !demo, let api,
+              let privateKey = try? PushKeyStore.shared.loadOrCreate() else { return }
+        let publicKey = privateKey.publicKey.rawRepresentation.base64EncodedString()
+        #if DEBUG
+        let sandbox = true
+        #else
+        let sandbox = false
+        #endif
+        try? await api.registerPush(apnsToken: apnsToken, publicKeyBase64: publicKey, sandbox: sandbox)
     }
     func loadDemo() {
         for key in inFlightMutations.values { markUncertain(key) }

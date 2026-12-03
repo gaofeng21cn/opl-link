@@ -1,15 +1,44 @@
 import SwiftUI
+import UIKit
 import LinkCore
+
+@MainActor
+final class PushTokenRelay {
+    static let shared = PushTokenRelay()
+    private(set) var tokenHex: String?
+    var onToken: ((String) -> Void)?
+
+    func update(_ hex: String) {
+        tokenHex = hex
+        onToken?(hex)
+    }
+}
+
+final class LinkAppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        let hex = deviceToken.map { String(format: "%02x", $0) }.joined()
+        Task { @MainActor in PushTokenRelay.shared.update(hex) }
+    }
+}
 
 @main
 struct OPLLinkApp: App {
+    @UIApplicationDelegateAdaptor(LinkAppDelegate.self) private var appDelegate
     @State private var model = AppModel()
     @Environment(\.scenePhase) private var scenePhase
     var body: some Scene {
         WindowGroup {
             RootView(model: model)
                 .tint(LinkTheme.accent)
-                .task { await model.start() }
+                .task {
+                    PushTokenRelay.shared.onToken = { hex in
+                        Task { await model.registerPushToken(hex) }
+                    }
+                    if let existing = PushTokenRelay.shared.tokenHex {
+                        Task { await model.registerPushToken(existing) }
+                    }
+                    await model.start()
+                }
                 .task {
                     while !Task.isCancelled {
                         if scenePhase == .active {

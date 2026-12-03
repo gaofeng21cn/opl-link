@@ -12,6 +12,8 @@
 		15BD847725D4226AE26F09D4 /* swift-asn1-NOTICE.txt in Resources */ = {isa = PBXBuildFile; fileRef = B5DA2CA227DD28C00B7E5E78 /* swift-asn1-NOTICE.txt */; };
 		1B2098200156A83F7756BDCF /* WebRTC.txt in Resources */ = {isa = PBXBuildFile; fileRef = 71CE8C01E836EDF225432A15 /* WebRTC.txt */; };
 		1F376E72AABA0E534636AD05 /* ConversationScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1FA697F1664654087C7ACD0 /* ConversationScreen.swift */; };
+		2977F1148006B1CC463EB8D5 /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7AA7AFF968D061EC32C7D06D /* NotificationService.swift */; };
+		37A764ED218B1315E92EA3E7 /* OPLLinkNotificationExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 40BAA56C658F9C3300462759 /* OPLLinkNotificationExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		4FAA263BE838FFB42ACA27AC /* MarkdownUI in Frameworks */ = {isa = PBXBuildFile; productRef = 9ECE8B7C34CC113A2457D07F /* MarkdownUI */; };
 		510ADDD94436AC6A5FB381CD /* WorkspaceSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 461EE0E73B3A52E51895895B /* WorkspaceSheet.swift */; };
 		5298989B0F07DD5CC00CC0DE /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BA56E81D924768BB4DF6A35 /* RootView.swift */; };
@@ -35,11 +37,19 @@
 		DC6BA9E1A905BED0E16671D6 /* NetworkImage.txt in Resources */ = {isa = PBXBuildFile; fileRef = 03824564200ED492F45FE17D /* NetworkImage.txt */; };
 		DCD1949D48E7821227263F18 /* PairingSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39E2A7FD1FF86513912B3C38 /* PairingSheet.swift */; };
 		DFF2FA9B234EB533D50876EB /* OPLLinkUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FBEEC6F8FFA66A6243200B8 /* OPLLinkUITests.swift */; };
+		E3B0EED76EE6199673CDDBDB /* LinkCore in Frameworks */ = {isa = PBXBuildFile; productRef = 8FC24F4C577C794DA478DD02 /* LinkCore */; };
 		E9DCADF5B15B52CB17DE07E2 /* MarkdownText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D0D4E7704E7469551BE9368 /* MarkdownText.swift */; };
 		F8AC0A8985F03E19C8BCDDB5 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 51F30E5B968EC70A5B308DD5 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		3290D4BA1AD8154E84C569CE /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A23FC45B2280B76605E009C0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B10CDAB199AE2E89372B5768;
+			remoteInfo = OPLLinkNotificationExtension;
+		};
 		87218619566B07A40B8C19F3 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = A23FC45B2280B76605E009C0 /* Project object */;
@@ -49,6 +59,20 @@
 		};
 /* End PBXContainerItemProxy section */
 
+/* Begin PBXCopyFilesBuildPhase section */
+		A4876B38607BCBC9B0C44C25 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				37A764ED218B1315E92EA3E7 /* OPLLinkNotificationExtension.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
 		03824564200ED492F45FE17D /* NetworkImage.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = NetworkImage.txt; sourceTree = "<group>"; };
 		0C7BD4C5CAA5B1F1D491A172 /* OPLLinkCoreTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = OPLLinkCoreTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -56,11 +80,13 @@
 		106442DAE954DF0517DAD1E3 /* swift-crypto-NOTICE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "swift-crypto-NOTICE.txt"; sourceTree = "<group>"; };
 		14E79B00796902D000A62E16 /* swift-noise.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "swift-noise.txt"; sourceTree = "<group>"; };
 		198AB19D7CD5870CDF888984 /* PhoneCapabilitiesSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneCapabilitiesSheet.swift; sourceTree = "<group>"; };
+		234ECD010BD2DF3AAF0B39B1 /* OPLLinkNotificationExtension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = OPLLinkNotificationExtension.entitlements; sourceTree = "<group>"; };
 		2361E5EABB896B706D48B5EF /* DSH-Remote.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "DSH-Remote.txt"; sourceTree = "<group>"; };
 		2A60084E1B7E819975ECED43 /* cmark-gfm.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "cmark-gfm.txt"; sourceTree = "<group>"; };
 		39E2A7FD1FF86513912B3C38 /* PairingSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingSheet.swift; sourceTree = "<group>"; };
 		3A408C919CA8C0B7C1C33613 /* OPLLink.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = OPLLink.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		3BA56E81D924768BB4DF6A35 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		40BAA56C658F9C3300462759 /* OPLLinkNotificationExtension.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = OPLLinkNotificationExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		461EE0E73B3A52E51895895B /* WorkspaceSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceSheet.swift; sourceTree = "<group>"; };
 		51F30E5B968EC70A5B308DD5 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		54D6188719CFC099FAD392AB /* MarkdownUI.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = MarkdownUI.txt; sourceTree = "<group>"; };
@@ -70,9 +96,10 @@
 		5F1138F3A3C822BD001BE73F /* Persistence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Persistence.swift; sourceTree = "<group>"; };
 		71CE8C01E836EDF225432A15 /* WebRTC.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = WebRTC.txt; sourceTree = "<group>"; };
 		73FB7570BBA63DEC0F390405 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
-		7589922F4AF4078CDEBAC926 /* opl-link */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "opl-link"; path = .; sourceTree = SOURCE_ROOT; };
 		759EF6F81EA0A6331F7B433C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		7AA7AFF968D061EC32C7D06D /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
 		7B999F1673936C505620EDA7 /* RequestSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RequestSheet.swift; sourceTree = "<group>"; };
+		7BFFF44A6CBA523D8F2249E7 /* opl-link-w3b */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "opl-link-w3b"; path = .; sourceTree = SOURCE_ROOT; };
 		7F6D11F681EF60DB1E1B7CFA /* swift-asn1.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "swift-asn1.txt"; sourceTree = "<group>"; };
 		92787B56B9FC35149C4730E3 /* OPLLink.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = OPLLink.entitlements; sourceTree = "<group>"; };
 		A82965B8789332E6200BBDC4 /* HostSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostSession.swift; sourceTree = "<group>"; };
@@ -80,12 +107,21 @@
 		B7A63E0560E2FFA6E84F3734 /* DemoContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoContent.swift; sourceTree = "<group>"; };
 		C1D9E9E9C13EEF52C28B90E8 /* swift-crypto.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "swift-crypto.txt"; sourceTree = "<group>"; };
 		C1FA697F1664654087C7ACD0 /* ConversationScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationScreen.swift; sourceTree = "<group>"; };
+		E0DE6961BA6345BE167BEE1C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		E2529B067530F70102CA9AB3 /* RemoteLiveTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteLiveTests.swift; sourceTree = "<group>"; };
 		E26C8B6AC23AB0B4414D688C /* LinkTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkTheme.swift; sourceTree = "<group>"; };
 		F8AAACA4E9FCDB57D40A5F21 /* OPLLinkApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OPLLinkApp.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		00EAE23319151B1907ACF610 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E3B0EED76EE6199673CDDBDB /* LinkCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		A833A809A62D1E3DB89E789F /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -106,6 +142,16 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		218B08DF5038B159E6199C84 /* OPLLinkNotificationExtension */ = {
+			isa = PBXGroup;
+			children = (
+				E0DE6961BA6345BE167BEE1C /* Info.plist */,
+				7AA7AFF968D061EC32C7D06D /* NotificationService.swift */,
+				234ECD010BD2DF3AAF0B39B1 /* OPLLinkNotificationExtension.entitlements */,
+			);
+			path = OPLLinkNotificationExtension;
+			sourceTree = "<group>";
+		};
 		240344832ADDF12237E14C18 /* ThirdPartyLicenses */ = {
 			isa = PBXGroup;
 			children = (
@@ -149,7 +195,7 @@
 		40942A646DA2DEB2A8E00CE7 /* Packages */ = {
 			isa = PBXGroup;
 			children = (
-				7589922F4AF4078CDEBAC926 /* opl-link */,
+				7BFFF44A6CBA523D8F2249E7 /* opl-link-w3b */,
 			);
 			name = Packages;
 			sourceTree = "<group>";
@@ -185,6 +231,7 @@
 			children = (
 				3A408C919CA8C0B7C1C33613 /* OPLLink.app */,
 				0C7BD4C5CAA5B1F1D491A172 /* OPLLinkCoreTests.xctest */,
+				40BAA56C658F9C3300462759 /* OPLLinkNotificationExtension.appex */,
 				59441092961778B49D1BFC52 /* OPLLinkUITests.xctest */,
 			);
 			name = Products;
@@ -194,6 +241,7 @@
 			isa = PBXGroup;
 			children = (
 				2F944DEF057EA932433EB834 /* OPLLink */,
+				218B08DF5038B159E6199C84 /* OPLLinkNotificationExtension */,
 			);
 			path = Sources;
 			sourceTree = "<group>";
@@ -264,10 +312,12 @@
 				2A1CF8AC70A58117D19EC9C1 /* Sources */,
 				2A6054DC3271F4AC1ACED1BD /* Resources */,
 				B64EC66D569F23B8B7018879 /* Frameworks */,
+				A4876B38607BCBC9B0C44C25 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				BF0AC9F650BBA1C1FBACCEC2 /* PBXTargetDependency */,
 			);
 			name = OPLLink;
 			packageProductDependencies = (
@@ -277,6 +327,25 @@
 			productName = OPLLink;
 			productReference = 3A408C919CA8C0B7C1C33613 /* OPLLink.app */;
 			productType = "com.apple.product-type.application";
+		};
+		B10CDAB199AE2E89372B5768 /* OPLLinkNotificationExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AF3B7C7F1337C1E53CBEA2A1 /* Build configuration list for PBXNativeTarget "OPLLinkNotificationExtension" */;
+			buildPhases = (
+				AA09664097FA94417D71D3A5 /* Sources */,
+				00EAE23319151B1907ACF610 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = OPLLinkNotificationExtension;
+			packageProductDependencies = (
+				8FC24F4C577C794DA478DD02 /* LinkCore */,
+			);
+			productName = OPLLinkNotificationExtension;
+			productReference = 40BAA56C658F9C3300462759 /* OPLLinkNotificationExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -288,16 +357,16 @@
 				LastUpgradeCheck = 1430;
 				TargetAttributes = {
 					0027B0119C828CDF4DF5C442 = {
-						DevelopmentTeam = "";
 						ProvisioningStyle = Automatic;
 					};
 					3FF0C0A0B02CCCFACF7EDFD3 = {
-						DevelopmentTeam = "";
 						ProvisioningStyle = Automatic;
 						TestTargetID = 70A104C73080A24CD492EE07;
 					};
 					70A104C73080A24CD492EE07 = {
-						DevelopmentTeam = "";
+						ProvisioningStyle = Automatic;
+					};
+					B10CDAB199AE2E89372B5768 = {
 						ProvisioningStyle = Automatic;
 					};
 				};
@@ -322,6 +391,7 @@
 			targets = (
 				70A104C73080A24CD492EE07 /* OPLLink */,
 				0027B0119C828CDF4DF5C442 /* OPLLinkCoreTests */,
+				B10CDAB199AE2E89372B5768 /* OPLLinkNotificationExtension */,
 				3FF0C0A0B02CCCFACF7EDFD3 /* OPLLinkUITests */,
 			);
 		};
@@ -386,6 +456,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		AA09664097FA94417D71D3A5 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				2977F1148006B1CC463EB8D5 /* NotificationService.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -394,9 +472,34 @@
 			target = 70A104C73080A24CD492EE07 /* OPLLink */;
 			targetProxy = 87218619566B07A40B8C19F3 /* PBXContainerItemProxy */;
 		};
+		BF0AC9F650BBA1C1FBACCEC2 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B10CDAB199AE2E89372B5768 /* OPLLinkNotificationExtension */;
+			targetProxy = 3290D4BA1AD8154E84C569CE /* PBXContainerItemProxy */;
+		};
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
+		26B4C7E7A35BF7E55E28107B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Sources/OPLLinkNotificationExtension/OPLLinkNotificationExtension.entitlements;
+				INFOPLIST_FILE = Sources/OPLLinkNotificationExtension/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "com.onepersonlab.link.notification-service";
+				PRODUCT_MODULE_NAME = OPLLinkNotificationExtension;
+				PRODUCT_NAME = OPLLinkNotificationExtension;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
 		3A8C44E4E6BBEB14D0326049 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -472,7 +575,6 @@
 				COPY_PHASE_STRIP = NO;
 				CURRENT_PROJECT_VERSION = 18;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
-				DEVELOPMENT_TEAM = "";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
@@ -548,7 +650,6 @@
 				COPY_PHASE_STRIP = NO;
 				CURRENT_PROJECT_VERSION = 18;
 				DEBUG_INFORMATION_FORMAT = dwarf;
-				DEVELOPMENT_TEAM = "";
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
@@ -594,6 +695,26 @@
 				TEST_TARGET_NAME = OPLLink;
 			};
 			name = Debug;
+		};
+		C718D3661019BFE19E3DA5DD /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Sources/OPLLinkNotificationExtension/OPLLinkNotificationExtension.entitlements;
+				INFOPLIST_FILE = Sources/OPLLinkNotificationExtension/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "com.onepersonlab.link.notification-service";
+				PRODUCT_MODULE_NAME = OPLLinkNotificationExtension;
+				PRODUCT_NAME = OPLLinkNotificationExtension;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
 		};
 		EEB1F2CFAFA9B11055D39168 /* Debug */ = {
 			isa = XCBuildConfiguration;
@@ -658,6 +779,15 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
+		AF3B7C7F1337C1E53CBEA2A1 /* Build configuration list for PBXNativeTarget "OPLLinkNotificationExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				26B4C7E7A35BF7E55E28107B /* Debug */,
+				C718D3661019BFE19E3DA5DD /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
 		F27476B81F88A8DC2A8056F9 /* Build configuration list for PBXProject "OPLLink" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
@@ -693,6 +823,10 @@
 			productName = LinkCore;
 		};
 		313D96EB729BC60079D567B3 /* LinkCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = LinkCore;
+		};
+		8FC24F4C577C794DA478DD02 /* LinkCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = LinkCore;
 		};

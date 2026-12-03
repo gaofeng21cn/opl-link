@@ -71,6 +71,7 @@ beforeEach(async () => {
   config = {
     publicOrigin: 'http://127.0.0.1:0', dataDir: temporary, serverSecret: randomBytes(32),
     gatewayOrigin: 'https://gateway.example', allowInsecureLoopbackForTests: true, logLevel: 'silent',
+    push: { config: {} },
     gatewayFetch: async (url, init) => {
       assert.equal(url, 'https://gateway.example/api/v1/auth/me'); assert.equal(init.redirect, 'error');
       const token = (init.headers as Record<string, string>).Authorization;

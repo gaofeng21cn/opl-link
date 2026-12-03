@@ -589,6 +589,11 @@ final class AppModel {
             await session.resumeFromForeground()
         }
     }
+    func registerPushToken(_ apnsToken: String) async {
+        for session in activeSessions {
+            await session.registerPushIfSupported(apnsToken)
+        }
+    }
     func loadDemo() {
         guard gatewayProfile == nil else { return }
         let previous = pairedSession
