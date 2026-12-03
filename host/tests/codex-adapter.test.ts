@@ -209,4 +209,31 @@ test("Codex listThreads sends useStateDbOnly, falls back on -32602, and deduplic
   assert.equal("useStateDbOnly" in logged[2], false);
 });
 
+test("Codex sends approval policy only when starting a new thread", async t => {
+  const home = await temporary(t);
+  const log = join(home, "calls.jsonl");
+  const script = [
+    'const { createInterface } = require("node:readline");',
+    'const fs = require("node:fs");',
+    'const send = value => process.stdout.write(JSON.stringify(value) + "\\n");',
+    'createInterface({ input: process.stdin }).on("line", line => {',
+    ' const p = JSON.parse(line); if (p.method === "initialized") return;',
+    ' if (p.method === "thread/start" || p.method === "thread/resume") fs.appendFileSync(process.env.CALL_LOG, JSON.stringify({method:p.method,params:p.params}) + "\\n");',
+    ' let result = {}; if (p.method === "thread/start" || p.method === "thread/resume") result = { thread: { id: "thread-1" } };',
+    ' if (p.method === "turn/start") result = { turn: { id: "turn-1" } };',
+    ' if (p.id !== undefined) send({ id: p.id, result });',
+    '});',
+  ].join("\n");
+  const binary = await mockBinary(home, "codex", script);
+  const adapter = new CodexAdapter({ home, cwd: home, approvalMode: "manual", env: { ...process.env, OPL_CODEX_BIN: binary, CALL_LOG: log } });
+  t.after(() => adapter.stop());
+  await adapter.start();
+  await adapter.startTurn({ cwd: home, prompt: "new" });
+  await adapter.startTurn({ threadId: "thread-1", prompt: "resume" });
+  const calls = (await import("node:fs/promises")).readFile(log, "utf8").then(value => value.trim().split("\n").map(line => JSON.parse(line)));
+  const rows = await calls;
+  assert.deepEqual(rows[0], { method: "thread/start", params: { cwd: home, sandbox: "workspace-write", approvalPolicy: "on-request" } });
+  assert.deepEqual(rows[1], { method: "thread/resume", params: { threadId: "thread-1" } });
+});
+
 
