@@ -32,7 +32,7 @@ export interface CanonicalThread extends Fields {
   readOnly: boolean;
 }
 export interface PendingRequest { id: string | number; method: string; params: Fields }
-export interface OwnerEvent { method: string; params: Fields & { threadId?: string; harnessId?: string } }
+export interface OwnerEvent { method: string; params: Fields & { threadId?: string; harnessId?: string }; seq?: number }
 export interface ThreadQuery { archived?: boolean; limit?: number; searchTerm?: string; workspace?: string; harnessId?: string; projectKey?: string }
 export interface TurnInput {
   threadId?: string;

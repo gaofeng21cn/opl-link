@@ -200,7 +200,7 @@ test("browser falls back to Relay on one socket and uses the real Host after lin
     const next = once(events, "turn/started", { signal: AbortSignal.timeout(3000) });
     adapter.emit("event", { method: "turn/started", params: { threadId } });
     const [event] = await next as [OwnerEvent];
-    assert.deepEqual(event, { method: "turn/started", params: { threadId, harnessId: "codex" } });
+    assert.deepEqual(event, { method: "turn/started", params: { threadId, harnessId: "codex" }, seq: 1 });
   } finally { abort.abort(); await stream; }
   assert.ok(wireCount > 10);
   assert.equal(socketCount, 1);

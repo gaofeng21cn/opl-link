@@ -14,6 +14,7 @@ struct ConversationScreen: View {
     @State private var preview: PreviewFile?
     @State private var downloading: String?
     @State private var phoneCapabilities = false
+    @State private var showSendingIndicator = false
     private var conversation: Conversation? { model.selectedConversation }
     private var tailSignature: String {
         guard let lastTurn = conversation?.turns.last else { return "" }
@@ -181,6 +182,14 @@ struct ConversationScreen: View {
         .sheet(isPresented: $phoneCapabilities) { PhoneCapabilitiesSheet(model: model) }
         .sheet(item: $preview) { item in FilePreview(file: item) }
         .sheet(item: $model.expandedItemDetail) { detail in StepDetailSheet(detail: detail) }
+        .task(id: model.sending) {
+            if model.sending {
+                do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+                if model.sending { showSendingIndicator = true }
+            } else {
+                showSendingIndicator = false
+            }
+        }
     }
     private var newConversationContent: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -287,7 +296,7 @@ struct ConversationScreen: View {
                     following = true
                     Task { await model.send(steer: isSteer) }
                 } label: {
-                    if model.sending { ProgressView().frame(width: 44, height: 44) }
+                    if showSendingIndicator { ProgressView().frame(width: 44, height: 44) }
                     else { Image(systemName: isSteer ? "arrow.turn.up.right" : "arrow.up").font(.body.weight(.semibold)).foregroundStyle(!sendDisabled ? LinkTheme.onAccent : Color.secondary).frame(width: 44, height: 44).background(!sendDisabled ? LinkTheme.accent : LinkTheme.inset, in: Circle()) }
                 }.disabled(sendDisabled).accessibilityLabel(isSteer ? "立即补充要求" : "发送").accessibilityIdentifier("sendMessage")
             }.padding(.horizontal, 8).padding(.vertical, 6).background(LinkTheme.surface, in: RoundedRectangle(cornerRadius: 20))
@@ -385,7 +394,11 @@ private struct TurnView: View {
                 }.tint(LinkTheme.muted)
             }
             ForEach(turn.items.filter { $0.kind == .assistant }) { item in MarkdownText(text: item.text) }
-            if turn.status == "failed" { Label("这次执行未完成，可查看过程或继续提问。", systemImage: "exclamationmark.circle").font(.subheadline).foregroundStyle(.red) }
+            if turn.status == "failed" {
+                let rawHint = turn.failure?.hint.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let failureMessage = rawHint.isEmpty ? "这次执行未完成，可查看过程或继续提问。" : rawHint
+                Label(failureMessage, systemImage: "exclamationmark.circle").font(.subheadline).foregroundStyle(.red)
+            }
         }
     }
 }

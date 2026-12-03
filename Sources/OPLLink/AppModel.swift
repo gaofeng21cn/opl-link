@@ -580,6 +580,15 @@ final class AppModel {
         await refreshGatewayHosts()
         _ = await paired
     }
+    func handleForegroundActive() async {
+        if suspended {
+            await resume()
+            return
+        }
+        for session in activeSessions {
+            await session.resumeFromForeground()
+        }
+    }
     func loadDemo() {
         guard gatewayProfile == nil else { return }
         let previous = pairedSession

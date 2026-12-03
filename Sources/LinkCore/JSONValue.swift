@@ -29,6 +29,10 @@ public enum JSONValue: Codable, Equatable, Sendable {
     public var string: String? { if case .string(let v) = self { return v }; return nil }
     public var number: Double? { if case .number(let v) = self { return v }; return nil }
     public var bool: Bool? { if case .bool(let v) = self { return v }; return nil }
+    public var integer: Int? {
+        guard case .number(let value) = self, value.isFinite, value.rounded() == value else { return nil }
+        return try? RemoteWire.integer(self)
+    }
     public var identifier: String? { string ?? number.map { $0.formatted(.number.grouping(.never)) } }
     public var display: String {
         if let string { return string }

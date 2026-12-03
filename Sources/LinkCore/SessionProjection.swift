@@ -9,10 +9,12 @@ public struct SessionProjection: Sendable {
     public var isSynchronized = false
     public private(set) var needsActiveTurnRefresh = false
     public private(set) var needsDirectoryRefresh = false
+    public private(set) var lastEventSeq: Int = 0
     public var needsThreadRefresh: Bool { needsActiveTurnRefresh || needsDirectoryRefresh }
     public init() {}
     public init(restoring previous: SessionProjection) {
         conversations = previous.conversations; selected = previous.selected
+        lastEventSeq = previous.lastEventSeq
         // Cached reading state survives; request handles and write readiness do not.
     }
     @discardableResult public mutating func replaceDirectory(_ value: JSONValue, epoch responseEpoch: UUID? = nil) -> Bool {
@@ -66,12 +68,32 @@ public struct SessionProjection: Sendable {
         requests = (value.object == nil ? value.array : value["requests"].array).map { PendingRequest($0, ownerEpoch: epoch) }; return true
     }
     public mutating func apply(_ event: OwnerEvent) {
+        if let seq = event.seq, seq > 0, seq > lastEventSeq { lastEventSeq = seq }
         if event.method == "codex/server-request" {
             let request = PendingRequest(event.params, ownerEpoch: epoch)
             requests.removeAll { $0.id == request.id }; requests.append(request)
         } else if event.method == "codex/server-requests-cleared" { requests.removeAll() }
+        if event.method == "host/ready" {
+            if event.params["streamReset"].bool == true {
+                needsDirectoryRefresh = true
+                needsActiveTurnRefresh = true
+                if let latest = event.params["latestSeq"].integer, latest >= 0 { lastEventSeq = latest }
+            }
+            return
+        }
         let threadID = event.params["threadId"].string ?? event.params["thread"]["id"].string
         let affectsSelection = selected != nil && (threadID == nil || threadID == selected?.id)
+        if event.method == "agent/draft" {
+            guard let threadID, let turnID = event.params["turnId"].string else { return }
+            if affectsSelection {
+                selected?.apply(event)
+                updateSelectedSummary()
+            } else if let index = conversations.firstIndex(where: { $0.id == threadID }),
+                      conversations[index].turns.contains(where: { $0.id == turnID }) {
+                conversations[index].apply(event)
+            }
+            return
+        }
         // A queued text delta may already be in a recovery snapshot because the stream has no cursor.
         if event.method.hasSuffix("/delta") || event.method.hasSuffix("Delta") {
             if affectsSelection { needsActiveTurnRefresh = true }

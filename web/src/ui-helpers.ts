@@ -188,6 +188,99 @@ export function parseMarkdownBlocks(source: string): MarkdownBlock[] {
   return blocks;
 }
 
+/** Hold back an incomplete trailing GFM pipe table header until its delimiter row arrives. */
+export function stripIncompleteTrailingTable(source: string): string {
+  const normalized = source.replace(/\r\n?/g, "\n");
+  const lines = normalized.split("\n");
+  let inFence = false;
+  let lastBlockStart = 0;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^```/.test(line)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (!inFence && !line.trim()) {
+      lastBlockStart = i + 1;
+    }
+  }
+  if (inFence) return normalized;
+
+  const tail = lines.slice(lastBlockStart);
+  const firstPipeIndex = tail.findIndex(line => /^\s*\|.*\|\s*$/.test(line) || (line.includes("|") && line.trim().startsWith("|")));
+  if (firstPipeIndex === -1) return normalized;
+  const delimIndex = tail.slice(firstPipeIndex + 1).findIndex(line => /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(line));
+  if (delimIndex !== -1) return normalized;
+
+  return lines.slice(0, lastBlockStart + firstPipeIndex).join("\n").replace(/\n+$/, "");
+}
+
+/** Split completed prefix blocks from the trailing streaming block and heal incomplete tokens. */
+export function prepareStreamingMarkdown(
+  source: string,
+  heal?: (value: string) => string,
+): { stable: string; active: string } {
+  const normalized = source.replace(/\r\n?/g, "\n");
+  const lines = normalized.split("\n");
+  let inFence = false;
+  let splitAt = -1;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^```/.test(line)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (!inFence && !line.trim()) {
+      const hasContentBefore = lines.slice(0, i).some(entry => entry.trim().length > 0);
+      const hasContentAfter = lines.slice(i + 1).some(entry => entry.trim().length > 0);
+      if (hasContentBefore && hasContentAfter) splitAt = i;
+    }
+  }
+
+  const stable = splitAt >= 0 ? lines.slice(0, splitAt).join("\n") : "";
+  const rawActive = splitAt >= 0 ? lines.slice(splitAt + 1).join("\n") : normalized;
+  const safeActive = stripIncompleteTrailingTable(rawActive);
+  const healedActive = safeActive && heal ? heal(safeActive) : safeActive;
+  return { stable, active: healedActive };
+}
+
+/** Apply an ephemeral 100ms coalesced `agent/draft` update to an immutable snapshot copy. */
+export function applyStreamingDraftToSnapshot(
+  snapshot: ThreadSnapshot,
+  draft: { turnId?: string; itemId?: string; text?: string; reasoning?: string; clear?: boolean },
+): ThreadSnapshot {
+  const turnId = draft.turnId;
+  if (!turnId || draft.clear) return snapshot;
+  const text = typeof draft.text === "string" ? draft.text : "";
+  const reasoning = typeof draft.reasoning === "string" ? draft.reasoning : "";
+  const assistantId = draft.itemId || `${turnId}:draft`;
+  const reasoningId = `${assistantId}:reasoning`;
+  const turnIdx = snapshot.turns.findIndex(t => t.id === turnId);
+  const existingTurn = turnIdx >= 0 ? snapshot.turns[turnIdx] : { id: turnId, status: "inProgress", items: [] };
+  const nextItems = [...existingTurn.items];
+
+  if (reasoning) {
+    const rIdx = nextItems.findIndex(item => item.id === reasoningId);
+    const updatedReasoning: ThreadItem = { ...(rIdx >= 0 ? nextItems[rIdx] : { id: reasoningId, type: "reasoning" }), id: reasoningId, type: "reasoning", text: reasoning };
+    if (rIdx >= 0) nextItems[rIdx] = updatedReasoning;
+    else nextItems.push(updatedReasoning);
+  }
+  if (text) {
+    const aIdx = nextItems.findIndex(item => item.id === assistantId);
+    const updatedAgent: ThreadItem = { ...(aIdx >= 0 ? nextItems[aIdx] : { id: assistantId, type: "agentMessage" }), id: assistantId, type: "agentMessage", text };
+    if (aIdx >= 0) nextItems[aIdx] = updatedAgent;
+    else nextItems.push(updatedAgent);
+  }
+
+  const updatedTurn = { ...existingTurn, items: nextItems };
+  const nextTurns = turnIdx >= 0
+    ? snapshot.turns.map((turn, idx) => (idx === turnIdx ? updatedTurn : turn))
+    : [...snapshot.turns, updatedTurn];
+  return { ...snapshot, turns: nextTurns };
+}
+
 export function tokenizeInline(text: string): InlineToken[] {
   const tokens: InlineToken[] = [];
   const pattern = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(([^)\s]+)\))/g;

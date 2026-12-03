@@ -57,6 +57,23 @@ final class LinkCoreTests: XCTestCase {
         XCTAssertEqual(events.map { $0["method"].string }, ["host/ready", "item/agentMessage/delta"])
         XCTAssertEqual(events.last?["params"]["delta"].string, "结果")
     }
+    func testSSEIdLinesAndOwnerSequenceAreAdditive() throws {
+        var parser = SSEByteParser()
+        let wire = "id: 12\ndata: {\"seq\":12,\"method\":\"host/ready\",\"params\":{}}\n\n"
+        var value: JSONValue?
+        for byte in wire.utf8 { value = try parser.byte(byte) ?? value }
+        let event = try OwnerEvent(try XCTUnwrap(value))
+        XCTAssertEqual(event.seq, 12)
+        XCTAssertEqual(event.method, "host/ready")
+    }
+    func testEventQueryKeepsLegacyPathAndAddsResumptionOptions() throws {
+        let legacy = try LinkAPI.remoteOpenParameters(id: UUID().uuidString, path: "events", method: "GET", body: nil, headers: [:])
+        XCTAssertEqual(legacy["path"].string, "/api/link/events")
+        let resumed = try LinkAPI.remoteOpenParameters(id: UUID().uuidString, path: "events",
+                                                        query: [URLQueryItem(name: "partial", value: "1"), URLQueryItem(name: "afterSeq", value: "8")],
+                                                        method: "GET", body: nil, headers: [:])
+        XCTAssertEqual(resumed["path"].string, "/api/link/events?partial=1&afterSeq=8")
+    }
     func testDecodedEndpointIsRevalidatedBeforeRequest() async throws {
         let decoded = try JSONDecoder().decode(Endpoint.self, from: Data(#"{"url":"http://192.168.1.8/"}"#.utf8))
         let api = LinkAPI(endpoint: decoded)
@@ -81,6 +98,39 @@ final class LinkCoreTests: XCTestCase {
         try projection.replaceThread(JSONValue.decode(data))
         XCTAssertEqual(projection.selected?.turns[0].items[0].text, "研究")
         XCTAssertFalse(projection.canWrite, "A cached snapshot alone cannot authorize sending")
+    }
+    func testStreamingDraftAndResetUpdateProjectionWithoutDeltaRefresh() throws {
+        var projection = SessionProjection()
+        try projection.replaceThread(JSONValue.decode(Data(#"{"id":"draft-thread","turns":[{"id":"turn","status":"inProgress","items":[]}]}"#.utf8)))
+        projection.apply(try OwnerEvent(.object(["seq": .number(4), "method": .string("agent/draft"), "params": .object([
+            "threadId": .string("draft-thread"), "turnId": .string("turn"), "itemId": .string("message"),
+            "text": .string("实时"), "reasoning": .string("思考"), "whole": .bool(true)
+        ])])))
+        XCTAssertFalse(projection.needsActiveTurnRefresh)
+        XCTAssertEqual(projection.lastEventSeq, 4)
+        XCTAssertEqual(projection.selected?.turns[0].items.first(where: { $0.kind == .assistant })?.text, "实时")
+        XCTAssertEqual(projection.selected?.turns[0].items.first(where: { $0.kind == .reasoning })?.text, "思考")
+        projection.apply(try OwnerEvent(.object(["seq": .number(5), "method": .string("agent/draft"), "params": .object([
+            "threadId": .string("draft-thread"), "turnId": .string("turn"), "clear": .bool(true), "text": .string(""), "reasoning": .string(""), "whole": .bool(true)
+        ])])))
+        XCTAssertFalse(projection.needsActiveTurnRefresh)
+        XCTAssertTrue(projection.selected?.turns[0].items.isEmpty == true)
+        projection.apply(try OwnerEvent(.object(["method": .string("host/ready"), "params": .object(["streamReset": .bool(true), "latestSeq": .number(99)])])))
+        XCTAssertTrue(projection.needsDirectoryRefresh)
+        XCTAssertTrue(projection.needsActiveTurnRefresh)
+        XCTAssertEqual(projection.lastEventSeq, 99)
+    }
+    func testTurnFailureDecodesFromTurnAndFailureEvent() throws {
+        let turn = ConversationTurn(.object(["id": .string("turn"), "status": .string("failed"), "failure": .object([
+            "kind": .string("TIMEOUT"), "hint": .string("重试"), "detail": .string("owner"), "recoverable": .bool(true)
+        ])]))
+        XCTAssertEqual(turn.failure, TurnFailure(kind: "TIMEOUT", hint: "重试", detail: "owner", recoverable: true))
+        var projection = SessionProjection()
+        try projection.replaceThread(JSONValue.decode(Data(#"{"id":"failure-thread","turns":[{"id":"turn","status":"inProgress","items":[] }]}"#.utf8)))
+        projection.apply(try OwnerEvent(.object(["method": .string("turn/stalled"), "params": .object([
+            "threadId": .string("failure-thread"), "turnId": .string("turn"), "failure": .object(["kind": .string("STALL"), "hint": .string("等待")])
+        ])])))
+        XCTAssertEqual(projection.selected?.turns[0].failure?.kind, "STALL")
     }
     func testLateResponseCannotReplaceAnotherOwnerAndRecoveryDeltasDoNotDuplicate() throws {
         var projection = SessionProjection()
