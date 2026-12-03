@@ -6,6 +6,8 @@ import { fields } from "./types.js";
 const SCHEMA = "opl_link_host_config.v1";
 const FILE = "config.json";
 export const HOST_HARNESS_IDS = ["codex", "antigravity-cli", "antigravity-desktop", "dsh"] as const;
+export const OPTIONAL_HARNESS_IDS = ["claude", "opencode", "cursor", "copilot", "kimi", "qwen", "gemini"] as const;
+export const SUPPORTED_HARNESS_IDS = [...HOST_HARNESS_IDS, ...OPTIONAL_HARNESS_IDS] as const;
 
 export interface HostConfig {
   schema: typeof SCHEMA;
@@ -43,7 +45,7 @@ export function normalizeHostConfig(raw: unknown): HostConfig {
   const approvalMode = value.approvalMode === "manual" || value.approvalMode === "auto" ? value.approvalMode : DEFAULT_HOST_CONFIG.approvalMode;
   const configuredIds = value.enabledHarnesses;
   const enabledHarnesses = Array.isArray(configuredIds)
-    ? [...new Set(configuredIds.filter(id => (HOST_HARNESS_IDS as readonly unknown[]).includes(id)))] as string[]
+    ? [...new Set(configuredIds.filter(id => (SUPPORTED_HARNESS_IDS as readonly unknown[]).includes(id)))] as string[]
     : [...DEFAULT_HOST_CONFIG.enabledHarnesses];
   return {
     schema: SCHEMA, relayOrigin: origin, enabledHarnesses,

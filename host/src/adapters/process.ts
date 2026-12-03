@@ -257,7 +257,7 @@ export class OwnerRpc extends EventEmitter {
         const message = parseLine(line);
         if (!message) continue;
         if (typeof message.method === "string") { this.emit("message", message); continue; }
-        if (typeof message.id !== "number") continue;
+        if (typeof message.id !== "number") { this.emit("record", message); continue; }
         const entry = this.pending.get(message.id);
         if (!entry) continue;
         this.pending.delete(message.id);
@@ -295,6 +295,11 @@ export class OwnerRpc extends EventEmitter {
     });
   }
   notify(method: string, params?: Fields) { this.write({ method, params }); }
+  /** Write a non-JSON-RPC record to an owner that uses newline-delimited JSON. */
+  send(value: Fields) {
+    if (this.closed) throw new LinkError("link_harness_offline", "Harness connection closed", 503);
+    this.child.stdin.write(JSON.stringify(value) + "\n");
+  }
   respond(id: string | number, result: Fields) { this.write({ id, result }); }
   reject(id: string | number) { this.write({ id, error: { code: -32601, message: "Client method unavailable" } }); }
 

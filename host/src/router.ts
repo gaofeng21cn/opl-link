@@ -8,7 +8,7 @@ import { LinkError, array, fields, isRecord, required, string, threadNotFound } 
 import type { CanonicalThread, Fields, HarnessAdapter, OwnerEvent, PendingRequest, ThreadQuery, TurnInput } from "./types.js";
 import { Workspace } from "./workspace.js";
 
-const ORDER = ["codex", "antigravity-cli", "antigravity-desktop", "dsh"];
+const ORDER = ["codex", "antigravity-cli", "antigravity-desktop", "dsh", "claude", "opencode", "cursor", "copilot", "kimi", "qwen", "gemini"];
 const NOT_FOUND = new Set(["link_thread_not_found", "thread_not_found"]);
 const DISALLOWED_WORKSPACES = new Set([
   "/", "/etc", "/private", "/private/etc", "/private/var", "/system", "/usr", "/bin", "/sbin", "/var",
@@ -124,7 +124,10 @@ export class MultiHarnessRouter extends EventEmitter {
     return result;
   }
   harnesses() {
-    return this.ordered().map(adapter => {
+    return this.ordered().filter(adapter => {
+      const descriptor = adapter.descriptor();
+      return !descriptor.optional || (descriptor.online && (this.enabledIds === undefined || this.enabledIds.size > 0)) || this.enabledIds?.has(descriptor.id) === true;
+    }).map(adapter => {
       const descriptor = adapter.descriptor();
       const enabled = this.isEnabled(descriptor.id);
       return { ...descriptor, enabled, ...(!enabled ? { online: false, statusDetail: "Disabled in host settings" } : {}) };
@@ -378,6 +381,12 @@ export class MultiHarnessRouter extends EventEmitter {
   }
 
   private validateResponse(request: PendingRequest, result: Fields) {
+    if (request.method === "session/request_permission") {
+      if (Object.keys(result).length !== 1 || !["accept", "allow", "decline", "cancel"].includes(string(result.decision))) {
+        throw new LinkError("link_approval_scope_rejected", "Only an offered allow, deny, or cancel decision is available", 403);
+      }
+      return;
+    }
     if (["item/commandExecution/requestApproval", "item/fileChange/requestApproval"].includes(request.method)) {
       const offered = request.params.availableDecisions;
       if (Object.keys(result).length !== 1 || !["accept", "decline"].includes(string(result.decision)) ||
