@@ -29,6 +29,7 @@ export interface BrowserSessionOptions {
   socketFactory?: RelayTransportOptions["socketFactory"];
   allowLoopbackHTTP?: boolean;
   allowWebRTC?: boolean;
+  directNegotiateTimeoutMs?: number;
   peerFactory?: BrowserRtcClientOptions["peerFactory"];
   deviceName?: string;
 }
@@ -186,6 +187,7 @@ export class BrowserSession {
       socketFactory: this.options.socketFactory,
       allowLoopbackHTTP: this.options.allowLoopbackHTTP,
       allowWebRTC: this.options.allowWebRTC,
+      directNegotiateTimeoutMs: this.options.directNegotiateTimeoutMs,
       peerFactory: this.options.peerFactory,
       ...(this.options.relayFetchImplementation ? { fetchImplementation: this.options.relayFetchImplementation } : {}),
       refreshAccessToken: async () => {

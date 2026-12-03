@@ -85,6 +85,7 @@ final class NativeRTCConnection: NSObject, @unchecked Sendable {
         guard let sdp = payload["candidate"].string, !sdp.isEmpty, sdp.utf8.count <= 16 * 1024,
               payload["sdpMid"] == .null || payload["sdpMid"].string != nil else { throw LinkError.invalidResponse }
         let index = try RemoteWire.integer(payload["sdpMLineIndex"], maximum: 65535)
+        guard !Self.isIgnoredCandidate(sdp) else { return }
         let candidate = RTCIceCandidate(sdp: sdp, sdpMLineIndex: Int32(index), sdpMid: payload["sdpMid"].string)
         queue.async {
             guard !self.closed, let peer = self.peer else { return }
@@ -192,6 +193,12 @@ final class NativeRTCConnection: NSObject, @unchecked Sendable {
         let value = String(words[index + 1])
         return ["host", "srflx", "prflx", "relay"].contains(value) ? value : "unknown"
     }
+    static func isIgnoredCandidate(_ sdp: String) -> Bool {
+        // ICE candidate grammar puts the connection address after priority.
+        let fields = sdp.split(whereSeparator: \.isWhitespace)
+        guard fields.count >= 8 else { return false }
+        return fields[4].lowercased().hasPrefix("fe80:")
+    }
 }
 
 extension NativeRTCConnection: RTCPeerConnectionDelegate, RTCDataChannelDelegate {
@@ -208,6 +215,7 @@ extension NativeRTCConnection: RTCPeerConnectionDelegate, RTCDataChannelDelegate
     func peerConnection(_ peerConnection: RTCPeerConnection, didChange newState: RTCIceGatheringState) {}
     func peerConnection(_ peerConnection: RTCPeerConnection, didGenerate candidate: RTCIceCandidate) {
         queue.async {
+            guard !Self.isIgnoredCandidate(candidate.sdp) else { return }
             self.localCandidateTypes[Self.candidateType(candidate.sdp), default: 0] += 1
             self.emit(.signal("signal.ice", .object(["candidate": .object(["candidate": .string(candidate.sdp), "sdpMid": candidate.sdpMid.map(JSONValue.string) ?? .null, "sdpMLineIndex": .number(Double(candidate.sdpMLineIndex))])])))
         }

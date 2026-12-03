@@ -2,6 +2,14 @@ import XCTest
 @testable import LinkCore
 
 final class RTCWireTests: XCTestCase {
+    func testIPv6LinkLocalIceCandidateIsIgnoredWithoutRejectingOtherCandidates() {
+        XCTAssertTrue(NativeRTCConnection.isIgnoredCandidate("candidate:1 1 UDP 2122260223 fe80::1 53421 typ host"))
+        XCTAssertTrue(NativeRTCConnection.isIgnoredCandidate("candidate:1 1 UDP 2122260223 FE80::abcd%en0 53421 typ host"))
+        XCTAssertFalse(NativeRTCConnection.isIgnoredCandidate("candidate:1 1 UDP 2122260223 fd7a:115c:a1e0::1 53421 typ host"))
+        XCTAssertFalse(NativeRTCConnection.isIgnoredCandidate("candidate:1 1 UDP 2122260223 192.168.1.2 53421 typ host"))
+        XCTAssertFalse(NativeRTCConnection.isIgnoredCandidate("candidate malformed fe80::1"))
+    }
+
     func testRTCHMatchesUpstreamNetworkOrderAndRejectsReorderedChunks() throws {
         let source = Data((0..<49185).map { UInt8($0 % 251) })
         var encoder = RTCChunkCodec(), decoder = RTCChunkCodec()

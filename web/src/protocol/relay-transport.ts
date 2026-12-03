@@ -43,6 +43,7 @@ export interface RelayTransportOptions {
   peerFactory?: BrowserRtcClientOptions["peerFactory"];
   refreshAccessToken?: () => Promise<{ accessToken: string; accessTokenExpiresAt: number }>;
   onStatsChange?: (stats: TransportStats) => void;
+  directNegotiateTimeoutMs?: number;
 }
 
 export interface LoopbackRequest {
@@ -84,9 +85,17 @@ interface Pending {
   resolve: (value: unknown) => void;
   reject: (error: unknown) => void;
 }
+type Strategy = "rtc" | "turn" | "relay";
+const LINK_FAILURE_CODES = new Set([
+  "TRANSPORT_CLOSED", "RELAY_TIMEOUT", "CONNECTION_FAILED", "CONNECTION_NOT_FOUND",
+  "CONNECTION_REPLACED", "ICE_FAILED", "NEGOTIATION_FAILED", "CAPABILITY_NOT_SUPPORTED",
+]);
+const canFallback = (error: unknown) => error instanceof FallbackToRelayError ||
+  (error instanceof RelayError && LINK_FAILURE_CODES.has(error.code));
+
 interface Connection {
   epoch: TransportEpoch;
-  strategy: "rtc" | "relay";
+  strategy: Strategy;
   transport?: TransportMode;
   socket: ReturnType<SocketFactory>;
   phase: "opening" | "hello" | "connecting" | "rtc" | "handshake" | "ready";
@@ -116,6 +125,7 @@ interface Connection {
   earlyCiphertexts: Uint8Array[];
   earlyCiphertextBytes: number;
   sendChain: Promise<void>;
+  supersededConnectionIds: Set<string>;
 }
 
 export class RelayTransport {
@@ -130,6 +140,7 @@ export class RelayTransport {
   private readonly peerFactory?: BrowserRtcClientOptions["peerFactory"];
   private readonly refreshAccessToken?: RelayTransportOptions["refreshAccessToken"];
   private readonly onStatsChange?: (stats: TransportStats) => void;
+  private readonly directNegotiateTimeoutMs: number;
   private current?: Connection;
   private connectPromise?: Promise<TransportEpoch>;
   private tokenRefreshPromise?: Promise<void>;
@@ -162,6 +173,8 @@ export class RelayTransport {
     this.peerFactory = options.peerFactory;
     this.refreshAccessToken = options.refreshAccessToken;
     this.onStatsChange = options.onStatsChange;
+    const directTimeout = options.directNegotiateTimeoutMs ?? 2500;
+    this.directNegotiateTimeoutMs = Number.isFinite(directTimeout) ? Math.max(0, directTimeout) : 2500;
     const hasRtc = Boolean(options.peerFactory || typeof globalThis.RTCPeerConnection === "function");
     this.allowWebRTC = options.allowWebRTC ?? (hasRtc && !options.socketFactory);
   }
@@ -172,8 +185,9 @@ export class RelayTransport {
 
   async connect(): Promise<TransportEpoch> {
     if (this.closed) throw disconnected();
+    if (this.connectPromise) return this.connectPromise;
     if (this.current) return this.current.ready;
-    this.connectPromise ??= this.connectWithFallback().finally(() => {
+    this.connectPromise = this.connectWithFallback().finally(() => {
       this.connectPromise = undefined;
     });
     return this.connectPromise;
@@ -202,20 +216,20 @@ export class RelayTransport {
       await this.ensureFreshToken(false);
       if (this.closed) throw disconnected();
       const canRtc = this.allowWebRTC && Boolean(this.peerFactory || typeof globalThis.RTCPeerConnection === "function");
-      const strategies: ("rtc" | "relay")[] = canRtc ? ["rtc", "relay"] : ["relay"];
+      const negotiation = { turnAdvertised: false };
       try {
-        for (let i = 0; i < strategies.length; i++) {
-          const strategy = strategies[i];
-          try {
-            return await this.openAttempt(strategy);
-          } catch (err) {
-            if (strategy === "rtc" && i + 1 < strategies.length && (err instanceof FallbackToRelayError || !(err instanceof RelayError && AUTH_REFRESH_CODES.has(err.code)))) {
-              continue;
-            }
-            throw err;
-          }
+        if (!canRtc) return await this.openAttempt("relay", negotiation);
+        try {
+          return await this.openAttempt("rtc", negotiation);
+        } catch (error) {
+          if (this.closed || this.needsTokenRefresh || !canFallback(error)) throw error;
         }
-        throw disconnected();
+        try {
+          return await this.openAttempt("relay", negotiation);
+        } catch (error) {
+          if (this.closed || this.needsTokenRefresh || !negotiation.turnAdvertised || !canFallback(error)) throw error;
+        }
+        return await this.openAttempt("turn", negotiation);
       } catch (err) {
         if (!retriedAuth && this.refreshAccessToken && this.needsTokenRefresh && !this.closed) {
           retriedAuth = true;
@@ -227,7 +241,7 @@ export class RelayTransport {
     }
   }
 
-  private openAttempt(strategy: "rtc" | "relay"): Promise<TransportEpoch> {
+  private openAttempt(strategy: Strategy, negotiation: { turnAdvertised: boolean }): Promise<TransportEpoch> {
     if (this.closed) return Promise.reject(disconnected());
     if (this.current) return this.current.ready;
     const socket = this.factory(this.url, [...this.protocols]);
@@ -240,15 +254,11 @@ export class RelayTransport {
       epoch, strategy, socket, phase: "opening", abort: new AbortController(),
       ready: promise, resolve, reject, codec: new SecureMessageCodec(),
       pending: new Map(), lastReceived: now, lastSent: now, controlMax: CONTROL_MAX, relayMax: RELAY_MAX,
-      negotiateTimeoutMs: 8_000, incoming: 0, outgoing: 0,
+      negotiateTimeoutMs: strategy === "rtc" ? this.directNegotiateTimeoutMs : 8_000, incoming: 0, outgoing: 0,
       connectedAt: null, sentBytes: 0, receivedBytes: 0, relaySentBytes: 0, relayReceivedBytes: 0,
       earlyCiphertexts: [], earlyCiphertextBytes: 0, sendChain: Promise.resolve(),
-      handshakeTimer: setTimeout(() => this.fail(
-        connection,
-        strategy === "rtc" && connection.phase !== "handshake"
-          ? new FallbackToRelayError()
-          : new RelayError("RELAY_TIMEOUT", "Relay handshake timed out"),
-      ), 15_000),
+      supersededConnectionIds: new Set(),
+      handshakeTimer: setTimeout(() => this.fail(connection, new RelayError("RELAY_TIMEOUT", "Relay handshake timed out")), 15_000),
       watchdog: setInterval(() => this.guard(connection, () => {
         const current = performance.now();
         if (current - connection.lastReceived >= WATCHDOG_MS) throw disconnected();
@@ -264,17 +274,17 @@ export class RelayTransport {
       this.send(connection, "hello", {
         role: "client", deviceId: this.identity.deviceId, accessToken: this.identity.accessToken,
         protocols: [1],
-        capabilities: strategy === "rtc"
-          ? ["transport.lan", "transport.p2p", "transport.relay"]
-          : ["transport.relay"],
+        capabilities: strategy === "rtc" ? ["transport.lan", "transport.p2p", "transport.turn", "transport.relay"]
+          : strategy === "turn" ? ["transport.turn", "transport.relay"] : ["transport.relay"],
       });
     }));
-    socket.addEventListener("message", event => this.guard(connection, () => this.receive(connection, (event as MessageEvent).data)));
-    socket.addEventListener("error", () => this.fail(connection, strategy === "rtc" && connection.phase !== "ready" ? new FallbackToRelayError() : disconnected()));
+    socket.addEventListener("message", event => this.guard(connection, () => this.receive(connection, (event as MessageEvent).data, negotiation)));
+    socket.addEventListener("error", () => this.fail(connection, disconnected()));
     socket.addEventListener("close", ev => {
-      const closeCode = typeof (ev as CloseEvent)?.code === "number" ? (ev as CloseEvent).code : 0;
+      if (this.current !== connection) return;
+      const closeCode = (ev as CloseEvent).code;
       if (closeCode === 4001 || closeCode === 4002 || closeCode === 4004) this.needsTokenRefresh = true;
-      this.fail(connection, strategy === "rtc" && connection.phase !== "ready" ? new FallbackToRelayError() : disconnected());
+      this.fail(connection, disconnected());
     });
     return promise;
   }
@@ -405,6 +415,50 @@ export class RelayTransport {
     catch (error) { this.fail(connection, error); }
   }
 
+  private armHandshake(connection: Connection, delayMs: number, onTimeout: () => void) {
+    clearTimeout(connection.handshakeTimer);
+    connection.handshakeTimer = setTimeout(() => this.guard(connection, onTimeout), delayMs);
+  }
+
+  private fallbackToRelay(connection: Connection, reason: unknown) {
+    if (this.current !== connection || connection.strategy !== "rtc") return;
+    if (this.closed || connection.phase === "ready" || connection.socket.readyState !== 1) {
+      this.fail(connection, reason);
+      return;
+    }
+    const oldId = connection.connectionId;
+    if (oldId) {
+      const superseded = connection.supersededConnectionIds;
+      superseded.add(oldId);
+      if (superseded.size > 16) superseded.delete(superseded.values().next().value!);
+    }
+    const rtc = connection.rtc;
+    connection.strategy = "relay";
+    connection.phase = "connecting";
+    connection.rtc = undefined;
+    connection.abort.abort();
+    connection.abort = new AbortController();
+    rtc?.close();
+    connection.noise?.destroy();
+    connection.noise = undefined;
+    connection.connectionId = undefined;
+    connection.transport = undefined;
+    connection.codec.clear();
+    connection.incoming = 0;
+    connection.outgoing = 0;
+    connection.earlyCiphertexts.length = 0;
+    connection.earlyCiphertextBytes = 0;
+    this.armHandshake(connection, 15_000, () => {
+      this.fail(connection, new RelayError("RELAY_TIMEOUT", "Relay handshake timed out"));
+    });
+    this.guard(connection, () => this.requestLink(connection, ["relay"]));
+  }
+
+  private requestLink(connection: Connection, preferredTransports: string[]) {
+    connection.phase = "connecting";
+    this.send(connection, "connect.request", { hostDeviceId: this.peer.hostDeviceId, preferredTransports });
+  }
+
   private fail(connection: Connection, reason: unknown) {
     if (this.current !== connection) return;
     this.current = undefined;
@@ -430,8 +484,9 @@ export class RelayTransport {
   private send(connection: Connection, type: string, payload: unknown) {
     const text = envelope(type, payload);
     const length = utf8(text).length;
+    if (connection.socket.readyState !== 1) throw disconnected();
     if (length > (type === "relay" ? connection.relayMax : connection.controlMax) ||
-        connection.socket.readyState !== 1 || connection.socket.bufferedAmount + length > 8 * 1024 * 1024) {
+        connection.socket.bufferedAmount + length > 8 * 1024 * 1024) {
       throw new Error("Relay send limit exceeded");
     }
     connection.lastSent = performance.now();
@@ -441,7 +496,8 @@ export class RelayTransport {
       connection.relaySentBytes += length;
       this.sessionRelayBytes += length;
     }
-    connection.socket.send(text);
+    try { connection.socket.send(text); }
+    catch { throw disconnected(); }
   }
 
   private startNoiseHandshake(connection: Connection, transport: TransportMode) {
@@ -453,11 +509,16 @@ export class RelayTransport {
       prologue: noisePrologue(connection.connectionId!, this.peer.hostDeviceId, this.identity.deviceId),
     });
     connection.phase = "handshake";
+    this.armHandshake(connection, 15_000, () => {
+      const error = new RelayError("RELAY_TIMEOUT", "Noise handshake timed out");
+      if (connection.strategy === "rtc") this.fallbackToRelay(connection, error);
+      else this.fail(connection, error);
+    });
     this.send(connection, "transport.selected", { ...this.target(connection), transport });
     this.send(connection, "secure.handshake", { ...this.target(connection), step: 1, data: base64url(connection.noise.writeHandshake()) });
   }
 
-  private async fetchStunServers(connection: Connection): Promise<RTCIceServer[]> {
+  private async fetchIceServers(connection: Connection, turn: boolean): Promise<RTCIceServer[]> {
     if (!this.fetcher || !connection.connectionId) return [];
     const url = new URL("/api/v1/turn/credentials", this.httpBaseUrl);
     url.searchParams.set("connection_id", connection.connectionId);
@@ -480,49 +541,74 @@ export class RelayTransport {
       if (!entry || typeof entry !== "object") continue;
       const rawUrls = (entry as { urls?: unknown }).urls;
       const list = typeof rawUrls === "string" ? [rawUrls] : Array.isArray(rawUrls) ? rawUrls.filter((u): u is string => typeof u === "string") : [];
-      const stun = list.filter(u => u.startsWith("stun:") || u.startsWith("stuns:"));
-      if (stun.length > 0) servers.push({ urls: stun });
+      const urls = turn
+        ? list.filter(url => url.startsWith("turn:") || url.startsWith("turns:"))
+        : list.filter(url => url.startsWith("stun:") || url.startsWith("stuns:"));
+      if (!urls.length) continue;
+      if (!turn) {
+        servers.push({ urls });
+      } else {
+        const { username, credential } = entry as { username?: unknown; credential?: unknown };
+        if (typeof username === "string" && username && typeof credential === "string" && credential) {
+          servers.push({ urls, username, credential });
+        }
+      }
     }
     return servers;
   }
 
-  private async negotiateRtc(connection: Connection) {
-    const iceServers = await this.fetchStunServers(connection);
-    if (this.current !== connection || connection.abort.signal.aborted) return;
-    const timeoutMs = iceServers.length === 0 ? Math.min(3_500, connection.negotiateTimeoutMs) : connection.negotiateTimeoutMs;
+  private async negotiateRtc(connection: Connection, signal: AbortSignal) {
+    const turn = connection.strategy === "turn";
+    const isCurrent = () => this.current === connection && !signal.aborted;
+    const iceServers = await this.fetchIceServers(connection, turn);
+    if (!isCurrent()) return;
+    if (turn && !iceServers.length) throw new RelayError("TURN_UNAVAILABLE", "TURN credentials are unavailable");
     const rtc = new BrowserRtcClient({
       iceServers,
-      negotiateTimeoutMs: timeoutMs,
+      turnOnly: turn,
+      negotiateTimeoutMs: connection.negotiateTimeoutMs,
       peerFactory: this.peerFactory,
-      onSignal: sig => this.guard(connection, () => {
-        if (sig.type === "offer") {
-          this.send(connection, "signal.offer", { ...this.target(connection), sdp: sig.sdp });
-        } else {
-          this.send(connection, "signal.ice", { ...this.target(connection), candidate: sig.candidate });
-        }
-      }),
-      onMessage: bytes => this.guard(connection, () => {
-        connection.lastReceived = performance.now();
-        if (connection.phase === "ready") {
-          this.handleEncryptedBytes(connection, bytes, false);
-          return;
-        }
-        if (connection.phase === "handshake"
-            && connection.earlyCiphertexts.length < MAX_EARLY_CIPHERTEXTS
-            && connection.earlyCiphertextBytes + bytes.length <= MAX_EARLY_CIPHERTEXT_BYTES) {
-          connection.earlyCiphertexts.push(bytes);
-          connection.earlyCiphertextBytes += bytes.length;
-        }
-      }),
+      onSignal: sig => {
+        if (!isCurrent()) return;
+        this.guard(connection, () => {
+          if (sig.type === "offer") {
+            this.send(connection, "signal.offer", { ...this.target(connection), sdp: sig.sdp });
+          } else {
+            this.send(connection, "signal.ice", { ...this.target(connection), candidate: sig.candidate });
+          }
+        });
+      },
+      onMessage: bytes => {
+        if (!isCurrent()) return;
+        this.guard(connection, () => {
+          connection.lastReceived = performance.now();
+          if (connection.phase === "ready") {
+            this.handleEncryptedBytes(connection, bytes, false);
+          } else if (connection.phase === "handshake"
+              && connection.earlyCiphertexts.length < MAX_EARLY_CIPHERTEXTS
+              && connection.earlyCiphertextBytes + bytes.length <= MAX_EARLY_CIPHERTEXT_BYTES) {
+            connection.earlyCiphertexts.push(bytes);
+            connection.earlyCiphertextBytes += bytes.length;
+          }
+        });
+      },
       onClose: () => {
-        this.fail(connection, connection.phase === "ready" ? disconnected() : new FallbackToRelayError());
+        if (isCurrent()) this.rtcFailed(connection, disconnected());
       },
     });
     connection.rtc = rtc;
-    const selected = await rtc.connect(connection.abort.signal);
-    if (this.current !== connection || connection.abort.signal.aborted) return;
-    if (selected !== "lan" && selected !== "p2p") throw new FallbackToRelayError();
+    const selected = await rtc.connect(signal);
+    if (!isCurrent()) return;
+    if (turn ? selected !== "turn" : selected !== "lan" && selected !== "p2p") throw new FallbackToRelayError();
     this.startNoiseHandshake(connection, selected);
+  }
+
+  private rtcFailed(connection: Connection, reason: unknown) {
+    if (connection.strategy === "rtc" && connection.phase !== "ready") {
+      this.fallbackToRelay(connection, new FallbackToRelayError());
+    } else {
+      this.fail(connection, reason);
+    }
   }
 
   private handleEncryptedBytes(connection: Connection, ciphertext: Uint8Array, isRelay: boolean) {
@@ -536,12 +622,15 @@ export class RelayTransport {
     if (message) this.receiveRPC(connection, message);
   }
 
-  private receive(connection: Connection, data: unknown) {
+  private receive(connection: Connection, data: unknown, negotiation: { turnAdvertised: boolean }) {
     if (typeof data !== "string" || data.length > connection.relayMax) throw new Error("Invalid Relay frame");
     const bytes = utf8(data);
     if (bytes.length > connection.relayMax) throw new Error("Relay frame too large");
     const { type, payload } = readEnvelope(bytes);
     if (type !== "relay" && bytes.length > connection.controlMax) throw new Error("Control frame too large");
+    const staleId = typeof payload.connectionId === "string" ? payload.connectionId : undefined;
+    if (staleId && staleId !== connection.connectionId && connection.supersededConnectionIds.has(staleId) &&
+        ["signal.offer", "signal.answer", "signal.ice", "connect.rejected", "error", "transport.selected", "secure.handshake"].includes(type)) return;
     connection.lastReceived = performance.now();
     switch (type) {
       case "hello.ack": {
@@ -551,27 +640,38 @@ export class RelayTransport {
         }
         connection.controlMax = integer(payload.maxControlFrameBytes, 1, CONTROL_MAX);
         connection.relayMax = integer(payload.maxRelayFrameBytes, 1, RELAY_MAX);
+        const turnAvailable = capabilities.includes("transport.turn") && payload.webrtcEnabled !== false;
+        negotiation.turnAdvertised ||= turnAvailable;
         if (connection.strategy === "rtc") {
           const rtcTransports = ["lan", "p2p"].filter(t => capabilities.includes("transport." + t));
-          if (payload.webrtcEnabled === false || rtcTransports.length === 0) throw new FallbackToRelayError();
-          if (typeof payload.webrtcFallbackTimeoutMs === "number" && Number.isSafeInteger(payload.webrtcFallbackTimeoutMs) && payload.webrtcFallbackTimeoutMs > 0) {
-            connection.negotiateTimeoutMs = Math.min(10_000, Math.max(4_000, payload.webrtcFallbackTimeoutMs));
+          if (payload.webrtcEnabled === false || rtcTransports.length === 0) {
+            this.fallbackToRelay(connection, new FallbackToRelayError());
+          } else {
+            this.requestLink(connection, [...rtcTransports, "relay"]);
           }
-          connection.phase = "connecting";
-          this.send(connection, "connect.request", { hostDeviceId: this.peer.hostDeviceId, preferredTransports: [...rtcTransports, "relay"] });
+        } else if (connection.strategy === "turn") {
+          if (!turnAvailable) throw new RelayError("TURN_UNAVAILABLE", "TURN is unavailable");
+          const advertised = payload.webrtcFallbackTimeoutMs;
+          if (typeof advertised === "number" && Number.isSafeInteger(advertised) && advertised > 0) {
+            connection.negotiateTimeoutMs = Math.min(10_000, Math.max(4_000, advertised));
+          }
+          this.requestLink(connection, ["turn", "relay"]);
         } else {
-          connection.phase = "connecting";
-          this.send(connection, "connect.request", { hostDeviceId: this.peer.hostDeviceId, preferredTransports: ["relay"] });
+          this.requestLink(connection, ["relay"]);
         }
         break;
       }
       case "connect.accepted":
         if (connection.phase !== "connecting" || payload.relayEndpoint != null) throw new Error("Unexpected Relay connection");
         connection.connectionId = string(payload.connectionId);
-        if (connection.strategy === "rtc") {
+        if (connection.strategy !== "relay") {
           connection.phase = "rtc";
-          void this.negotiateRtc(connection).catch(() => {
-            this.fail(connection, new FallbackToRelayError());
+          const signal = connection.abort.signal;
+          this.armHandshake(connection, connection.negotiateTimeoutMs, () => {
+            if (!signal.aborted) this.rtcFailed(connection, new RelayError("RELAY_TIMEOUT", "ICE negotiation timed out"));
+          });
+          void this.negotiateRtc(connection, signal).catch(error => {
+            if (!signal.aborted) this.rtcFailed(connection, error);
           });
         } else {
           this.startNoiseHandshake(connection, "relay");
@@ -580,8 +680,9 @@ export class RelayTransport {
       case "signal.answer":
         this.validateTarget(connection, payload);
         if (connection.rtc && typeof payload.sdp === "string") {
-          void connection.rtc.handleAnswer(payload.sdp).catch(() => {
-            this.fail(connection, new FallbackToRelayError());
+          const rtc = connection.rtc;
+          void rtc.handleAnswer(payload.sdp).catch(error => {
+            if (this.current === connection && connection.rtc === rtc) this.rtcFailed(connection, error);
           });
         }
         break;
@@ -594,16 +695,16 @@ export class RelayTransport {
       case "secure.handshake": {
         this.validateTarget(connection, payload);
         if (connection.phase !== "handshake" || payload.step !== 2) throw new Error("Unexpected Noise handshake");
-    connection.noise!.readHandshake(unbase64url(string(payload.data)));
-    connection.phase = "ready";
-    connection.connectedAt = Date.now();
-    this.lastMode = connection.transport ?? "relay";
-    clearTimeout(connection.handshakeTimer);
-    const buffered = connection.earlyCiphertexts.splice(0, connection.earlyCiphertexts.length);
-    connection.earlyCiphertextBytes = 0;
-    for (const pkt of buffered) this.handleEncryptedBytes(connection, pkt, false);
-    this.emitStats();
-    connection.resolve(connection.epoch);
+        connection.noise!.readHandshake(unbase64url(string(payload.data)));
+        connection.phase = "ready";
+        connection.connectedAt = Date.now();
+        this.lastMode = connection.transport ?? "relay";
+        clearTimeout(connection.handshakeTimer);
+        const buffered = connection.earlyCiphertexts.splice(0, connection.earlyCiphertexts.length);
+        connection.earlyCiphertextBytes = 0;
+        for (const pkt of buffered) this.handleEncryptedBytes(connection, pkt, false);
+        this.emitStats();
+        connection.resolve(connection.epoch);
         break;
       }
       case "relay": {
@@ -633,6 +734,11 @@ export class RelayTransport {
       case "error": {
         const err = relayError(payload);
         if (AUTH_REFRESH_CODES.has(err.code)) this.needsTokenRefresh = true;
+        if (connection.strategy === "rtc" && connection.phase !== "ready" && canFallback(err) &&
+            (!staleId || staleId === connection.connectionId)) {
+          this.fallbackToRelay(connection, err);
+          return;
+        }
         throw err;
       }
       default: throw new Error("Unexpected Relay envelope");

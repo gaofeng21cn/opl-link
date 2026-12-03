@@ -105,6 +105,7 @@ public actor LinkAPI {
     }
     public func transportEvidence() async -> RemoteTransportEvidence? { await relay?.transportEvidence() }
     public func transportUsageSample() async -> TransportUsageSample? { await relay?.transportUsageSample() }
+    public func resumeTransportIfNeeded() async throws { try await relay?.resumeFromBackground() }
     public func enroll(token: String, deviceName: String) async throws {
         guard !closed else { throw LinkError.disconnected }
         guard let accounts else { throw LinkError.invalidPairingLink }
