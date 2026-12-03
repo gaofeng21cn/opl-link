@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <rect width="64" height="64" rx="16" fill="#F3F5FA"/>
-  <g transform="rotate(-42 32 32)" stroke="#1E2533" stroke-width="5.2" stroke-linecap="round">
+  <rect width="64" height="64" rx="16" fill="#F5F6F8"/>
+  <g transform="rotate(-42 32 32)" stroke="#181A20" stroke-width="5.2" stroke-linecap="round">
     <rect x="11" y="21" width="25" height="22" rx="11"/>
-    <rect x="28" y="21" width="25" height="22" rx="11" stroke="#4C65AD"/>
+    <rect x="28" y="21" width="25" height="22" rx="11" stroke="#2F63E0"/>
   </g>
 </svg>

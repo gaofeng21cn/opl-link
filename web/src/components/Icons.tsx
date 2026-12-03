@@ -13,12 +13,28 @@ function Svg({ className, children }: { className?: string; children: ReactNode 
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth={1.7}
+      strokeWidth={1.5}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
     >
       {children}
+    </svg>
+  );
+}
+
+export function IconBrandMark({ className }: IconProps) {
+  return (
+    <svg
+      className={className ? `brand-mark-svg ${className}` : "brand-mark-svg"}
+      viewBox="0 0 64 64"
+      fill="none"
+      aria-hidden="true"
+    >
+      <g transform="rotate(-42 32 32)" strokeWidth="5.2" strokeLinecap="round">
+        <rect x="11" y="21" width="25" height="22" rx="11" stroke="currentColor" />
+        <rect x="28" y="21" width="25" height="22" rx="11" stroke="var(--accent)" />
+      </g>
     </svg>
   );
 }

@@ -168,11 +168,11 @@ export function WorkspaceInspector({
 
       <div className="inspector-body scroller">
         {!threadId ? (
-          <p className="conv-subtitle">先打开一条对话以查看关联工作区。</p>
+          <p className="inspector-empty">先打开一条对话以查看关联工作区。</p>
         ) : (
           <>
             {error && <div className="error-banner" role="alert">{error}</div>}
-            {busy && <p className="conv-subtitle">正在同步工作区…</p>}
+            {busy && <p className="inspector-empty">正在同步工作区…</p>}
 
             {tab === "files" && (
               selectedFile ? (
@@ -198,7 +198,7 @@ export function WorkspaceInspector({
                   <strong className="inspector-filepath">{selectedFile.relativePath}</strong>
                   {selectedFile.binary ? (
                     <div className="binary-file-notice">
-                      <p className="conv-subtitle">二进制文件暂不提供文本预览，可直接下载到本地查看。</p>
+                      <p className="inspector-empty">二进制文件暂不提供文本预览，可直接下载到本地查看。</p>
                       <button
                         type="button"
                         className="btn btn-sm btn-primary"
@@ -216,7 +216,7 @@ export function WorkspaceInspector({
                   ) : (
                     <pre className="code-pre scroller">{selectedFile.content}</pre>
                   )}
-                  {selectedFile.truncated && <p className="conv-subtitle">内容已按传输上限截断展示。</p>}
+                  {selectedFile.truncated && <p className="inspector-empty">内容已按传输上限截断展示。</p>}
                 </>
               ) : (
                 <>
@@ -226,7 +226,7 @@ export function WorkspaceInspector({
                       <span>返回上级（{currentPath}）</span>
                     </button>
                   )}
-                  {entries.length === 0 && !busy && <p className="conv-subtitle">目录为空</p>}
+                  {entries.length === 0 && !busy && <p className="inspector-empty">目录为空</p>}
                   {entries.map(entry => (
                     <button
                       key={entry.relativePath}
@@ -241,8 +241,12 @@ export function WorkspaceInspector({
                         {entry.kind === "directory" ? <IconFolder className="file-icon" /> : <IconFile className="file-icon muted-icon" />}
                         <span className="file-row-name">{entry.name}</span>
                       </span>
-                      <span className="conv-subtitle tabular">
-                        {entry.kind === "file" && entry.sizeBytes !== undefined ? formatByteSize(entry.sizeBytes) : <IconChevronRight />}
+                      <span className="thread-item-trailing">
+                        {entry.kind === "file" && entry.sizeBytes !== undefined ? (
+                          <span className="thread-item-time tabular">{formatByteSize(entry.sizeBytes)}</span>
+                        ) : (
+                          <IconChevronRight className="muted-icon" />
+                        )}
                       </span>
                     </button>
                   ))}
@@ -252,12 +256,12 @@ export function WorkspaceInspector({
 
             {tab === "git" && git && (
               git.status === "unavailable" ? (
-                <p className="conv-subtitle">{git.reason || "当前目录不是 Git 仓库"}</p>
+                <p className="inspector-empty">{git.reason || "当前目录不是 Git 仓库"}</p>
               ) : (
                 <>
                   <div className="inspector-bar">
                     <span className="badge badge-accent">分支：{git.branch}</span>
-                    <span className="conv-subtitle tabular">{git.files.length} 处改动</span>
+                    <span className="inspector-empty tabular">{git.files.length} 处改动</span>
                   </div>
                   {git.files.map(f => {
                     const isDeleted = f.index === "D" || f.workingTree === "D";
@@ -299,7 +303,7 @@ export function WorkspaceInspector({
 
             {tab === "artifacts" && (
               artifacts.length === 0 ? (
-                <p className="conv-subtitle">当前对话暂未记录修改或引用文件。</p>
+                <p className="inspector-empty">当前对话暂未记录修改或引用文件。</p>
               ) : (
                 artifacts.map(art => (
                   <button

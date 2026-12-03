@@ -9,9 +9,9 @@ import { ConfirmActionDialog } from "./components/ConfirmActionDialog.tsx";
 import { Composer, type ProjectDirectoryOption } from "./components/Composer.tsx";
 import { ConnectionStatusPopover } from "./components/ConnectionStatusPopover.tsx";
 import {
-  IconArchive, IconArrowDown, IconCheck, IconChevronDown, IconChevronRight, IconFile, IconFolder, IconFolderOpen,
-  IconInbox, IconLogOut, IconMenu, IconMonitor, IconPanelRight, IconPencil, IconPlus, IconRefresh, IconSearch,
-  IconShieldLock, IconSparkles, IconSquarePen, IconX,
+  IconArchive, IconArrowDown, IconBrandMark, IconCheck, IconChevronDown, IconChevronRight, IconFile, IconFolder,
+  IconFolderOpen, IconInbox, IconLogOut, IconMenu, IconMonitor, IconPanelRight, IconPencil, IconPlus, IconRefresh,
+  IconSearch, IconShieldLock, IconSparkles, IconSquarePen, IconX,
 } from "./components/Icons.tsx";
 import { MarkdownView } from "./components/MarkdownView.tsx";
 import { RemoteCockpit } from "./components/RemoteCockpit.tsx";
@@ -241,7 +241,12 @@ export default function App() {
   const [inspectorTab, setInspectorTab] = useState<InspectorTabKey>("files");
   const [isCompactViewport, setIsCompactViewport] = useState(() => (
     typeof window !== "undefined" && typeof window.matchMedia === "function"
-      ? window.matchMedia("(max-width: 960px)").matches
+      ? window.matchMedia("(max-width: 840px)").matches
+      : false
+  ));
+  const [isOverlayInspectorViewport, setIsOverlayInspectorViewport] = useState(() => (
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(max-width: 1120px)").matches
       : false
   ));
   const [reconnectNonce, setReconnectNonce] = useState(0);
@@ -1023,19 +1028,29 @@ export default function App() {
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const mq = window.matchMedia("(max-width: 960px)");
-    const sync = () => setIsCompactViewport(mq.matches);
+    const mqSidebar = window.matchMedia("(max-width: 840px)");
+    const mqInspector = window.matchMedia("(max-width: 1120px)");
+    const sync = () => {
+      setIsCompactViewport(mqSidebar.matches);
+      setIsOverlayInspectorViewport(mqInspector.matches);
+    };
     sync();
-    mq.addEventListener("change", sync);
-    return () => mq.removeEventListener("change", sync);
+    mqSidebar.addEventListener("change", sync);
+    mqInspector.addEventListener("change", sync);
+    return () => {
+      mqSidebar.removeEventListener("change", sync);
+      mqInspector.removeEventListener("change", sync);
+    };
   }, []);
 
   useEffect(() => {
     const inspectorActive = inspectorOpen && Boolean(threadSnapshot);
     if (sidebarRef.current) sidebarRef.current.inert = isCompactViewport && !sidebarOpen;
     if (inspectorRef.current) inspectorRef.current.inert = !inspectorActive;
-    if (mainPaneRef.current) mainPaneRef.current.inert = isCompactViewport && (sidebarOpen || inspectorActive);
-  }, [isCompactViewport, sidebarOpen, inspectorOpen, threadSnapshot]);
+    if (mainPaneRef.current) {
+      mainPaneRef.current.inert = (isCompactViewport && sidebarOpen) || (isOverlayInspectorViewport && inspectorActive);
+    }
+  }, [isCompactViewport, isOverlayInspectorViewport, sidebarOpen, inspectorOpen, threadSnapshot]);
 
   const handleMessagesScroll = useCallback(() => {
     const el = messagesScrollRef.current;
@@ -1328,14 +1343,14 @@ export default function App() {
     <div className="workbench">
       <a href="#main-stage" className="skip-link visually-hidden">跳至主工作区</a>
       <div
-        className={`drawer-scrim${sidebarOpen || inspectorOpen ? " open" : ""}`}
+        className={`drawer-scrim${(isCompactViewport && sidebarOpen) || (isOverlayInspectorViewport && inspectorOpen && Boolean(threadSnapshot)) ? " open" : ""}`}
         onClick={() => { setSidebarOpen(false); setInspectorOpen(false); }}
       />
 
       <aside ref={sidebarRef} className={`sidebar${sidebarOpen ? " open" : ""}`} aria-label="项目与对话目录">
         <div className="sidebar-brand-bar">
           <div className="brand-chip">
-            <img src="/favicon.svg" width={20} height={20} alt="" />
+            <IconBrandMark className="brand-mark" />
             <span>OPL Link</span>
           </div>
 
@@ -1360,7 +1375,7 @@ export default function App() {
             id={hostPopId}
             ref={hostPopRef}
             popover="auto"
-            className="popover-panel popover-down"
+            className="popover-panel popover-down popover-end"
           >
             <div className="popover-heading">切换在线电脑</div>
             {hosts.length === 0 ? (
@@ -1494,13 +1509,14 @@ export default function App() {
             groups.map(group => {
               const collapsed = Boolean(collapsedGroups[group.key]);
               const sectionClass = `group-section${group.isProjectless ? " is-projectless" : ""}${group.isSecondary ? " is-secondary" : ""}`;
+              const canCreateInGroup = !group.isProjectless && !group.isSecondary && Boolean(group.path);
               const groupPendingCount = group.items.reduce(
                 (sum, entry) => sum + (pendingCountByThread.get(entry.id) ?? 0),
                 0,
               );
               return (
                 <section key={group.key} className={sectionClass}>
-                  <div className="group-header-row">
+                  <div className={`group-header-row${canCreateInGroup ? " can-create" : ""}`}>
                     <button
                       type="button"
                       className="group-toggle"
@@ -1530,7 +1546,7 @@ export default function App() {
                         <span className="group-count tabular">{group.items.length}</span>
                       </span>
                     </button>
-                    {!group.isProjectless && !group.isSecondary && group.path && (
+                    {canCreateInGroup && (
                       <button
                         type="button"
                         className="group-new-btn"
@@ -1551,12 +1567,13 @@ export default function App() {
                         const selected = selectedThreadId === item.id;
                         const archivable = Boolean(api) && canArchiveThread(item, harnesses);
                         const renamable = Boolean(api) && canRenameThread(item, harnesses);
+                        const hasActions = renamable || archivable;
                         const sourceBadge = threadSourceBadge(item, harnessFilter);
                         const threadPendingCount = pendingCountByThread.get(item.id) ?? 0;
                         return (
                           <div
                             key={`${item.harnessId}:${item.id}`}
-                            className={`thread-row${selected ? " selected" : ""}`}
+                            className={`thread-row${selected ? " selected" : ""}${hasActions ? " has-actions" : ""}`}
                           >
                             <button
                               type="button"
@@ -1572,36 +1589,40 @@ export default function App() {
                                 <span className="thread-item-time tabular">{formatRelativeTime(item.updatedAt)}</span>
                               </span>
                             </button>
-                            {renamable && (
-                              <button
-                                type="button"
-                                className="thread-action-btn"
-                                aria-label={`重命名对话：${display.title}`}
-                                title={`重命名对话：${display.title}`}
-                                disabled={!activeHostOnline || connectionState !== "connected"}
-                                onClick={e => {
-                                  e.stopPropagation();
-                                  setRenameError(null);
-                                  setRenamingThread(item);
-                                }}
-                              >
-                                <IconPencil />
-                              </button>
-                            )}
-                            {archivable && (
-                              <button
-                                type="button"
-                                className="thread-archive-btn"
-                                aria-label={(item.archived ? "恢复对话" : "归档对话") + "：" + display.title}
-                                title={(item.archived ? "恢复对话" : "归档对话") + "：" + display.title}
-                                disabled={archivingThreadId === item.id || !activeHostOnline || connectionState !== "connected"}
-                                onClick={e => {
-                                  e.stopPropagation();
-                                  void handleArchiveThread(item);
-                                }}
-                              >
-                                <IconArchive />
-                              </button>
+                            {hasActions && (
+                              <span className="thread-row-actions">
+                                {renamable && (
+                                  <button
+                                    type="button"
+                                    className="thread-action-btn"
+                                    aria-label={`重命名对话：${display.title}`}
+                                    title={`重命名对话：${display.title}`}
+                                    disabled={!activeHostOnline || connectionState !== "connected"}
+                                    onClick={e => {
+                                      e.stopPropagation();
+                                      setRenameError(null);
+                                      setRenamingThread(item);
+                                    }}
+                                  >
+                                    <IconPencil />
+                                  </button>
+                                )}
+                                {archivable && (
+                                  <button
+                                    type="button"
+                                    className="thread-archive-btn"
+                                    aria-label={(item.archived ? "恢复对话" : "归档对话") + "：" + display.title}
+                                    title={(item.archived ? "恢复对话" : "归档对话") + "：" + display.title}
+                                    disabled={archivingThreadId === item.id || !activeHostOnline || connectionState !== "connected"}
+                                    onClick={e => {
+                                      e.stopPropagation();
+                                      void handleArchiveThread(item);
+                                    }}
+                                  >
+                                    <IconArchive />
+                                  </button>
+                                )}
+                              </span>
                             )}
                           </div>
                         );
@@ -1645,8 +1666,8 @@ export default function App() {
               <IconMenu />
             </button>
             <div className="conv-title-wrap">
-              <h1 className="conv-title">{threadSnapshot ? displayConvTitle : activeHost ? activeHostLabel : "OPL Link"}</h1>
-              <p className="conv-subtitle">
+              <h1 className="conv-title">{threadSnapshot ? displayConvTitle : activeHost ? "远程工作台" : "OPL Link"}</h1>
+              <p className="conv-subtitle" title={threadSnapshot ? undefined : effectiveNewCwd || undefined}>
                 {threadSnapshot
                   ? [
                       activeHostLabel,
@@ -1655,7 +1676,7 @@ export default function App() {
                         + (isReadOnlyThread ? "（只读）" : ""),
                     ].filter(Boolean).join(" · ")
                   : activeHost
-                    ? (effectiveNewCwd ? `默认目录 · ${effectiveNewCwd}` : "远程指挥舱")
+                    ? ([activeHostLabel, effectiveWorkspaceName].filter(Boolean).join(" · ") || "远程指挥舱")
                     : "等待电脑端 OPL Link 上线"}
               </p>
             </div>

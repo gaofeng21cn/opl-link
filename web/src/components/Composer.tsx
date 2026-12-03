@@ -5,7 +5,7 @@ import {
   resolveEffortChoices, supportsHarnessModels, type ModelChoice,
 } from "../ui-helpers.ts";
 import {
-  IconArrowUp, IconBrain, IconCheck, IconChevronDown, IconCpu, IconEye, IconFolder, IconPaperclip, IconRefresh,
+  IconArrowUp, IconCheck, IconChevronDown, IconCpu, IconEye, IconFolder, IconPaperclip, IconRefresh,
   IconSliders, IconStop, IconTerminal, IconX,
 } from "./Icons.tsx";
 
@@ -88,11 +88,9 @@ export function Composer({
   const harnessPopId = `${uid}-harness`;
   const projectPopId = `${uid}-project`;
   const modelPopId = `${uid}-model`;
-  const effortPopId = `${uid}-effort`;
   const harnessPopRef = useRef<HTMLDivElement | null>(null);
   const projectPopRef = useRef<HTMLDivElement | null>(null);
   const modelPopRef = useRef<HTMLDivElement | null>(null);
-  const effortPopRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const popDirClass = mode === "centered" ? "popover-down" : "popover-up";
 
@@ -137,11 +135,17 @@ export function Composer({
   const effortInfo = resolveEffortChoices(models, selectedModel);
   const effortValid = Boolean(selectedEffort && effortInfo.efforts.some(e => e.value === selectedEffort));
   const activeEffortValue = effortValid ? selectedEffort : "";
-  const effortLabel = activeEffortValue
-    ? `思考 · ${formatEffortLabel(activeEffortValue)}`
+  const activeEffortText = activeEffortValue
+    ? formatEffortLabel(activeEffortValue)
     : effortInfo.defaultEffort
-      ? `思考 · ${formatEffortLabel(effortInfo.defaultEffort)}`
-      : "思考 · 默认";
+      ? formatEffortLabel(effortInfo.defaultEffort)
+      : "";
+  const modelButtonLabel = activeEffortText ? `${modelLabel} · ${activeEffortText}` : modelLabel;
+  const effortHeadSummary = activeEffortValue
+    ? formatEffortLabel(activeEffortValue)
+    : effortInfo.defaultEffort
+      ? `默认 (${formatEffortLabel(effortInfo.defaultEffort)})`
+      : "默认";
 
   const harnessDisplayName = (h: Pick<HarnessDescriptor, "id" | "name"> | null | undefined) => {
     if (!h) return "电脑引擎";
@@ -215,7 +219,7 @@ export function Composer({
             <>
               <button
                 type="button"
-                className="tool-pill"
+                className="tool-btn"
                 popoverTarget={harnessPopId}
                 title="选择新建对话所使用的运行引擎"
               >
@@ -265,7 +269,7 @@ export function Composer({
             <>
               <button
                 type="button"
-                className={`tool-pill${selectedProjectPath ? " active" : ""}`}
+                className={`tool-btn${selectedProjectPath ? " is-custom" : ""}`}
                 popoverTarget={projectPopId}
                 title={`目标项目目录：${activeProject.path}`}
               >
@@ -305,125 +309,103 @@ export function Composer({
           )}
 
           {canPickModels ? (
-            <>
-              {models.length > 0 && (
-                <>
-                  <button
-                    type="button"
-                    className={`tool-pill${selectedModel ? " active" : ""}`}
-                    popoverTarget={modelPopId}
-                    title="选择 Codex 模型"
-                  >
-                    <IconCpu />
-                    <span className="tool-pill-label">{modelLabel}</span>
-                    <IconChevronDown className="tool-pill-caret" />
-                  </button>
-                  <div
-                    id={modelPopId}
-                    ref={modelPopRef}
-                    popover="auto"
-                    className={`popover-panel ${popDirClass}`}
-                  >
-                    <div className="popover-heading">Codex 模型</div>
-                    <button
-                      type="button"
-                      className={`popover-item${!selectedModel ? " selected" : ""}`}
-                      onClick={() => {
-                        onSelectModel("");
-                        hidePopoverSafe(modelPopRef.current);
-                      }}
-                    >
-                      <span className="popover-item-check">{!selectedModel ? <IconCheck /> : null}</span>
-                      <span className="popover-item-body">
-                        <span className="popover-item-title">沿用电脑默认</span>
-                        {defaultModel && <span className="popover-item-desc">当前默认：{defaultModel.label}</span>}
-                      </span>
-                    </button>
-                    {models.map(m => {
-                      const chosen = m.id === selectedModel;
-                      return (
-                        <button
-                          key={m.id}
-                          type="button"
-                          className={`popover-item${chosen ? " selected" : ""}`}
-                          onClick={() => {
-                            onSelectModel(m.id);
-                            hidePopoverSafe(modelPopRef.current);
-                          }}
-                        >
-                          <span className="popover-item-check">{chosen ? <IconCheck /> : null}</span>
-                          <span className="popover-item-body">
-                            <span className="popover-item-title">{m.label}</span>
-                            {m.isDefault && <span className="popover-item-desc">电脑端默认推荐</span>}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </>
-              )}
-
-              {effortInfo.efforts.length > 0 && (
-                <>
-                  <button
-                    type="button"
-                    className={`tool-pill${activeEffortValue ? " active" : ""}`}
-                    popoverTarget={effortPopId}
-                    title="调整 Codex 深度思考强度"
-                  >
-                    <IconBrain />
-                    <span className="tool-pill-label">{effortLabel}</span>
-                    <IconChevronDown className="tool-pill-caret" />
-                  </button>
-                  <div
-                    id={effortPopId}
-                    ref={effortPopRef}
-                    popover="auto"
-                    className={`popover-panel ${popDirClass}`}
-                  >
-                    <div className="popover-heading">深度思考</div>
-                    <button
-                      type="button"
-                      className={`popover-item${!activeEffortValue ? " selected" : ""}`}
-                      onClick={() => {
-                        onSelectEffort("");
-                        hidePopoverSafe(effortPopRef.current);
-                      }}
-                    >
-                      <span className="popover-item-check">{!activeEffortValue ? <IconCheck /> : null}</span>
-                      <span className="popover-item-body">
-                        <span className="popover-item-title">默认强度</span>
-                        {effortInfo.defaultEffort && (
-                          <span className="popover-item-desc">
-                            当前默认：{formatEffortLabel(effortInfo.defaultEffort)}
-                          </span>
-                        )}
-                      </span>
-                    </button>
-                    {effortInfo.efforts.map(ef => {
-                      const chosen = ef.value === activeEffortValue;
-                      return (
-                        <button
-                          key={ef.value}
-                          type="button"
-                          className={`popover-item${chosen ? " selected" : ""}`}
-                          onClick={() => {
-                            onSelectEffort(ef.value);
-                            hidePopoverSafe(effortPopRef.current);
-                          }}
-                        >
-                          <span className="popover-item-check">{chosen ? <IconCheck /> : null}</span>
-                          <span className="popover-item-body">
-                            <span className="popover-item-title">{ef.label}</span>
-                            {ef.description && <span className="popover-item-desc">{ef.description}</span>}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </>
-              )}
-            </>
+            (models.length > 0 || effortInfo.efforts.length > 0) && (
+              <>
+                <button
+                  type="button"
+                  className={`tool-btn${selectedModel || activeEffortValue ? " is-custom" : ""}`}
+                  popoverTarget={modelPopId}
+                  title="选择 Codex 模型与深度思考强度"
+                >
+                  <IconCpu />
+                  <span className="tool-pill-label">{modelButtonLabel}</span>
+                  <IconChevronDown className="tool-pill-caret" />
+                </button>
+                <div
+                  id={modelPopId}
+                  ref={modelPopRef}
+                  popover="auto"
+                  className={`popover-panel popover-model-panel ${popDirClass}`}
+                >
+                  {effortInfo.efforts.length > 0 && (
+                    <>
+                      <div className="model-effort-section">
+                        <div className="model-effort-head">
+                          <span>深度思考</span>
+                          <span>{effortHeadSummary}</span>
+                        </div>
+                        <div className="effort-rail" role="group" aria-label="深度思考强度">
+                          <button
+                            type="button"
+                            className={`effort-option${!activeEffortValue ? " active" : ""}`}
+                            aria-pressed={!activeEffortValue}
+                            title={effortInfo.defaultEffort ? `沿用默认强度（${formatEffortLabel(effortInfo.defaultEffort)}）` : "默认强度"}
+                            onClick={() => onSelectEffort("")}
+                          >
+                            默认
+                          </button>
+                          {effortInfo.efforts.map(ef => {
+                            const chosen = ef.value === activeEffortValue;
+                            return (
+                              <button
+                                key={ef.value}
+                                type="button"
+                                className={`effort-option${chosen ? " active" : ""}`}
+                                aria-pressed={chosen}
+                                title={ef.description || ef.label}
+                                onClick={() => onSelectEffort(ef.value)}
+                              >
+                                {ef.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                      {models.length > 0 && <hr className="popover-sep" />}
+                    </>
+                  )}
+                  {models.length > 0 && (
+                    <>
+                      <div className="popover-heading">Codex 模型</div>
+                      <button
+                        type="button"
+                        className={`popover-item${!selectedModel ? " selected" : ""}`}
+                        onClick={() => {
+                          onSelectModel("");
+                          hidePopoverSafe(modelPopRef.current);
+                        }}
+                      >
+                        <span className="popover-item-check">{!selectedModel ? <IconCheck /> : null}</span>
+                        <span className="popover-item-body">
+                          <span className="popover-item-title">沿用电脑默认</span>
+                          {defaultModel && <span className="popover-item-desc">当前默认：{defaultModel.label}</span>}
+                        </span>
+                      </button>
+                      {models.map(m => {
+                        const chosen = m.id === selectedModel;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            className={`popover-item${chosen ? " selected" : ""}`}
+                            onClick={() => {
+                              onSelectModel(m.id);
+                              hidePopoverSafe(modelPopRef.current);
+                            }}
+                          >
+                            <span className="popover-item-check">{chosen ? <IconCheck /> : null}</span>
+                            <span className="popover-item-body">
+                              <span className="popover-item-title">{m.label}</span>
+                              {m.isDefault && <span className="popover-item-desc">电脑端默认推荐</span>}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </>
+                  )}
+                </div>
+              </>
+            )
           ) : (
             <span
               className="tool-hint"
@@ -451,14 +433,15 @@ export function Composer({
               />
               <button
                 type="button"
-                className="tool-pill"
+                className={`tool-btn${attachments.length > 0 ? " active" : ""}`}
                 aria-label="添加附件"
                 title="添加文件附件（单文件不超过 10 MB）"
                 disabled={submitting || disabled}
                 onClick={() => fileInputRef.current?.click()}
               >
                 <IconPaperclip />
-                <span>附件{attachments.length > 0 ? ` (${attachments.length})` : ""}</span>
+                <span className="tool-attach-label">附件</span>
+                {attachments.length > 0 && <span className="tabular">({attachments.length})</span>}
               </button>
             </>
           )}

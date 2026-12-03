@@ -5,7 +5,7 @@ import {
   type CockpitPendingItem, type CockpitSummary,
 } from "../ui-helpers.ts";
 import type { ConnectionPhase } from "./ConnectionStatusPopover.tsx";
-import { IconActivity, IconChevronRight, IconRefresh, IconShieldLock } from "./Icons.tsx";
+import { IconActivity, IconBrandMark, IconChevronRight, IconRefresh, IconShieldLock } from "./Icons.tsx";
 
 interface RemoteCockpitProps {
   activeHostId: string | null;
@@ -51,11 +51,9 @@ export function RemoteCockpit({
   return (
     <div className="cockpit-stage">
       <div className="cockpit-hero">
-        <div className="cockpit-mark">
-          <img src="/favicon.svg" width={26} height={26} alt="" />
-        </div>
+        <IconBrandMark className="cockpit-mark-svg" />
         <div className="cockpit-hero-copy">
-          <h2 className="cockpit-title">{activeHostLabel ? `${activeHostLabel} · 远程工作台` : "接下来，做点什么？"}</h2>
+          <h2 className="cockpit-title">{activeHostLabel || "接下来，做点什么？"}</h2>
           <p className="cockpit-subtitle">
             {statusBits.length > 0 ? statusBits.join(" · ") : "查看待审批与进行中任务，或直接向电脑发起新任务"}
           </p>
@@ -141,6 +139,7 @@ export function RemoteCockpit({
                   <div className="cockpit-card-title">{display.title}</div>
                   <div className="cockpit-card-meta">
                     {project && <span>{project}</span>}
+                    {project && item.thread.updatedAt ? <span aria-hidden="true">·</span> : null}
                     {item.thread.updatedAt ? <span className="tabular">{formatRelativeTime(item.thread.updatedAt)}</span> : null}
                   </div>
                 </button>
@@ -174,7 +173,7 @@ export function RemoteCockpit({
                 >
                   <span className="cockpit-recent-main">
                     <span className="cockpit-recent-title">{display.title}</span>
-                    {project && <span className="cockpit-recent-project">{project}</span>}
+                    {project && <span className="cockpit-recent-project">· {project}</span>}
                   </span>
                   <span className="cockpit-recent-trailing">
                     {cliBadge && <span className="badge">{cliBadge}</span>}

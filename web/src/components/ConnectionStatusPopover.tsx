@@ -87,7 +87,7 @@ export function ConnectionStatusPopover({
         id={popId}
         ref={popRef}
         popover="auto"
-        className="popover-panel popover-down conn-popover"
+        className="popover-panel popover-down popover-end conn-popover"
       >
         <div className="conn-popover-head">
           <div className="conn-popover-title">连接与加密状态</div>
