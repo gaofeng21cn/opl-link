@@ -1,6 +1,7 @@
 import { WebSocket, type RawData } from 'ws';
 import type { Gateway } from '../vendor/dsh-remote/apps/server/src/gateway.js';
 import { createControlFrame, decodeControlFrame, MAX_CONTROL_FRAME_BYTES } from '../vendor/dsh-remote/packages/protocol/src/index.js';
+import { peerHeartbeatExpired } from './role-heartbeat.js';
 
 /**
  * Compose the pinned Gateway's public peer registry with its public WebSocket
@@ -34,6 +35,8 @@ export function requireHostGrant(gateway: Gateway, allowed: (clientId: string, h
           if (frame?.type === 'connect.request' && peer.role === 'client') {
             const hostId = (frame.payload as { hostDeviceId: string }).hostDeviceId;
             // Unknown/offline hosts retain the upstream HOST_OFFLINE response.
+            const host = gateway.peers.get(hostId);
+            if (host?.role === 'host' && peerHeartbeatExpired(host, Date.now())) gateway.disconnect(hostId, 'CONNECTION_FAILED');
             if (gateway.peers.has(hostId) && !allowed(deviceId, hostId)) {
               reject('MEMBERSHIP_REQUIRED');
               return;

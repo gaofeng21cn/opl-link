@@ -1,12 +1,37 @@
 import Foundation
 
+protocol RelaySocket: Sendable {
+    var state: URLSessionTask.State { get }
+    func resume()
+    func receive() async throws -> URLSessionWebSocketTask.Message
+    func send(_ message: URLSessionWebSocketTask.Message) async throws
+    func cancel(with closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?)
+}
+extension URLSessionWebSocketTask: RelaySocket {}
+
+protocol RelayRTC: AnyObject, Sendable {
+    var events: AsyncStream<NativeRTCConnection.Event> { get }
+    func connect(servers: [RTCIceServer], turnOnly: Bool, timeout: Double) async throws -> RTCSelectedPath
+    func answer(_ sdp: String)
+    func candidate(_ payload: JSONValue) throws
+    func send(_ bytes: Data) async throws
+    func selectedPath() async -> RTCSelectedPath?
+    func close()
+}
+extension NativeRTCConnection: RelayRTC {}
+
 /// DSH Remote v1 adaptive client. The scoped token authenticates transport;
 /// all HTTP business data, including the desktop claim, stays inside pinned IK.
 actor RelayTransport {
     private struct RTCUnavailable: Error {}
     private enum Attempt { case direct, turn, relay }
     private var attempt = Attempt.direct
-    private var rtc: NativeRTCConnection?
+    private var automatic = true
+    private var reusedForRelay = false
+    private var canTryTURN = false
+    private var linkRevision = 0
+    private var relayRequest: Task<Void, Never>?
+    private var rtc: (any RelayRTC)?
     private var rtcEvents: Task<Void, Never>?
     private var negotiation: Task<Void, Never>?
     private var negotiated: [String] = []
@@ -31,8 +56,9 @@ actor RelayTransport {
     }
     private let peer: RemotePeer
     private let accounts: RemoteAccountSession
-    private let session: URLSession
-    private var socket: URLSessionWebSocketTask?
+    private let makeSocket: @Sendable (URLRequest) -> any RelaySocket
+    private let makeRTC: @Sendable () -> any RelayRTC
+    private var socket: (any RelaySocket)?
     private var receiverTask: Task<Void, Never>?
     private var connectTask: Task<Void, Error>?
     private var isShutDown = false
@@ -51,37 +77,130 @@ actor RelayTransport {
     private var helloAcknowledged = false
     private var phase = "idle"
     private var pending: [String: Pending] = [:]
+    private let directNegotiateTimeoutSeconds: Double
+    private let noiseHandshakeTimeoutSeconds: Double
+    private struct Probe {
+        let nonce: String
+        let completion: CheckedContinuation<Void, Error>
+        let deadline: Task<Void, Never>
+        let send: Task<Void, Never>
+    }
+    private var probe: Probe?
+    private var resumeTask: Task<Void, Error>?
+    private var supersededConnectionIDs: [String] = []
 
-    init(peer: RemotePeer, accounts: RemoteAccountSession, session: URLSession) {
-        self.peer = peer; self.accounts = accounts; self.session = session
+    init(
+        peer: RemotePeer, accounts: RemoteAccountSession, session: URLSession,
+        directNegotiateTimeoutSeconds: Double = 2.5,
+        noiseHandshakeTimeoutSeconds: Double = 15,
+        socketFactory: (@Sendable (URLRequest) -> any RelaySocket)? = nil,
+        rtcFactory: @escaping @Sendable () -> any RelayRTC = { NativeRTCConnection() }
+    ) {
+        self.peer = peer; self.accounts = accounts
+        self.directNegotiateTimeoutSeconds = directNegotiateTimeoutSeconds.isFinite ? max(0, directNegotiateTimeoutSeconds) : 2.5
+        self.noiseHandshakeTimeoutSeconds = noiseHandshakeTimeoutSeconds.isFinite ? max(0, noiseHandshakeTimeoutSeconds) : 15
+        self.makeRTC = rtcFactory
+        self.makeSocket = socketFactory ?? { request in
+            let socket = session.webSocketTask(with: request)
+            socket.maximumMessageSize = 1024 * 1024
+            return socket
+        }
     }
     func connect() async throws {
+        if let resumeTask { return try await resumeTask.value }
+        try await connectIfNeeded()
+    }
+    private func connectIfNeeded() async throws {
         guard !isShutDown else { throw LinkError.disconnected }
-        if noise?.complete == true, socket != nil { return }
         if let connectTask { return try await connectTask.value }
+        if phase == "ready", socket?.state == .running { return }
         let task = Task { try await self.open() }; connectTask = task
-        do { try await task.value; connectTask = nil }
-        catch { connectTask = nil; throw error }
+        defer { connectTask = nil }
+        try await task.value
+    }
+    func resumeFromBackground(pingTimeoutSeconds: Double = 1.0) async throws {
+        guard !isShutDown else { throw LinkError.disconnected }
+        if let resumeTask { return try await resumeTask.value }
+        guard phase == "ready", noise?.complete == true, socket?.state == .running else {
+            try await connectIfNeeded()
+            return
+        }
+        let generation = epoch
+        let delay = pingTimeoutSeconds.isFinite ? max(0, pingTimeoutSeconds) : 1.0
+        let task = Task {
+            do { try await self.probeSocket(generation: generation, timeout: delay) }
+            catch {
+                try Task.checkCancellation()
+                if generation == self.epoch { self.resetAttempt(reason: LinkError.disconnected) }
+                try await self.connectIfNeeded()
+            }
+        }
+        resumeTask = task
+        defer { resumeTask = nil }
+        try await task.value
+    }
+    private func probeSocket(generation: UUID, timeout: Double) async throws {
+        guard generation == epoch, !isShutDown else { throw LinkError.disconnected }
+        let nonce = UUID().uuidString
+        try await withCheckedThrowingContinuation { (completion: CheckedContinuation<Void, Error>) in
+            let deadline = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(timeout)) } catch { return }
+                await self?.finishProbe(nonce: nonce, generation: generation, result: .failure(LinkError.disconnected))
+            }
+            let send = Task {
+                do { try await self.sendControl("ping", .object(["nonce": .string(nonce)]), generation: generation) }
+                catch { self.finishProbe(nonce: nonce, generation: generation, result: .failure(error)) }
+            }
+            probe = Probe(nonce: nonce, completion: completion, deadline: deadline, send: send)
+        }
+    }
+    private func finishProbe(nonce: String, generation: UUID, result: Result<Void, Error>) {
+        guard generation == epoch, let probe, probe.nonce == nonce else { return }
+        self.probe = nil
+        probe.deadline.cancel(); probe.send.cancel()
+        probe.completion.resume(with: result)
     }
     private func open() async throws {
-        directAttempted = false; rtcAttempted = false; relayFallback = false
+        directAttempted = false; rtcAttempted = false; relayFallback = false; canTryTURN = false; reusedForRelay = false
         #if DEBUG
         let mode = ProcessInfo.processInfo.environment["OPL_LINK_TEST_TRANSPORT"]
-        let attempts: [Attempt] = mode == "relay" ? [.relay] : mode == "turn" ? [.turn, .relay] : [.direct, .turn, .relay]
         #else
-        let attempts: [Attempt] = [.direct, .turn, .relay]
+        let mode: String? = nil
         #endif
-        for candidate in attempts {
+        automatic = !["direct", "turn", "relay"].contains(mode ?? "")
+        let initial: Attempt = mode == "relay" ? .relay : mode == "turn" ? .turn : .direct
+        do { try await openAttempt(initial); return }
+        catch {
             try Task.checkCancellation()
-            attempt = candidate
-            do { try await openAttempt(); return }
-            catch is RTCUnavailable { continue } // No business request has been sent.
+            guard !isShutDown else { throw LinkError.disconnected }
+            let linkFailure = Self.canFallback(error)
+            let retryRelay = automatic && ((attempt == .direct && linkFailure) || (reusedForRelay && linkFailure))
+                || initial == .turn && error is RTCUnavailable
+            if retryRelay {
+                do { try await openAttempt(.relay); return }
+                catch {
+                    try Task.checkCancellation()
+                    guard automatic, canTryTURN, Self.canFallback(error) else { throw error }
+                    try await openAttempt(.turn)
+                }
+            } else { throw error }
         }
-        throw LinkError.serviceUnavailable
     }
-    private func openAttempt() async throws {
+    private static func canFallback(_ error: Error) -> Bool {
+        if error is RTCUnavailable { return true }
+        guard let error = error as? LinkError else { return false }
+        switch error {
+        case .network, .disconnected, .serviceUnavailable: return true
+        case .server(_, let code, _):
+            return ["CONNECTION_FAILED", "CONNECTION_NOT_FOUND", "CONNECTION_REPLACED", "NEGOTIATION_FAILED", "ICE_FAILED", "CAPABILITY_NOT_SUPPORTED"].contains(code)
+        default: return false
+        }
+    }
+    private func openAttempt(_ strategy: Attempt) async throws {
         guard !isShutDown else { throw LinkError.disconnected }
         resetAttempt(reason: LinkError.disconnected)
+        attempt = strategy
+        reusedForRelay = false
         let generation = epoch
         let origin = try peer.origin.validated()
         guard try RemoteWire.unbase64URL(peer.accountScope).count == 32, try RemoteWire.unbase64URL(peer.hostIdentityKey).count == 32 else { throw LinkError.invalidResponse }
@@ -93,7 +212,7 @@ actor RelayTransport {
         url.scheme = url.scheme == "https" ? "wss" : "ws"
         var request = URLRequest(url: url.url!); request.setValue(peer.accountScope, forHTTPHeaderField: "X-OPL-Account")
         request.timeoutInterval = 20
-        let websocket = session.webSocketTask(with: request); websocket.maximumMessageSize = 1024 * 1024
+        let websocket = makeSocket(request)
         phase = "websocket"
         socket = websocket; websocket.resume()
         lastControlReceive = .now
@@ -114,15 +233,54 @@ actor RelayTransport {
         do {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 ready = continuation
-                readyTimeout = Task { [weak self] in
-                    do { try await Task.sleep(for: .seconds(15)); await self?.failed(LinkError.serviceUnavailable, generation: generation) } catch { }
-                }
+                armReadyTimeout(seconds: 15, generation: generation)
                 Task {
                     do { try await self.sendControl("hello", .object(["role": .string("client"), "deviceId": .string(account.deviceID), "accessToken": .string(credentials.accessToken), "protocols": .array([.number(1)]), "capabilities": .array(["transport.lan", "transport.p2p", "transport.turn", "transport.relay"].map(JSONValue.string))]), generation: generation) }
                     catch { self.failed(error, generation: generation) }
                 }
             }
         } catch { failed(error, generation: generation); throw error }
+    }
+    private func resetLink() {
+        linkRevision += 1
+        negotiation?.cancel(); negotiation = nil
+        rtcEvents?.cancel(); rtcEvents = nil; rtc?.close(); rtc = nil
+        relayRequest?.cancel(); relayRequest = nil
+        selectedTransport = nil; negotiatedPath = nil
+        connectionID = nil; noise = nil; codec = SecureMessageCodec()
+        incomingCounter = 0; outgoingCounter = 0
+        earlyCiphertexts.removeAll(); earlyCiphertextBytes = 0
+        earlyBufferedCount = 0; earlyFlushedCount = 0; receiveFailure = "none"
+        readyTimeout?.cancel(); readyTimeout = nil
+    }
+    private func requestLink(_ preferences: [String], generation: UUID) async throws {
+        try await sendControl("connect.request", .object([
+            "hostDeviceId": .string(peer.hostDeviceID), "preferredTransports": .array(preferences.map(JSONValue.string))
+        ]), generation: generation)
+    }
+    private func fallbackToRelay(generation: UUID, revision: Int) {
+        guard generation == epoch, revision == linkRevision, attempt == .direct, phase != "ready" else { return }
+        guard automatic, !isShutDown, socket?.state == .running, helloAcknowledged else {
+            failed(RTCUnavailable(), generation: generation)
+            return
+        }
+        if let oldID = connectionID {
+            supersededConnectionIDs.append(oldID)
+            if supersededConnectionIDs.count > 16 { supersededConnectionIDs.removeFirst() }
+        }
+        resetLink()
+        attempt = .relay; reusedForRelay = true; phase = "connect"
+        armReadyTimeout(seconds: 15, generation: generation)
+        // Run independently of the RTC/deadline task just cancelled by resetLink().
+        let revision = linkRevision
+        relayRequest = Task { [weak self] in
+            guard let self, await self.isCurrentLink(generation: generation, revision: revision) else { return }
+            do { try await self.requestLink(["relay"], generation: generation) }
+            catch { await self.failed(error, generation: generation) }
+        }
+    }
+    private func isCurrentLink(generation: UUID, revision: Int) -> Bool {
+        generation == epoch && revision == linkRevision
     }
     func sessionEpoch() async throws -> UUID { try await connect(); return epoch }
     func rpc(_ method: String, _ params: JSONValue, timeout: Double = 30, session expected: UUID? = nil) async throws -> JSONValue {
@@ -179,11 +337,17 @@ actor RelayTransport {
         let data = Data(text.utf8), frame = try RemoteWire.decode(data, maximum: maxRelayBytes)
         let (type, payload) = try RemoteWire.validateEnvelope(frame)
         guard data.count <= (type == "relay" ? maxRelayBytes : maxControlBytes) else { throw LinkError.invalidResponse }
+        if let stale = payload["connectionId"].string,
+           stale != connectionID, supersededConnectionIDs.contains(stale),
+           ["signal.offer", "signal.answer", "signal.ice", "connect.rejected", "error", "transport.selected", "secure.handshake"].contains(type) {
+            return
+        }
         lastControlReceive = .now
         switch type {
         case "hello.ack":
             guard !helloAcknowledged, payload["protocol"].number == 1 else { throw LinkError.invalidResponse }
             negotiated = payload["capabilities"].array.compactMap(\.string)
+            canTryTURN = canTryTURN || (negotiated.contains("transport.turn") && payload["webrtcEnabled"].bool != false)
             guard negotiated.contains("transport.relay") else { throw LinkError.invalidResponse }
             helloAcknowledged = true
             phase = "connect"
@@ -196,19 +360,28 @@ actor RelayTransport {
             case .relay: preferences = ["relay"]
             }
             let available = preferences.filter { negotiated.contains("transport." + $0) }
-            if attempt != .relay && (payload["webrtcEnabled"].bool == false || available == ["relay"]) { throw RTCUnavailable() }
-            if let milliseconds = payload["webrtcFallbackTimeoutMs"].number, milliseconds.isFinite, milliseconds.rounded() == milliseconds, milliseconds > 0 {
+            if attempt != .relay && (payload["webrtcEnabled"].bool == false || available == ["relay"]) {
+                if attempt == .direct && automatic {
+                    fallbackToRelay(generation: generation, revision: linkRevision)
+                    return
+                }
+                throw RTCUnavailable()
+            }
+            if attempt == .direct { negotiateTimeout = directNegotiateTimeoutSeconds }
+            else if let milliseconds = payload["webrtcFallbackTimeoutMs"].number, milliseconds.isFinite, milliseconds.rounded() == milliseconds, milliseconds > 0 {
                 negotiateTimeout = min(12, max(6, milliseconds / 1000))
             }
-            try await sendControl("connect.request", .object(["hostDeviceId": .string(peer.hostDeviceID), "preferredTransports": .array(available.map(JSONValue.string))]), generation: generation)
+            try await requestLink(available, generation: generation)
         case "connect.accepted":
-            guard helloAcknowledged, connectionID == nil, let id = payload["connectionId"].string, !id.isEmpty, id.utf8.count <= 128, !id.contains("\0"), identity != nil, payload["relayEndpoint"] == .null else { throw LinkError.invalidResponse }
+            guard phase == "connect", helloAcknowledged, connectionID == nil, let id = payload["connectionId"].string, !id.isEmpty, id.utf8.count <= 128, !id.contains("\0"), !supersededConnectionIDs.contains(id), identity != nil, payload["relayEndpoint"] == .null else { throw LinkError.invalidResponse }
             connectionID = id
-            armReadyTimeout(seconds: 40, generation: generation)
-            if attempt == .relay { try await startNoise(transport: "relay", generation: generation) }
+            let revision = linkRevision
+            if attempt == .relay { try await startNoise(transport: "relay", generation: generation, revision: revision) }
             else {
                 phase = "rtc"
-                negotiation = Task { [weak self] in await self?.negotiateRTC(generation: generation) }
+                if attempt == .direct { directAttempted = true; rtcAttempted = true }
+                armReadyTimeout(seconds: attempt == .direct ? directNegotiateTimeoutSeconds : 40, generation: generation)
+                negotiation = Task { [weak self] in await self?.negotiateRTC(generation: generation, revision: revision) }
             }
         case "signal.answer":
             try validatePeer(payload)
@@ -238,60 +411,94 @@ actor RelayTransport {
         case "ping":
             guard let nonce = payload["nonce"].string, !nonce.isEmpty else { throw LinkError.invalidResponse }
             try await sendControl("pong", payload, generation: generation)
-        case "pong", "transport.selected": break
-        case "connect.rejected", "error": throw serviceError(payload)
+        case "pong":
+            if let nonce = payload["nonce"].string {
+                finishProbe(nonce: nonce, generation: generation, result: .success(()))
+            }
+        case "transport.selected": break
+        case "connect.rejected", "error":
+            let error = serviceError(payload)
+            if automatic && attempt == .direct && phase != "ready" && Self.canFallback(error) &&
+                (payload["connectionId"].string == nil || payload["connectionId"].string == connectionID) {
+                fallbackToRelay(generation: generation, revision: linkRevision)
+                return
+            }
+            throw error
         default: throw LinkError.invalidResponse
         }
     }
     private func armReadyTimeout(seconds: Double, generation: UUID) {
         readyTimeout?.cancel()
+        let revision = linkRevision
+        let strategy = attempt
         readyTimeout = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(seconds)); await self?.failed(LinkError.serviceUnavailable, generation: generation) } catch { }
+            do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+            await self?.readyTimedOut(strategy: strategy, generation: generation, revision: revision)
         }
     }
-    private func negotiateRTC(generation: UUID) async {
-        guard generation == epoch, let connectionID else { return }
+    private func readyTimedOut(strategy: Attempt, generation: UUID, revision: Int) {
+        guard !Task.isCancelled, isCurrentLink(generation: generation, revision: revision), ready != nil else { return }
+        if strategy == .direct && (phase == "rtc" || phase == "noise") {
+            fallbackToRelay(generation: generation, revision: revision)
+        } else { failed(LinkError.serviceUnavailable, generation: generation) }
+    }
+    private func negotiateRTC(generation: UUID, revision: Int) async {
+        guard isCurrentLink(generation: generation, revision: revision), let connectionID else { return }
         var servers: [RTCIceServer] = []
         do { servers = try await accounts.iceServers(connectionID: connectionID) }
-        catch LinkError.server(let status, _, _) where [401, 403].contains(status) { failed(LinkError.server(status, "rtc_authorization", "连接已失效，请重新扫码连接。"), generation: generation); return }
+        catch LinkError.server(let status, _, _) where [401, 403].contains(status) {
+            if isCurrentLink(generation: generation, revision: revision) {
+                failed(LinkError.server(status, "rtc_authorization", "连接已失效，请重新扫码连接。"), generation: generation)
+            }
+            return
+        }
         catch { } // Upstream permits same-LAN host ICE when STUN is unavailable.
-        guard generation == epoch, !Task.isCancelled else { return }
+        guard isCurrentLink(generation: generation, revision: revision), !Task.isCancelled else { return }
         let turn = attempt == .turn
         servers = servers.compactMap { $0.forAttempt(turn: turn) }
         guard !turn || !servers.isEmpty else { failed(RTCUnavailable(), generation: generation); return }
-        if !turn { directAttempted = true }
         rtcAttempted = true
-        let native = NativeRTCConnection(); rtc = native
+        let native = makeRTC(); rtc = native
         rtcEvents = Task { [weak self] in
             for await event in native.events {
                 guard !Task.isCancelled else { return }
-                do { try await self?.rtcEvent(event, generation: generation) }
-                catch { await self?.failed(error, generation: generation); return }
+                do { try await self?.rtcEvent(event, generation: generation, revision: revision) }
+                catch { await self?.rtcFailed(error, generation: generation, revision: revision); return }
             }
         }
+        let selected: RTCSelectedPath
         do {
-            let selected = try await native.connect(servers: servers, turnOnly: turn, timeout: servers.isEmpty ? min(4, negotiateTimeout) : negotiateTimeout)
-            guard generation == epoch, !Task.isCancelled else { return }
+            selected = try await native.connect(servers: servers, turnOnly: turn, timeout: servers.isEmpty ? min(4, negotiateTimeout) : negotiateTimeout)
+            guard isCurrentLink(generation: generation, revision: revision), !Task.isCancelled else { return }
             guard negotiated.contains("transport." + selected.transport), turn ? selected.transport == "turn" : ["lan", "p2p"].contains(selected.transport) else { throw RTCUnavailable() }
-            negotiatedPath = selected
-            try await startNoise(transport: selected.transport, generation: generation)
         } catch {
-            guard generation == epoch else { return }
-            failed(RTCUnavailable(), generation: generation)
+            rtcFailed(RTCUnavailable(), generation: generation, revision: revision)
+            return
         }
+        negotiatedPath = selected
+        do { try await startNoise(transport: selected.transport, generation: generation, revision: revision) }
+        catch { if isCurrentLink(generation: generation, revision: revision) { failed(error, generation: generation) } }
     }
-    private func startNoise(transport: String, generation: UUID) async throws {
-        guard generation == epoch, let id = connectionID, let identity else { throw LinkError.disconnected }
+    private func rtcFailed(_ error: Error, generation: UUID, revision: Int) {
+        guard isCurrentLink(generation: generation, revision: revision) else { return }
+        if attempt == .direct && phase != "ready" {
+            fallbackToRelay(generation: generation, revision: revision)
+        } else { failed(error, generation: generation) }
+    }
+    private func startNoise(transport: String, generation: UUID, revision: Int) async throws {
+        guard isCurrentLink(generation: generation, revision: revision), let id = connectionID, let identity else { throw LinkError.disconnected }
         if transport == "relay" { negotiatedPath = nil }
         selectedTransport = transport; relayFallback = transport == "relay" && rtcAttempted
-        try await sendControl("transport.selected", .object(["connectionId": .string(id), "targetDeviceId": .string(peer.hostDeviceID), "transport": .string(transport)]), generation: generation)
-        phase = "noise"; armReadyTimeout(seconds: 15, generation: generation)
+        phase = "noise"; armReadyTimeout(seconds: noiseHandshakeTimeoutSeconds, generation: generation)
         let channel = try NoiseChannel(privateKey: identity.privateKey, remoteKey: RemoteWire.unbase64URL(peer.hostIdentityKey), prologue: NoiseChannel.prologue(connection: id, host: peer.hostDeviceID, client: identity.deviceID))
         noise = channel
-        try await sendControl("secure.handshake", .object(["connectionId": .string(id), "targetDeviceId": .string(peer.hostDeviceID), "step": .number(1), "data": .string(RemoteWire.base64URL(try channel.writeHandshake()))]), generation: generation)
+        let target: [String: JSONValue] = ["connectionId": .string(id), "targetDeviceId": .string(peer.hostDeviceID)]
+        try await sendControl("transport.selected", .object(target.merging(["transport": .string(transport)]) { _, new in new }), generation: generation)
+        guard isCurrentLink(generation: generation, revision: revision) else { return }
+        try await sendControl("secure.handshake", .object(target.merging(["step": .number(1), "data": .string(RemoteWire.base64URL(try channel.writeHandshake()))]) { _, new in new }), generation: generation)
     }
-    private func rtcEvent(_ event: NativeRTCConnection.Event, generation: UUID) async throws {
-        guard generation == epoch else { return }
+    private func rtcEvent(_ event: NativeRTCConnection.Event, generation: UUID, revision: Int) async throws {
+        guard isCurrentLink(generation: generation, revision: revision) else { return }
         switch event {
         case .signal(let type, let value):
             guard let connectionID, var fields = value.object else { throw LinkError.invalidResponse }
@@ -306,7 +513,7 @@ actor RelayTransport {
                 earlyBufferedCount += 1
             }
         case .closed:
-            failed(noise?.complete == true ? LinkError.disconnected : RTCUnavailable(), generation: generation)
+            rtcFailed(phase == "ready" ? LinkError.disconnected : RTCUnavailable(), generation: generation, revision: revision)
         }
     }
     private func receiveEncrypted(_ bytes: Data) throws {
@@ -359,7 +566,7 @@ actor RelayTransport {
         guard let connectionID, let identity, payload["connectionId"].string == connectionID, payload["targetDeviceId"].string == identity.deviceID else { throw LinkError.invalidResponse }
     }
     private func checkControl(generation: UUID) {
-        guard generation == epoch, lastControlReceive.duration(to: .now) >= .seconds(75) else { return }
+        guard generation == epoch, lastControlReceive.duration(to: .now) >= .seconds(300) else { return }
         failed(LinkError.disconnected, generation: generation)
     }
     private func receiveRPC(_ data: Data) throws {
@@ -402,20 +609,22 @@ actor RelayTransport {
     }
     func close() {
         isShutDown = true
-        connectTask?.cancel()
+        connectTask?.cancel(); resumeTask?.cancel()
         resetAttempt(reason: LinkError.disconnected)
     }
     private func resetAttempt(reason: Error) {
-        epoch = UUID(); negotiation?.cancel(); negotiation = nil; rtcEvents?.cancel(); rtcEvents = nil; rtc?.close(); rtc = nil
+        if let probe { finishProbe(nonce: probe.nonce, generation: epoch, result: .failure(reason)) }
+        epoch = UUID()
+        resetLink()
+        phase = "idle"
         controlWatchdog?.cancel(); controlWatchdog = nil
-        selectedTransport = nil; negotiatedPath = nil; bytesSent = 0; bytesReceived = 0; negotiated = []; negotiateTimeout = 12
-        earlyCiphertexts.removeAll(); earlyCiphertextBytes = 0
-        earlyBufferedCount = 0; earlyFlushedCount = 0; receiveFailure = "none"
+        bytesSent = 0; bytesReceived = 0; negotiated = []; negotiateTimeout = 12
         receiverTask?.cancel(); receiverTask = nil; writer?.cancel(); writer = nil
         socket?.cancel(with: .goingAway, reason: nil); socket = nil
-        readyTimeout?.cancel(); readyTimeout = nil; let completion = ready; ready = nil; completion?.resume(throwing: reason)
+        let completion = ready; ready = nil; completion?.resume(throwing: reason)
         let calls = pending.values; pending.removeAll(); for call in calls { call.timeout.cancel(); call.continuation.resume(throwing: reason) }
-        connectionID = nil; noise = nil; identity = nil; codec = SecureMessageCodec()
-        incomingCounter = 0; outgoingCounter = 0; helloAcknowledged = false; maxControlBytes = 64 * 1024; maxRelayBytes = 1024 * 1024
+        identity = nil
+        supersededConnectionIDs.removeAll()
+        helloAcknowledged = false; maxControlBytes = 64 * 1024; maxRelayBytes = 1024 * 1024
     }
 }

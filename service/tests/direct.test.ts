@@ -118,6 +118,38 @@ test('unmodified offer, answer, ICE and transport selection pass only within an 
   await encryptedRoundTrip(ctx.host, ctx.client, ctx.h, replacement.wire);
 });
 
+test('a second connect.request replaces only the pending Direct link on the authenticated socket', async () => {
+  const ctx = await pair();
+  const { connectionId } = await request(ctx);
+  await encryptedRoundTrip(ctx.host, ctx.client, ctx.h, ctx.c);
+  const replaced = await ctx.c.next('error');
+  assert.equal(replaced.code, 'CONNECTION_REPLACED');
+  assert.equal(replaced.connectionId, connectionId);
+  assert.deepEqual(await ctx.h.next('error'), replaced);
+  assert.equal(ctx.c.socket.readyState, WebSocket.OPEN);
+  assert.equal(ctx.h.socket.readyState, WebSocket.OPEN);
+  assert.equal((await credentials(ctx.client, connectionId)).status, 404);
+  // A late frame tied to the dropped link cannot poison the new Noise channel.
+  ctx.c.send('signal.offer', { connectionId, targetDeviceId: ctx.host.deviceId, sdp: 'v=0' });
+  const nonce = randomUUID();
+  ctx.c.send('ping', { nonce });
+  assert.equal((await ctx.c.next('pong')).nonce, nonce);
+  assert.equal(ctx.c.messages.some(frame => frame.type === 'error'), false);
+});
+
+test('connect.request detects a quiet Host immediately while the quiet Client can still ping', async () => {
+  const ctx = await pair();
+  const liveNow = Date.now.bind(Date);
+  mock.method(Date, 'now', () => liveNow() + 76_000);
+  ctx.c.send('connect.request', { hostDeviceId: ctx.host.deviceId, preferredTransports: ['relay'] });
+  assert.equal((await ctx.c.next('error')).code, 'HOST_OFFLINE');
+  await ctx.h.closed();
+  const nonce = randomUUID();
+  ctx.c.send('ping', { nonce });
+  assert.equal((await ctx.c.next('pong')).nonce, nonce);
+  assert.equal(ctx.c.socket.readyState, WebSocket.OPEN);
+});
+
 test('configured TURN advertises capability and issues per-device short-lived coturn HMAC credentials without logging SDP, IP or secrets', async () => {
   await app.close();
   const logs: string[] = [];

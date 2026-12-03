@@ -58,7 +58,7 @@ test("directory refresh retains the pinned Host identity when a Host disappears 
   await assert.rejects(() => session.fetchHosts(), /Host identity changed/);
 });
 
-test("RelayTransport automatically refreshes expiring tokens and falls back from WebRTC to Relay", async () => {
+test("RelayTransport refreshes expiring tokens and falls back to Relay with one authenticated socket", async t => {
   const { RelayTransport } = await import("../src/protocol/relay-transport.ts");
   const { x25519 } = await import("@noble/curves/ed25519");
   const { base64url } = await import("../src/protocol/encoding.ts");
@@ -78,6 +78,7 @@ test("RelayTransport automatically refreshes expiring tokens and falls back from
       accessTokenExpiresAt: Date.now() - 5_000,
     },
     allowWebRTC: true,
+    fetchImplementation: async () => Response.json({ iceServers: [] }),
     peerFactory: () => ({
       connectionState: "new",
       iceConnectionState: "new",
@@ -138,7 +139,11 @@ test("RelayTransport automatically refreshes expiring tokens and falls back from
               });
             } else if (msg.type === "connect.request") {
               sentPreferred.push(msg.payload.preferredTransports);
-              sock.emit("message", { data: envelope("connect.accepted", { connectionId: "conn-1" }) });
+              if (msg.payload.preferredTransports.length === 1) {
+                sock.emit("message", { data: envelope("error", { code: "HOST_OFFLINE", message: "fixture complete" }) });
+              } else {
+                sock.emit("message", { data: envelope("connect.accepted", { connectionId: "conn-1" }) });
+              }
             } else if (msg.type === "signal.offer") {
               // Fail RTC negotiation cleanly via signaling error so Relay fallback runs next.
               sock.emit("message", { data: envelope("error", { code: "ICE_FAILED", message: "no peer" }) });
@@ -153,15 +158,65 @@ test("RelayTransport automatically refreshes expiring tokens and falls back from
       return sock;
     },
   });
-  await assert.rejects(() => Promise.race([
-    transport.connect(),
-    new Promise((_, rej) => setTimeout(() => rej(new Error("relay-attempt-reached")), 200)),
-  ]), /relay-attempt-reached|disconnected|ICE_FAILED/);
+  t.after(() => transport.close());
+  await assert.rejects(() => transport.connect(), { code: "HOST_OFFLINE" });
   assert.equal(refreshes, 1);
-  assert.deepEqual(seenTokens, ["fresh-token", "fresh-token"]);
+  assert.deepEqual(seenTokens, ["fresh-token"]);
   assert.deepEqual(sentPreferred[0], ["lan", "p2p", "relay"]);
   assert.deepEqual(sentPreferred[1], ["relay"]);
-  transport.close();
+});
+
+test("concurrent connects share the Relay redial after reuse fails", async t => {
+  const { RelayError, RelayTransport } = await import("../src/protocol/relay-transport.ts");
+  const attempts: string[][] = [];
+  let follower: Promise<void> | undefined;
+  let firstSocketClosed = false;
+  const expectRelayResult = () => assert.rejects(() => transport.connect(), { code: "HOST_OFFLINE" });
+  const transport = new RelayTransport({
+    peer: { relayOrigin, accountScope, hostDeviceId: hosts[0].deviceId, hostIdentityKey: hosts[0].identityKey },
+    identity: { deviceId: "client-redial", privateKey: randomBytes(32), accessToken: "token" },
+    allowWebRTC: true,
+    peerFactory: () => { throw new Error("ICE unavailable"); },
+    fetchImplementation: async () => Response.json({ iceServers: [] }),
+    socketFactory: () => {
+      const first = attempts.length === 0;
+      if (!first) assert.equal(firstSocketClosed, true);
+      const preferences: string[] = [];
+      attempts.push(preferences);
+      const events = new EventTarget();
+      const emit = (type: string, payload: object) => queueMicrotask(() =>
+        events.dispatchEvent(new MessageEvent("message", { data: envelope(type, payload) })));
+      queueMicrotask(() => events.dispatchEvent(new Event("open")));
+      return {
+        readyState: 1,
+        bufferedAmount: 0,
+        addEventListener: events.addEventListener.bind(events),
+        close() { if (first) firstSocketClosed = true; },
+        send(raw: string) {
+          const frame = JSON.parse(raw);
+          if (frame.type === "hello") {
+            emit("hello.ack", { protocol: 1, capabilities: ["transport.lan", "transport.relay"],
+              maxControlFrameBytes: 65536, maxRelayFrameBytes: 1048576 });
+          } else if (frame.type === "connect.request") {
+            preferences.push(frame.payload.preferredTransports.join(","));
+            if (first && preferences.length === 1) {
+              follower = expectRelayResult();
+              emit("connect.accepted", { connectionId: "direct" });
+            } else if (first) {
+              throw new RelayError("TRANSPORT_CLOSED", "socket closed during reuse");
+            } else {
+              emit("error", { code: "HOST_OFFLINE", message: "fixture complete" });
+            }
+          }
+        },
+      };
+    },
+  });
+  t.after(() => transport.close());
+  await expectRelayResult();
+  assert.ok(follower);
+  await follower;
+  assert.deepEqual(attempts, [["lan,relay", "relay"], ["relay"]]);
 });
 
 test("RelayTransport emits onStatsChange on state change and BrowserSession scopes stats by hostDeviceId", async () => {

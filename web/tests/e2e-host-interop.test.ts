@@ -19,7 +19,7 @@ const repo = fileURLToPath(new URL("../../", import.meta.url));
 const email = "interop@example.test";
 const accountToken = "fixture-interop-account-token";
 
-test("browser authenticates, claims and uses the real Host through the real account-scoped Relay", { timeout: 30_000 }, async t => {
+test("browser falls back to Relay on one socket and uses the real Host after link replacement", { timeout: 30_000 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), "opl-link-web-interop-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const output = join(directory, "dist", "interop.mjs");
@@ -120,11 +120,21 @@ test("browser authenticates, claims and uses the real Host through the real acco
     OPL_LINK_RELAY_ORIGIN: relayOrigin, OPL_GATEWAY_ORIGIN: gatewayOrigin, OPL_CLOUD_ORIGIN: cloudOrigin })));
   let cookie = "";
   let wireCount = 0;
+  let socketCount = 0;
+  let helloCount = 0;
+  let rtcClosed = false;
+  const acceptedIds: string[] = [];
+  const replacedIds: string[] = [];
   const socketFactory: SocketFactory = (url, protocols) => {
     assert.deepEqual(protocols, ["opl-link.v1", "opl-account." + persisted.accountScope]);
     const socket = new WebSocket(url, { headers: { "X-OPL-Account": persisted.accountScope }, perMessageDeflate: false });
+    socketCount++;
     socket.on("message", bytes => {
-      if (JSON.parse(bytes.toString()).type === "relay") wireCount++;
+      const frame = JSON.parse(bytes.toString());
+      if (frame.type === "hello.ack") helloCount++;
+      if (frame.type === "connect.accepted") acceptedIds.push(frame.payload.connectionId);
+      if (frame.type === "error" && frame.payload.code === "CONNECTION_REPLACED") replacedIds.push(frame.payload.connectionId);
+      if (frame.type === "relay") wireCount++;
     });
     return socket as unknown as ReturnType<SocketFactory>;
   };
@@ -138,6 +148,14 @@ test("browser authenticates, claims and uses the real Host through the real acco
       return response;
     },
     socketFactory,
+    allowWebRTC: true,
+    directNegotiateTimeoutMs: 150,
+    peerFactory: () => ({
+      createDataChannel: () => ({ readyState: "connecting", close() {} }),
+      createOffer: async () => ({ type: "offer", sdp: "v=0\r\n" }),
+      setLocalDescription: async () => {},
+      close() { rtcClosed = true; },
+    }) as unknown as RTCPeerConnection,
   });
   const liveModes: string[] = [];
   const offStats = session.subscribeTransportStats(() => {
@@ -151,6 +169,12 @@ test("browser authenticates, claims and uses the real Host through the real acco
   assert.equal(host.deviceId, identity.deviceId);
   const credentials = await session.enrollHost(host.deviceId);
   const api = await session.connectHost(host.deviceId);
+  assert.equal(socketCount, 1);
+  assert.equal(helloCount, 1);
+  assert.equal(rtcClosed, true);
+  assert.equal(acceptedIds.length, 2);
+  assert.notEqual(acceptedIds[0], acceptedIds[1]);
+  assert.deepEqual(replacedIds, [acceptedIds[0]]);
   assert.ok(liveModes.includes("connected:relay"));
   assert.equal(session.transportStats(host.deviceId).state, "connected");
   assert.equal(session.transportStats(host.deviceId).mode, "relay");
@@ -179,6 +203,8 @@ test("browser authenticates, claims and uses the real Host through the real acco
     assert.deepEqual(event, { method: "turn/started", params: { threadId, harnessId: "codex" } });
   } finally { abort.abort(); await stream; }
   assert.ok(wireCount > 10);
+  assert.equal(socketCount, 1);
+  assert.equal(replacedIds.length, 1);
   const stats = api.transportStats();
   assert.equal(stats.mode, "relay");
   assert.ok(stats.sessionRelayBytes > 0);

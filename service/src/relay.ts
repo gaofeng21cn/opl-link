@@ -9,6 +9,7 @@ import { Store, ApiError, hash } from '../vendor/dsh-remote/apps/server/src/stor
 import { Logger } from '../vendor/dsh-remote/apps/server/src/logger.js';
 import { buildIceServers, parseIceConfig, type IceConfig } from '../vendor/dsh-remote/apps/server/src/ice.js';
 import { requireHostGrant } from './grant-control.js';
+import { CLIENT_OWNER_QUIET_MS, disconnectExpiredPeers } from './role-heartbeat.js';
 import { CloudGrantVerifier, type CloudGrantConfig } from './cloud-grant.js';
 import { hostDeviceDescriptorSchema, clientDeviceDescriptorSchema, deviceRegistrationRequestSchema, deviceRefreshRequestSchema, parseWireJson, type AccountDeviceDescriptor } from '../vendor/dsh-remote/packages/protocol/src/index.js';
 
@@ -240,7 +241,9 @@ export function createRelayService(config: RelayConfig) {
       else if (entry.level === 'warn') console.warn(line);
       else console.info(line);
     });
-    const gateway = new Gateway(transport, store, currentOrigin(), { logger: gatewayLogger, turnEnabled: ice.turnUrls.length > 0 });
+    const gateway = new Gateway(transport, store, currentOrigin(), {
+      logger: gatewayLogger, turnEnabled: ice.turnUrls.length > 0, heartbeatDisconnectMs: CLIENT_OWNER_QUIET_MS,
+    });
     hub = { scope, store, gateway, transport, meta, metaFile, accountAccess, accountAccessFile, sockets: new Set(), lastUsed: Date.now(), enrollmentResponses: new Map() };
     const accountHub = hub;
     requireHostGrant(gateway, (clientId, hostId) => grantedHost(accountHub, clientId) === hostId);
@@ -572,10 +575,15 @@ export function createRelayService(config: RelayConfig) {
       if (hub.sockets.size === 0 && Date.now() - hub.lastUsed > 10 * 60_000) { hub.gateway.close(); hubs.delete(scope); }
     }
   }, 30_000); cleanup.unref();
+  const peerHeartbeat = setInterval(() => {
+    const now = Date.now();
+    for (const hub of hubs.values()) disconnectExpiredPeers(hub.gateway, now);
+  }, 5_000);
+  peerHeartbeat.unref();
   return {
     server,
     async close(): Promise<void> {
-      if (closed) return; closed = true; clearInterval(cleanup); lifetime.abort();
+      if (closed) return; closed = true; clearInterval(cleanup); clearInterval(peerHeartbeat); lifetime.abort();
       for (const hub of hubs.values()) hub.gateway.close();
       const force = setTimeout(() => { for (const socket of sockets) socket.destroy(); }, 1200); force.unref();
       server.closeAllConnections();

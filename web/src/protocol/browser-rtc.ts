@@ -1,6 +1,13 @@
 import { concatBytes } from "./encoding.ts";
 
 export const RTC_DATA_CHANNEL_LABEL = "dsh";
+
+/** IPv6 link-local candidates can stall Apple/LAN ICE for several seconds. */
+export function isIgnoredIceCandidate(sdp: string): boolean {
+  // ICE candidate grammar puts the connection address after priority.
+  const fields = sdp.trim().split(/\s+/);
+  return fields.length >= 8 && fields[4]!.toLowerCase().startsWith("fe80:");
+}
 const RTC_CHUNK_MAGIC = Uint8Array.of(82, 84, 67, 72); // "RTCH"
 const RTC_CHUNK_HEADER_BYTES = 12;
 const RTC_CHUNK_PAYLOAD_BYTES = 8 * 1024;
@@ -195,6 +202,7 @@ export async function inspectSelectedRtcPath(peer: RTCPeerConnection): Promise<"
 export interface BrowserRtcClientOptions {
   iceServers: RTCIceServer[];
   negotiateTimeoutMs: number;
+  turnOnly?: boolean;
   onSignal: (signal: { type: "offer"; sdp: string } | { type: "ice"; candidate: RTCIceCandidateInit }) => void;
   onMessage: (bytes: Uint8Array) => void;
   onClose: () => void;
@@ -222,7 +230,7 @@ export class BrowserRtcClient {
     this.options = options;
     const config: RTCConfiguration = {
       iceServers: options.iceServers,
-      iceTransportPolicy: "all",
+      iceTransportPolicy: options.turnOnly ? "relay" : "all",
     };
     this.pc = options.peerFactory ? options.peerFactory(config) : new RTCPeerConnection(config);
     this.channel = this.pc.createDataChannel(RTC_DATA_CHANNEL_LABEL, { ordered: true });
@@ -232,6 +240,7 @@ export class BrowserRtcClient {
       this.openResolve = resolve;
       this.openReject = reject;
     });
+    void this.readyPromise.catch(() => {}); // connect() still observes this rejection after SDP setup.
     this.wireEvents();
   }
 
@@ -239,6 +248,7 @@ export class BrowserRtcClient {
     this.pc.onicecandidate = event => {
       if (this.closed || !event.candidate) return;
       const c = event.candidate;
+      if (isIgnoredIceCandidate(c.candidate)) return;
       this.options.onSignal({
         type: "ice",
         candidate: typeof c.toJSON === "function" ? c.toJSON() : {
@@ -355,6 +365,7 @@ export class BrowserRtcClient {
 
   async handleIce(candidate: RTCIceCandidateInit) {
     if (this.closed) return;
+    if (typeof candidate.candidate === "string" && isIgnoredIceCandidate(candidate.candidate)) return;
     if (!this.remoteDescriptionSet) {
       if (this.remoteCandidates.length < 256) this.remoteCandidates.push(candidate);
       return;
