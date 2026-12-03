@@ -2624,25 +2624,39 @@ dialog::backdrop {
   }
 }
 
+@media (max-width: 640px) {
+  .header-secondary-action,
+  .inspector-btn-label,
+  .inspector-btn-sep {
+    display: none;
+  }
+  .conn-capsule {
+    padding: 0 8px;
+    gap: 5px;
+  }
+}
+
 @media (max-width: 600px) {
   .composer-card {
-    padding: 8px 10px 6px;
+    padding: 8px 10px 7px;
   }
   .composer-toolbar {
+    align-items: flex-end;
     gap: var(--sp-1);
   }
   .composer-tools {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
-    gap: 0;
-  }
-  .composer-tools::-webkit-scrollbar {
-    display: none;
+    flex-wrap: wrap;
+    row-gap: 2px;
+    column-gap: 2px;
   }
   .tool-btn {
+    min-block-size: 34px;
     padding: 0 6px;
-    max-width: 150px;
+    max-width: 164px;
+  }
+  .icon-cta {
+    min-inline-size: 36px;
+    min-block-size: 36px;
   }
 }
 

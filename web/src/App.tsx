@@ -1695,7 +1695,7 @@ export default function App() {
             {threadSnapshot && api && selectedHostId && canRenameThread(threadSnapshot, harnesses) && (
               <button
                 type="button"
-                className="icon-btn"
+                className="icon-btn header-secondary-action"
                 aria-label="重命名当前对话"
                 title="重命名当前对话"
                 onClick={() => {
@@ -1709,7 +1709,7 @@ export default function App() {
             {threadSnapshot && api && selectedHostId && canArchiveThread(threadSnapshot, harnesses) && (
               <button
                 type="button"
-                className="icon-btn"
+                className="icon-btn header-secondary-action"
                 aria-label={threadSnapshot.archived ? "恢复当前对话" : "归档当前对话"}
                 title={threadSnapshot.archived ? "恢复当前对话" : "归档当前对话"}
                 disabled={archivingThreadId === threadSnapshot.id || !activeHostOnline || connectionState !== "connected"}
@@ -1721,7 +1721,7 @@ export default function App() {
             {threadSnapshot && api && selectedHostId && (
               <button
                 type="button"
-                className="icon-btn"
+                className="icon-btn header-secondary-action"
                 aria-label="刷新当前对话"
                 title="刷新当前对话"
                 disabled={loadingThread}
@@ -1734,14 +1734,18 @@ export default function App() {
               <button
                 type="button"
                 className={`btn btn-sm btn-subtle${inspectorOpen ? " active" : ""}`}
+                aria-label={`工作区${(threadSnapshot.artifactsSummary?.length ?? 0) > 0 ? `（${threadSnapshot.artifactsSummary!.length} 项产出物）` : ""}`}
                 aria-pressed={inspectorOpen}
                 onClick={() => { setInspectorOpen(v => !v); setSidebarOpen(false); }}
               >
                 <IconPanelRight />
-                <span>
-                  工作区
-                  {(threadSnapshot.artifactsSummary?.length ?? 0) > 0 ? ` · ${threadSnapshot.artifactsSummary!.length}` : ""}
-                </span>
+                <span className="inspector-btn-label">工作区</span>
+                {(threadSnapshot.artifactsSummary?.length ?? 0) > 0 && (
+                  <>
+                    <span className="inspector-btn-sep" aria-hidden="true">·</span>
+                    <span className="tabular">{threadSnapshot.artifactsSummary!.length}</span>
+                  </>
+                )}
               </button>
             )}
           </div>
