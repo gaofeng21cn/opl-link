@@ -134,7 +134,7 @@ public struct Connection: Codable, Identifiable, Equatable, Sendable {
         guard claim["schema"].string == "opl_link_studio_wire.v2",
               let id = claim["device"]["id"].string, let token = claim["token"].string,
               !token.isEmpty, let hostID = claim["host"]["id"].string else { throw LinkError.invalidResponse }
-        self.init(id: id, name: claim["host"]["name"].string ?? endpoint.display, hostID: hostID,
+        self.init(id: id, name: Self.validHostName(claim["host"]["name"].string) ?? endpoint.display, hostID: hostID,
                   endpoint: endpoint, token: token, expiresAt: claim["expiresAt"].string ?? "", remote: remote, gatewayAccountID: gatewayAccountID)
     }
     public var displayName: String { Self.displayName(for: name) }
@@ -145,9 +145,16 @@ public struct Connection: Codable, Identifiable, Equatable, Sendable {
     }
     public func updatingHostName(from bootstrap: JSONValue) -> Connection {
         let host = bootstrap["host"]
-        guard host["id"].string == hostID, let name = host["name"].string?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !name.isEmpty, name != self.name else { return self }
-        return Connection(id: id, name: name, hostID: hostID, endpoint: endpoint, token: token, expiresAt: expiresAt, remote: remote, gatewayAccountID: gatewayAccountID)
+        let verifiedID = remote?.hostDeviceID ?? hostID
+        guard host["id"].string == verifiedID else { return self }
+        let verifiedName = Self.validHostName(host["name"].string) ?? name
+        guard verifiedName != name || verifiedID != hostID else { return self }
+        return Connection(id: id, name: verifiedName, hostID: verifiedID, endpoint: endpoint, token: token, expiresAt: expiresAt, remote: remote, gatewayAccountID: gatewayAccountID)
+    }
+    private static func validHostName(_ value: String?) -> String? {
+        guard let value, value.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+        let name = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !name.isEmpty && name.utf8.count <= 128 ? name : nil
     }
 }
 

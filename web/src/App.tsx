@@ -520,6 +520,10 @@ export default function App() {
         setApi(client);
         const boot = await client.bootstrap();
         if (cancelled) return;
+        const verifiedName = session.getVerifiedHostName(hostId) ?? (typeof boot.host?.name === "string" ? boot.host.name.trim() : "");
+        if (verifiedName) {
+          setHosts(prev => prev.map(h => (h.deviceId === hostId && h.name !== verifiedName ? { ...h, name: verifiedName } : h)));
+        }
         const cached = ensureHostCache(hostId);
         cached.bootstrap = boot;
         bumpCacheVersion();

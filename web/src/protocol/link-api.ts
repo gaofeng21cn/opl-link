@@ -23,6 +23,11 @@ const MAX_DOWNLOAD_BYTES = 64 * 1024 * 1024;
 type LinkTransport = Pick<RelayTransport, "connect" | "epoch" | "httpOpen" | "httpRead" | "httpClose" | "close" | "transportMode"> &
   Partial<Pick<RelayTransport, "stats">>;
 type Gunzip = (bytes: Uint8Array, maximum: number) => Uint8Array | Promise<Uint8Array>;
+interface LinkAPIOptions {
+  gunzip?: Gunzip;
+  expectedHostId?: string;
+  onVerifiedHostName?: (name: string) => void;
+}
 
 export class HostError extends Error {
   readonly status: number;
@@ -75,10 +80,12 @@ export class LinkAPI {
 
   readonly transport: LinkTransport;
   private readonly gunzip: Gunzip;
+  private readonly apiOptions: LinkAPIOptions;
 
-  constructor(transport: LinkTransport, options: { gunzip?: Gunzip } = {}) {
+  constructor(transport: LinkTransport, options: LinkAPIOptions = {}) {
     this.transport = transport;
     this.gunzip = options.gunzip ?? decompressGzip;
+    this.apiOptions = options;
   }
 
   close() {
@@ -105,6 +112,7 @@ export class LinkAPI {
     this.claimDeviceName = deviceName;
     const claim = record(await this.json("account/claim", { deviceName }, { gzip: false }));
     if (claim.schema !== SCHEMA || !string(claim.token)) throw new Error("Invalid companion claim");
+    this.verifyHost(claim.host);
     this.token = string(claim.token);
   }
 
@@ -123,7 +131,22 @@ export class LinkAPI {
   async bootstrap(): Promise<BootstrapResponse> {
     const response = await this.json<BootstrapResponse>("bootstrap");
     if (response.schema !== SCHEMA) throw new Error("Unsupported companion schema");
-    return response;
+    const name = this.verifyHost(response.host);
+    return this.apiOptions.expectedHostId === undefined ? response : { ...response, host: { ...response.host, name: name ?? "" } };
+  }
+
+  private verifyHost(value: unknown) {
+    if (this.apiOptions.expectedHostId === undefined) return;
+    const host = value as Partial<BootstrapResponse["host"]> | undefined;
+    if (host?.id !== this.apiOptions.expectedHostId) {
+      this.close();
+      throw new HostError(502, "identity_changed", "Host identity changed");
+    }
+    if (typeof host.name !== "string" || /[\p{Cc}\p{Cf}]/u.test(host.name)) return;
+    const name = host.name.trim();
+    if (!name || utf8(name).length > 128) return;
+    this.apiOptions.onVerifiedHostName?.(name);
+    return name;
   }
 
   listThreads(query: ThreadQuery = {}) { return this.invoke<{ data: ThreadSummary[] }>("listThreads", { ...query }); }

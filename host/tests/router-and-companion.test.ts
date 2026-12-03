@@ -13,6 +13,7 @@ import { temporary, thread } from "./helpers.ts";
 
 const peer = { connectionId: "conn", peerDeviceId: "phone", peerIdentityKey: "phone-key" };
 const internet: LinkInternet = {
+  identityDescriptor: () => ({ deviceId: "host" }),
   status: () => ({ status: "ready" }), isRemoteAccessEnabled: () => true,
   createInvitation: async () => ({ serverUrl: "https://relay.example", accountScope: "test-scope", hostDeviceId: "host",
     hostIdentityKey: randomBytes(32).toString("base64url"), enrollmentToken: "test-invitation", expiresAt: Date.now() + 120_000 }),

@@ -93,7 +93,7 @@ test("browser falls back to Relay on one socket and uses the real Host after lin
     handle: (...args: unknown[]) => companion.handle(...args),
   });
   t.after(() => internet.close());
-  companion = await createLinkCompanion({ hostCore: router, dataDir: hostData, internet, heartbeatMs: 100 });
+  companion = await createLinkCompanion({ hostCore: router, dataDir: hostData, internet, hostName: "  Verified Interop Host  ", heartbeatMs: 100 });
   t.after(() => companion.close());
   // Custom origins consume the Host's normal credential-file entry point.
   const identity = JSON.parse(await readFile(join(hostData, "remote", "device.json"), "utf8"));
@@ -167,6 +167,8 @@ test("browser falls back to Relay on one socket and uses the real Host after lin
   assert.equal((await session.login(email, "fixture-password")).status, "signed_in");
   const host = await eventually(async () => (await session.fetchHosts()).items.find(item => item.online));
   assert.equal(host.deviceId, identity.deviceId);
+  assert.equal(host.name, "Interop Host");
+  assert.equal(session.getVerifiedHostName(host.deviceId), undefined);
   const credentials = await session.enrollHost(host.deviceId);
   const api = await session.connectHost(host.deviceId);
   assert.equal(socketCount, 1);
@@ -179,7 +181,13 @@ test("browser falls back to Relay on one socket and uses the real Host after lin
   assert.equal(session.transportStats(host.deviceId).state, "connected");
   assert.equal(session.transportStats(host.deviceId).mode, "relay");
   t.after(() => api.close());
-  assert.equal((await api.bootstrap()).schema, "opl_link_studio_wire.v2");
+  const bootstrap = await api.bootstrap();
+  assert.equal(bootstrap.schema, "opl_link_studio_wire.v2");
+  assert.equal(bootstrap.host.id, identity.deviceId);
+  assert.equal(bootstrap.host.name, "Verified Interop Host");
+  assert.equal(session.getVerifiedHostName(host.deviceId), "Verified Interop Host");
+  const polled = (await session.fetchHosts()).items.find(item => item.deviceId === host.deviceId);
+  assert.equal(polled?.name, "Verified Interop Host");
   assert.equal((await api.listThreads({ limit: 2 })).data[0].id, threadId);
   const snapshot = await api.readThread(threadId, { slim: true });
   assert.ok(!snapshot.unchanged);
