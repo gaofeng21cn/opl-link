@@ -16,19 +16,50 @@ public struct HarnessInfo: Identifiable, Equatable, Codable, Sendable {
     public let statusDetail: String?
     public let capabilities: Set<String>
     public var isReadOnly: Bool { mode == "readonly" }
-    public var displayName: String {
-        switch id {
-        case "codex": return "Codex"
-        case "antigravity-cli", "antigravity-desktop", "antigravity": return "Antigravity"
-        case "dsh": return "DSH"
-        default:
-            switch kind {
-            case "codex": return "Codex"
-            case "antigravity": return "Antigravity"
-            case "dsh": return "DSH"
-            default: return name
-            }
+    public var filterID: String { Self.canonicalFilterID(id: id, kind: kind) }
+    public var displayName: String { Self.canonicalDisplayName(id: id, kind: kind, fallback: name) }
+
+    private static let canonicalFilterOrder = [
+        "codex", "claude", "antigravity", "dsh",
+        "gemini", "cursor", "opencode", "copilot", "kimi", "qwen"
+    ]
+
+    public static func canonicalFilterID(id: String?, kind: String? = nil) -> String {
+        let rawID = (id ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if rawID == "antigravity-cli" || rawID == "antigravity-desktop" || rawID == "antigravity" {
+            return "antigravity"
         }
+        if !rawID.isEmpty { return rawID }
+        let rawKind = (kind ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if rawKind == "antigravity" { return "antigravity" }
+        if !rawKind.isEmpty { return rawKind }
+        return "codex"
+    }
+
+    public static func canonicalDisplayName(id: String?, kind: String? = nil, fallback: String? = nil) -> String {
+        let key = canonicalFilterID(id: id, kind: kind)
+        switch key {
+        case "codex": return "Codex"
+        case "claude": return "Claude Code"
+        case "antigravity": return "Antigravity"
+        case "dsh": return "DeepSeek Harness"
+        case "opencode": return "OpenCode"
+        case "cursor": return "Cursor"
+        case "copilot": return "Copilot CLI"
+        case "kimi": return "Kimi"
+        case "qwen": return "Qwen Code"
+        case "gemini": return "Gemini CLI"
+        default:
+            let trimmed = (fallback ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty, trimmed.uppercased() != "AGY", trimmed.uppercased() != "DSH" {
+                return trimmed
+            }
+            return key.isEmpty ? "Codex" : key
+        }
+    }
+
+    public static func filterSortRank(_ filterID: String) -> Int {
+        canonicalFilterOrder.firstIndex(of: filterID) ?? 99
     }
 
     public init(id: String, kind: String, name: String, mode: String, online: Bool, statusDetail: String? = nil, capabilities: Set<String>) {
@@ -78,11 +109,20 @@ public struct Conversation: Identifiable, Equatable, Codable, Sendable {
     public var harnessKind: String?
     public var harnessName: String?
     public var readOnly: Bool
+    public var harnessFilterID: String {
+        HarnessInfo.canonicalFilterID(id: harnessID, kind: harnessKind)
+    }
+    public var harnessDisplayName: String {
+        HarnessInfo.canonicalDisplayName(id: harnessID, kind: harnessKind, fallback: harnessName)
+    }
+    public var compositeKey: String {
+        let rawID = (harnessID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let scope = rawID.isEmpty ? harnessFilterID : rawID
+        return "\(scope)\0\(id)"
+    }
     public var isProjectless: Bool { canonicalProjectID == nil && (isTemporaryWorkspace || workspace.isEmpty || Self.isManagedScratch(workspace)) }
     private var normalizedScratchHarnessKey: String {
-        if let kind = harnessKind, !kind.isEmpty { return kind }
-        if harnessID == "antigravity-cli" || harnessID == "antigravity-desktop" { return "antigravity" }
-        return harnessID ?? "codex"
+        harnessFilterID
     }
     public var projectKey: String {
         if isProjectless { return "projectless:\(normalizedScratchHarnessKey)" }
@@ -97,25 +137,35 @@ public struct Conversation: Identifiable, Equatable, Codable, Sendable {
         return projectLabel ?? URL(fileURLWithPath: canonicalProjectID ?? workspace).lastPathComponent
     }
     private var temporaryHarnessLabel: String {
-        switch harnessID {
-        case "antigravity-cli", "antigravity-desktop", "antigravity": return "AGY"
-        case "codex": return "Codex"
-        case "dsh": return "DSH"
-        default: break
-        }
-        switch harnessKind {
-        case "antigravity": return "AGY"
-        case "codex": return "Codex"
-        case "dsh": return "DSH"
-        default:
-            let name = harnessName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return name.isEmpty ? (harnessID ?? "Codex") : name
-        }
+        harnessDisplayName
     }
     public var sourceBadge: String? { sourceBadge(harnessFilter: nil) }
     public func sourceBadge(harnessFilter: String?) -> String? {
-        if harnessID == "antigravity-cli" { return harnessFilter == "antigravity" ? "CLI" : "AGY CLI" }
-        return nil
+        if let harnessFilter {
+            if harnessFilter == "antigravity" {
+                return harnessID == "antigravity-cli" ? "CLI" : nil
+            }
+            return nil
+        }
+        let hasExplicitHarness = !(harnessID ?? "").isEmpty || !(harnessKind ?? "").isEmpty || !(harnessName ?? "").isEmpty
+        guard hasExplicitHarness else { return nil }
+        if harnessID == "antigravity-cli" { return "Antigravity CLI" }
+        return harnessDisplayName
+    }
+    public static func relativeTimeLabel(for date: Date, now: Date = Date()) -> String {
+        let elapsed = max(0, Int(now.timeIntervalSince(date)))
+        if elapsed < 60 { return "刚刚" }
+        if elapsed < 3_600 { return "\(elapsed / 60) 分钟前" }
+        if elapsed < 86_400 { return "\(elapsed / 3_600) 小时前" }
+        if elapsed < 86_400 * 7 { return "\(elapsed / 86_400) 天前" }
+        let calendar = Calendar.current
+        let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
+        let components = calendar.dateComponents([.year, .month, .day], from: date)
+        if let month = components.month, let day = components.day {
+            if sameYear { return "\(month)月\(day)日" }
+            if let year = components.year { return "\(year)年\(month)月\(day)日" }
+        }
+        return ""
     }
     public init(_ value: JSONValue) throws {
         guard let id = value["id"].string ?? value["threadId"].string else { throw LinkError.invalidResponse }
@@ -261,9 +311,31 @@ public struct Conversation: Identifiable, Equatable, Codable, Sendable {
         var order: [String] = []
         for row in rows {
             guard let thread = try? Conversation(row) else { continue }
-            if let previous = unique[thread.id] {
-                if thread.updatedAt > previous.updatedAt { unique[thread.id] = thread }
-            } else { order.append(thread.id); unique[thread.id] = thread }
+            let key = thread.compositeKey
+            if let previous = unique[key] {
+                var primary = thread.updatedAt > previous.updatedAt ? thread : previous
+                let secondary = thread.updatedAt > previous.updatedAt ? previous : thread
+                if (primary.title.isEmpty || primary.title == "新对话"),
+                   !secondary.title.isEmpty, secondary.title != "新对话" {
+                    primary.title = secondary.title
+                }
+                if primary.preview.isEmpty, !secondary.preview.isEmpty, secondary.preview != primary.title {
+                    primary.preview = secondary.preview
+                }
+                if primary.workspace.isEmpty, !secondary.workspace.isEmpty {
+                    primary.workspace = secondary.workspace
+                }
+                if primary.canonicalProjectID == nil, let projectID = secondary.canonicalProjectID {
+                    primary.canonicalProjectID = projectID
+                }
+                if primary.projectLabel == nil, let label = secondary.projectLabel {
+                    primary.projectLabel = label
+                }
+                unique[key] = primary
+            } else {
+                order.append(key)
+                unique[key] = thread
+            }
         }
         return order.compactMap { unique[$0] }
     }
@@ -651,6 +723,99 @@ public struct ArtifactReference: Identifiable, Equatable, Codable, Sendable {
     }
 }
 
+/// Stabilizes directory and project-group ordering while concurrent conversations stream updates.
+public struct ConversationOrderState: Sendable, Equatable {
+    public struct Entry: Sendable, Equatable {
+        public var sortAt: Date
+        public var lastObservedUpdatedAt: Date
+        public var lastActive: Bool
+        public var unreadCompleted: Bool
+        public init(sortAt: Date, lastObservedUpdatedAt: Date? = nil, lastActive: Bool, unreadCompleted: Bool = false) {
+            self.sortAt = sortAt
+            self.lastObservedUpdatedAt = lastObservedUpdatedAt ?? sortAt
+            self.lastActive = lastActive
+            self.unreadCompleted = unreadCompleted
+        }
+    }
+
+    public private(set) var entries: [String: Entry] = [:]
+
+    public init() {}
+
+    public mutating func reconcile(
+        _ conversations: [Conversation],
+        selectedKey: String? = nil,
+        pendingThreadIDs: Set<String> = []
+    ) {
+        for conversation in conversations {
+            let key = conversation.compositeKey
+            let active = conversation.state == .running
+                || conversation.state == .waiting
+                || pendingThreadIDs.contains(conversation.id)
+            let isSelected = (selectedKey != nil && selectedKey == key)
+            if var existing = entries[key] {
+                if active {
+                    existing.unreadCompleted = false
+                } else if existing.lastActive {
+                    existing.unreadCompleted = !isSelected
+                } else {
+                    if conversation.updatedAt > existing.lastObservedUpdatedAt {
+                        existing.sortAt = conversation.updatedAt
+                    }
+                    if isSelected {
+                        existing.unreadCompleted = false
+                    }
+                }
+                if conversation.updatedAt > existing.lastObservedUpdatedAt {
+                    existing.lastObservedUpdatedAt = conversation.updatedAt
+                }
+                existing.lastActive = active
+                entries[key] = existing
+            } else {
+                entries[key] = Entry(
+                    sortAt: conversation.updatedAt,
+                    lastObservedUpdatedAt: conversation.updatedAt,
+                    lastActive: active,
+                    unreadCompleted: false
+                )
+            }
+        }
+    }
+
+    public mutating func markRead(_ compositeKey: String) {
+        entries[compositeKey]?.unreadCompleted = false
+    }
+
+    public mutating func promote(_ compositeKey: String, at date: Date = Date(), active: Bool? = nil) {
+        if var existing = entries[compositeKey] {
+            if date > existing.sortAt { existing.sortAt = date }
+            if date > existing.lastObservedUpdatedAt { existing.lastObservedUpdatedAt = date }
+            existing.unreadCompleted = false
+            if let active { existing.lastActive = active }
+            entries[compositeKey] = existing
+        } else {
+            entries[compositeKey] = Entry(
+                sortAt: date,
+                lastObservedUpdatedAt: date,
+                lastActive: active ?? true,
+                unreadCompleted: false
+            )
+        }
+    }
+
+    public func sortDate(for conversation: Conversation) -> Date {
+        entries[conversation.compositeKey]?.sortAt ?? conversation.updatedAt
+    }
+
+    public func isUnreadCompleted(_ conversation: Conversation) -> Bool {
+        entries[conversation.compositeKey]?.unreadCompleted == true
+    }
+
+    public var unreadCompletedCount: Int {
+        entries.values.filter(\.unreadCompleted).count
+    }
+}
+
 /// Identity uses the complete owner workspace, independently of its short display title.
 public struct WorkspaceGroup: Identifiable, Sendable {
     public let id: String
@@ -658,22 +823,65 @@ public struct WorkspaceGroup: Identifiable, Sendable {
     public let conversations: [Conversation]
     public let title: String
     public let isProjectless: Bool
-    public init(workspace: String, conversations: [Conversation], id: String? = nil, title: String? = nil, isProjectless: Bool = false) {
-        self.workspace = workspace; self.conversations = conversations; self.id = id ?? workspace
-        self.title = title ?? (workspace.isEmpty ? "临时对话" : URL(fileURLWithPath: workspace).lastPathComponent); self.isProjectless = isProjectless
+    public let runningCount: Int
+    public let waitingCount: Int
+    public var activeCount: Int { runningCount + waitingCount }
+
+    public init(
+        workspace: String,
+        conversations: [Conversation],
+        id: String? = nil,
+        title: String? = nil,
+        isProjectless: Bool = false,
+        pendingThreadIDs: Set<String> = []
+    ) {
+        self.workspace = workspace
+        self.conversations = conversations
+        self.id = id ?? workspace
+        self.title = title ?? (workspace.isEmpty ? "临时对话" : URL(fileURLWithPath: workspace).lastPathComponent)
+        self.isProjectless = isProjectless
+        var running = 0
+        var waiting = 0
+        for conv in conversations {
+            if conv.state == .waiting || pendingThreadIDs.contains(conv.id) {
+                waiting += 1
+            } else if conv.state == .running {
+                running += 1
+            }
+        }
+        self.runningCount = running
+        self.waitingCount = waiting
     }
-    public static func grouped(_ conversations: [Conversation], pinned: Set<String> = []) -> [WorkspaceGroup] {
+
+    public static func grouped(
+        _ conversations: [Conversation],
+        pinned: Set<String> = [],
+        orderState: ConversationOrderState? = nil,
+        pendingThreadIDs: Set<String> = []
+    ) -> [WorkspaceGroup] {
         Dictionary(grouping: conversations, by: \.projectKey).map { key, rows in
             let first = rows[0]
-            return WorkspaceGroup(workspace: first.isProjectless ? "" : first.workspace, conversations: rows.sorted { a, b in
-                let ap = pinned.contains(a.id), bp = pinned.contains(b.id)
-                return ap == bp ? (a.updatedAt == b.updatedAt ? a.id < b.id : a.updatedAt > b.updatedAt) : ap
-            }, id: key, title: first.projectName, isProjectless: first.isProjectless)
+            return WorkspaceGroup(
+                workspace: first.isProjectless ? "" : first.workspace,
+                conversations: rows.sorted { a, b in
+                    let ap = pinned.contains(a.compositeKey) || pinned.contains(a.id)
+                    let bp = pinned.contains(b.compositeKey) || pinned.contains(b.id)
+                    if ap != bp { return ap }
+                    let ad = orderState?.sortDate(for: a) ?? a.updatedAt
+                    let bd = orderState?.sortDate(for: b) ?? b.updatedAt
+                    return ad == bd ? a.compositeKey < b.compositeKey : ad > bd
+                },
+                id: key,
+                title: first.projectName,
+                isProjectless: first.isProjectless,
+                pendingThreadIDs: pendingThreadIDs
+            )
         }.sorted { a, b in
             let rank: (WorkspaceGroup) -> Int = { $0.isProjectless ? 1 : 0 }
             let ar = rank(a), br = rank(b)
             if ar != br { return ar < br }
-            let ad = a.conversations.map(\.updatedAt).max() ?? .distantPast, bd = b.conversations.map(\.updatedAt).max() ?? .distantPast
+            let ad = a.conversations.map { orderState?.sortDate(for: $0) ?? $0.updatedAt }.max() ?? .distantPast
+            let bd = b.conversations.map { orderState?.sortDate(for: $0) ?? $0.updatedAt }.max() ?? .distantPast
             return ad == bd ? a.id < b.id : ad > bd
         }
     }

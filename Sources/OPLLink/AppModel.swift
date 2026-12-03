@@ -39,22 +39,121 @@ final class AppModel {
     private(set) var showArchived = false
     private(set) var computerFilter: String?
     var harnessFilter: String?
+    var runningOnlyFilter = false
     private(set) var focusedHostID: String?
 
-    var availableHarnessKinds: [String] {
-        var kinds: [String] = []
-        var seen: Set<String> = []
+    struct AgentFilterOption: Identifiable, Equatable {
+        let id: String
+        let name: String
+        let totalCount: Int
+        let runningCount: Int
+        let online: Bool
+    }
+    var agentFilterOptions: [AgentFilterOption] {
+        var onlineIDs: Set<String> = []
+        var fallbackNames: [String: String] = [:]
+        var totalCounts: [String: Int] = [:]
+        var runningCounts: [String: Int] = [:]
         for session in visibleSessions {
-            for harness in session.harnesses where harness.online && seen.insert(harness.kind).inserted {
-                kinds.append(harness.kind)
+            let pendingIDs = session.pendingThreadIDs
+            for harness in session.harnesses {
+                let key = harness.filterID
+                if fallbackNames[key] == nil { fallbackNames[key] = harness.displayName }
+                if harness.online { onlineIDs.insert(key) }
             }
-            for conv in session.projection.conversations {
-                let kind = conv.harnessKind ?? "codex"
-                if seen.insert(kind).inserted { kinds.append(kind) }
+            for conv in session.projection.conversations where conv.archived == showArchived {
+                let key = conv.harnessFilterID
+                if fallbackNames[key] == nil { fallbackNames[key] = conv.harnessDisplayName }
+                totalCounts[key, default: 0] += 1
+                if conv.state == .running || conv.state == .waiting || pendingIDs.contains(conv.id) {
+                    runningCounts[key, default: 0] += 1
+                }
             }
         }
-        let order = ["codex", "antigravity", "dsh"]
-        return kinds.sorted { (order.firstIndex(of: $0) ?? 99) < (order.firstIndex(of: $1) ?? 99) }
+        let candidateIDs = onlineIDs.union(totalCounts.keys)
+        return candidateIDs.compactMap { key -> AgentFilterOption? in
+            let total = totalCounts[key, default: 0]
+            let isOnline = onlineIDs.contains(key)
+            guard isOnline || total > 0 else { return nil }
+            let name = HarnessInfo.canonicalDisplayName(id: key, fallback: fallbackNames[key])
+            return AgentFilterOption(
+                id: key,
+                name: name,
+                totalCount: total,
+                runningCount: runningCounts[key, default: 0],
+                online: isOnline
+            )
+        }.sorted { a, b in
+            let ar = HarnessInfo.filterSortRank(a.id), br = HarnessInfo.filterSortRank(b.id)
+            if ar != br { return ar < br }
+            return a.name.localizedStandardCompare(b.name) == .orderedAscending
+        }
+    }
+    var totalVisibleConversationCount: Int {
+        visibleSessions.reduce(0) { sum, session in
+            sum + session.projection.conversations.filter { $0.archived == showArchived }.count
+        }
+    }
+    var activeRunningConversationCount: Int {
+        visibleSessions.reduce(0) { sum, session in
+            let pendingIDs = session.pendingThreadIDs
+            return sum + session.projection.conversations.filter { conv in
+                guard conv.archived == showArchived else { return false }
+                if let harnessFilter, conv.harnessFilterID != harnessFilter { return false }
+                return conv.state == .running || conv.state == .waiting || pendingIDs.contains(conv.id)
+            }.count
+        }
+    }
+    struct OverviewConversationItem: Identifiable {
+        let session: HostSession
+        let conversation: Conversation
+        let unreadCompleted: Bool
+        var id: String { "\(session.viewID.uuidString):\(conversation.compositeKey)" }
+    }
+    var runningOverviewItems: [OverviewConversationItem] {
+        visibleSessions.flatMap { session -> [OverviewConversationItem] in
+            let pendingIDs = session.pendingThreadIDs
+            return session.projection.conversations.compactMap { conv in
+                guard !conv.archived else { return nil }
+                if let harnessFilter, conv.harnessFilterID != harnessFilter { return nil }
+                let active = conv.state == .running || conv.state == .waiting || pendingIDs.contains(conv.id)
+                guard active else { return nil }
+                return OverviewConversationItem(session: session, conversation: conv, unreadCompleted: false)
+            }
+        }.sorted { a, b in
+            let ad = a.session.orderState.sortDate(for: a.conversation)
+            let bd = b.session.orderState.sortDate(for: b.conversation)
+            return ad == bd ? a.id < b.id : ad > bd
+        }
+    }
+    var unreadCompletedOverviewItems: [OverviewConversationItem] {
+        visibleSessions.flatMap { session -> [OverviewConversationItem] in
+            session.projection.conversations.compactMap { conv in
+                guard !conv.archived else { return nil }
+                if let harnessFilter, conv.harnessFilterID != harnessFilter { return nil }
+                guard session.isUnreadCompleted(conv) else { return nil }
+                return OverviewConversationItem(session: session, conversation: conv, unreadCompleted: true)
+            }
+        }.sorted { a, b in
+            let ad = a.session.orderState.sortDate(for: a.conversation)
+            let bd = b.session.orderState.sortDate(for: b.conversation)
+            return ad == bd ? a.id < b.id : ad > bd
+        }
+    }
+    func sessionDisplayName(_ session: HostSession) -> String {
+        session.connection?.remote.flatMap { peer in
+            discoveredGatewayHosts.first(where: { $0.id == peer.hostDeviceID }).map(gatewayHostDisplayName)
+        } ?? session.deviceName
+    }
+    func preferredHarnessID(on session: HostSession) -> String? {
+        let writable = session.writableHarnesses
+        if let harnessFilter, let matched = writable.first(where: { $0.filterID == harnessFilter }) {
+            return matched.id
+        }
+        if let current = writable.first(where: { $0.id == session.selectedHarnessID }) {
+            return current.id
+        }
+        return writable.first?.id
     }
     struct LaunchTarget: Identifiable {
         let session: HostSession
@@ -67,10 +166,8 @@ final class AppModel {
         let hostCount = writable.count
         return writable.flatMap { session in
             let list = session.writableHarnesses.isEmpty ? [HarnessInfo.legacyCodex] : session.writableHarnesses
+            let hostName = sessionDisplayName(session)
             return list.map { harness in
-                let hostName = session.connection?.remote.flatMap { peer in
-                    discoveredGatewayHosts.first(where: { $0.id == peer.hostDeviceID }).map(gatewayHostDisplayName)
-                } ?? session.deviceName
                 let label = hostCount > 1 ? "\(hostName) · \(harness.displayName)" : harness.displayName
                 return LaunchTarget(session: session, harness: harness, label: label)
             }
@@ -80,6 +177,16 @@ final class AppModel {
     var focusedSession: HostSession? {
         if let focusedHostID { return sessions[focusedHostID] }
         return pairedSession
+    }
+    var isShowingConversationDetail: Bool {
+        guard let session = focusedSession else { return false }
+        return session.selection != nil || session.composingNewConversation
+    }
+    func showOverview() {
+        focusedSession?.clearSelectionToOverview()
+        if gatewayProfile != nil, computerFilter == nil {
+            focusedHostID = nil
+        }
     }
     var availablePairings: [Connection] {
         connections.filter { $0.gatewayAccountID == nil }
@@ -623,6 +730,7 @@ final class AppModel {
                 "id": .string("same-thread-id"), "title": .string(title), "workspace": .string("/fixture/project")
             ])
             session.projection.replaceDirectory(.object(["data": .array([thread])]))
+            session.reconcileOrder()
             gatewayHosts.append(GatewayHost(name: name, online: true, lastSeenAt: nil, peer: peer))
             sessions[id] = session
         }

@@ -195,13 +195,30 @@ final class LinkCoreTests: XCTestCase {
         {"data":[
           {"id":"codex-temp","cwd":"/Users/test/Documents/Codex/one","harnessId":"codex","harnessKind":"codex"},
           {"id":"dsh-temp","cwd":"/Users/test/Documents/Codex/two","harnessId":"dsh","harnessKind":"dsh","harnessName":"DSH"},
+          {"id":"claude-temp","cwd":"","harnessId":"claude","harnessKind":"claude","harnessName":"Claude Code"},
+          {"id":"cursor-temp","cwd":"","harnessId":"cursor","harnessKind":"acp","harnessName":"Cursor"},
+          {"id":"gemini-temp","cwd":"","harnessId":"gemini","harnessKind":"acp","harnessName":"Gemini CLI"},
           {"id":"agy-desk-temp","cwd":"","harnessId":"antigravity-desktop","harnessKind":"antigravity","harnessName":"Antigravity 桌面"},
           {"id":"agy-cli-temp","cwd":"","harnessId":"antigravity-cli","harnessKind":"antigravity","harnessName":"Antigravity CLI"}
         ]}
         """#.utf8))
         let groups = WorkspaceGroup.grouped(Conversation.directory(value))
-        XCTAssertEqual(groups.map(\.id), ["projectless:antigravity", "projectless:codex", "projectless:dsh"])
-        XCTAssertEqual(groups.map(\.title), ["临时对话 · AGY", "临时对话 · Codex", "临时对话 · DSH"])
+        XCTAssertEqual(groups.map(\.id), [
+            "projectless:antigravity",
+            "projectless:claude",
+            "projectless:codex",
+            "projectless:cursor",
+            "projectless:dsh",
+            "projectless:gemini"
+        ])
+        XCTAssertEqual(groups.map(\.title), [
+            "临时对话 · Antigravity",
+            "临时对话 · Claude Code",
+            "临时对话 · Codex",
+            "临时对话 · Cursor",
+            "临时对话 · DeepSeek Harness",
+            "临时对话 · Gemini CLI"
+        ])
         XCTAssertEqual(groups[0].conversations.count, 2)
     }
     func testAgyCliAndDesktopConversationsShareProjectGroupAboveTemporary() throws {
@@ -214,7 +231,7 @@ final class LinkCoreTests: XCTestCase {
         """#.utf8))
         let groups = WorkspaceGroup.grouped(Conversation.directory(value))
         XCTAssertEqual(groups.map(\.id), ["workspace:/work/app", "projectless:antigravity"])
-        XCTAssertEqual(groups.map(\.title), ["app", "临时对话 · AGY"])
+        XCTAssertEqual(groups.map(\.title), ["app", "临时对话 · Antigravity"])
         XCTAssertEqual(groups[0].conversations.map(\.id), ["cli-proj", "desk-proj"])
     }
     func testProjectlessAgyLabelUsesHarnessIDWhenKindIsMissing() throws {
@@ -226,7 +243,7 @@ final class LinkCoreTests: XCTestCase {
         """#.utf8))
         let groups = WorkspaceGroup.grouped(Conversation.directory(value))
         XCTAssertEqual(groups.map(\.id), ["projectless:antigravity"])
-        XCTAssertEqual(groups.map(\.title), ["临时对话 · AGY"])
+        XCTAssertEqual(groups.map(\.title), ["临时对话 · Antigravity"])
         XCTAssertEqual(groups.first?.conversations.count, 2)
     }
     func testApprovalDecisionsRespectOwnerAvailability() {
@@ -291,12 +308,100 @@ final class LinkCoreTests: XCTestCase {
         let threads = Conversation.directory(try JSONValue.decode(data))
         XCTAssertEqual(threads.map(\.title), ["桌面任务", "修复回归"])
         XCTAssertEqual(threads[0].sourceBadge(harnessFilter: "antigravity"), nil)
-        XCTAssertEqual(threads[0].sourceBadge(harnessFilter: nil), nil)
+        XCTAssertEqual(threads[0].sourceBadge(harnessFilter: nil), "Antigravity")
         XCTAssertEqual(threads[1].sourceBadge(harnessFilter: "antigravity"), "CLI")
-        XCTAssertEqual(threads[1].sourceBadge(harnessFilter: nil), "AGY CLI")
+        XCTAssertEqual(threads[1].sourceBadge(harnessFilter: nil), "Antigravity CLI")
         let groups = WorkspaceGroup.grouped(threads)
         XCTAssertEqual(groups.count, 1)
         XCTAssertEqual(Set(groups[0].conversations.map(\.title)), Set(["桌面任务", "修复回归"]))
         XCTAssertTrue(groups[0].isProjectless)
+    }
+
+    func testCompositeDeduplicationPreservesCrossHarnessIDsAndSegmentedTitles() throws {
+        let payload = try JSONValue.decode(Data(#"""
+        {"data":[
+          {"id":"shared-id","title":"Codex 原始标题","cwd":"/work/a","updatedAt":100,"harnessId":"codex","harnessKind":"codex"},
+          {"id":"shared-id","title":"","cwd":"","updatedAt":250,"harnessId":"codex","harnessKind":"codex"},
+          {"id":"shared-id","title":"Claude 独立会话","cwd":"/work/b","updatedAt":200,"harnessId":"claude","harnessKind":"claude"}
+        ]}
+        """#.utf8))
+        let rows = Conversation.directory(payload)
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertEqual(rows[0].harnessID, "codex")
+        XCTAssertEqual(rows[0].title, "Codex 原始标题")
+        XCTAssertEqual(rows[0].workspace, "/work/a")
+        XCTAssertEqual(rows[0].updatedAt, Date(timeIntervalSince1970: 250))
+        XCTAssertEqual(rows[1].harnessID, "claude")
+        XCTAssertEqual(rows[1].title, "Claude 独立会话")
+    }
+
+    func testConversationOrderStateFreezesConcurrentRunningAndMarksBackgroundUnread() throws {
+        var order = ConversationOrderState()
+        let initial = Conversation.directory(try JSONValue.decode(Data(#"""
+        {"data":[
+          {"id":"a","title":"任务 A","cwd":"/work/proj-a","updatedAt":200,"status":"active","harnessId":"codex"},
+          {"id":"b","title":"任务 B","cwd":"/work/proj-b","updatedAt":100,"status":"active","harnessId":"claude"}
+        ]}
+        """#.utf8)))
+        order.reconcile(initial)
+        let firstGroups = WorkspaceGroup.grouped(initial, orderState: order)
+        XCTAssertEqual(firstGroups.map(\.id), ["workspace:/work/proj-a", "workspace:/work/proj-b"])
+        XCTAssertEqual(firstGroups[0].activeCount, 1)
+
+        // Task B updates more recently while both are running: order must NOT jump!
+        let streaming = Conversation.directory(try JSONValue.decode(Data(#"""
+        {"data":[
+          {"id":"a","title":"任务 A","cwd":"/work/proj-a","updatedAt":210,"status":"active","harnessId":"codex"},
+          {"id":"b","title":"任务 B","cwd":"/work/proj-b","updatedAt":500,"status":"active","harnessId":"claude"}
+        ]}
+        """#.utf8)))
+        order.reconcile(streaming)
+        let secondGroups = WorkspaceGroup.grouped(streaming, orderState: order)
+        XCTAssertEqual(secondGroups.map(\.id), ["workspace:/work/proj-a", "workspace:/work/proj-b"])
+
+        // Task B finishes in the background while user is reading Task A: stays in place + marks unreadCompleted!
+        let completed = Conversation.directory(try JSONValue.decode(Data(#"""
+        {"data":[
+          {"id":"a","title":"任务 A","cwd":"/work/proj-a","updatedAt":220,"status":"active","harnessId":"codex"},
+          {"id":"b","title":"任务 B","cwd":"/work/proj-b","updatedAt":600,"status":"idle","harnessId":"claude"}
+        ]}
+        """#.utf8)))
+        let selectedKey = completed[0].compositeKey
+        order.reconcile(completed, selectedKey: selectedKey)
+        // Reconcile a second time with same timestamps to prove idempotence across 350ms polls!
+        order.reconcile(completed, selectedKey: selectedKey)
+        let thirdGroups = WorkspaceGroup.grouped(completed, orderState: order)
+        XCTAssertEqual(thirdGroups.map(\.id), ["workspace:/work/proj-a", "workspace:/work/proj-b"])
+        XCTAssertTrue(order.isUnreadCompleted(completed[1]))
+        XCTAssertFalse(order.isUnreadCompleted(completed[0]))
+
+        // Opening Task B clears unreadCompleted; explicit user send promotes Task B above Task A.
+        order.markRead(completed[1].compositeKey)
+        XCTAssertFalse(order.isUnreadCompleted(completed[1]))
+        order.promote(completed[1].compositeKey, at: Date(timeIntervalSince1970: 900), active: true)
+        let promotedGroups = WorkspaceGroup.grouped(completed, orderState: order)
+        XCTAssertEqual(promotedGroups.map(\.id), ["workspace:/work/proj-b", "workspace:/work/proj-a"])
+    }
+
+    func testCanonicalAgentFullNamesAndMinuteGranularityTimeLabel() {
+        let cases: [(String, String, String)] = [
+            ("codex", "codex", "Codex"),
+            ("claude", "claude", "Claude Code"),
+            ("antigravity-cli", "antigravity", "Antigravity"),
+            ("dsh", "dsh", "DeepSeek Harness"),
+            ("opencode", "acp", "OpenCode"),
+            ("cursor", "acp", "Cursor"),
+            ("copilot", "acp", "Copilot CLI"),
+            ("kimi", "acp", "Kimi"),
+            ("qwen", "acp", "Qwen Code"),
+            ("gemini", "acp", "Gemini CLI")
+        ]
+        for (id, kind, expected) in cases {
+            XCTAssertEqual(HarnessInfo.canonicalDisplayName(id: id, kind: kind), expected)
+        }
+        let now = Date(timeIntervalSince1970: 10_000)
+        XCTAssertEqual(Conversation.relativeTimeLabel(for: Date(timeIntervalSince1970: 9_955), now: now), "刚刚")
+        XCTAssertEqual(Conversation.relativeTimeLabel(for: Date(timeIntervalSince1970: 9_700), now: now), "5 分钟前")
+        XCTAssertEqual(Conversation.relativeTimeLabel(for: Date(timeIntervalSince1970: 2_800), now: now), "2 小时前")
     }
 }

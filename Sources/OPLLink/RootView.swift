@@ -17,86 +17,141 @@ struct RootView: View {
     var body: some View {
         GeometryReader { geometry in
             navigation
-                .onAppear { adapt(to: geometry.size) }
-                .onChange(of: geometry.size) { _, size in adapt(to: size) }
-                .onChange(of: dynamicTypeSize) { _, _ in adapt(to: geometry.size) }
+                .onAppear { adapt(to: geometry.size, initial: true) }
+                .onChange(of: geometry.size) { _, size in adapt(to: size, initial: false) }
+                .onChange(of: dynamicTypeSize) { _, _ in adapt(to: geometry.size, initial: false) }
         }
     }
-    private func adapt(to size: CGSize) {
+
+    private func adapt(to size: CGSize, initial: Bool) {
         let next = size.width >= 840 && !dynamicTypeSize.isAccessibilitySize
-        guard expanded != next else { return }
+        guard initial || expanded != next else { return }
         expanded = next
-        visibility = next ? .all : .automatic
+        if next {
+            visibility = .all
+        } else {
+            visibility = .automatic
+            if !initial {
+                compactColumn = model.isShowingConversationDetail ? .detail : (model.hasComputers ? .sidebar : .detail)
+            }
+        }
     }
+
+    private var shouldShowFilterBar: Bool {
+        model.agentFilterOptions.count > 1
+            || model.harnessFilter != nil
+            || model.activeRunningConversationCount > 0
+            || model.runningOnlyFilter
+    }
+
+    private var shouldShowOverviewEntryInSidebar: Bool {
+        guard model.hasComputers else { return false }
+        if expanded {
+            return model.isShowingConversationDetail
+        }
+        return model.visibleSessions.count > 1
+            || model.activeRunningConversationCount > 0
+            || !pendingRequests.isEmpty
+            || !model.unreadCompletedOverviewItems.isEmpty
+    }
+
     private var navigation: some View {
-        NavigationSplitView(columnVisibility: $visibility, preferredCompactColumn: $compactColumn) {
-            List {
-                deviceSection
-                if model.availableHarnessKinds.count > 1 {
-                    harnessFilterSection
-                }
-                if let error = model.error ?? model.gatewayDirectoryError {
-                    Section { Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.red) }
-                }
-                if model.pairedSession?.demo == true {
-                    Label("演示模式 · 示例数据", systemImage: "play.circle")
-                        .font(.caption).foregroundStyle(LinkTheme.muted).listRowSeparator(.hidden)
-                }
-                if !pendingRequests.isEmpty {
-                    Section {
-                        Button { requests = true } label: {
-                            Label("待你处理 · \(pendingRequests.count)", systemImage: "hand.raised")
+        TimelineView(.periodic(from: .now, by: 60)) { timeline in
+            let now = timeline.date
+            NavigationSplitView(columnVisibility: $visibility, preferredCompactColumn: $compactColumn) {
+                List {
+                    deviceSection
+                    if shouldShowFilterBar {
+                        filterBarSection
+                    }
+                    if shouldShowOverviewEntryInSidebar {
+                        overviewEntrySection
+                    }
+                    if let error = model.error ?? model.gatewayDirectoryError {
+                        Section { Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.red) }
+                    }
+                    if model.pairedSession?.demo == true {
+                        Label("演示模式 · 示例数据", systemImage: "play.circle")
+                            .font(.caption).foregroundStyle(LinkTheme.muted).listRowSeparator(.hidden)
+                    }
+                    if !pendingRequests.isEmpty {
+                        Section {
+                            Button { requests = true } label: {
+                                Label("待你处理 · \(pendingRequests.count)", systemImage: "hand.raised")
+                                    .foregroundStyle(LinkTheme.attention)
+                            }
                         }
                     }
-                }
-                if model.gatewayProfile != nil, model.pairedSession?.demo != true {
-                    ForEach(model.gatewayHosts.filter { model.computerFilter == nil || $0.id == model.computerFilter }) { host in
-                        computer(host)
+                    if model.gatewayProfile != nil, model.pairedSession?.demo != true {
+                        ForEach(model.gatewayHosts.filter { model.computerFilter == nil || $0.id == model.computerFilter }) { host in
+                            computer(host, now: now)
+                        }
+                    }
+                    if let session = model.pairedSession, model.computerFilter == nil {
+                        directory(session, now: now)
                     }
                 }
-                if let session = model.pairedSession, model.computerFilter == nil { directory(session) }
+                .listStyle(.sidebar)
+                .scrollContentBackground(.hidden)
+                .background(LinkTheme.canvas)
+                .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 320)
+                .searchable(text: $model.search, prompt: "搜索已载入的对话")
+                .refreshable { await model.refresh() }
+                .navigationTitle("OPL Link")
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { startConversation() } label: { Image(systemName: "square.and.pencil") }
+                            .accessibilityLabel("新对话").accessibilityIdentifier("newConversation")
+                            .disabled(model.launchTargets.isEmpty)
+                    }
+                    ToolbarItem(placement: .bottomBar) {
+                        Button { settings = true } label: { Label("设置", systemImage: "gearshape") }
+                            .accessibilityIdentifier("settingsButton")
+                    }
+                    ToolbarItem(placement: .bottomBar) {
+                        Button { Task { await model.toggleArchive() } } label: { Label(model.showArchived ? "最近对话" : "已归档", systemImage: model.showArchived ? "bubble.left" : "archivebox") }
+                    }
+                }
+            } detail: {
+                if let session = model.focusedSession, model.isShowingConversationDetail {
+                    ConversationScreen(model: session, onShowOverview: model.hasComputers ? { openOverview() } : nil)
+                        .id(session.viewID)
+                } else if model.hasComputers {
+                    WorkspaceOverviewScreen(
+                        model: model,
+                        pendingRequests: pendingRequests,
+                        now: now,
+                        onStartConversation: { startConversation() },
+                        onOpenConversation: { session, conversation in
+                            openDetail(session)
+                            Task { await session.open(conversation) }
+                        },
+                        onOpenRequest: { item in
+                            openDetail(item.session)
+                            Task { await item.session.openRequest(item.request) }
+                        }
+                    )
+                } else {
+                    ConnectWelcome(model: model)
+                }
             }
-            .listStyle(.sidebar)
-            .scrollContentBackground(.hidden)
+            .navigationSplitViewStyle(.balanced)
             .background(LinkTheme.canvas)
-            .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 320)
-            .searchable(text: $model.search, prompt: "搜索已载入的对话")
-            .refreshable { await model.refresh() }
-            .navigationTitle("OPL Link")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { startConversation() } label: { Image(systemName: "square.and.pencil") }
-                        .accessibilityLabel("新对话").accessibilityIdentifier("newConversation")
-                        .disabled(model.launchTargets.isEmpty)
-                }
-                ToolbarItem(placement: .bottomBar) {
-                    Button { settings = true } label: { Label("设置", systemImage: "gearshape") }
-                        .accessibilityIdentifier("settingsButton")
-                }
-                ToolbarItem(placement: .bottomBar) {
-                    Button { Task { await model.toggleArchive() } } label: { Label(model.showArchived ? "最近对话" : "已归档", systemImage: model.showArchived ? "bubble.left" : "archivebox") }
-                }
-            }
-        } detail: {
-            if let session = model.focusedSession {
-                ConversationScreen(model: session)
-                    .id(session.viewID)
-            } else if model.hasComputers {
-                ContentUnavailableView("选择对话", systemImage: "bubble.left.and.bubble.right")
-            } else {
-                ConnectWelcome(model: model)
+        }
+        .onChange(of: model.hasComputers) { _, available in compactColumn = available ? .sidebar : .detail }
+        .onChange(of: model.computerFilter) { _, _ in
+            compactColumn = .sidebar
+            if let current = model.harnessFilter, !model.agentFilterOptions.contains(where: { $0.id == current }) {
+                model.harnessFilter = nil
             }
         }
-        .navigationSplitViewStyle(.balanced)
-        .background(LinkTheme.canvas)
-        .onChange(of: model.hasComputers) { _, available in compactColumn = available ? .sidebar : .detail }
-        .onChange(of: model.computerFilter) { _, _ in compactColumn = .sidebar }
         .onChange(of: model.gatewayProfile?.id) {
             requests = false
             renamed = nil
             renameText = ""
             archived = nil
             model.harnessFilter = nil
+            model.runningOnlyFilter = false
         }
         .onAppear { compactColumn = model.hasComputers ? .sidebar : .detail }
         .sheet(isPresented: $model.connectionSheet) { PairingSheet(model: model) }
@@ -113,7 +168,7 @@ struct RootView: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 5) {
                             Text(request.title).font(.headline).foregroundStyle(LinkTheme.ink)
-                            Text("\(item.session.deviceName) · \(item.session.projection.conversations.first(where: { $0.id == request.threadID })?.title ?? "桌面对话")").font(.subheadline).foregroundStyle(LinkTheme.muted)
+                            Text("\(model.sessionDisplayName(item.session)) · \(item.session.projection.conversations.first(where: { $0.id == request.threadID })?.title ?? "桌面对话")").font(.subheadline).foregroundStyle(LinkTheme.muted)
                             Text(request.detail).font(.caption).lineLimit(2).foregroundStyle(LinkTheme.muted)
                         }
                     }
@@ -130,50 +185,146 @@ struct RootView: View {
         .confirmationDialog(archived?.conversation.archived == true ? "恢复这段对话？" : "归档这段对话？", isPresented: Binding(get: { archived != nil }, set: { if !$0 { archived = nil } }), titleVisibility: .visible) {
             Button(archived?.conversation.archived == true ? "恢复对话" : "归档对话") { if let archived { Task { await archived.session.archive(archived.conversation) } }; archived = nil }
         } message: { Text("文件和对话内容会保留在电脑上。") }
-        .confirmationDialog("在哪个引擎开始新对话？", isPresented: $newConversationTargetDialog, titleVisibility: .visible) {
+        .confirmationDialog("选择开始新对话的电脑与 Agent", isPresented: $newConversationTargetDialog, titleVisibility: .visible) {
             ForEach(model.launchTargets) { target in
                 Button(target.label) { startConversation(on: target.session, harnessID: target.harness.id) }
             }
         }
     }
 
-    private var harnessFilterSection: some View {
+    private var filterBarSection: some View {
         Section {
-            ScrollView(.horizontal, showsIndicators: false) {
+            ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {
-                    harnessChip(title: "全部", kind: nil)
-                    ForEach(model.availableHarnessKinds, id: \.self) { kind in
-                        harnessChip(title: harnessKindLabel(kind), kind: kind)
+                    if model.agentFilterOptions.count > 1 || model.harnessFilter != nil {
+                        agentFilterMenu
+                    }
+                    Spacer(minLength: 0)
+                    if model.activeRunningConversationCount > 0 || model.runningOnlyFilter {
+                        runningQuickFilterButton
                     }
                 }
-                .padding(.vertical, 2)
+                VStack(alignment: .leading, spacing: 6) {
+                    if model.agentFilterOptions.count > 1 || model.harnessFilter != nil {
+                        agentFilterMenu
+                    }
+                    if model.activeRunningConversationCount > 0 || model.runningOnlyFilter {
+                        runningQuickFilterButton
+                    }
+                }
             }
             .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
         }
     }
-    private func harnessChip(title: String, kind: String?) -> some View {
-        let selected = model.harnessFilter == kind
-        return Button {
-            model.harnessFilter = kind
+
+    private var selectedAgentOption: AppModel.AgentFilterOption? {
+        guard let id = model.harnessFilter else { return nil }
+        return model.agentFilterOptions.first { $0.id == id }
+    }
+
+    private var agentFilterMenu: some View {
+        let activeFilter = model.harnessFilter != nil
+        let currentTitle = selectedAgentOption?.name
+            ?? model.harnessFilter.map { HarnessInfo.canonicalDisplayName(id: $0) }
+            ?? "全部 Agent"
+        let currentCount = selectedAgentOption?.totalCount ?? model.totalVisibleConversationCount
+        return Menu {
+            Button {
+                model.harnessFilter = nil
+            } label: {
+                Label(
+                    "全部 Agent（\(model.totalVisibleConversationCount)）",
+                    systemImage: model.harnessFilter == nil ? "checkmark" : "square.stack.3d.up"
+                )
+            }
+            .accessibilityIdentifier("harnessFilter-all")
+
+            Divider()
+
+            ForEach(model.agentFilterOptions) { option in
+                Button {
+                    model.harnessFilter = option.id
+                } label: {
+                    let countSuffix = option.runningCount > 0
+                        ? "（\(option.totalCount) · \(option.runningCount) 运行中）"
+                        : "（\(option.totalCount)）"
+                    Label(
+                        "\(option.name)\(countSuffix)",
+                        systemImage: model.harnessFilter == option.id ? "checkmark" : "cpu"
+                    )
+                }
+                .accessibilityIdentifier("harnessFilter-\(option.id)")
+            }
         } label: {
-            Text(title)
-                .font(.caption.weight(selected ? .semibold : .regular))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .foregroundStyle(selected ? LinkTheme.onAccent : LinkTheme.ink)
-                .background(selected ? LinkTheme.accent : LinkTheme.surface, in: Capsule())
+            HStack(spacing: 6) {
+                Text(currentTitle)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Text("\(currentCount)")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(activeFilter ? LinkTheme.onAccent.opacity(0.85) : LinkTheme.muted)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption2)
+                    .foregroundStyle(activeFilter ? LinkTheme.onAccent.opacity(0.85) : LinkTheme.muted)
+            }
+            .font(.caption.weight(activeFilter ? .semibold : .medium))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .foregroundStyle(activeFilter ? LinkTheme.onAccent : LinkTheme.ink)
+            .background(activeFilter ? LinkTheme.accent : LinkTheme.surface, in: Capsule())
         }
         .buttonStyle(.plain)
-        .accessibilityIdentifier("harnessFilter-\(kind ?? "all")")
+        .accessibilityIdentifier("agentFilterMenu")
     }
-    private func harnessKindLabel(_ kind: String) -> String {
-        switch kind {
-        case "codex": "Codex"
-        case "antigravity": "AGY"
-        case "dsh": "DSH"
-        default: kind
+
+    private var runningQuickFilterButton: some View {
+        let active = model.runningOnlyFilter
+        return Button {
+            model.runningOnlyFilter.toggle()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "circle.dotted")
+                    .font(.caption2)
+                Text("运行中 \(model.activeRunningConversationCount)")
+                    .monospacedDigit()
+            }
+            .font(.caption.weight(active ? .semibold : .medium))
+            .padding(.horizontal, 11)
+            .padding(.vertical, 7)
+            .foregroundStyle(active ? LinkTheme.onAccent : LinkTheme.ink)
+            .background(active ? LinkTheme.accent : LinkTheme.surface, in: Capsule())
+            .fixedSize(horizontal: true, vertical: false)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("runningOnlyFilter")
+    }
+
+    private var overviewEntrySection: some View {
+        Section {
+            Button {
+                openOverview()
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "square.grid.2x2")
+                        .foregroundStyle(LinkTheme.accent)
+                    Text("工作台总览")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(LinkTheme.ink)
+                    Spacer()
+                    if model.activeRunningConversationCount > 0 {
+                        Text("\(model.activeRunningConversationCount) 运行中")
+                            .font(.caption)
+                            .foregroundStyle(LinkTheme.muted)
+                    } else if !model.unreadCompletedOverviewItems.isEmpty {
+                        Text("\(model.unreadCompletedOverviewItems.count) 新完成")
+                            .font(.caption)
+                            .foregroundStyle(LinkTheme.accent)
+                    }
+                }
+            }
+            .accessibilityIdentifier("workspaceOverviewButton")
         }
     }
 
@@ -194,9 +345,27 @@ struct RootView: View {
     private func openDetail(_ session: HostSession) {
         model.focus(session)
         compactColumn = .detail
-        visibility = expanded ? .all : .detailOnly
+        visibility = expanded ? .all : .automatic
+    }
+    private func openOverview() {
+        model.showOverview()
+        compactColumn = .detail
+        visibility = expanded ? .all : .automatic
     }
     private func startConversation() {
+        let onlineWritableSessions = model.visibleSessions.filter(\.online)
+        if onlineWritableSessions.count == 1, let session = onlineWritableSessions.first,
+           let harnessID = model.preferredHarnessID(on: session) ?? (session.writableHarnesses.isEmpty ? "codex" : nil) {
+            startConversation(on: session, harnessID: harnessID)
+            return
+        }
+        if let filter = model.harnessFilter {
+            let matching = model.launchTargets.filter { $0.harness.filterID == filter }
+            if matching.count == 1, let only = matching.first {
+                startConversation(on: only.session, harnessID: only.harness.id)
+                return
+            }
+        }
         let targets = model.launchTargets
         if targets.count == 1, let only = targets.first {
             startConversation(on: only.session, harnessID: only.harness.id)
@@ -208,10 +377,10 @@ struct RootView: View {
         session.newConversation(harnessID: harnessID, workspace: workspace)
         openDetail(session)
     }
-    @ViewBuilder private func computer(_ host: GatewayHost) -> some View {
+    @ViewBuilder private func computer(_ host: GatewayHost, now: Date) -> some View {
         let session = model.session(for: host)
-        let groups = session?.groups(matching: model.search, harnessKindFilter: model.harnessFilter) ?? []
-        if session?.online != true || (groups.isEmpty && model.search.isEmpty && model.harnessFilter == nil) {
+        let groups = session?.groups(matching: model.search, harnessFilter: model.harnessFilter, runningOnly: model.runningOnlyFilter) ?? []
+        if session?.online != true || (groups.isEmpty && model.search.isEmpty && model.harnessFilter == nil && !model.runningOnlyFilter) {
             Section {
                 Label(model.computerStatus(host), systemImage: session?.online == true ? "link" : "wifi.slash")
                     .font(.caption).foregroundStyle(LinkTheme.muted)
@@ -226,11 +395,11 @@ struct RootView: View {
                 }
             } header: { Text(model.gatewayHostDisplayName(host)) }
         }
-        if let session { directory(session, groups: groups) }
+        if let session { directory(session, groups: groups, now: now) }
     }
 
-    @ViewBuilder private func directory(_ session: HostSession, groups suppliedGroups: [WorkspaceGroup]? = nil) -> some View {
-        let groups = suppliedGroups ?? session.groups(matching: model.search, harnessKindFilter: model.harnessFilter)
+    @ViewBuilder private func directory(_ session: HostSession, groups suppliedGroups: [WorkspaceGroup]? = nil, now: Date) -> some View {
+        let groups = suppliedGroups ?? session.groups(matching: model.search, harnessFilter: model.harnessFilter, runningOnly: model.runningOnlyFilter)
         if session === model.pairedSession, !session.demo {
             Section {
                 Label(session.connectionStatus, systemImage: session.online ? "link" : "wifi.slash")
@@ -242,22 +411,30 @@ struct RootView: View {
         }
         ForEach(groups) { group in
             Section {
-                ForEach(group.conversations) { conversation in
+                ForEach(group.conversations, id: \.compositeKey) { conversation in
                     Button {
                         openDetail(session)
-                        Task { await session.open(conversation.id) }
+                        Task { await session.open(conversation) }
                     } label: {
                         ConversationRow(
                             conversation: conversation,
-                            pinned: session.isPinned(conversation.id),
-                            harnessFilter: model.harnessFilter
+                            pinned: session.isPinned(conversation),
+                            unreadCompleted: session.isUnreadCompleted(conversation),
+                            harnessFilter: model.harnessFilter,
+                            now: now
                         )
                         .foregroundStyle(LinkTheme.ink)
                     }
                     .accessibilityIdentifier("thread-\(conversation.id)")
-                    .accessibilityAddTraits(session === model.focusedSession && session.selection == conversation.id ? .isSelected : [])
+                    .accessibilityAddTraits(
+                        session === model.focusedSession
+                            && session.selection == conversation.id
+                            && (session.selectedConversation?.compositeKey == nil || session.selectedConversation?.compositeKey == conversation.compositeKey)
+                            ? .isSelected
+                            : []
+                    )
                     .contextMenu {
-                        Button { session.togglePin(conversation.id) } label: { Label(session.isPinned(conversation.id) ? "取消置顶" : "置顶", systemImage: "pin") }
+                        Button { session.togglePin(conversation) } label: { Label(session.isPinned(conversation) ? "取消置顶" : "置顶", systemImage: "pin") }
                         if !conversation.readOnly {
                             Button { renamed = OwnedConversation(session: session, conversation: conversation); renameText = conversation.title } label: { Label("重命名", systemImage: "pencil") }.disabled(!session.online || session.demo)
                         }
@@ -270,15 +447,24 @@ struct RootView: View {
                 HStack(alignment: .center, spacing: 8) {
                     VStack(alignment: .leading, spacing: 3) {
                         if model.computerFilter == nil, model.visibleSessions.count > 1 {
-                            Text("\(session.deviceName) · \(group.title)")
+                            Text("\(model.sessionDisplayName(session)) · \(group.title)")
                         } else {
                             Text(group.title)
                         }
                         if groups.filter({ $0.title == group.title }).count > 1 { Text(group.workspace).font(.caption2).lineLimit(1) }
                     }
                     Spacer()
+                    if group.waitingCount > 0 {
+                        Text("\(group.waitingCount) 待处理")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(LinkTheme.attention)
+                    } else if group.runningCount > 0 {
+                        Text("\(group.runningCount) 运行中")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(LinkTheme.muted)
+                    }
                     if !group.isProjectless && !group.workspace.isEmpty && session.online,
-                       let targetHarnessID = session.writableHarnesses.first(where: { $0.id == session.selectedHarnessID })?.id ?? session.writableHarnesses.first?.id {
+                       let targetHarnessID = model.preferredHarnessID(on: session) {
                         Button {
                             startConversation(on: session, harnessID: targetHarnessID, workspace: group.workspace)
                         } label: {
@@ -292,7 +478,16 @@ struct RootView: View {
             }
         }
         if groups.isEmpty, session.online, model.search.isEmpty {
-            ContentUnavailableView(model.showArchived ? "暂无归档对话" : "还没有对话", systemImage: "bubble.left.and.bubble.right")
+            let emptyTitle = if model.runningOnlyFilter {
+                "当前没有运行中的对话"
+            } else if model.harnessFilter != nil {
+                "该 Agent 暂无对话"
+            } else if model.showArchived {
+                "暂无归档对话"
+            } else {
+                "还没有对话"
+            }
+            ContentUnavailableView(emptyTitle, systemImage: "bubble.left.and.bubble.right")
                 .listRowSeparator(.hidden)
         }
     }
@@ -346,7 +541,7 @@ private struct OwnedConversation {
     let conversation: Conversation
 }
 
-private struct OwnedRequest: Identifiable {
+struct OwnedRequest: Identifiable {
     let session: HostSession
     let request: PendingRequest
     var id: String { "\(request.ownerEpoch?.uuidString ?? "local"):\(request.id)" }
@@ -355,12 +550,23 @@ private struct OwnedRequest: Identifiable {
 struct ConversationRow: View {
     let conversation: Conversation
     let pinned: Bool
+    var unreadCompleted: Bool = false
     var harnessFilter: String? = nil
+    var now: Date = Date()
+
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 5) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(conversation.title).font(.body.weight(.medium)).lineLimit(2)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if unreadCompleted && conversation.state != .running && conversation.state != .waiting {
+                        Circle()
+                            .fill(LinkTheme.accent)
+                            .frame(width: 7, height: 7)
+                            .accessibilityHidden(true)
+                    }
+                    Text(conversation.title)
+                        .font(.body.weight(unreadCompleted ? .semibold : .medium))
+                        .lineLimit(2)
                     if pinned { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(LinkTheme.muted) }
                 }
                 HStack(spacing: 8) {
@@ -372,14 +578,281 @@ struct ConversationRow: View {
                             .foregroundStyle(LinkTheme.muted)
                             .background(LinkTheme.inset, in: Capsule())
                     }
-                    if conversation.state != .idle { RunStatusLabel(state: conversation.state).font(.caption.weight(.medium)) }
-                    Text(conversation.updatedAt, style: .relative)
+                    if conversation.state != .idle {
+                        RunStatusLabel(state: conversation.state).font(.caption.weight(.medium))
+                    } else if unreadCompleted {
+                        Text("新完成")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(LinkTheme.accent)
+                    }
+                    Text(Conversation.relativeTimeLabel(for: conversation.updatedAt, now: now))
                         .font(.caption)
                         .foregroundStyle(LinkTheme.muted)
                 }
             }
-        }.padding(.vertical, 5)
+        }
+        .padding(.vertical, 5)
         .accessibilityElement(children: .combine)
+    }
+}
+
+struct WorkspaceOverviewScreen: View {
+    @Bindable var model: AppModel
+    let pendingRequests: [OwnedRequest]
+    let now: Date
+    let onStartConversation: () -> Void
+    let onOpenConversation: (HostSession, Conversation) -> Void
+    let onOpenRequest: (OwnedRequest) -> Void
+
+    private var runningItems: [AppModel.OverviewConversationItem] { model.runningOverviewItems }
+    private var unreadItems: [AppModel.OverviewConversationItem] { model.unreadCompletedOverviewItems }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                headerSection
+                metricsGrid
+
+                if !pendingRequests.isEmpty {
+                    pendingSection
+                }
+                if !runningItems.isEmpty {
+                    conversationSection(
+                        title: "正在运行 · \(runningItems.count)",
+                        symbol: "circle.dotted",
+                        items: runningItems
+                    )
+                }
+                if !unreadItems.isEmpty {
+                    conversationSection(
+                        title: "刚完成 · \(unreadItems.count)",
+                        symbol: "checkmark.circle",
+                        items: unreadItems
+                    )
+                }
+                if pendingRequests.isEmpty && runningItems.isEmpty && unreadItems.isEmpty {
+                    quietStateCard
+                }
+            }
+            .padding(.horizontal, 22)
+            .padding(.top, 20)
+            .padding(.bottom, 28)
+            .frame(maxWidth: 760)
+            .frame(maxWidth: .infinity)
+        }
+        .background(LinkTheme.canvas)
+        .navigationTitle("工作台总览")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var headerSection: some View {
+        HStack(alignment: .center, spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(headerTitle)
+                    .font(.title2.bold())
+                    .foregroundStyle(LinkTheme.ink)
+                Text(headerSubtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(LinkTheme.muted)
+            }
+            Spacer(minLength: 8)
+            if !model.launchTargets.isEmpty {
+                Button {
+                    onStartConversation()
+                } label: {
+                    Label("新对话", systemImage: "square.and.pencil")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(.borderedProminent)
+                .foregroundStyle(LinkTheme.onAccent)
+                .buttonBorderShape(.capsule)
+                .accessibilityIdentifier("overviewNewConversation")
+            }
+        }
+    }
+
+    private var headerTitle: String {
+        if let filtered = model.gatewayHosts.first(where: { $0.id == model.computerFilter }) {
+            return model.gatewayHostDisplayName(filtered)
+        }
+        if model.gatewayProfile != nil {
+            return "全部电脑"
+        }
+        return model.pairedSession?.deviceName ?? "工作台"
+    }
+
+    private var headerSubtitle: String {
+        let agentScope = model.harnessFilter.map { HarnessInfo.canonicalDisplayName(id: $0) } ?? "全部 Agent"
+        if model.gatewayProfile != nil, model.computerFilter == nil {
+            return "\(model.connectedCount) 台电脑已连接 · \(agentScope)"
+        }
+        if let session = model.visibleSessions.first {
+            return "\(session.connectionStatus) · \(agentScope)"
+        }
+        return agentScope
+    }
+
+    private var metricsGrid: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
+            metricCard(title: "运行中对话", value: "\(runningItems.count)", tint: LinkTheme.ink)
+            metricCard(
+                title: "待你处理",
+                value: "\(pendingRequests.count)",
+                tint: pendingRequests.isEmpty ? LinkTheme.muted : LinkTheme.attention
+            )
+            metricCard(
+                title: "新完成未读",
+                value: "\(unreadItems.count)",
+                tint: unreadItems.isEmpty ? LinkTheme.muted : LinkTheme.accent
+            )
+            metricCard(
+                title: "已载入对话",
+                value: "\(model.totalVisibleConversationCount)",
+                tint: LinkTheme.muted
+            )
+        }
+    }
+
+    private func metricCard(title: String, value: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(LinkTheme.muted)
+            Text(value)
+                .font(.title3.weight(.semibold).monospacedDigit())
+                .foregroundStyle(tint)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(LinkTheme.surface, in: RoundedRectangle(cornerRadius: 14))
+        .accessibilityElement(children: .combine)
+    }
+
+    private var pendingSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("待你处理 · \(pendingRequests.count)", systemImage: "hand.raised")
+                .font(.headline)
+                .foregroundStyle(LinkTheme.attention)
+            ForEach(pendingRequests) { item in
+                let threadTitle = item.session.projection.conversations.first(where: { $0.id == item.request.threadID })?.title ?? "桌面对话"
+                let hostName = model.sessionDisplayName(item.session)
+                Button {
+                    onOpenRequest(item)
+                } label: {
+                    HStack(alignment: .top, spacing: 12) {
+                        Image(systemName: item.request.isQuestion ? "questionmark.bubble" : "hand.raised")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(LinkTheme.attention)
+                            .padding(.top, 2)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("\(item.request.title) · \(threadTitle)")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(LinkTheme.ink)
+                                .lineLimit(2)
+                            Text("\(hostName) · \(item.request.detail)")
+                                .font(.caption)
+                                .foregroundStyle(LinkTheme.muted)
+                                .lineLimit(2)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
+                            .foregroundStyle(LinkTheme.muted)
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(LinkTheme.attentionSurface, in: RoundedRectangle(cornerRadius: 14))
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("待处理请求：\(item.request.title)，\(hostName)，\(threadTitle)")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityIdentifier("overview-request-\(item.request.id)")
+            }
+        }
+    }
+
+    private func conversationSection(
+        title: String,
+        symbol: String,
+        items: [AppModel.OverviewConversationItem]
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(title, systemImage: symbol)
+                .font(.headline)
+                .foregroundStyle(LinkTheme.ink)
+            ForEach(items) { item in
+                let hostName = model.sessionDisplayName(item.session)
+                let agentName = item.conversation.harnessDisplayName
+                Button {
+                    onOpenConversation(item.session, item.conversation)
+                } label: {
+                    HStack(alignment: .center, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(spacing: 6) {
+                                if item.unreadCompleted {
+                                    Circle()
+                                        .fill(LinkTheme.accent)
+                                        .frame(width: 7, height: 7)
+                                }
+                                Text(item.conversation.title)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(LinkTheme.ink)
+                                    .lineLimit(1)
+                            }
+                            HStack(spacing: 8) {
+                                Text("\(hostName) · \(item.conversation.projectName)")
+                                    .lineLimit(1)
+                                Text(agentName)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(LinkTheme.inset, in: Capsule())
+                                Text(Conversation.relativeTimeLabel(for: item.conversation.updatedAt, now: now))
+                            }
+                            .font(.caption)
+                            .foregroundStyle(LinkTheme.muted)
+                        }
+                        Spacer()
+                        if item.conversation.state != .idle {
+                            RunStatusLabel(state: item.conversation.state)
+                                .font(.caption.weight(.medium))
+                        } else if item.unreadCompleted {
+                            Text("新完成")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(LinkTheme.accent)
+                        }
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
+                            .foregroundStyle(LinkTheme.muted)
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(LinkTheme.surface, in: RoundedRectangle(cornerRadius: 14))
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("概览对话：\(hostName)，\(agentName)，\(item.conversation.title)，\(item.unreadCompleted ? "新完成" : item.conversation.state.label)")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityIdentifier("overview-thread-\(item.conversation.id)")
+            }
+        }
+    }
+
+    private var quietStateCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("当前没有需要立即处理的运行任务", systemImage: "checkmark.circle")
+                .font(.headline)
+                .foregroundStyle(LinkTheme.ink)
+            Text("从左侧目录选择任意历史对话继续跟进，或直接发起一段新的远程对话。")
+                .font(.subheadline)
+                .foregroundStyle(LinkTheme.muted)
+                .lineSpacing(4)
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(LinkTheme.surface, in: RoundedRectangle(cornerRadius: 16))
     }
 }
 
@@ -424,6 +897,7 @@ struct ConnectWelcome: View {
         .navigationTitle("OPL Link").navigationBarTitleDisplayMode(.inline)
     }
 }
+
 private struct GatewayComputers: View {
     let model: AppModel
 
@@ -598,9 +1072,9 @@ struct SettingsSheet: View {
                     Button("扫码连接电脑") { dismiss(); Task { try? await Task.sleep(for: .milliseconds(300)); model.connectionSheet = true } }
                 }
                 Section("使用说明") {
-                    Text("任务在电脑上的 Codex、Antigravity 或 DSH 中执行。电脑需开机、联网，并运行 OPL Link Host 或 OPL App。")
+                    Text("任务在电脑上的 Codex、Claude Code、Antigravity、DeepSeek Harness 等 Agent 中执行。电脑需开机、联网，并运行 OPL Link Host 或 OPL App。")
                     Text("已读过的对话会在手机本地加密缓存以实现秒开，但一切更新与写入仍以在线电脑为唯一权威。")
-                    Text("此版本没有远程推送。离开 App 后的进展，回到 App 即可同步查看。")
+                    Text("离开 App 后的进展，回到 App 即可自动同步查看。")
                 }.font(.subheadline).foregroundStyle(LinkTheme.muted)
                 Section {
                     Text("连接诊断").font(.headline).accessibilityIdentifier("transportDiagnosticsTitle")
@@ -642,11 +1116,14 @@ struct SettingsSheet: View {
         var order: [String] = []
         var grouped: [String: [HarnessInfo]] = [:]
         for harness in session.harnesses {
-            let key = (harness.id == "antigravity-cli" || harness.id == "antigravity-desktop" || harness.kind == "antigravity") ? "antigravity" : harness.id
+            let key = harness.filterID
             if grouped[key] == nil { order.append(key) }
             grouped[key, default: []].append(harness)
         }
-        return order.compactMap { key in
+        return order.sorted { a, b in
+            let ar = HarnessInfo.filterSortRank(a), br = HarnessInfo.filterSortRank(b)
+            return ar == br ? a < b : ar < br
+        }.compactMap { key in
             guard let items = grouped[key], let first = items.first else { return nil }
             let onlineItems = items.filter(\.online)
             let badge: String = if onlineItems.isEmpty {

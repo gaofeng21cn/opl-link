@@ -6,6 +6,7 @@ import LinkCore
 
 struct ConversationScreen: View {
     @Bindable var model: HostSession
+    var onShowOverview: (() -> Void)? = nil
     @State private var following = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var photoItems: [PhotosPickerItem] = []
@@ -24,17 +25,13 @@ struct ConversationScreen: View {
     private var navigationSubtitle: String {
         guard model.online else { return "\(model.deviceName) · 连接已断开" }
         let stateLabel = conversation?.state.label ?? "已连接"
-        if let conversation, model.multiHarnessSupported {
-            let hID = conversation.harnessID ?? "codex"
+        if let conversation, model.multiHarnessSupported || conversation.harnessID != nil {
+            let hName = model.harness(for: conversation)?.displayName ?? conversation.harnessDisplayName
             if conversation.readOnly {
-                let hName = model.harness(for: conversation)?.displayName ?? "Antigravity"
                 return "\(model.deviceName) · \(hName) · 只读"
             }
-            if hID != "codex" {
-                let hName = model.harness(for: conversation)?.displayName ?? conversation.harnessName ?? hID
-                return "\(model.deviceName) · \(hName) · \(stateLabel)"
-            }
-        } else if conversation == nil, model.multiHarnessSupported, let active = model.activeHarness, active.id != "codex" {
+            return "\(model.deviceName) · \(hName) · \(stateLabel)"
+        } else if conversation == nil, model.multiHarnessSupported, let active = model.activeHarness {
             return "\(model.deviceName) · \(active.displayName) · \(stateLabel)"
         }
         return "\(model.deviceName) · \(stateLabel)"
@@ -152,6 +149,9 @@ struct ConversationScreen: View {
                     if !model.writableHarnesses.isEmpty {
                         Button { model.newConversation() } label: { Label("新对话", systemImage: "square.and.pencil") }
                     }
+                    if let onShowOverview {
+                        Button { onShowOverview() } label: { Label("工作台总览", systemImage: "square.grid.2x2") }
+                    }
                 } label: { Image(systemName: "ellipsis.circle") }.accessibilityLabel("对话操作")
             }
         }
@@ -196,15 +196,55 @@ struct ConversationScreen: View {
             Image(systemName: "sparkle").font(.system(size: 34, weight: .light)).padding(.top, 50)
             Text("接下来，做点什么？").font(.largeTitle.bold())
             Text("沿用电脑当前的工作环境。\n你可以发送说明，也可以附上材料。").font(.body).foregroundStyle(LinkTheme.muted).lineSpacing(5)
-            if !model.deviceName.isEmpty {
-                let labelText = if model.multiHarnessSupported, let harnessName = model.activeHarness?.displayName {
-                    "\(model.deviceName) · \(harnessName)"
-                } else {
-                    model.deviceName
+            HStack(spacing: 10) {
+                if model.writableHarnesses.count > 1 {
+                    Menu {
+                        ForEach(model.writableHarnesses) { harness in
+                            Button {
+                                model.selectedHarnessID = harness.id
+                            } label: {
+                                Label(harness.displayName, systemImage: model.activeHarness?.id == harness.id ? "checkmark" : "cpu")
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "desktopcomputer")
+                            Text("\(model.deviceName) · \(model.activeHarness?.displayName ?? "Codex")")
+                                .lineLimit(1)
+                            Image(systemName: "chevron.up.chevron.down").font(.caption2)
+                        }
+                        .font(.subheadline.weight(.medium))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .foregroundStyle(LinkTheme.ink)
+                        .background(LinkTheme.surface, in: Capsule())
+                    }
+                    .accessibilityIdentifier("newConversationAgentPicker")
+                } else if !model.deviceName.isEmpty {
+                    let labelText = if model.multiHarnessSupported, let harnessName = model.activeHarness?.displayName {
+                        "\(model.deviceName) · \(harnessName)"
+                    } else {
+                        model.deviceName
+                    }
+                    Label(labelText, systemImage: "desktopcomputer")
+                        .font(.subheadline).foregroundStyle(LinkTheme.muted)
                 }
-                Label(labelText, systemImage: "desktopcomputer")
-                    .font(.subheadline).foregroundStyle(LinkTheme.muted).padding(.top, 4)
+                if let cwd = model.newConversationCwd, !cwd.isEmpty {
+                    HStack(spacing: 6) {
+                        Image(systemName: "folder")
+                        Text(URL(fileURLWithPath: cwd).lastPathComponent).lineLimit(1)
+                        Button { model.newConversationCwd = nil } label: {
+                            Image(systemName: "xmark.circle.fill")
+                        }.accessibilityLabel("恢复默认工作目录")
+                    }
+                    .font(.caption.weight(.medium))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .foregroundStyle(LinkTheme.muted)
+                    .background(LinkTheme.inset, in: Capsule())
+                }
             }
+            .padding(.top, 4)
         }.frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 48)
     }
     @ViewBuilder private var composerArea: some View {
@@ -219,7 +259,7 @@ struct ConversationScreen: View {
             HStack(spacing: 10) {
                 Image(systemName: "eye").foregroundStyle(LinkTheme.muted)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("\(model.activeHarness?.displayName ?? "当前引擎") 只读会话").font(.subheadline.weight(.medium))
+                    Text("\(model.activeHarness?.displayName ?? conversation?.harnessDisplayName ?? "当前 Agent") 只读会话").font(.subheadline.weight(.medium))
                     Text(model.canHandoffToAgyCLI ? "可实时查看进度与文件产物；如需继续发送消息，可一键接力。" : "可实时查看进度与文件产物。")
                         .font(.caption).foregroundStyle(LinkTheme.muted)
                 }
@@ -268,6 +308,21 @@ struct ConversationScreen: View {
             }
             HStack(alignment: .bottom, spacing: 10) {
                 Menu {
+                    if conversation == nil && model.writableHarnesses.count > 1 {
+                        Menu("Agent") {
+                            ForEach(model.writableHarnesses) { harness in
+                                Button {
+                                    model.selectedHarnessID = harness.id
+                                } label: {
+                                    if model.activeHarness?.id == harness.id {
+                                        Label(harness.displayName, systemImage: "checkmark")
+                                    } else {
+                                        Text(harness.displayName)
+                                    }
+                                }
+                            }
+                        }
+                    }
                     PhotosPicker(selection: $photoItems, maxSelectionCount: max(1, 5 - model.attachments.count), matching: .images) { Label("照片", systemImage: "photo") }
                     Button { fileImporter = true } label: { Label("文件", systemImage: "doc") }
                     Button { phoneCapabilities = true } label: { Label("手机能力", systemImage: "iphone.gen3") }
@@ -306,10 +361,8 @@ struct ConversationScreen: View {
         }.padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 8).frame(maxWidth: 760).frame(maxWidth: .infinity).background(.bar)
     }
     private var composerPlaceholder: String {
-        if model.multiHarnessSupported, let active = model.activeHarness, active.id != "codex" {
-            return "给电脑上的 \(active.displayName) 发消息…"
-        }
-        return "给电脑上的 Codex 发消息…"
+        let agentName = model.activeHarness?.displayName ?? "Codex"
+        return "给电脑上的 \(agentName) 发消息…"
     }
     @ViewBuilder private func artifactList(for conversation: Conversation) -> some View {
         let artifacts = ArtifactReference.collect(conversation)

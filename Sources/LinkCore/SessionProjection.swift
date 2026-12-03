@@ -82,13 +82,14 @@ public struct SessionProjection: Sendable {
             return
         }
         let threadID = event.params["threadId"].string ?? event.params["thread"]["id"].string
-        let affectsSelection = selected != nil && (threadID == nil || threadID == selected?.id)
+        let eventHarnessID = event.params["harnessId"].string ?? event.params["thread"]["harnessId"].string
+        let affectsSelection = selected != nil && (threadID == nil || Self.matches(selected, id: threadID, harnessID: eventHarnessID))
         if event.method == "agent/draft" {
             guard let threadID, let turnID = event.params["turnId"].string else { return }
             if affectsSelection {
                 selected?.apply(event)
                 updateSelectedSummary()
-            } else if let index = conversations.firstIndex(where: { $0.id == threadID }),
+            } else if let index = conversations.firstIndex(where: { Self.matches($0, id: threadID, harnessID: eventHarnessID) }),
                       conversations[index].turns.contains(where: { $0.id == turnID }) {
                 conversations[index].apply(event)
             }
@@ -113,12 +114,22 @@ public struct SessionProjection: Sendable {
                 needsActiveTurnRefresh = true
             }
         } else if event.method == "thread/status/changed",
-                  let index = conversations.firstIndex(where: { $0.id == threadID }) {
+                  let index = conversations.firstIndex(where: { Self.matches($0, id: threadID, harnessID: eventHarnessID) }) {
             conversations[index].apply(event)
         }
     }
+    private static func matches(_ conversation: Conversation?, id: String?, harnessID: String?) -> Bool {
+        guard let conversation, let id, conversation.id == id else { return false }
+        if let harnessID, !harnessID.isEmpty, let existing = conversation.harnessID, !existing.isEmpty {
+            return existing == harnessID
+        }
+        return true
+    }
     private mutating func updateSelectedSummary() {
-        guard var summary = selected, let index = conversations.firstIndex(where: { $0.id == summary.id }) else { return }
+        guard var summary = selected,
+              let index = conversations.firstIndex(where: {
+                  $0.compositeKey == summary.compositeKey || Self.matches($0, id: summary.id, harnessID: summary.harnessID)
+              }) else { return }
         summary.turns = []
         conversations[index] = summary
     }

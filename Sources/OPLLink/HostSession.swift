@@ -19,7 +19,10 @@ final class HostSession {
     private(set) var connection: Connection?
     private(set) var needsAuthorization = false
     var projection = SessionProjection()
+    var orderState = ConversationOrderState()
     var selection: String?
+    private var selectedHarnessHint: String?
+    var composingNewConversation = false
     var showArchived = false
     var demo = false
     var connecting = false
@@ -201,6 +204,29 @@ final class HostSession {
             !(value["reasoningEffort"].string ?? value["effort"].string ?? value.string ?? "").isEmpty
         }
     }
+    var pendingThreadIDs: Set<String> { Set(projection.requests.compactMap(\.threadID)) }
+    var selectedCompositeKey: String? {
+        if let selected = projection.selected { return selected.compositeKey }
+        guard let selection else { return nil }
+        return matchingSummary(id: selection, harnessID: selectedHarnessHint)?.compositeKey
+    }
+    private func matchingSummary(id: String, harnessID: String?) -> Conversation? {
+        if let harnessID, !harnessID.isEmpty,
+           let exact = projection.conversations.first(where: { $0.id == id && $0.harnessID == harnessID }) {
+            return exact
+        }
+        return projection.conversations.first { $0.id == id }
+    }
+    func reconcileOrder() {
+        orderState.reconcile(
+            projection.conversations,
+            selectedKey: selectedCompositeKey,
+            pendingThreadIDs: pendingThreadIDs
+        )
+    }
+    func isUnreadCompleted(_ conversation: Conversation) -> Bool {
+        orderState.isUnreadCompleted(conversation)
+    }
     var currentRequests: [PendingRequest] { projection.requests.filter { $0.threadID == selection } }
     private var ownerPreferenceKey: String { connection?.remote?.accountKey ?? connection?.id ?? "demo" }
     var draftKey: String { "\(ownerPreferenceKey):\(selection ?? "new")" }
@@ -208,19 +234,32 @@ final class HostSession {
         get { preferences.drafts[draftKey] ?? "" }
         set { preferences.drafts[draftKey] = newValue; preferences.save() }
     }
-    func groups(matching search: String, harnessKindFilter: String? = nil) -> [WorkspaceGroup] {
+    func groups(matching search: String, harnessFilter: String? = nil, runningOnly: Bool = false) -> [WorkspaceGroup] {
+        let pendingIDs = pendingThreadIDs
         let visible = projection.conversations.filter { conversation in
             guard conversation.archived == showArchived else { return false }
-            if let harnessKindFilter {
-                let kind = conversation.harnessKind ?? harness(for: conversation)?.kind ?? "codex"
-                if kind != harnessKindFilter { return false }
+            if let harnessFilter, conversation.harnessFilterID != harnessFilter {
+                return false
+            }
+            if runningOnly {
+                let active = conversation.state == .running
+                    || conversation.state == .waiting
+                    || pendingIDs.contains(conversation.id)
+                if !active { return false }
             }
             if search.isEmpty { return true }
             return conversation.title.localizedCaseInsensitiveContains(search)
                 || conversation.preview.localizedCaseInsensitiveContains(search)
+                || conversation.harnessDisplayName.localizedCaseInsensitiveContains(search)
                 || (conversation.harnessName?.localizedCaseInsensitiveContains(search) ?? false)
         }
-        return WorkspaceGroup.grouped(visible, pinned: Set(visible.filter { isPinned($0.id) }.map(\.id)))
+        let pinnedKeys = Set(visible.filter { isPinned($0) }.map(\.compositeKey))
+        return WorkspaceGroup.grouped(
+            visible,
+            pinned: pinnedKeys,
+            orderState: orderState,
+            pendingThreadIDs: pendingIDs
+        )
     }
     private let vault = DeviceVault()
     private var closing: Task<Void, Never>?
@@ -274,6 +313,7 @@ final class HostSession {
         guard connectionAttempt == attempt, !suspended else { return }
         let restoreReading = !demo && ownerConnectionID == connection?.id
         demo = false; projection = restoreReading ? SessionProjection(restoring: projection) : SessionProjection()
+        if !restoreReading { orderState = ConversationOrderState() }
         ownerConnectionID = connection?.id
         resetComposerOperation(); let current = generation
         sending = false; error = operationUncertain ? LinkError.unknownOutcome.localizedDescription : nil; models = []; defaultModelID = ""; defaultReasoningEffort = ""; capabilities = []
@@ -282,6 +322,7 @@ final class HostSession {
             let key = ownerPreferenceKey
             if let cachedDirectory = await threadCache.loadDirectory(ownerKey: key), generation == current, !suspended {
                 projection.conversations = cachedDirectory
+                reconcileOrder()
             }
         }
         let client = LinkAPI(connection: connection, store: vault); api = client
@@ -338,7 +379,10 @@ final class HostSession {
         error = failure.localizedDescription
         suspend()
         projection = SessionProjection()
+        orderState = ConversationOrderState()
         selection = nil
+        selectedHarnessHint = nil
+        composingNewConversation = false
         await closing?.value
         return true
     }
@@ -377,6 +421,7 @@ final class HostSession {
                             Task { await self.sampleTransport() }
                         } else {
                             self.projection.apply(event)
+                            self.reconcileOrder()
                             if self.projection.needsDirectoryRefresh || self.projection.needsActiveTurnRefresh {
                                 self.scheduleCanonicalRefresh(client, generation: current)
                             }
@@ -454,6 +499,7 @@ final class HostSession {
         let requests = try await client.invoke("listPendingServerRequests")
         guard isCurrent(current, client), archived == showArchived else { return }
         projection.replaceDirectory(directory, epoch: current); projection.replaceRequests(requests, epoch: current)
+        reconcileOrder()
         if !archived {
             await threadCache.saveDirectory(projection.conversations, ownerKey: ownerPreferenceKey)
         }
@@ -468,19 +514,35 @@ final class HostSession {
         do { try await refresh(using: api, generation: current) }
         catch { if isCurrent(current, api) { self.error = error.localizedDescription } }
     }
-    func open(_ id: String) async {
-        guard selection != id else { return }
+    func open(_ conversation: Conversation) async {
+        await open(conversation.id, harnessID: conversation.harnessID)
+    }
+    func open(_ id: String, harnessID: String? = nil) async {
+        if selection == id, !composingNewConversation,
+           harnessID == nil || projection.selected?.harnessID == harnessID {
+            if let summary = matchingSummary(id: id, harnessID: harnessID) {
+                orderState.markRead(summary.compositeKey)
+            }
+            return
+        }
         if sending { markUncertain(draftKey) }
-        selection = id; newConversationCwd = nil; resetThreadRead()
+        composingNewConversation = false
+        selection = id; selectedHarnessHint = harnessID; newConversationCwd = nil; resetThreadRead()
         pendingRequest = nil; resetComposerOperation(); attachments = []; phoneContext = nil; selectedModel = ""; reasoningEffort = ""
-        let summary = projection.conversations.first { $0.id == id }
-        if let harnessID = summary?.harnessID { selectedHarnessID = harnessID }
+        let summary = matchingSummary(id: id, harnessID: harnessID)
+        if let summary {
+            orderState.markRead(summary.compositeKey)
+        }
+        if let resolvedHarnessID = harnessID ?? summary?.harnessID {
+            selectedHarnessID = resolvedHarnessID
+        }
         projection.selected = summary
         if !demo {
             let epoch = generation
             let selectedEpoch = selectionEpoch
             if let cached = await threadCache.loadThread(ownerKey: ownerPreferenceKey, threadID: id),
-               generation == epoch, selectionEpoch == selectedEpoch, selection == id {
+               generation == epoch, selectionEpoch == selectedEpoch, selection == id,
+               harnessID == nil || cached.harnessID == nil || cached.harnessID == harnessID {
                 projection.selected = cached
             }
         }
@@ -536,7 +598,7 @@ final class HostSession {
         let useWindow = preferWindow && windowingSupported
         let existing = projection.selected?.id == id ? projection.selected : nil
         let cachedRevision = existing?.turns.isEmpty == false ? existing?.revision : nil
-        let harnessID = existing?.harnessID ?? projection.conversations.first(where: { $0.id == id })?.harnessID
+        let harnessID = existing?.harnessID ?? selectedHarnessHint ?? matchingSummary(id: id, harnessID: selectedHarnessHint)?.harnessID
         let read = Task {
             defer {
                 if selectionEpoch == selectedEpoch {
@@ -670,17 +732,26 @@ final class HostSession {
         expandedItemDetail = nil
     }
     private func resetComposerOperation() { composerEpoch = UUID(); activeSendID = nil; sending = false }
+    func clearSelectionToOverview() {
+        composingNewConversation = false
+        selection = nil
+        selectedHarnessHint = nil
+        resetThreadRead()
+        pendingRequest = nil
+        projection.selected = nil
+    }
     func newConversation(harnessID: String? = nil, workspace: String? = nil) {
         if sending { markUncertain(draftKey) }
         if let harnessID { selectedHarnessID = harnessID }
+        composingNewConversation = true
         newConversationCwd = workspace
-        selection = nil; resetThreadRead()
+        selection = nil; selectedHarnessHint = nil; resetThreadRead()
         pendingRequest = nil; resetComposerOperation(); projection.selected = nil; attachments = []; phoneContext = nil; selectedModel = ""; reasoningEffort = ""
     }
     func openRequest(_ request: PendingRequest, afterDismissal: Bool = false) async {
         let epoch = generation, deviceID = connection?.id
         guard projection.owns(request), let thread = request.threadID else { return }
-        await open(thread)
+        await open(thread, harnessID: request.params["harnessId"].string)
         if afterDismissal { try? await Task.sleep(for: .milliseconds(300)) }
         guard generation == epoch, connection?.id == deviceID, selection == thread, projection.owns(request) else { return }
         pendingRequest = request
@@ -705,8 +776,9 @@ final class HostSession {
             let result = try await performMutation(api, method: "startTurn", payload: .object(payload))
             guard isCurrent(current, api), let newThreadID = result["threadId"].string else { return }
             selectedHarnessID = "antigravity-cli"
+            orderState.promote("antigravity-cli\0\(newThreadID)", at: Date(), active: true)
             await refresh()
-            await open(newThreadID)
+            await open(newThreadID, harnessID: "antigravity-cli")
         } catch {
             if isCurrent(current, api) { self.error = error.localizedDescription }
         }
@@ -749,9 +821,13 @@ final class HostSession {
                 attachments.removeAll { submittedIDs.contains($0.id) }
                 phoneContext = nil
                 if let threadID = result["threadId"].string {
+                    let promotedScope = multiHarnessSupported ? targetHarnessID : (selectedConversation?.harnessFilterID ?? "codex")
+                    orderState.promote("\(promotedScope)\0\(threadID)", at: Date(), active: true)
+                    composingNewConversation = false
                     if originSelection == nil {
                         let remaining = preferences.drafts[key] ?? ""
                         selection = threadID
+                        selectedHarnessHint = multiHarnessSupported ? targetHarnessID : nil
                         newConversationCwd = nil
                         if !remaining.isEmpty { preferences.drafts[draftKey] = remaining; preferences.drafts[key] = "" }
                     }
@@ -829,7 +905,7 @@ final class HostSession {
         do {
             _ = try await performMutation(api, method: "setArchived", payload: .object(payload))
             guard isCurrent(current, api) else { return }
-            if selection == conversation.id { newConversation() }; await refresh()
+            if selection == conversation.id { clearSelectionToOverview() }; await refresh()
         } catch { if isCurrent(current, api) { self.error = error.localizedDescription } }
     }
     func rename(_ conversation: Conversation, to name: String) async {
@@ -841,9 +917,25 @@ final class HostSession {
         catch { if isCurrent(current, api) { self.error = error.localizedDescription } }
     }
     func isPinned(_ id: String) -> Bool { preferences.pins.contains("\(ownerPreferenceKey):\(id)") }
+    func isPinned(_ conversation: Conversation) -> Bool {
+        preferences.pins.contains("\(ownerPreferenceKey):\(conversation.compositeKey)")
+            || preferences.pins.contains("\(ownerPreferenceKey):\(conversation.id)")
+    }
     func togglePin(_ id: String) {
         let key = "\(ownerPreferenceKey):\(id)"
         if preferences.pins.contains(key) { preferences.pins.remove(key) } else { preferences.pins.insert(key) }; preferences.save()
+    }
+    func togglePin(_ conversation: Conversation) {
+        let composite = "\(ownerPreferenceKey):\(conversation.compositeKey)"
+        let legacy = "\(ownerPreferenceKey):\(conversation.id)"
+        if preferences.pins.contains(composite) || preferences.pins.contains(legacy) {
+            preferences.pins.remove(composite)
+            preferences.pins.remove(legacy)
+        } else {
+            preferences.pins.insert(composite)
+            orderState.markRead(conversation.compositeKey)
+        }
+        preferences.save()
     }
     func addAttachment(name: String, mimeType: String, data: Data) {
         do { guard attachments.count < 5 else { throw LinkError.oversizedFile }; attachments.append(try Attachment(name: name, mimeType: mimeType, data: data)) }
@@ -939,9 +1031,10 @@ final class HostSession {
     func loadDemo() {
         for key in inFlightMutations.values { markUncertain(key) }
         let previous = api; api = nil; Task { await previous?.close() }
-        streamTask?.cancel(); snapshotRefreshTask?.cancel(); snapshotRefreshTask = nil; snapshotDirty = false; demo = true; selection = nil; phoneContext = nil
+        streamTask?.cancel(); snapshotRefreshTask?.cancel(); snapshotRefreshTask = nil; snapshotDirty = false; demo = true; selection = nil; selectedHarnessHint = nil; composingNewConversation = false; phoneContext = nil
         resetThreadRead()
-        projection = DemoContent.projection(); pendingRequest = nil; resetComposerOperation()
+        projection = DemoContent.projection(); orderState = ConversationOrderState(); reconcileOrder()
+        pendingRequest = nil; resetComposerOperation()
         harnesses = [.legacyCodex]
         selectedHarnessID = "codex"
         capabilities = Set(["startTurn", "listThreadWorkspace", "readCodexModels", "steerTurn", "readThreadItem"])
