@@ -35,6 +35,7 @@ targets:
     info:
       path: Sources/OPLLink/Info.plist
       properties:
+        OPLLinkPushKeychainAccessGroup: "$(AppIdentifierPrefix)com.onepersonlab.link.shared"
         NSCameraUsageDescription: 用于扫描电脑 OPL App 生成的一次性配对二维码。
         NSLocalNetworkUsageDescription: 在你明确连接电脑时访问本地 OPL App。
         NSCalendarsFullAccessUsageDescription: 仅在你明确选择手机能力时读取或创建日历日程。

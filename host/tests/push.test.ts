@@ -11,6 +11,7 @@ import type { PushDelivery } from "../dist/push.js";
 import { temporary } from "./helpers.ts";
 
 const peer = { connectionId: "push-test-connection", peerDeviceId: "push-test-phone", peerIdentityKey: "push-test-key" };
+const remoteHostId = "push-test-remote-host";
 
 async function fixture(t: TestContext) {
   const cwd = await temporary(t);
@@ -18,6 +19,7 @@ async function fixture(t: TestContext) {
   await mkdir(dataDir, { mode: 0o700 });
   const deliveries: PushDelivery[] = [];
   const internet: LinkInternet = {
+    identityDescriptor: () => ({ deviceId: remoteHostId }),
     status: () => ({ status: "ready", enabled: true }), isRemoteAccessEnabled: () => true,
     createInvitation: async () => { throw new Error("Unexpected invitation request"); },
     verifyAccountGrant: async () => {}, revoke: async () => {},
@@ -82,7 +84,7 @@ test("seals durable completion only while all Companion SSE subscribers are offl
   assert.equal(delivery.apnsToken, "cd".repeat(32));
   const plaintext = openPushPayload(delivery.enc, delivery.ct, keys.privateKey).toString("utf8");
   assert.deepEqual(JSON.parse(plaintext), {
-    v: 1, type: "turn/completed", hostId: app.companion.host.id, threadId: "thread-offline", turnId: "turn-offline",
+    v: 1, type: "turn/completed", hostId: remoteHostId, threadId: "thread-offline", turnId: "turn-offline",
     title: "OPL Link", body: "任务已完成",
   });
 });

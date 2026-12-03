@@ -525,7 +525,7 @@ export async function createLinkCompanion({ hostCore, dataDir, now = Date.now, h
       else if (stream.events && !(stream.partial && (event.method === "item/agentMessage/delta" || event.method === "item/reasoning/textDelta"))) frame(res, data);
     }
     if (durable && !hasSubscriber && internet?.sendPush && internet.status().enabled !== false) {
-      const plaintext = pushPlaintext(durable, host.id, threadId, turnId);
+      const plaintext = pushPlaintext(durable, remoteHost?.id ?? host.id, threadId, turnId);
       if (plaintext) for (const [id, registration] of pushRegistrations.entries()) {
         const device = devices.get(id);
         if (!device || !deviceActive(device)) continue;
