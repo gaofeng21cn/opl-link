@@ -10,6 +10,8 @@
     <array>
         <string>$(AppIdentifierPrefix)com.onepersonlab.link.shared</string>
     </array>
+	<key>aps-environment</key>
+	<string>development</string>
 	<key>com.apple.developer.healthkit</key>
 	<true/>
 	<key>com.apple.developer.healthkit.access</key>
