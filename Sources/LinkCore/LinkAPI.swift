@@ -87,15 +87,16 @@ public actor LinkAPI {
             accounts = account; relay = RelayTransport(peer: remote, accounts: account, session: session)
         } else { accounts = nil; relay = nil }
     }
-    init(accountPeer: RemotePeer, store: any RemoteCredentialStore) throws {
+    init(accountPeer: RemotePeer, store: any RemoteCredentialStore, session configuredSession: URLSession? = nil,
+         socketFactory: (@Sendable (URLRequest) -> any RelaySocket)? = nil) throws {
         endpoint = try Endpoint(accountPeer.origin.url.absoluteString)
         token = nil
         peer = accountPeer
         delegate = NoRedirectDelegate()
-        session = Self.makeSession(delegate)
+        session = configuredSession ?? Self.makeSession(delegate)
         let account = RemoteAccountSession(peer: accountPeer, store: store, session: session)
         accounts = account
-        relay = RelayTransport(peer: accountPeer, accounts: account, session: session)
+        relay = RelayTransport(peer: accountPeer, accounts: account, session: session, socketFactory: socketFactory)
     }
     static func makeSession(_ delegate: NoRedirectDelegate) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
@@ -114,19 +115,30 @@ public actor LinkAPI {
     }
     public func claim(code: String, deviceName: String) async throws -> Connection {
         let response = try await json("claim", body: .object(["code": .string(code), "deviceName": .string(deviceName)]))
+        try await validateHostIdentity(response)
         let connection = try Connection(claim: response, endpoint: endpoint, remote: peer)
         token = connection.token; return connection
     }
     func claimAccount(_ accountID: String, deviceName: String) async throws -> Connection {
         let response = try await json("account/claim", body: .object(["deviceName": .string(String(deviceName.prefix(80)))]))
+        try await validateHostIdentity(response)
         let connection = try Connection(claim: response, endpoint: endpoint, remote: peer, gatewayAccountID: accountID)
         token = connection.token
         return connection
     }
     public func bootstrap() async throws -> JSONValue {
         let response = try await json("bootstrap")
+        try await validateHostIdentity(response, required: true)
         guard response["schema"].string == "opl_link_studio_wire.v2" else { throw LinkError.invalidResponse }
         return response
+    }
+    func validateHostIdentity(_ response: JSONValue, required: Bool = false) async throws {
+        guard let peer else { return }
+        let hostID = response["host"]["id"].string
+        if (required || hostID != nil), hostID != peer.hostDeviceID {
+            await close()
+            throw LinkError.identityChanged
+        }
     }
     public func invoke(_ method: String, _ payload: JSONValue = .object([:]), requestID: String = UUID().uuidString) async throws -> JSONValue {
         let body = JSONValue.object(["method": .string(method), "payload": payload, "requestId": .string(requestID)])

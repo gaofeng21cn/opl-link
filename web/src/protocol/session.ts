@@ -41,6 +41,7 @@ export class BrowserSession {
   private generation = 0;
   private readonly deviceIds = new Map<string, string>();
   private readonly pinnedKeys = new Map<string, string>();
+  private readonly verifiedHostNames = new Map<string, string>();
   private readonly connecting = new Map<string, Promise<LinkAPI>>();
   private readonly revoking = new Map<string, Promise<void>>();
   private readonly connections = new Map<string, HostConnection>();
@@ -60,6 +61,8 @@ export class BrowserSession {
   }
 
   get clientDeviceId() { return this.deviceId; }
+
+  getVerifiedHostName(hostDeviceId: string): string | undefined { return this.verifiedHostNames.get(hostDeviceId); }
 
   subscribeTransportStats(listener: () => void): () => void {
     this.transportListeners.add(listener);
@@ -140,7 +143,11 @@ export class BrowserSession {
       const previous = this.pinnedKeys.get(host.deviceId);
       if (previous && previous !== host.identityKey) throw new Error("Host identity changed");
     }
-    for (const host of hosts.items) this.pinnedKeys.set(host.deviceId, host.identityKey);
+    for (const host of hosts.items) {
+      const verified = this.verifiedHostNames.get(host.deviceId);
+      if (verified) host.name = verified;
+      this.pinnedKeys.set(host.deviceId, host.identityKey);
+    }
     this.directory = structuredClone(hosts);
     return hosts;
   }
@@ -195,7 +202,15 @@ export class BrowserSession {
         return { accessToken: renewed.accessToken, accessTokenExpiresAt: renewed.accessTokenExpiresAt };
       },
       onStatsChange: () => this.notifyTransportListeners(),
-    }));
+    }), {
+      expectedHostId: hostDeviceId,
+      onVerifiedHostName: name => {
+        if (generation === this.generation && connection === this.connections.get(hostDeviceId) &&
+            (!connection.api || connection.api === api) && !this.revoking.has(hostDeviceId)) {
+          this.verifiedHostNames.set(hostDeviceId, name);
+        }
+      },
+    });
     try {
       await api.claimAccount(this.deviceName);
       this.assertGeneration(generation);
@@ -328,6 +343,7 @@ export class BrowserSession {
     this.revoking.clear();
     this.deviceIds.clear();
     this.pinnedKeys.clear();
+    this.verifiedHostNames.clear();
     this.directory = undefined;
     this.privateKey.fill(0);
     this.privateKey = randomBytes(32);

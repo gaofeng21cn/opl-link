@@ -25,6 +25,7 @@ const compress = promisify(gzip);
 const MUTATION_METHODS = new Set<string>(MUTATIONS);
 const unauthenticated = () => new LinkError("link_device_unauthorized", "Pair this phone again", 401);
 export interface LinkInternet {
+  identityDescriptor(): { deviceId: string };
   status(): { status: string; reasonCode?: string; enabled?: boolean };
   isRemoteAccessEnabled(): boolean;
   createInvitation(): Promise<{ serverUrl: string; accountScope: string; hostDeviceId: string; hostIdentityKey: string; enrollmentToken: string; expiresAt: number }>;
@@ -113,6 +114,7 @@ export async function createLinkCompanion({ hostCore, dataDir, now = Date.now, h
   await privateDirectory(dataDir);
   const state = await readDeviceState(dataDir);
   const host = { id: state?.hostId ?? randomUUID(), name: hostName, platform: process.platform };
+  const remoteHost = internet && { ...host, id: internet.identityDescriptor().deviceId };
   const endpoint = direct ? new URL(direct.endpoint) : undefined;
   if (endpoint && (endpoint.username || endpoint.password || endpoint.search || endpoint.hash || endpoint.pathname !== "/" ||
     (endpoint.protocol !== "https:" && !(direct?.debugLoopback === true && endpoint.protocol === "http:" && endpoint.hostname === "127.0.0.1")))) {
@@ -329,7 +331,7 @@ export async function createLinkCompanion({ hostCore, dataDir, now = Date.now, h
     if (prior) for (const [res, stream] of streams) if (stream.device === prior) closeStream(res, true);
     try { await persist(); }
     catch (error) { if (prior) devices.set(prior.id, prior); else devices.delete(device.id); throw error; }
-    return { schema: LINK_SCHEMA, host, device: projectDevice(device), token, expiresAt: device.expiresAt };
+    return { schema: LINK_SCHEMA, host: peer && remoteHost ? remoteHost : host, device: projectDevice(device), token, expiresAt: device.expiresAt };
   }
   function claim(payload: Fields, peer?: PeerContext) {
     const key = sha256(required(payload.code, "code", 128));
@@ -574,7 +576,7 @@ export async function createLinkCompanion({ hostCore, dataDir, now = Date.now, h
       if (suffix === "/account/claim" && req.method === "POST") { await json(await accountClaim(await readJson(req), peer)); return; }
       const device = authenticate(req, peer);
       if (suffix === "/bootstrap" && req.method === "GET") {
-        await json({ schema: LINK_SCHEMA, host, cwd: hostCore.cwd, device: projectDevice(device), capabilities, harnesses: hostCore.harnesses() });
+        await json({ schema: LINK_SCHEMA, host: peer && remoteHost ? remoteHost : host, cwd: hostCore.cwd, device: projectDevice(device), capabilities, harnesses: hostCore.harnesses() });
         return;
       }
       if (suffix === "/invoke" && req.method === "POST") {
