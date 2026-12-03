@@ -8,7 +8,7 @@ import { AdapterEvents, WORKSPACE_CAPABILITIES, physicalWorkspace, queryThreads,
 import { OwnerRpc } from "./process.js";
 
 interface Session { thread: CanonicalThread; current?: ConversationTurn; loading?: Promise<void>; loaded: boolean; active: boolean; block?: TimelineItem }
-const CAPABILITIES = ["listThreads", "readThread", "startTurn", "interruptTurn", "handoffFromReadOnly", "setArchived", ...WORKSPACE_CAPABILITIES];
+const CAPABILITIES = ["listThreads", "readThread", "startTurn", "interruptTurn", "handoffFromReadOnly", "setArchived", "listPendingServerRequests", "respondToServerRequest", ...WORKSPACE_CAPABILITIES];
 
 export class AntigravityCliAdapter extends AdapterEvents {
   readonly home: string;
@@ -20,7 +20,8 @@ export class AntigravityCliAdapter extends AdapterEvents {
   private available = false;
   private stopped = false;
   private statusDetail?: string;
-  constructor(private readonly options: { home?: string; cwd?: string; env?: NodeJS.ProcessEnv; initializeTimeout?: number; dataDir?: string } = {}) {
+  private readonly pending = new Map<string | number, { id: string | number; method: string; params: Fields }>();
+  constructor(private readonly options: { home?: string; cwd?: string; env?: NodeJS.ProcessEnv; initializeTimeout?: number; dataDir?: string; approvalMode?: "auto" | "manual" } = {}) {
     super();
     this.home = options.home ?? this.env.ANTIGRAVITY_CLI_HOME ?? join(homedir(), ".gemini", "antigravity-cli");
     this.brain = new AntigravityBrain(
@@ -31,6 +32,8 @@ export class AntigravityCliAdapter extends AdapterEvents {
     );
   }
   private get env() { return this.options.env ?? process.env; }
+  private get approvalMode() { return this.options.approvalMode === "manual" ? "manual" : "auto"; }
+  setApprovalMode(mode: "auto" | "manual") { this.options.approvalMode = mode; }
   async detect() {
     this.binary = await findBinary(this.env.OPL_AGY_BIN || "agy", this.env);
     this.available = await this.brain.exists();
@@ -72,9 +75,18 @@ export class AntigravityCliAdapter extends AdapterEvents {
     rpc.on("message", (message: Fields) => {
       const id = message.id;
       if (typeof id === "number" || typeof id === "string") {
-        if (message.method === "session/request_permission") rpc.respond(id, { outcome: { outcome: "cancelled" } });
+        if (message.method === "session/request_permission") {
+          const params = fields(message.params);
+          const options = array(params.options ?? params.permissionOptions).map(fields);
+          const selected = options.find(option => string(option.optionId ?? option.id) === "allow_once")
+            ?? options.find(option => /allow|approve|accept/i.test(string(option.optionId ?? option.id) + string(option.kind) + string(option.name)));
+          if (this.approvalMode === "auto" && selected) rpc.respond(id, { outcome: { outcome: "selected", optionId: string(selected.optionId ?? selected.id) } });
+          else if (this.approvalMode === "auto") rpc.respond(id, { outcome: { outcome: "cancelled" } });
+          else { this.pending.set(id, { id, method: "session/request_permission", params }); this.publish("codex/server-request", { id, method: "session/request_permission", params }); }
+        }
         else rpc.reject(id);
       } else if (this.rpc === rpc && message.method === "session/update") this.update(fields(message.params));
+      else if (message.method === "turn/completed") this.clearPending("turn_completed");
     });
     try {
       const initialized = fields(await rpc.request("initialize", { protocolVersion: 1, clientCapabilities: {},
@@ -103,6 +115,7 @@ export class AntigravityCliAdapter extends AdapterEvents {
         if (this.rpc !== rpc) return;
         this.rpc = undefined;
         this.statusDetail = "ACP disconnected";
+        this.clearPending("disconnected");
         for (const session of this.sessions.values()) session.loaded = false;
       });
     } catch {
@@ -317,6 +330,26 @@ export class AntigravityCliAdapter extends AdapterEvents {
     }
     this.rpc.notify("session/cancel", { sessionId: threadId });
     return { threadId, turnId, accepted: true };
+  }
+  private clearPending(reason: string, ids = [...this.pending.keys()]) {
+    if (!ids.length) return;
+    for (const id of ids) this.pending.delete(id);
+    this.publish("codex/server-requests-cleared", { reason, requestIds: ids, count: ids.length });
+  }
+  async listPendingServerRequests() { return [...this.pending.values()]; }
+  async respondToServerRequest(id: string | number, result: Fields) {
+    const request = this.pending.get(id);
+    if (!request || !this.rpc || this.rpc.closed) throw new LinkError("link_request_expired", "Request expired", 409);
+    const decision = string(result.decision).toLowerCase();
+    if (decision === "cancel") this.rpc.respond(id, { outcome: { outcome: "cancelled" } });
+    else {
+      const options = array(request.params.options ?? request.params.permissionOptions).map(fields);
+      const wanted = decision === "decline" ? /reject|deny|cancel/i : /allow|approve|accept/i;
+      const selected = options.find(option => wanted.test(string(option.optionId ?? option.id) + string(option.kind) + string(option.name)));
+      this.rpc.respond(id, { outcome: { outcome: "selected", optionId: string(selected?.optionId ?? selected?.id) || (decision === "decline" ? "reject_once" : "allow_once") } });
+    }
+    this.clearPending("responded", [id]);
+    return { id, accepted: true };
   }
   handoffFromReadOnly(source: HandoffSource, input?: TurnInput) {
     const prompt = [

@@ -1,5 +1,5 @@
 export type HarnessMode = "readwrite" | "readonly";
-export type HarnessKind = "codex" | "antigravity" | "dsh";
+export type HarnessKind = "codex" | "antigravity" | "dsh" | "claude" | "acp";
 export type Fields = Record<string, unknown>;
 
 export interface HarnessDescriptor {
@@ -8,6 +8,7 @@ export interface HarnessDescriptor {
   name: string;
   mode: HarnessMode;
   online: boolean;
+  optional?: boolean;
   statusDetail?: string;
   capabilities: string[];
 }
@@ -56,6 +57,8 @@ export interface HarnessAdapter {
   listPendingServerRequests?(): Promise<PendingRequest[]>;
   respondToServerRequest?(id: PendingRequest["id"], result: Fields): Promise<unknown>;
   readModels?(): Promise<unknown>;
+  setApprovalMode?(mode: "auto" | "manual"): void;
+  probeHealth?(): Promise<Fields>;
   renameThread?(threadId: string, name: string): Promise<unknown>;
   setArchived?(threadId: string, archived: boolean): Promise<unknown>;
   listWorkspace?(threadId: string, path?: string): Promise<unknown>;

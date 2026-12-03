@@ -42,7 +42,7 @@ export interface SignedInSession { signedIn: true; email: string; relayOrigin: s
 
 export interface HarnessDescriptor {
   id: string;
-  kind: "codex" | "antigravity" | "dsh";
+  kind: "codex" | "antigravity" | "dsh" | "claude" | "acp";
   name: string;
   mode: "readwrite" | "readonly";
   online: boolean;

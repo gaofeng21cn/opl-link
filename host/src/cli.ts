@@ -10,10 +10,12 @@ import { parseArgs } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import { AntigravityCliAdapter } from "./adapters/antigravity-cli.js";
 import { AntigravityDesktopAdapter } from "./adapters/antigravity-desktop.js";
+import { AcpAdapter } from "./adapters/acp.js";
+import { ClaudeAdapter } from "./adapters/claude.js";
 import { CodexAdapter } from "./adapters/codex.js";
 import { DshAdapter } from "./adapters/dsh.js";
 import { createLinkCompanion, EPHEMERAL_IDLE_TTL, isEphemeralDevice, projectDevice, readDeviceState } from "./companion.js";
-import { HOST_HARNESS_IDS, loadHostConfig, normalizeHostConfig, saveHostConfig, type HostConfig } from "./config.js";
+import { SUPPORTED_HARNESS_IDS, loadHostConfig, normalizeHostConfig, saveHostConfig, type HostConfig } from "./config.js";
 import { createControlServer, invokeControl, invokePrivateSocket } from "./control.js";
 import { authorizeLinkHost, CREDENTIAL_FILE, createLinkInternet, loginGatewayForHost, relayOrigin } from "./internet.js";
 import type { LinkHandler } from "./loopback.js";
@@ -24,7 +26,7 @@ import { fields, LinkError, required, string, type Fields } from "./types.js";
 import { resolveMacProxyEnv } from "./shellenv.js";
 import { startPowerGuard } from "./power.js";
 
-const HARNESS_IDS: readonly string[] = HOST_HARNESS_IDS;
+const HARNESS_IDS: readonly string[] = SUPPORTED_HARNESS_IDS;
 const SERVICE_ACTIONS = ["install", "uninstall", "start", "stop", "restart", "status"];
 const OPL_APP_ACTIONS = ["showWindow", "hideWindow", "newTask", "openRuntime", "openThread", "checkForUpdates",
   "restart", "quit", "openLinkSettings"];
@@ -56,16 +58,18 @@ function chooseHarnesses(value: string) {
 function makeHarnesses(ids: string[], cwd: string, dataDir?: string, options: { env?: NodeJS.ProcessEnv; approvalMode?: "auto" | "manual" } = {}) {
   return ids.map(id => {
     if (id === "codex") return new CodexAdapter({ cwd, env: options.env, approvalMode: options.approvalMode });
-    if (id === "antigravity-cli") return new AntigravityCliAdapter({ cwd, dataDir, env: options.env });
+    if (id === "antigravity-cli") return new AntigravityCliAdapter({ cwd, dataDir, env: options.env, approvalMode: options.approvalMode });
     if (id === "antigravity-desktop") return new AntigravityDesktopAdapter({ dataDir });
-    return new DshAdapter({ cwd, dataDir, env: options.env });
+    if (id === "dsh") return new DshAdapter({ cwd, dataDir, env: options.env });
+    if (id === "claude") return new ClaudeAdapter({ cwd, dataDir, env: options.env, approvalMode: options.approvalMode });
+    return new AcpAdapter(id, { cwd, dataDir, env: options.env, approvalMode: options.approvalMode });
   });
 }
 async function detectedHarnesses(adapters: ReturnType<typeof makeHarnesses>, router: MultiHarnessRouter, offline = false) {
   const enabled = new Set(router.harnesses().filter(item => item.enabled).map(item => item.id));
   const found = await Promise.all(adapters.map(async adapter => {
     const { id } = adapter.descriptor();
-    return [id, enabled.has(id) ? await adapter.detect() : {}] as const;
+    return [id, enabled.has(id) || adapter.descriptor().optional ? await (adapter as unknown as { detect?: () => Promise<Fields> }).detect?.() ?? {} : {}] as const;
   }));
   const byId = new Map(found);
   return router.harnesses().map(item => {
@@ -221,7 +225,10 @@ async function start(config: Config) {
   async function updateSettings(patch: Partial<HostConfig>) {
     config.saved = await saveHostConfig(config.directory, { ...config.saved, ...patch });
     settings = normalizeHostConfig({ ...settings, ...patch });
-    if (patch.approvalMode !== undefined) adapters.find(adapter => adapter instanceof CodexAdapter)?.setApprovalMode(patch.approvalMode);
+    if (patch.approvalMode !== undefined) for (const adapter of adapters) {
+      const configurable = adapter as unknown as { setApprovalMode?: (mode: "auto" | "manual") => void };
+      configurable.setApprovalMode?.(patch.approvalMode);
+    }
   }
   function mutate(work: () => Promise<unknown>) {
     const result = mutations.then(() => {
@@ -494,10 +501,11 @@ async function doctor(config: Config) {
   const harnesses = await Promise.all(adapters.map(async adapter => {
     const descriptor = adapter.descriptor();
     if (!enabled.has(descriptor.id)) return { id: descriptor.id, installed: false, handshakeOk: false, authState: "disabled", remediation: "Enable this Harness in Host settings" };
-    if (adapter instanceof CodexAdapter) {
-      const health = await adapter.probeHealth();
+    const probe = (adapter as unknown as { probeHealth?: () => Promise<Fields> }).probeHealth;
+    if (probe) {
+      const health = await probe.call(adapter);
       const remediation = health.installed && health.handshakeOk ? null : health.detail;
-      if (!health.installed || !health.handshakeOk) issues.push(`${descriptor.id}: ${health.detail}`);
+      if ((!descriptor.optional || health.installed) && (!health.installed || !health.handshakeOk)) issues.push(`${descriptor.id}: ${health.detail}`);
       return { id: descriptor.id, ...health, remediation };
     }
     const detected: Fields = await (adapter as unknown as { detect(): Promise<Fields> }).detect().catch(() => ({} as Fields));
