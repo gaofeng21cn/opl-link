@@ -9,9 +9,9 @@ import { ConfirmActionDialog } from "./components/ConfirmActionDialog.tsx";
 import { Composer, type ProjectDirectoryOption } from "./components/Composer.tsx";
 import { ConnectionStatusPopover } from "./components/ConnectionStatusPopover.tsx";
 import {
-  IconArchive, IconArrowDown, IconBrandMark, IconCheck, IconChevronDown, IconChevronRight, IconFile, IconFolder,
-  IconFolderOpen, IconInbox, IconLogOut, IconMenu, IconMonitor, IconPanelRight, IconPencil, IconPlus, IconRefresh,
-  IconSearch, IconShieldLock, IconSparkles, IconSquarePen, IconX,
+  IconArchive, IconArrowDown, IconBrandMark, IconCheck, IconChevronDown, IconChevronRight, IconEye, IconFile, IconFolder,
+  IconFolderOpen, IconInbox, IconLayoutGrid, IconLogOut, IconMenu, IconMonitor, IconPanelRight, IconPencil, IconPlus,
+  IconRefresh, IconSearch, IconShieldLock, IconSparkles, IconSquarePen, IconTerminal, IconX,
 } from "./components/Icons.tsx";
 import { MarkdownView } from "./components/MarkdownView.tsx";
 import { RemoteCockpit } from "./components/RemoteCockpit.tsx";
@@ -19,12 +19,15 @@ import { RenameThreadDialog } from "./components/RenameThreadDialog.tsx";
 import { SignInView } from "./components/SignInView.tsx";
 import { WorkspaceInspector, type InspectorTabKey } from "./components/WorkspaceInspector.tsx";
 import {
-  applyStreamingDraftToSnapshot, buildCockpitSummary, canArchiveThread, canRenameThread, dedupeThreads, describePendingRequest, describeProcessItem,
-  disambiguateHostLabel, draftStorageKey, extractText, formatHarnessShortName, formatRelativeTime, groupThreads,
-  groupTurnItems, harnessFilterOptions, hostsEquivalent, matchesHarnessFilter, normalizeDisplayHosts, normalizeModels,
-  pickPreferredHost, prependOlderTurns, readCumulativeRelayBytes, requestsEquivalent, resolveEffortChoices, sanitizeDisplayText,
-  supportsHarnessModels, syncNewHarnessWithFilter, threadDisplayInfo, threadSourceBadge, threadsEquivalent, writeCumulativeRelayBytes,
-  type CockpitPendingItem, type ModelChoice,
+  applyStreamingDraftToSnapshot, buildCockpitSummary, canArchiveThread, canRenameThread, captureGroupLayoutSnapshot,
+  createThreadOrderState, dedupeThreads, describePendingRequest, describeProcessItem, disambiguateHostLabel,
+  draftStorageKey, extractText, formatHarnessDisplayName, formatRelativeTime, groupThreads, groupTurnItems,
+  harnessFilterOptions, hostsEquivalent, isThreadUnreadCompleted, markThreadOrderRead, matchesHarnessFilter,
+  normalizeDisplayHosts, normalizeModels, pickPreferredHost, prependOlderTurns, readCumulativeRelayBytes,
+  reconcileThreadOrderState, requestsEquivalent, resolveContextualNewHarness, resolveEffortChoices, sanitizeDisplayText,
+  stabilizeGroupsWhileHovered, supportsHarnessModels, threadDisplayInfo, threadOrderKey, threadSourceBadge,
+  threadsEquivalent, writeCumulativeRelayBytes,
+  type CockpitPendingItem, type HarnessFilterOption, type ModelChoice, type ThreadGroup, type ThreadOrderState,
 } from "./ui-helpers.ts";
 
 function ProcessStepCard({
@@ -158,12 +161,22 @@ function defaultWritableHarness(harnesses: HarnessDescriptor[]): string {
   return harnesses.find(h => h.online && h.mode === "readwrite")?.id ?? harnesses[0]?.id ?? "codex";
 }
 
+function describeFilterOptionStatus(entry: HarnessFilterOption): string {
+  if (!entry.online) return entry.threadCount > 0 ? "当前离线 · 历史会话" : "当前离线";
+  if (entry.id === "antigravity") {
+    return entry.mode === "readwrite" ? "在线 · CLI 与桌面会话" : "在线 · 桌面只读会话";
+  }
+  return entry.mode === "readonly" ? "在线 · 只读会话" : "在线";
+}
+
 type ConnectionState = "idle" | "connecting" | "connected" | "reconnecting" | "offline";
 
 interface HostCacheEntry {
   bootstrap: BootstrapResponse | null;
   recentThreads: ThreadSummary[];
   archivedThreads: ThreadSummary[];
+  recentOrder: ThreadOrderState;
+  archivedOrder: ThreadOrderState;
   models: ModelChoice[];
   requests: PendingServerRequest[];
   selectedThreadId: string | null;
@@ -176,6 +189,8 @@ function emptyHostCache(): HostCacheEntry {
     bootstrap: null,
     recentThreads: [],
     archivedThreads: [],
+    recentOrder: createThreadOrderState(),
+    archivedOrder: createThreadOrderState(),
     models: [],
     requests: [],
     selectedThreadId: null,
@@ -205,7 +220,9 @@ export default function App() {
   const session = sessionRef.current;
 
   const hostPopId = useId();
+  const agentFilterPopId = useId();
   const hostPopRef = useRef<HTMLDivElement | null>(null);
+  const agentFilterPopRef = useRef<HTMLDivElement | null>(null);
 
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [accountEmail, setAccountEmail] = useState<string | null>(null);
@@ -219,13 +236,16 @@ export default function App() {
   const [connectionState, setConnectionState] = useState<ConnectionState>("idle");
   const [bootstrap, setBootstrap] = useState<BootstrapResponse | null>(null);
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
+  const [orderState, setOrderState] = useState<ThreadOrderState>(() => createThreadOrderState());
   const [models, setModels] = useState<ModelChoice[]>([]);
   const [requests, setRequests] = useState<PendingServerRequest[]>([]);
 
   const [showArchived, setShowArchived] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [harnessFilter, setHarnessFilter] = useState<string>("all");
+  const [onlyRunning, setOnlyRunning] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
+  const [sidebarHovered, setSidebarHovered] = useState(false);
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
   const [threadSnapshot, setThreadSnapshot] = useState<ThreadSnapshot | null>(null);
   const [loadingThread, setLoadingThread] = useState(false);
@@ -234,6 +254,7 @@ export default function App() {
 
   const [draftsByKey, setDraftsByKey] = useState<Record<string, string>>({});
   const [attachmentsByKey, setAttachmentsByKey] = useState<Record<string, File[]>>({});
+  const [preferredHarnessId, setPreferredHarnessId] = useState("codex");
   const [newHarnessId, setNewHarnessId] = useState("codex");
   const [newThreadCwd, setNewThreadCwd] = useState("");
   const [selectedModel, setSelectedModel] = useState("");
@@ -283,6 +304,7 @@ export default function App() {
   const apiRef = useRef<LinkAPI | null>(null);
   const showArchivedRef = useRef(false);
   const selectedHostIdRef = useRef<string | null>(null);
+  const preferredHarnessRef = useRef("codex");
   const hostCacheRef = useRef(new Map<string, HostCacheEntry>());
   const lastSessionRelayBytesRef = useRef(0);
   const messagesScrollRef = useRef<HTMLDivElement | null>(null);
@@ -292,6 +314,8 @@ export default function App() {
   const prevThreadKeyRef = useRef<string | null>(null);
   const pendingScrollAnchorRef = useRef<{ scrollTop: number; scrollHeight: number } | null>(null);
   const threadListRef = useRef<HTMLDivElement | null>(null);
+  const frozenHoverLayoutRef = useRef<Map<string, string[]> | null>(null);
+  const lastRenderedGroupsRef = useRef<ThreadGroup[]>([]);
   const pendingSidebarAnchorRef = useRef<{
     hostId: string;
     archived: boolean;
@@ -303,12 +327,14 @@ export default function App() {
   const inspectorRef = useRef<HTMLElement | null>(null);
   const mainPaneRef = useRef<HTMLElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const menuTriggerRef = useRef<HTMLButtonElement | null>(null);
   selectedThreadRef.current = selectedThreadId;
   snapshotRef.current = threadSnapshot;
   apiRef.current = api;
   showArchivedRef.current = showArchived;
   selectedHostIdRef.current = selectedHostId;
+  preferredHarnessRef.current = preferredHarnessId;
 
   const activeDraftKey = draftStorageKey(selectedHostId, selectedThreadId);
   const draft = draftsByKey[activeDraftKey] ?? "";
@@ -386,7 +412,12 @@ export default function App() {
     return { hostId, archived, scrollTop: el.scrollTop, candidates };
   }, []);
 
-  const refreshDirectoryAndRequests = useCallback(async (client: LinkAPI, hostId: string, archived = showArchivedRef.current) => {
+  const refreshDirectoryAndRequests = useCallback(async (
+    client: LinkAPI,
+    hostId: string,
+    archived = showArchivedRef.current,
+    bumpedThreadKeys?: Iterable<string>,
+  ) => {
     const [listRes, reqRes] = await Promise.all([
       client.listThreads({ limit: 150, archived }),
       client.listPendingRequests().catch(() => []),
@@ -395,21 +426,38 @@ export default function App() {
     const reqs = Array.isArray(reqRes) ? reqRes : [];
     const cached = ensureHostCache(hostId);
     const prevList = archived ? cached.archivedThreads : cached.recentThreads;
+    const hasExplicitBump = Boolean(bumpedThreadKeys && [...bumpedThreadKeys].length > 0);
     const threadsChanged = !threadsEquivalent(prevList, list);
     const requestsChanged = !requestsEquivalent(cached.requests, reqs);
-    if (!threadsChanged && !requestsChanged) return;
-    if (threadsChanged) {
-      if (archived) cached.archivedThreads = list;
-      else cached.recentThreads = list;
+    if (!threadsChanged && !requestsChanged && !hasExplicitBump) return;
+
+    const prevOrder = archived ? cached.archivedOrder : cached.recentOrder;
+    const activeSelectedId = selectedHostIdRef.current === hostId ? selectedThreadRef.current : cached.selectedThreadId;
+    const nextOrder = (threadsChanged || hasExplicitBump)
+      ? reconcileThreadOrderState(prevOrder, list, {
+          selectedThreadId: activeSelectedId,
+          bumpedThreadKeys,
+        })
+      : prevOrder;
+
+    if (threadsChanged || hasExplicitBump) {
+      if (archived) {
+        cached.archivedThreads = list;
+        cached.archivedOrder = nextOrder;
+      } else {
+        cached.recentThreads = list;
+        cached.recentOrder = nextOrder;
+      }
     }
     if (requestsChanged) {
       cached.requests = reqs;
     }
     bumpCacheVersion();
     if (selectedHostIdRef.current !== hostId) return;
-    if (threadsChanged && showArchivedRef.current === archived) {
+    if ((threadsChanged || hasExplicitBump) && showArchivedRef.current === archived) {
       pendingSidebarAnchorRef.current = captureSidebarAnchor(hostId, archived);
       setThreads(list);
+      setOrderState(nextOrder);
     }
     if (requestsChanged) setRequests(reqs);
   }, [ensureHostCache, bumpCacheVersion, captureSidebarAnchor]);
@@ -449,9 +497,12 @@ export default function App() {
 
   // Hydrate displayed state from per-host memory cache ONLY when switching host
   useEffect(() => {
+    frozenHoverLayoutRef.current = null;
+    setSidebarHovered(false);
     if (!accountEmail || !selectedHostId) {
       setBootstrap(null);
       setThreads([]);
+      setOrderState(createThreadOrderState());
       setModels([]);
       setRequests([]);
       setSelectedThreadId(null);
@@ -462,6 +513,7 @@ export default function App() {
     const cached = ensureHostCache(selectedHostId);
     setBootstrap(cached.bootstrap);
     setThreads(showArchivedRef.current ? cached.archivedThreads : cached.recentThreads);
+    setOrderState(showArchivedRef.current ? cached.archivedOrder : cached.recentOrder);
     setModels(cached.models);
     setRequests(cached.requests);
     setSelectedThreadId(cached.selectedThreadId);
@@ -528,7 +580,13 @@ export default function App() {
         cached.bootstrap = boot;
         bumpCacheVersion();
         setBootstrap(boot);
-        setNewHarnessId(defaultWritableHarness(boot.harnesses));
+        const resolvedDefault = boot.harnesses.some(
+          h => h.id === preferredHarnessRef.current && h.online && h.mode === "readwrite",
+        )
+          ? preferredHarnessRef.current
+          : defaultWritableHarness(boot.harnesses);
+        setPreferredHarnessId(resolvedDefault);
+        setNewHarnessId(resolvedDefault);
         await refreshDirectoryAndRequests(client, hostId, showArchivedRef.current);
         if (cancelled) return;
         setConnectionState("connected");
@@ -644,7 +702,21 @@ export default function App() {
   }, [accountEmail, selectedHostId, activeHostOnline, activeHostName, session, ensureHostCache, bumpCacheVersion, refreshActiveTail, refreshDirectoryAndRequests, reconnectNonce]);
 
   const harnesses = bootstrap?.harnesses ?? [];
-  const harnessFilterEntries = useMemo(() => harnessFilterOptions(harnesses), [harnesses]);
+  const scopeThreads = useMemo(
+    () => dedupeThreads(threads.filter(t => Boolean(t.archived) === showArchived)),
+    [threads, showArchived],
+  );
+  const harnessFilterEntries = useMemo(
+    () => harnessFilterOptions(harnesses, scopeThreads, harnessFilter),
+    [harnesses, scopeThreads, harnessFilter],
+  );
+
+  useEffect(() => {
+    if (harnessFilter === "all" || !bootstrap) return;
+    if (!harnessFilterEntries.some(entry => entry.id === harnessFilter)) {
+      setHarnessFilter("all");
+    }
+  }, [harnessFilter, bootstrap, harnessFilterEntries]);
 
   useEffect(() => {
     if (!accountEmail) {
@@ -715,6 +787,11 @@ export default function App() {
     setSelectedEffort(prev => (prev && nextEfforts.some(e => e.value === prev) ? prev : ""));
   }, [models]);
 
+  const handleSelectComposerHarness = useCallback((id: string) => {
+    setPreferredHarnessId(id);
+    setNewHarnessId(id);
+  }, []);
+
   const openThread = useCallback(async (summary: ThreadSummary) => {
     const hostId = selectedHostIdRef.current;
     const cached = hostId ? ensureHostCache(hostId) : undefined;
@@ -722,7 +799,10 @@ export default function App() {
     if (cached) {
       cached.selectedThreadId = summary.id;
       cached.threadSnapshot = cachedSnap;
+      cached.recentOrder = markThreadOrderRead(cached.recentOrder, summary.id);
+      cached.archivedOrder = markThreadOrderRead(cached.archivedOrder, summary.id);
     }
+    setOrderState(prev => markThreadOrderRead(prev, summary.id));
     setSelectedThreadId(summary.id);
     setThreadSnapshot(cachedSnap);
     setSidebarOpen(false);
@@ -819,12 +899,16 @@ export default function App() {
 
   const handleToggleArchived = async () => {
     const nextArchived = !showArchived;
+    frozenHoverLayoutRef.current = null;
+    setSidebarHovered(false);
     setShowArchived(nextArchived);
+    if (nextArchived) setOnlyRunning(false);
     const hostId = selectedHostIdRef.current;
     const client = apiRef.current;
     if (hostId) {
       const cached = ensureHostCache(hostId);
       setThreads(nextArchived ? cached.archivedThreads : cached.recentThreads);
+      setOrderState(nextArchived ? cached.archivedOrder : cached.recentOrder);
     }
     if (client && hostId) {
       await refreshDirectoryAndRequests(client, hostId, nextArchived).catch(err => {
@@ -873,27 +957,63 @@ export default function App() {
     }
   };
 
+  // Decoupled: changing directory filter never silently mutates the Composer's default Agent
   const handleSelectFilter = (nextId: string) => {
+    frozenHoverLayoutRef.current = null;
+    setSidebarHovered(false);
     setHarnessFilter(nextId);
-    if (!snapshotRef.current) {
-      setNewHarnessId(prev => syncNewHarnessWithFilter(nextId, harnesses, prev));
-    }
+    hidePopoverSafe(agentFilterPopRef.current);
   };
 
-  const handleStartNewChat = (projectPath?: string) => {
+  const handleOpenCockpit = useCallback(() => {
     if (selectedHostId) {
       const cached = ensureHostCache(selectedHostId);
       cached.selectedThreadId = null;
       cached.threadSnapshot = null;
+      if (showArchivedRef.current) {
+        setShowArchived(false);
+        setThreads(cached.recentThreads);
+        setOrderState(cached.recentOrder);
+      }
       bumpCacheVersion();
+    } else if (showArchivedRef.current) {
+      setShowArchived(false);
+    }
+    setSelectedThreadId(null);
+    setThreadSnapshot(null);
+    setNewThreadCwd("");
+    setInspectorOpen(false);
+    setSidebarOpen(false);
+    setNewHarnessId(resolveContextualNewHarness("all", harnesses, preferredHarnessRef.current));
+    requestAnimationFrame(() => {
+      messagesScrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+    });
+  }, [selectedHostId, harnesses, ensureHostCache, bumpCacheVersion]);
+
+  const handleStartNewChat = useCallback((projectPath?: string) => {
+    if (selectedHostId) {
+      const cached = ensureHostCache(selectedHostId);
+      cached.selectedThreadId = null;
+      cached.threadSnapshot = null;
+      if (showArchivedRef.current) {
+        setShowArchived(false);
+        setThreads(cached.recentThreads);
+        setOrderState(cached.recentOrder);
+      }
+      bumpCacheVersion();
+    } else if (showArchivedRef.current) {
+      setShowArchived(false);
     }
     setSelectedThreadId(null);
     setThreadSnapshot(null);
     setNewThreadCwd(projectPath ?? "");
     setInspectorOpen(false);
     setSidebarOpen(false);
-    setNewHarnessId(prev => syncNewHarnessWithFilter(harnessFilter, harnesses, prev));
-  };
+    setNewHarnessId(resolveContextualNewHarness(harnessFilter, harnesses, preferredHarnessRef.current));
+    requestAnimationFrame(() => {
+      composerTextareaRef.current?.focus();
+    });
+  }, [selectedHostId, harnessFilter, harnesses, ensureHostCache, bumpCacheVersion]);
 
   const handleDraftChange = useCallback((value: string) => {
     setDraftsByKey(prev => ({ ...prev, [activeDraftKey]: value }));
@@ -996,6 +1116,8 @@ export default function App() {
 
       if (current && inProgress) {
         await client.steerTurn(current.id, { prompt: text, expectedTurnId: inProgress.id, harnessId: current.harnessId });
+        const bumpedKey = threadOrderKey({ id: current.id, harnessId: current.harnessId });
+        void refreshDirectoryAndRequests(client, hostId, showArchivedRef.current, [bumpedKey]).catch(() => {});
       } else if (current) {
         await client.startTurn(current.id, {
           prompt: text,
@@ -1003,6 +1125,8 @@ export default function App() {
           ...modelOptions,
           ...attachmentRefs,
         });
+        const bumpedKey = threadOrderKey({ id: current.id, harnessId: current.harnessId });
+        void refreshDirectoryAndRequests(client, hostId, showArchivedRef.current, [bumpedKey]).catch(() => {});
       } else {
         const created = await client.startThread({
           prompt: text,
@@ -1014,7 +1138,8 @@ export default function App() {
         const cached = ensureHostCache(hostId);
         cached.selectedThreadId = created.threadId;
         setSelectedThreadId(created.threadId);
-        await refreshDirectoryAndRequests(client, hostId, showArchivedRef.current);
+        const bumpedKey = threadOrderKey({ id: created.threadId, harnessId: targetHarnessId });
+        await refreshDirectoryAndRequests(client, hostId, showArchivedRef.current, [bumpedKey]);
         const snap = await client.readThread(created.threadId, { slim: true, tailTurns: 15, harnessId: targetHarnessId });
         if (!snap.unchanged) {
           cached.snapshots.set(created.threadId, snap);
@@ -1072,7 +1197,8 @@ export default function App() {
       const cached = ensureHostCache(hostId);
       cached.selectedThreadId = receipt.threadId;
       setSelectedThreadId(receipt.threadId);
-      await refreshDirectoryAndRequests(client, hostId, showArchivedRef.current);
+      const bumpedKey = threadOrderKey({ id: receipt.threadId, harnessId: "antigravity-cli" });
+      await refreshDirectoryAndRequests(client, hostId, showArchivedRef.current, [bumpedKey]);
       const snap = await client.readThread(receipt.threadId, { slim: true, tailTurns: 15, harnessId: "antigravity-cli" });
       if (!snap.unchanged) {
         cached.snapshots.set(receipt.threadId, snap);
@@ -1218,6 +1344,7 @@ export default function App() {
   const displayConvTitle = threadSnapshot ? (sanitizeDisplayText(threadSnapshot.name) || "未命名对话") : "新对话";
   const threadProjectName = threadSnapshot ? pathBasename(threadSnapshot.workspace || threadSnapshot.cwd) : "";
   const showWelcomeHero = Boolean(activeHost && !threadSnapshot && !selectedThreadId && (api || threads.length > 0 || requests.length > 0));
+  const isCockpitActive = !selectedThreadId && !showArchived;
 
   const pendingCountByThread = useMemo(() => {
     const counts = new Map<string, number>();
@@ -1232,12 +1359,17 @@ export default function App() {
     void cacheVersion;
     const threadsByHost: Record<string, ThreadSummary[]> = {};
     const requestsByHost: Record<string, PendingServerRequest[]> = {};
+    const orderByHost: Record<string, ThreadOrderState | undefined> = {};
     for (const [hid, entry] of hostCacheRef.current.entries()) {
       threadsByHost[hid] = entry.recentThreads;
       requestsByHost[hid] = entry.requests;
+      orderByHost[hid] = entry.recentOrder;
     }
     if (selectedHostId) {
-      if (!showArchived) threadsByHost[selectedHostId] = threads;
+      if (!showArchived) {
+        threadsByHost[selectedHostId] = threads;
+        orderByHost[selectedHostId] = orderState;
+      }
       requestsByHost[selectedHostId] = requests;
     }
     return buildCockpitSummary({
@@ -1245,8 +1377,9 @@ export default function App() {
       hosts: hosts.map(h => ({ deviceId: h.deviceId, label: disambiguateHostLabel(h, hosts) })),
       threadsByHost,
       requestsByHost,
+      orderByHost,
     });
-  }, [cacheVersion, hosts, selectedHostId, showArchived, threads, requests]);
+  }, [cacheVersion, hosts, selectedHostId, showArchived, threads, orderState, requests]);
 
   const otherPendingItems = useMemo(() => cockpitSummary.pendingRequests.filter(item => {
     if (!selectedThreadId) return false;
@@ -1276,6 +1409,7 @@ export default function App() {
     const cached = ensureHostCache(hostId);
     cached.selectedThreadId = thread.id;
     cached.threadSnapshot = cached.snapshots.get(thread.id) ?? null;
+    cached.recentOrder = markThreadOrderRead(cached.recentOrder, thread.id);
     bumpCacheVersion();
     setSelectedHostId(hostId);
     setSidebarOpen(false);
@@ -1326,20 +1460,41 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [sidebarOpen, inspectorOpen, isCompactViewport, cockpitSummary.pendingRequests, jumpToPendingItem]);
 
+  const runningScopeCount = useMemo(() => scopeThreads.filter(t => (
+    matchesHarnessFilter(t.harnessId, harnessFilter)
+    && (t.status?.type === "active" || (pendingCountByThread.get(t.id) ?? 0) > 0)
+  )).length, [scopeThreads, harnessFilter, pendingCountByThread]);
+
   const filteredThreads = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
-    return threads.filter(t => {
-      if (Boolean(t.archived) !== showArchived) return false;
+    return scopeThreads.filter(t => {
       if (!matchesHarnessFilter(t.harnessId, harnessFilter)) return false;
+      if (onlyRunning && t.status?.type !== "active" && (pendingCountByThread.get(t.id) ?? 0) === 0) {
+        return false;
+      }
       if (!q) return true;
       return t.name.toLowerCase().includes(q)
         || t.preview.toLowerCase().includes(q)
         || (t.workspace || "").toLowerCase().includes(q)
         || (typeof t.projectLabel === "string" && t.projectLabel.toLowerCase().includes(q));
     });
-  }, [threads, showArchived, harnessFilter, searchTerm]);
+  }, [scopeThreads, harnessFilter, onlyRunning, pendingCountByThread, searchTerm]);
 
-  const groups = useMemo(() => groupThreads(filteredThreads), [filteredThreads]);
+  const baseGroups = useMemo(
+    () => groupThreads(filteredThreads, { orderState, pendingCountByThread }),
+    [filteredThreads, orderState, pendingCountByThread],
+  );
+  const groups = useMemo(
+    () => (sidebarHovered ? stabilizeGroupsWhileHovered(baseGroups, frozenHoverLayoutRef.current) : baseGroups),
+    [baseGroups, sidebarHovered],
+  );
+  lastRenderedGroupsRef.current = groups;
+
+  const activeFilterOption = useMemo(
+    () => harnessFilterEntries.find(entry => entry.id === harnessFilter) ?? null,
+    [harnessFilterEntries, harnessFilter],
+  );
+  const hasActiveFilters = harnessFilter !== "all" || onlyRunning || searchTerm.trim().length > 0;
 
   useLayoutEffect(() => {
     const anchor = pendingSidebarAnchorRef.current;
@@ -1367,6 +1522,7 @@ export default function App() {
       el.scrollTop = Math.max(0, Math.min(maxScroll, anchor.scrollTop));
     }
   }, [groups, selectedHostId, showArchived]);
+
   const projectOptions = useMemo<ProjectDirectoryOption[]>(() => {
     const seen = new Set<string>();
     const options: ProjectDirectoryOption[] = [];
@@ -1375,7 +1531,7 @@ export default function App() {
       seen.add(defaultCwd);
       options.push({ path: defaultCwd, label: `${pathBasename(defaultCwd) || defaultCwd}（默认）` });
     }
-    for (const group of groupThreads(threads)) {
+    for (const group of groupThreads(threads, { orderState })) {
       if (group.isProjectless || group.isSecondary || !group.path) continue;
       const cleanPath = group.path.replace(/\/+$/, "");
       if (!cleanPath || seen.has(cleanPath)) continue;
@@ -1383,7 +1539,7 @@ export default function App() {
       options.push({ path: cleanPath, label: group.label || pathBasename(cleanPath) || cleanPath });
     }
     return options;
-  }, [bootstrap?.cwd, threads]);
+  }, [bootstrap?.cwd, threads, orderState]);
 
   const composerDisabled = !api || connectionState !== "connected";
   const disconnectedComposerNotice = connectionState === "reconnecting"
@@ -1414,13 +1570,14 @@ export default function App() {
   const cockpitComposer = (
     <Composer
       mode="centered"
+      textareaRef={composerTextareaRef}
       isReadOnlyThread={false}
       agyCliOnline={agyCliOnline}
       isNewThread
       harnesses={harnesses}
       activeHarness={activeHarness}
       newHarnessId={newHarnessId}
-      onSelectNewHarness={setNewHarnessId}
+      onSelectNewHarness={handleSelectComposerHarness}
       models={models}
       selectedModel={selectedModel}
       onSelectModel={handleSelectModel}
@@ -1446,6 +1603,9 @@ export default function App() {
     />
   );
 
+  const overviewPendingTotal = cockpitSummary.pendingRequests.length;
+  const overviewRunningTotal = cockpitSummary.runningThreads.length;
+
   return (
     <div className="workbench">
       <a href="#main-stage" className="skip-link visually-hidden">跳至主工作区</a>
@@ -1456,10 +1616,15 @@ export default function App() {
 
       <aside ref={sidebarRef} className={`sidebar${sidebarOpen ? " open" : ""}`} aria-label="项目与对话目录">
         <div className="sidebar-brand-bar">
-          <div className="brand-chip">
+          <button
+            type="button"
+            className="brand-chip brand-home-btn"
+            title="返回工作台总览"
+            onClick={handleOpenCockpit}
+          >
             <IconBrandMark className="brand-mark" />
             <span>OPL Link</span>
-          </div>
+          </button>
 
           <button
             type="button"
@@ -1530,6 +1695,26 @@ export default function App() {
           <div className="sidebar-primary-row">
             <button
               type="button"
+              className={`overview-nav-btn${isCockpitActive ? " active" : ""}`}
+              aria-pressed={isCockpitActive}
+              disabled={!activeHost}
+              title="查看跨项目运行中任务与待处理审批总览"
+              onClick={handleOpenCockpit}
+            >
+              <IconLayoutGrid />
+              <span>总览</span>
+              {overviewPendingTotal > 0 ? (
+                <span className="nav-pill is-amber tabular" title={`${overviewPendingTotal} 项待审批`}>
+                  {overviewPendingTotal}
+                </span>
+              ) : overviewRunningTotal > 0 ? (
+                <span className="nav-pill is-running tabular" title={`${overviewRunningTotal} 项运行中`}>
+                  {overviewRunningTotal}
+                </span>
+              ) : null}
+            </button>
+            <button
+              type="button"
               className="new-chat-btn"
               disabled={!api}
               onClick={() => handleStartNewChat()}
@@ -1559,47 +1744,128 @@ export default function App() {
               aria-label="搜索项目或对话（⌘K）"
               placeholder="搜索项目或对话 (⌘K)…"
               value={searchTerm}
-              onChange={e => setSearchTerm(e.target.value)}
+              onChange={e => {
+                frozenHoverLayoutRef.current = null;
+                setSidebarHovered(false);
+                setSearchTerm(e.target.value);
+              }}
             />
             {searchTerm && (
               <button
                 type="button"
                 className="search-clear-btn"
                 aria-label="清除搜索"
-                onClick={() => setSearchTerm("")}
+                onClick={() => {
+                  frozenHoverLayoutRef.current = null;
+                  setSidebarHovered(false);
+                  setSearchTerm("");
+                }}
               >
                 <IconX />
               </button>
             )}
           </div>
 
-          {harnesses.length > 0 && (
-            <div className="segmented-control harness-segmented" role="group" aria-label="按引擎筛选">
+          {(harnessFilterEntries.length > 0 || scopeThreads.length > 0) && (
+            <div className="sidebar-filter-row" role="group" aria-label="目录筛选与活跃任务快筛">
               <button
                 type="button"
-                className={`seg-item${harnessFilter === "all" ? " active" : ""}`}
-                aria-pressed={harnessFilter === "all"}
-                onClick={() => handleSelectFilter("all")}
+                className={`agent-filter-trigger${harnessFilter !== "all" ? " active" : ""}`}
+                popoverTarget={agentFilterPopId}
+                title="按 Agent 筛选对话目录（不会改动默认新建 Agent）"
               >
-                全部
+                <IconTerminal className="filter-trigger-icon" />
+                <span className="filter-trigger-label">
+                  {activeFilterOption ? activeFilterOption.label : "全部 Agent"}
+                </span>
+                <span className="filter-trigger-count tabular">
+                  {activeFilterOption ? activeFilterOption.threadCount : scopeThreads.length}
+                </span>
+                <IconChevronDown className="filter-trigger-caret" />
               </button>
-              {harnessFilterEntries.map(entry => (
+
+              <div
+                id={agentFilterPopId}
+                ref={agentFilterPopRef}
+                popover="auto"
+                className="popover-panel popover-down agent-filter-popover"
+              >
+                <div className="popover-heading">按 Agent 筛选对话</div>
                 <button
-                  key={entry.id}
                   type="button"
-                  className={`seg-item${harnessFilter === entry.id ? " active" : ""}${entry.online ? "" : " is-offline"}`}
-                  aria-pressed={harnessFilter === entry.id}
-                  title={`${entry.label}${entry.mode === "readonly" ? "（只读）" : ""}${entry.online ? "" : "（离线）"}`}
-                  onClick={() => handleSelectFilter(entry.id)}
+                  className={`popover-item${harnessFilter === "all" ? " selected" : ""}`}
+                  onClick={() => handleSelectFilter("all")}
                 >
-                  <span>{entry.label}</span>
+                  <span className="popover-item-check">{harnessFilter === "all" ? <IconCheck /> : null}</span>
+                  <span className="popover-item-body">
+                    <span className="popover-item-title">全部 Agent</span>
+                    <span className="popover-item-desc">按项目目录聚合所有会话</span>
+                  </span>
+                  <span className="popover-item-trailing">
+                    <span className="badge tabular">{scopeThreads.length}</span>
+                  </span>
                 </button>
-              ))}
+                {harnessFilterEntries.length > 0 && <hr className="popover-sep" />}
+                {harnessFilterEntries.map(entry => {
+                  const chosen = harnessFilter === entry.id;
+                  return (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      className={`popover-item${chosen ? " selected" : ""}`}
+                      onClick={() => handleSelectFilter(entry.id)}
+                    >
+                      <span className="popover-item-check">{chosen ? <IconCheck /> : null}</span>
+                      <span className="popover-item-body">
+                        <span className="popover-item-title">{entry.label}</span>
+                        <span className="popover-item-desc">{describeFilterOptionStatus(entry)}</span>
+                      </span>
+                      <span className="popover-item-trailing">
+                        {entry.runningCount > 0 && (
+                          <span className="status-dot running" title={`${entry.runningCount} 项运行中`} />
+                        )}
+                        <span className="badge tabular">{entry.threadCount}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {!showArchived && (
+                <button
+                  type="button"
+                  className={`running-filter-btn${onlyRunning ? " active" : ""}${runningScopeCount > 0 ? " has-running" : ""}`}
+                  aria-pressed={onlyRunning}
+                  title={onlyRunning ? "点击显示全部对话" : "仅查看正在运行或待审批的对话"}
+                  onClick={() => {
+                    frozenHoverLayoutRef.current = null;
+                    setSidebarHovered(false);
+                    setOnlyRunning(v => !v);
+                  }}
+                >
+                  <span className={`status-dot${runningScopeCount > 0 ? " running" : ""}`} aria-hidden="true" />
+                  <span>运行中</span>
+                  <span className="tabular">{runningScopeCount}</span>
+                </button>
+              )}
             </div>
           )}
         </div>
 
-        <div ref={threadListRef} className="thread-list scroller">
+        <div
+          ref={threadListRef}
+          className="thread-list scroller"
+          onPointerEnter={e => {
+            if (e.pointerType === "mouse") {
+              frozenHoverLayoutRef.current = captureGroupLayoutSnapshot(lastRenderedGroupsRef.current);
+              setSidebarHovered(true);
+            }
+          }}
+          onPointerLeave={() => {
+            frozenHoverLayoutRef.current = null;
+            setSidebarHovered(false);
+          }}
+        >
           {showArchived && (
             <div className="archived-view-banner">
               <span>正在查看已归档对话</span>
@@ -1609,16 +1875,44 @@ export default function App() {
             </div>
           )}
           {groups.length === 0 ? (
-            <p className="sidebar-empty">
-              {activeHost ? (activeHost.online ? "暂无符合条件的项目或对话" : "选中电脑当前离线") : "请先在电脑启动 OPL Link"}
-            </p>
+            <div className="sidebar-empty-wrap">
+              <p className="sidebar-empty">
+                {!activeHost
+                  ? "请先在电脑启动 OPL Link"
+                  : !activeHost.online && scopeThreads.length === 0
+                    ? "选中电脑当前离线"
+                    : onlyRunning && !searchTerm.trim()
+                      ? "当前没有正在运行或待审批的对话"
+                      : "暂无符合筛选条件的项目或对话"}
+              </p>
+              {hasActiveFilters && scopeThreads.length > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-subtle"
+                  onClick={() => {
+                    frozenHoverLayoutRef.current = null;
+                    setSidebarHovered(false);
+                    setHarnessFilter("all");
+                    setOnlyRunning(false);
+                    setSearchTerm("");
+                  }}
+                >
+                  清除筛选条件
+                </button>
+              )}
+            </div>
           ) : (
             groups.map(group => {
-              const collapsed = Boolean(collapsedGroups[group.key]);
+              const forceExpand = onlyRunning || searchTerm.trim().length > 0;
+              const collapsed = !forceExpand && Boolean(collapsedGroups[group.key]);
               const sectionClass = `group-section${group.isProjectless ? " is-projectless" : ""}${group.isSecondary ? " is-secondary" : ""}`;
               const canCreateInGroup = !group.isProjectless && !group.isSecondary && Boolean(group.path);
               const groupPendingCount = group.items.reduce(
                 (sum, entry) => sum + (pendingCountByThread.get(entry.id) ?? 0),
+                0,
+              );
+              const groupRunningCount = group.items.reduce(
+                (sum, entry) => sum + (entry.status?.type === "active" ? 1 : 0),
                 0,
               );
               return (
@@ -1650,6 +1944,12 @@ export default function App() {
                             待审 {groupPendingCount}
                           </span>
                         )}
+                        {groupRunningCount > 0 && (
+                          <span className="badge badge-running tabular" title={`${groupRunningCount} 项对话运行中`}>
+                            <span className="status-dot running" aria-hidden="true" />
+                            <span>{groupRunningCount}</span>
+                          </span>
+                        )}
                         <span className="group-count tabular">{group.items.length}</span>
                       </span>
                     </button>
@@ -1677,10 +1977,13 @@ export default function App() {
                         const hasActions = renamable || archivable;
                         const sourceBadge = threadSourceBadge(item, harnessFilter);
                         const threadPendingCount = pendingCountByThread.get(item.id) ?? 0;
+                        const isRunning = item.status?.type === "active";
+                        const isFailed = item.status?.type === "failed";
+                        const isUnreadDone = !selected && !isRunning && isThreadUnreadCompleted(orderState, item);
                         return (
                           <div
                             key={`${item.harnessId}:${item.id}`}
-                            className={`thread-row${selected ? " selected" : ""}${hasActions ? " has-actions" : ""}`}
+                            className={`thread-row${selected ? " selected" : ""}${hasActions ? " has-actions" : ""}${isUnreadDone ? " is-unread" : ""}`}
                           >
                             <button
                               type="button"
@@ -1691,8 +1994,19 @@ export default function App() {
                               <span className="thread-item-name">{display.title}</span>
                               <span className="thread-item-trailing">
                                 {threadPendingCount > 0 && <span className="thread-pending-badge">待审</span>}
+                                {item.readOnly && (
+                                  <span className="thread-readonly-wrap" title="只读会话">
+                                    <IconEye className="thread-readonly-icon" />
+                                  </span>
+                                )}
                                 {sourceBadge && <span className="thread-source-badge">{sourceBadge}</span>}
-                                {item.status?.type === "active" && <span className="status-dot running" aria-label="运行中" />}
+                                {isRunning ? (
+                                  <span className="status-dot running" aria-label="运行中" title="正在运行" />
+                                ) : isFailed ? (
+                                  <span className="status-dot failed" aria-label="执行未完成" title="上次执行未完成" />
+                                ) : isUnreadDone ? (
+                                  <span className="status-dot unread" aria-label="已完成未读" title="后台已执行完毕（未读）" />
+                                ) : null}
                                 <span className="thread-item-time tabular">{formatRelativeTime(item.updatedAt)}</span>
                               </span>
                             </button>
@@ -1773,13 +2087,16 @@ export default function App() {
               <IconMenu />
             </button>
             <div className="conv-title-wrap">
-              <h1 className="conv-title">{threadSnapshot ? displayConvTitle : activeHost ? "远程工作台" : "OPL Link"}</h1>
+              <h1 className="conv-title">
+                {threadSnapshot ? displayConvTitle : activeHost ? "远程工作台" : "OPL Link"}
+              </h1>
               <p className="conv-subtitle" title={threadSnapshot ? undefined : effectiveNewCwd || undefined}>
                 {threadSnapshot
                   ? [
+                      activeTurnRunning ? "正在运行" : "",
                       activeHostLabel,
                       threadProjectName,
-                      (threadSourceBadge(threadSnapshot, "all") || formatHarnessShortName({ id: threadSnapshot.harnessId, name: threadSnapshot.harnessName }))
+                      (threadSourceBadge(threadSnapshot, "all") || formatHarnessDisplayName({ id: threadSnapshot.harnessId, name: threadSnapshot.harnessName }))
                         + (isReadOnlyThread ? "（只读）" : ""),
                     ].filter(Boolean).join(" · ")
                   : activeHost
@@ -2021,7 +2338,7 @@ export default function App() {
               harnesses={harnesses}
               activeHarness={activeHarness}
               newHarnessId={newHarnessId}
-              onSelectNewHarness={setNewHarnessId}
+              onSelectNewHarness={handleSelectComposerHarness}
               models={models}
               selectedModel={selectedModel}
               onSelectModel={handleSelectModel}

@@ -1,11 +1,13 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { HarnessDescriptor, ThreadSummary } from "../protocol/index.ts";
 import {
-  describePendingRequest, formatHarnessShortName, formatRelativeTime, threadDisplayInfo, threadSourceBadge,
+  describePendingRequest, formatHarnessDisplayName, formatRelativeTime, threadDisplayInfo, threadSourceBadge,
   type CockpitPendingItem, type CockpitSummary,
 } from "../ui-helpers.ts";
 import type { ConnectionPhase } from "./ConnectionStatusPopover.tsx";
-import { IconActivity, IconBrandMark, IconChevronRight, IconRefresh, IconShieldLock } from "./Icons.tsx";
+import { IconActivity, IconBrandMark, IconChevronDown, IconChevronRight, IconRefresh, IconShieldLock } from "./Icons.tsx";
+
+const DEFAULT_VISIBLE_RUNNING = 6;
 
 interface RemoteCockpitProps {
   activeHostId: string | null;
@@ -39,13 +41,19 @@ export function RemoteCockpit({
   onOpenThread,
   composerNode,
 }: RemoteCockpitProps) {
+  const [showAllRunning, setShowAllRunning] = useState(false);
   const pendingCount = summary.pendingRequests.length;
   const runningCount = summary.runningThreads.length;
+  const visibleRunning = showAllRunning
+    ? summary.runningThreads
+    : summary.runningThreads.slice(0, DEFAULT_VISIBLE_RUNNING);
+  const hiddenRunningCount = Math.max(0, runningCount - DEFAULT_VISIBLE_RUNNING);
+
   const statusBits = [
     pendingCount > 0 ? `${pendingCount} 项待审批` : "",
     runningCount > 0 ? `${runningCount} 项运行中` : "",
     pendingCount === 0 && runningCount === 0 && effectiveWorkspaceName ? `默认目录 ${effectiveWorkspaceName}` : "",
-    pendingCount === 0 && runningCount === 0 && activeHarness ? `默认引擎 ${formatHarnessShortName(activeHarness)}` : "",
+    pendingCount === 0 && runningCount === 0 && activeHarness ? `默认 Agent · ${formatHarnessDisplayName(activeHarness)}` : "",
   ].filter(Boolean);
 
   return (
@@ -116,10 +124,10 @@ export function RemoteCockpit({
             <span className="badge tabular">{runningCount}</span>
           </div>
           <div className="cockpit-grid">
-            {summary.runningThreads.map(item => {
+            {visibleRunning.map(item => {
               const display = threadDisplayInfo(item.thread);
               const project = pathBasename(item.thread.workspace || item.thread.cwd);
-              const cliBadge = threadSourceBadge(item.thread, "all");
+              const agentBadge = threadSourceBadge(item.thread, "all");
               const crossHost = item.hostId !== activeHostId;
               return (
                 <button
@@ -134,7 +142,7 @@ export function RemoteCockpit({
                       <span>进行中</span>
                     </span>
                     {crossHost && <span className="badge">{item.hostLabel}</span>}
-                    {cliBadge && <span className="badge">{cliBadge}</span>}
+                    {agentBadge && <span className="badge">{agentBadge}</span>}
                   </div>
                   <div className="cockpit-card-title">{display.title}</div>
                   <div className="cockpit-card-meta">
@@ -146,6 +154,21 @@ export function RemoteCockpit({
               );
             })}
           </div>
+          {runningCount > DEFAULT_VISIBLE_RUNNING && (
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost cockpit-expand-btn"
+              aria-expanded={showAllRunning}
+              onClick={() => setShowAllRunning(v => !v)}
+            >
+              <span>
+                {showAllRunning
+                  ? "收起部分运行中任务"
+                  : `展开其余 ${hiddenRunningCount} 项运行中任务（共 ${runningCount} 项）`}
+              </span>
+              <IconChevronDown className={`cockpit-expand-caret${showAllRunning ? " open" : ""}`} />
+            </button>
+          )}
         </section>
       )}
 
@@ -163,7 +186,7 @@ export function RemoteCockpit({
             {summary.recentThreads.map(item => {
               const display = threadDisplayInfo(item.thread);
               const project = pathBasename(item.thread.workspace || item.thread.cwd);
-              const cliBadge = threadSourceBadge(item.thread, "all");
+              const agentBadge = threadSourceBadge(item.thread, "all");
               return (
                 <button
                   key={`${item.hostId}:${item.thread.id}`}
@@ -176,7 +199,7 @@ export function RemoteCockpit({
                     {project && <span className="cockpit-recent-project">· {project}</span>}
                   </span>
                   <span className="cockpit-recent-trailing">
-                    {cliBadge && <span className="badge">{cliBadge}</span>}
+                    {agentBadge && <span className="badge">{agentBadge}</span>}
                     {item.thread.updatedAt ? (
                       <span className="cockpit-recent-time tabular">{formatRelativeTime(item.thread.updatedAt)}</span>
                     ) : null}

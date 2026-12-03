@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  buildCockpitSummary, canArchiveThread, canRenameThread, classifyDiffLines, dedupeThreads, describeHarnessModelBehavior,
-  describePendingRequest, disambiguateHostLabel, draftStorageKey, formatByteSize, formatEffortLabel,
-  formatHarnessShortName, groupThreads, groupTurnItems, harnessFilterOptions, hasReadableApprovalScope, hostsEquivalent,
-  matchesHarnessFilter, normalizeDisplayHosts, normalizeModels, parseMarkdownBlocks, pickPreferredHost, prependOlderTurns,
-  readCumulativeRelayBytes, requestsEquivalent, resolveEffortChoices, sanitizeDisplayText, sanitizeExternalUrl, supportsHarnessModels,
-  syncNewHarnessWithFilter, threadDisplayInfo, threadSourceBadge, threadsEquivalent, tokenizeInline, writeCumulativeRelayBytes,
+  buildCockpitSummary, canArchiveThread, canRenameThread, captureGroupLayoutSnapshot, classifyDiffLines,
+  createThreadOrderState, dedupeThreads, describeHarnessModelBehavior, describePendingRequest, disambiguateHostLabel,
+  draftStorageKey, formatByteSize, formatEffortLabel, formatHarnessDisplayName, formatHarnessShortName, groupThreads,
+  groupTurnItems, harnessFilterOptions, hasReadableApprovalScope, hostsEquivalent, isThreadUnreadCompleted,
+  markThreadOrderRead, matchesHarnessFilter, normalizeDisplayHosts, normalizeModels, parseMarkdownBlocks,
+  pickPreferredHost, prependOlderTurns, readCumulativeRelayBytes, reconcileThreadOrderState, requestsEquivalent,
+  resolveContextualNewHarness, resolveEffortChoices, sanitizeDisplayText, sanitizeExternalUrl,
+  stabilizeGroupsWhileHovered, supportsHarnessModels, syncNewHarnessWithFilter, threadDisplayInfo, threadOrderKey,
+  threadSourceBadge, threadsEquivalent, tokenizeInline, writeCumulativeRelayBytes,
 } from "../src/ui-helpers.ts";
 import type {
   AccountHostSummary, HarnessDescriptor, PendingServerRequest, ThreadItem, ThreadSnapshot, ThreadSummary,
@@ -76,9 +79,11 @@ test("groupThreads puts real projects above temporary conversations and disambig
   assert.equal(groups[1].label, "proj");
   assert.equal(groups[1].subtitle, "/Users/me/work/proj");
   assert.equal(groups[2].key, "scratch:dsh");
+  assert.equal(groups[2].label, "临时对话 · DeepSeek Harness");
   assert.equal(groups[2].isProjectless, true);
   assert.equal(groups[2].items.length, 1);
   assert.equal(groups[3].key, "scratch:codex");
+  assert.equal(groups[3].label, "临时对话 · Codex");
   assert.equal(groups[3].items.length, 1);
 
   const current: ThreadSnapshot = { ...threads[0], revision: "r2", hasOlderTurns: true, oldestTurnId: "t2", turns: [{ id: "t2", status: "completed", items: [] }] };
@@ -122,7 +127,7 @@ test("sanitizeDisplayText and threadDisplayInfo strip Antigravity wrapper boiler
   assert.equal(info.preview, "");
 });
 
-test("normalizeModels, supportsHarnessModels and resolveEffortChoices respect harness model capability", () => {
+test("normalizeModels, full Agent display names, filter dropdown counts and decoupled new-chat resolution work cleanly", () => {
   const models = normalizeModels({
     defaultModel: "gpt-6.2-astra",
     defaultReasoningEffort: "xhigh",
@@ -179,26 +184,51 @@ test("normalizeModels, supportsHarnessModels and resolveEffortChoices respect ha
     { id: "codex", kind: "codex", name: "Codex", mode: "readwrite", online: true, capabilities: ["readCodexModels", "startTurn"] },
     { id: "antigravity-cli", kind: "antigravity", name: "Antigravity CLI", mode: "readwrite", online: true, capabilities: ["startTurn"] },
     { id: "antigravity-desktop", kind: "antigravity", name: "Antigravity Desktop", mode: "readonly", online: true, capabilities: ["listThreads"] },
-    { id: "dsh", kind: "dsh", name: "OPL DSH", mode: "readwrite", online: true, capabilities: ["startTurn"] },
+    { id: "claude", kind: "claude", name: "Claude Code", mode: "readwrite", online: true, capabilities: ["startTurn"] },
+    { id: "dsh", kind: "dsh", name: "DSH", mode: "readonly", online: false, capabilities: ["listThreads"] },
+    { id: "kimi", kind: "acp", name: "Kimi", mode: "readonly", online: false, capabilities: ["listThreads"] },
   ];
 
   assert.equal(supportsHarnessModels(harnesses[0]), true);
   assert.equal(supportsHarnessModels(harnesses[1]), false);
   assert.equal(supportsHarnessModels(harnesses[2]), false);
-  assert.equal(supportsHarnessModels(harnesses[3]), false);
 
   assert.equal(describeHarnessModelBehavior(harnesses[1]), "沿用本机 Antigravity 默认模型");
-  assert.equal(describeHarnessModelBehavior(harnesses[3]), "沿用本机 DSH 默认配置");
-  assert.equal(formatHarnessShortName(harnesses[1]), "AGY");
+  assert.equal(describeHarnessModelBehavior(harnesses[3]), "沿用本机 Claude Code 默认模型");
+  assert.equal(describeHarnessModelBehavior(harnesses[4]), "沿用本机 DeepSeek Harness 默认配置");
 
-  assert.deepEqual(harnessFilterOptions(harnesses).map(option => option.id), ["codex", "antigravity", "dsh"]);
-  assert.equal(harnessFilterOptions(harnesses).find(option => option.id === "antigravity")?.label, "AGY");
+  assert.equal(formatHarnessShortName(harnesses[1]), "Antigravity");
+  assert.equal(formatHarnessDisplayName(harnesses[3]), "Claude Code");
+  assert.equal(formatHarnessDisplayName(harnesses[4]), "DeepSeek Harness");
+
+  // Without threads argument, returns all registered groups with full names
+  const rawOptions = harnessFilterOptions(harnesses);
+  assert.deepEqual(rawOptions.map(option => option.id), ["codex", "antigravity", "claude", "dsh", "kimi"]);
+  assert.equal(rawOptions.find(option => option.id === "antigravity")?.label, "Antigravity");
+  assert.equal(rawOptions.find(option => option.id === "dsh")?.label, "DeepSeek Harness");
+  assert.equal(rawOptions.find(option => option.id === "claude")?.label, "Claude Code");
+
+  // With threads argument, computes threadCount/runningCount and hides offline zero-thread options (kimi) while keeping offline dsh if it has history
+  const sampleThreads: ThreadSummary[] = [
+    { id: "c1", name: "T1", preview: "", cwd: "/repo", workspace: "/repo", createdAt: 1, updatedAt: 10, archived: false, status: { type: "active" }, harnessId: "claude", harnessKind: "claude", harnessName: "Claude Code", readOnly: false },
+    { id: "d1", name: "D1", preview: "", cwd: "/repo", workspace: "/repo", createdAt: 1, updatedAt: 9, archived: false, status: { type: "idle" }, harnessId: "dsh", harnessKind: "dsh", harnessName: "DSH", readOnly: true },
+  ];
+  const scopedOptions = harnessFilterOptions(harnesses, sampleThreads, "all");
+  assert.deepEqual(scopedOptions.map(o => o.id), ["codex", "antigravity", "claude", "dsh"]);
+  assert.equal(scopedOptions.find(o => o.id === "claude")?.threadCount, 1);
+  assert.equal(scopedOptions.find(o => o.id === "claude")?.runningCount, 1);
+  assert.equal(scopedOptions.find(o => o.id === "dsh")?.threadCount, 1);
+
   assert.equal(matchesHarnessFilter("antigravity-desktop", "antigravity"), true);
   assert.equal(matchesHarnessFilter("dsh", "antigravity"), false);
   assert.equal(syncNewHarnessWithFilter("antigravity-cli", harnesses, "codex"), "antigravity-cli");
   assert.equal(syncNewHarnessWithFilter("antigravity", harnesses, "codex"), "antigravity-cli");
   assert.equal(syncNewHarnessWithFilter("antigravity-desktop", harnesses, "codex"), "codex");
-  assert.equal(syncNewHarnessWithFilter("all", harnesses, "dsh"), "dsh");
+
+  // Decoupled contextual resolution when starting a new chat
+  assert.equal(resolveContextualNewHarness("claude", harnesses, "codex"), "claude");
+  assert.equal(resolveContextualNewHarness("all", harnesses, "codex"), "codex");
+  assert.equal(resolveContextualNewHarness("dsh", harnesses, "codex"), "codex");
 });
 
 test("groupTurnItems collapses consecutive reasoning and tool items without reordering messages", () => {
@@ -220,7 +250,7 @@ test("groupTurnItems collapses consecutive reasoning and tool items without reor
   assert.equal(segments[2].kind, "assistant");
 });
 
-test("groupThreads unifies Antigravity conversations by project and merges AGY temporary conversations", () => {
+test("groupThreads unifies Antigravity conversations by project and labels temporary conversations with full name", () => {
   const threads: ThreadSummary[] = [
     { id: "desk-proj", name: "Desktop Project", preview: "", cwd: "/work/app", workspace: "/work/app", createdAt: 1, updatedAt: 10, archived: false, status: { type: "idle" }, harnessId: "antigravity-desktop", harnessKind: "antigravity", harnessName: "Antigravity", readOnly: true },
     { id: "cli-proj", name: "CLI Task", preview: "", cwd: "/work/app", workspace: "/work/app", createdAt: 1, updatedAt: 90, archived: false, status: { type: "idle" }, harnessId: "antigravity-cli", harnessKind: "antigravity", harnessName: "Antigravity", readOnly: false },
@@ -230,7 +260,7 @@ test("groupThreads unifies Antigravity conversations by project and merges AGY t
   const groups = groupThreads(threads);
   assert.deepEqual(groups.map(g => g.key), ["workspace:/work/app", "scratch:antigravity"]);
   assert.deepEqual(groups[0].items.map(t => t.id), ["cli-proj", "desk-proj"]);
-  assert.equal(groups[1].label, "临时对话 · AGY");
+  assert.equal(groups[1].label, "临时对话 · Antigravity");
   assert.deepEqual(groups[1].items.map(t => t.id), ["cli-tmp", "desk-tmp"]);
 });
 
@@ -288,16 +318,20 @@ test("sanitizeDisplayText strips nested AGY skill reminders and DSH boilerplate"
   assert.equal(smokeGroups[0].items.length, 3);
 });
 
-test("threadSourceBadge, canRenameThread and disambiguateHostLabel cover AGY sources and duplicate hosts", () => {
-  assert.equal(threadSourceBadge({ harnessId: "antigravity-desktop" }, "antigravity"), "");
+test("threadSourceBadge, canRenameThread and disambiguateHostLabel use full Agent names in mixed view and hide redundant badges in filtered view", () => {
+  assert.equal(threadSourceBadge({ harnessId: "antigravity-desktop" }, "antigravity"), "桌面");
   assert.equal(threadSourceBadge({ harnessId: "antigravity-cli" }, "antigravity"), "CLI");
-  assert.equal(threadSourceBadge({ harnessId: "antigravity-desktop" }, "all"), "");
-  assert.equal(threadSourceBadge({ harnessId: "antigravity-cli" }, "all"), "AGY CLI");
-  assert.equal(threadSourceBadge({ harnessId: "codex" }, "all"), "");
+  assert.equal(threadSourceBadge({ harnessId: "antigravity-desktop" }, "all"), "Antigravity");
+  assert.equal(threadSourceBadge({ harnessId: "antigravity-cli" }, "all"), "Antigravity CLI");
+  assert.equal(threadSourceBadge({ harnessId: "codex" }, "all"), "Codex");
+  assert.equal(threadSourceBadge({ harnessId: "claude" }, "all"), "Claude Code");
+  assert.equal(threadSourceBadge({ harnessId: "dsh" }, "all"), "DeepSeek Harness");
+  assert.equal(threadSourceBadge({ harnessId: "claude" }, "claude"), "");
+  assert.equal(threadSourceBadge({ harnessId: "codex" }, "codex"), "");
 
   const harnesses: HarnessDescriptor[] = [
     { id: "codex", kind: "codex", name: "Codex", mode: "readwrite", online: true, capabilities: ["renameThread", "setArchived"] },
-    { id: "antigravity-desktop", kind: "antigravity", name: "AGY Desktop", mode: "readonly", online: true, capabilities: ["listThreads", "setArchived"] },
+    { id: "antigravity-desktop", kind: "antigravity", name: "Antigravity Desktop", mode: "readonly", online: true, capabilities: ["listThreads", "setArchived"] },
   ];
   assert.equal(canRenameThread({ harnessId: "codex", readOnly: false }, harnesses), true);
   assert.equal(canRenameThread({ harnessId: "antigravity-desktop", readOnly: true }, harnesses), false);
@@ -390,6 +424,108 @@ test("formatByteSize, describePendingRequest, classifyDiffLines, draftStorageKey
   assert.deepEqual(summary.pendingRequests.map(item => `${item.hostId}:${item.threadTitle}`), ["h1:修复审批", "h2:远端编译"]);
   assert.deepEqual(summary.runningThreads.map(item => item.thread.id), ["t1", "t9"]);
   assert.deepEqual(summary.recentThreads.map(item => item.thread.id), ["t2"]);
+});
+
+test("reconcileThreadOrderState prevents UI jitter across 14 concurrent active threads while preserving unread completion and explicit user bumps", () => {
+  const mkConcurrent = (
+    id: string,
+    project: string,
+    updatedAt: number,
+    status: "active" | "idle" | "failed" = "active",
+  ): ThreadSummary => ({
+    id,
+    name: `Task ${id}`,
+    preview: "",
+    cwd: `/work/${project}`,
+    workspace: `/work/${project}`,
+    createdAt: 1,
+    updatedAt,
+    archived: false,
+    status: { type: status },
+    harnessId: "codex",
+    harnessKind: "codex",
+    harnessName: "Codex",
+    readOnly: false,
+  });
+
+  // Initial snapshot with 14 concurrent running threads across 3 projects
+  const initialThreads: ThreadSummary[] = Array.from({ length: 14 }, (_, idx) => {
+    const proj = idx < 5 ? "alpha" : idx < 10 ? "beta" : "gamma";
+    return mkConcurrent(`t-${idx + 1}`, proj, 1000 - idx * 10, "active");
+  });
+
+  let orderState = reconcileThreadOrderState(createThreadOrderState(), initialThreads);
+  const initialGroups = groupThreads(initialThreads, { orderState });
+  assert.deepEqual(initialGroups.map(g => g.key), ["workspace:/work/alpha", "workspace:/work/beta", "workspace:/work/gamma"]);
+  const initialAlphaOrder = initialGroups[0].items.map(t => t.id);
+  const initialCockpit = buildCockpitSummary({
+    activeHostId: "h1",
+    hosts: [{ deviceId: "h1", label: "Mac" }],
+    threadsByHost: { h1: initialThreads },
+    requestsByHost: {},
+    orderByHost: { h1: orderState },
+  });
+  // Retains all 14 running threads without dropping 8 of them
+  assert.equal(initialCockpit.runningThreads.length, 14);
+  const initialCockpitOrder = initialCockpit.runningThreads.map(item => item.thread.id);
+
+  // Simulate chaotic background ticks: gamma's tail thread updates to timestamp 9999, alpha's last thread updates to 8888
+  const tickThreads = initialThreads.map((t, idx) => ({
+    ...t,
+    updatedAt: idx === 13 ? 9999 : idx === 4 ? 8888 : t.updatedAt + (idx % 3) * 500,
+  }));
+  orderState = reconcileThreadOrderState(orderState, tickThreads, { selectedThreadId: "t-1" });
+  const tickGroups = groupThreads(tickThreads, { orderState });
+
+  // Zero outer group jumping and zero inner row jumping!
+  assert.deepEqual(tickGroups.map(g => g.key), ["workspace:/work/alpha", "workspace:/work/beta", "workspace:/work/gamma"]);
+  assert.deepEqual(tickGroups[0].items.map(t => t.id), initialAlphaOrder);
+
+  const tickCockpit = buildCockpitSummary({
+    activeHostId: "h1",
+    hosts: [{ deviceId: "h1", label: "Mac" }],
+    threadsByHost: { h1: tickThreads },
+    requestsByHost: {},
+    orderByHost: { h1: orderState },
+  });
+  assert.deepEqual(tickCockpit.runningThreads.map(item => item.thread.id), initialCockpitOrder);
+
+  // Background completion on t-5 (unviewed) vs t-1 (currently viewed)
+  const completedThreads = tickThreads.map(t => (
+    t.id === "t-5" || t.id === "t-1"
+      ? { ...t, status: { type: "idle" }, updatedAt: 12000 }
+      : t
+  ));
+  orderState = reconcileThreadOrderState(orderState, completedThreads, { selectedThreadId: "t-1" });
+  assert.equal(isThreadUnreadCompleted(orderState, completedThreads.find(t => t.id === "t-5")!), true);
+  assert.equal(isThreadUnreadCompleted(orderState, completedThreads.find(t => t.id === "t-1")!), false);
+  // Still zero jumping on completion
+  assert.deepEqual(groupThreads(completedThreads, { orderState })[0].items.map(t => t.id), initialAlphaOrder);
+
+  // Clicking t-5 clears unreadCompleted
+  orderState = markThreadOrderRead(orderState, "t-5");
+  assert.equal(isThreadUnreadCompleted(orderState, completedThreads.find(t => t.id === "t-5")!), false);
+
+  // Explicit user prompt sent on t-14 (in gamma) promotes t-14 to top of gamma AND promotes gamma to top project!
+  const bumpedKey = threadOrderKey(completedThreads.find(t => t.id === "t-14")!);
+  orderState = reconcileThreadOrderState(orderState, completedThreads, {
+    selectedThreadId: "t-14",
+    bumpedThreadKeys: [bumpedKey],
+    nowSec: 20000,
+  });
+  const afterUserSendGroups = groupThreads(completedThreads, { orderState });
+  assert.equal(afterUserSendGroups[0].key, "workspace:/work/gamma");
+  assert.equal(afterUserSendGroups[0].items[0].id, "t-14");
+
+  // Hover layout freeze keeps rows under pointer stationary even if a new thread arrives
+  const frozen = captureGroupLayoutSnapshot(afterUserSendGroups);
+  const withNewThread = [mkConcurrent("t-new", "beta", 30000, "active"), ...completedThreads];
+  const nextOrder = reconcileThreadOrderState(orderState, withNewThread, { nowSec: 30000 });
+  const unhoveredGroups = groupThreads(withNewThread, { orderState: nextOrder });
+  assert.equal(unhoveredGroups[0].key, "workspace:/work/beta");
+  const hoveredGroups = stabilizeGroupsWhileHovered(unhoveredGroups, frozen);
+  assert.equal(hoveredGroups[0].key, "workspace:/work/gamma");
+  assert.equal(hoveredGroups.find(g => g.key === "workspace:/work/beta")?.items.at(-1)?.id, "t-new");
 });
 
 test("dedupeThreads and groupThreads collapse duplicated segmented Codex rollouts while keeping distinct harnesses", () => {

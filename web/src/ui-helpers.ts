@@ -27,28 +27,100 @@ export interface HarnessFilterOption {
   online: boolean;
   mode: HarnessDescriptor["mode"];
   harnessIDs: string[];
+  threadCount: number;
+  runningCount: number;
 }
 
-export function harnessFilterOptions(harnesses: HarnessDescriptor[]): HarnessFilterOption[] {
+export function formatHarnessDisplayName(
+  harness: { id?: string; name?: string } | null | undefined,
+): string {
+  if (!harness) return "默认 Agent";
+  switch (harness.id) {
+    case "codex": return "Codex";
+    case "antigravity":
+    case "antigravity-cli":
+    case "antigravity-desktop": return "Antigravity";
+    case "claude": return "Claude Code";
+    case "dsh": return "DeepSeek Harness";
+    case "opencode": return "OpenCode";
+    case "cursor": return "Cursor";
+    case "copilot": return "Copilot CLI";
+    case "kimi": return "Kimi";
+    case "qwen": return "Qwen Code";
+    case "gemini": return "Gemini CLI";
+    default: {
+      const cleaned = harness.name?.trim();
+      if (cleaned && cleaned.toUpperCase() !== "AGY" && cleaned.toUpperCase() !== "DSH") {
+        return cleaned;
+      }
+      return harness.id || "未知 Agent";
+    }
+  }
+}
+
+export function formatHarnessShortName(harness: Pick<HarnessDescriptor, "id" | "name">): string {
+  return formatHarnessDisplayName(harness);
+}
+
+export function harnessFilterOptions(
+  harnesses: HarnessDescriptor[],
+  threads?: ThreadSummary[],
+  activeFilterId?: string,
+): HarnessFilterOption[] {
+  const dedupedThreads = threads ? dedupeThreads(threads) : [];
+  const countsByFilter = new Map<string, { total: number; running: number }>();
+  for (const thread of dedupedThreads) {
+    const fid = harnessFilterID(thread.harnessId);
+    const prev = countsByFilter.get(fid) ?? { total: 0, running: 0 };
+    prev.total += 1;
+    if (thread.status?.type === "active") prev.running += 1;
+    countsByFilter.set(fid, prev);
+  }
+
   const options = new Map<string, HarnessFilterOption>();
   for (const harness of harnesses) {
     const id = harnessFilterID(harness.id);
+    const counts = countsByFilter.get(id) ?? { total: 0, running: 0 };
     const existing = options.get(id);
     if (existing) {
       existing.online ||= harness.online;
       if (harness.mode === "readwrite") existing.mode = "readwrite";
-      existing.harnessIDs.push(harness.id);
+      if (!existing.harnessIDs.includes(harness.id)) existing.harnessIDs.push(harness.id);
       continue;
     }
     options.set(id, {
       id,
-      label: id === "antigravity" ? "AGY" : formatHarnessShortName(harness),
+      label: formatHarnessDisplayName({ id, name: harness.name }),
       online: harness.online,
       mode: harness.mode,
       harnessIDs: [harness.id],
+      threadCount: counts.total,
+      runningCount: counts.running,
     });
   }
-  return [...options.values()];
+
+  // Include historical threads from harnesses not currently reported in bootstrap
+  for (const thread of dedupedThreads) {
+    const id = harnessFilterID(thread.harnessId);
+    if (options.has(id)) continue;
+    const counts = countsByFilter.get(id) ?? { total: 0, running: 0 };
+    options.set(id, {
+      id,
+      label: formatHarnessDisplayName({ id, name: thread.harnessName }),
+      online: false,
+      mode: thread.readOnly ? "readonly" : "readwrite",
+      harnessIDs: [thread.harnessId],
+      threadCount: counts.total,
+      runningCount: counts.running,
+    });
+  }
+
+  const all = [...options.values()];
+  if (threads === undefined) return all;
+
+  // Hide offline optional/frozen Agents that have zero conversations unless currently selected
+  const visible = all.filter(opt => opt.online || opt.threadCount > 0 || opt.id === activeFilterId);
+  return visible.length > 0 ? visible : all;
 }
 
 export interface EffortChoice {
@@ -489,6 +561,189 @@ function pathBase(value: string): string {
   return value.split(/[\\/]/).filter(Boolean).pop() || value;
 }
 
+export function threadOrderKey(thread: Pick<ThreadSummary, "id" | "harnessId">): string {
+  return `${thread.harnessId || ""}\0${thread.id}`;
+}
+
+function resolveThreadGroupMeta(t: ThreadSummary): {
+  key: string;
+  label: string;
+  path: string;
+  isProjectless: boolean;
+} {
+  const extra = t.extra && typeof t.extra === "object" ? (t.extra as Fields) : undefined;
+  const canonicalProjectId = firstString([t.canonicalProjectId, t.canonical_project_id, extra?.canonicalProjectId, extra?.canonical_project_id, t.projectId]);
+  const projectLabel = firstString([t.projectLabel, t.projectName]);
+  const explicitTemp = [t.isTemporaryWorkspace, t.is_temporary_workspace, extra?.isTemporaryWorkspace, extra?.is_temporary_workspace].includes(true);
+  const rawPath = firstString([t.workspace, t.cwd]).replace(/\/+$/, "") || "";
+  const isProjectless = !canonicalProjectId && (explicitTemp || !rawPath || SCRATCH_PATH_RE.test(rawPath));
+  const scratchFilterId = harnessFilterID(t.harnessId);
+  const harnessLabel = temporaryHarnessLabel(scratchFilterId);
+  const key = isProjectless
+    ? `scratch:${scratchFilterId}`
+    : canonicalProjectId
+      ? `project:${canonicalProjectId}`
+      : `workspace:${rawPath}`;
+  const label = isProjectless
+    ? `临时对话 · ${harnessLabel}`
+    : (projectLabel || pathBase(canonicalProjectId || rawPath) || "临时对话");
+  return {
+    key,
+    label,
+    path: isProjectless ? "" : rawPath,
+    isProjectless,
+  };
+}
+
+export interface ThreadOrderRecord {
+  sortAt: number;
+  activePinSeq: number | null;
+  lastStatus: string;
+  lastUpdatedAt: number;
+  unreadCompleted: boolean;
+}
+
+export interface ThreadOrderState {
+  hydrated: boolean;
+  nextSeq: number;
+  records: Map<string, ThreadOrderRecord>;
+  groupSortAt: Map<string, number>;
+}
+
+export function createThreadOrderState(): ThreadOrderState {
+  return {
+    hydrated: false,
+    nextSeq: 0,
+    records: new Map(),
+    groupSortAt: new Map(),
+  };
+}
+
+/**
+ * Stabilizes thread & project-group ordering across frequent background refreshes:
+ * - Initial directory hydration seeds sort order from `updatedAt` and assigns stable `activePinSeq` slots.
+ * - Background active ticks (`updatedAt` advancing while `status.type === "active"`) NEVER reshuffle `sortAt`,
+ *   `activePinSeq`, or `groupSortAt`.
+ * - Background completion (`active` -> `idle`/`failed`) keeps the item in place and sets `unreadCompleted = true`
+ *   when the user is not currently viewing that thread.
+ * - Only brand-new threads or explicit user mutations (`bumpedThreadKeys`) advance `sortAt` and `groupSortAt`.
+ */
+export function reconcileThreadOrderState(
+  prev: ThreadOrderState,
+  incoming: ThreadSummary[],
+  options: {
+    selectedThreadId?: string | null;
+    bumpedThreadKeys?: Iterable<string>;
+    nowSec?: number;
+  } = {},
+): ThreadOrderState {
+  const deduped = dedupeThreads(incoming);
+  const isInitial = !prev.hydrated || prev.records.size === 0;
+  if (deduped.length === 0 && isInitial) return prev;
+
+  const bumped = new Set(options.bumpedThreadKeys ?? []);
+  const records = new Map(prev.records);
+  const groupSortAt = new Map(prev.groupSortAt);
+  let nextSeq = prev.nextSeq;
+
+  if (isInitial) {
+    const initialOrdered = [...deduped].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || a.id.localeCompare(b.id));
+    for (const t of initialOrdered) {
+      const key = threadOrderKey(t);
+      const status = t.status?.type || "idle";
+      const updatedAt = t.updatedAt ?? 0;
+      records.set(key, {
+        sortAt: updatedAt,
+        activePinSeq: status === "active" ? ++nextSeq : null,
+        lastStatus: status,
+        lastUpdatedAt: updatedAt,
+        unreadCompleted: false,
+      });
+      const gKey = resolveThreadGroupMeta(t).key;
+      groupSortAt.set(gKey, Math.max(groupSortAt.get(gKey) ?? 0, updatedAt));
+    }
+    return { hydrated: true, nextSeq, records, groupSortAt };
+  }
+
+  const nowSec = options.nowSec ?? Math.floor(Date.now() / 1000);
+  for (const t of deduped) {
+    const key = threadOrderKey(t);
+    const gKey = resolveThreadGroupMeta(t).key;
+    const status = t.status?.type || "idle";
+    const updatedAt = t.updatedAt ?? 0;
+    const isSelected = Boolean(options.selectedThreadId && t.id === options.selectedThreadId);
+    const existing = records.get(key);
+
+    if (!existing) {
+      const sortAt = bumped.has(key) ? Math.max(nowSec, updatedAt) : updatedAt;
+      records.set(key, {
+        sortAt,
+        activePinSeq: status === "active" ? ++nextSeq : null,
+        lastStatus: status,
+        lastUpdatedAt: updatedAt,
+        unreadCompleted: false,
+      });
+      groupSortAt.set(gKey, Math.max(groupSortAt.get(gKey) ?? 0, sortAt));
+      continue;
+    }
+
+    if (bumped.has(key)) {
+      const topGroupSort = Math.max(nowSec, updatedAt, existing.sortAt + 1);
+      records.set(key, {
+        sortAt: topGroupSort,
+        activePinSeq: status === "active" ? (existing.activePinSeq ?? ++nextSeq) : null,
+        lastStatus: status,
+        lastUpdatedAt: updatedAt,
+        unreadCompleted: false,
+      });
+      groupSortAt.set(gKey, Math.max(groupSortAt.get(gKey) ?? 0, topGroupSort));
+      continue;
+    }
+
+    if (!groupSortAt.has(gKey)) {
+      groupSortAt.set(gKey, existing.sortAt);
+    }
+    const activePinSeq = status === "active" ? (existing.activePinSeq ?? ++nextSeq) : null;
+    const unreadCompleted = isSelected
+      ? false
+      : existing.lastStatus === "active" && status !== "active"
+        ? true
+        : status === "active"
+          ? false
+          : existing.unreadCompleted;
+
+    records.set(key, {
+      sortAt: existing.sortAt,
+      activePinSeq,
+      lastStatus: status,
+      lastUpdatedAt: updatedAt,
+      unreadCompleted,
+    });
+  }
+
+  return { hydrated: true, nextSeq, records, groupSortAt };
+}
+
+export function markThreadOrderRead(state: ThreadOrderState, threadId: string): ThreadOrderState {
+  let changed = false;
+  const records = new Map(state.records);
+  for (const [key, rec] of records.entries()) {
+    if ((key.endsWith(`\0${threadId}`) || key === threadId) && rec.unreadCompleted) {
+      records.set(key, { ...rec, unreadCompleted: false });
+      changed = true;
+    }
+  }
+  return changed ? { ...state, records } : state;
+}
+
+export function isThreadUnreadCompleted(
+  state: ThreadOrderState | null | undefined,
+  thread: Pick<ThreadSummary, "id" | "harnessId">,
+): boolean {
+  if (!state) return false;
+  return state.records.get(threadOrderKey(thread))?.unreadCompleted === true;
+}
+
 function preferThreadSummary(existing: ThreadSummary, candidate: ThreadSummary): ThreadSummary {
   const existingAt = existing.updatedAt ?? 0;
   const candidateAt = candidate.updatedAt ?? 0;
@@ -514,7 +769,7 @@ export function dedupeThreads(threads: ThreadSummary[]): ThreadSummary[] {
   const groups = new Map<string, ThreadSummary[]>();
   for (let i = 0; i < threads.length; i++) {
     const thread = threads[i];
-    const key = thread.id ? `${thread.harnessId || ""}\0${thread.id}` : `__empty:${i}`;
+    const key = thread.id ? threadOrderKey(thread) : `__empty:${i}`;
     const list = groups.get(key);
     if (list) list.push(thread);
     else groups.set(key, [thread]);
@@ -533,43 +788,48 @@ export function dedupeThreads(threads: ThreadSummary[]): ThreadSummary[] {
   return result;
 }
 
-export function groupThreads(threads: ThreadSummary[]): ThreadGroup[] {
+export interface GroupThreadsOptions {
+  orderState?: ThreadOrderState | null;
+  pendingCountByThread?: ReadonlyMap<string, number>;
+}
+
+export function groupThreads(threads: ThreadSummary[], options?: GroupThreadsOptions): ThreadGroup[] {
+  const orderState = options?.orderState ?? null;
+  const pendingMap = options?.pendingCountByThread;
+  const sortScore = (t: ThreadSummary): number => (
+    orderState?.records.get(threadOrderKey(t))?.sortAt ?? (t.updatedAt ?? 0)
+  );
+
   const map = new Map<string, ThreadGroup>();
   const latestByGroup = new Map<string, number>();
-  const sorted = dedupeThreads(threads).sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || a.id.localeCompare(b.id));
+  const sorted = dedupeThreads(threads).sort((a, b) => {
+    const aPending = (pendingMap?.get(a.id) ?? 0) > 0 ? 1 : 0;
+    const bPending = (pendingMap?.get(b.id) ?? 0) > 0 ? 1 : 0;
+    if (aPending !== bPending) return bPending - aPending;
+    const diff = sortScore(b) - sortScore(a);
+    return diff || a.id.localeCompare(b.id);
+  });
+
   for (const t of sorted) {
-    const extra = t.extra && typeof t.extra === "object" ? (t.extra as Fields) : undefined;
-    const canonicalProjectId = firstString([t.canonicalProjectId, t.canonical_project_id, extra?.canonicalProjectId, extra?.canonical_project_id, t.projectId]);
-    const projectLabel = firstString([t.projectLabel, t.projectName]);
-    const explicitTemp = [t.isTemporaryWorkspace, t.is_temporary_workspace, extra?.isTemporaryWorkspace, extra?.is_temporary_workspace].includes(true);
-    const rawPath = firstString([t.workspace, t.cwd]).replace(/\/+$/, "") || "";
-    const isProjectless = !canonicalProjectId && (explicitTemp || !rawPath || SCRATCH_PATH_RE.test(rawPath));
-    const scratchFilterId = harnessFilterID(t.harnessId);
-    const harnessLabel = temporaryHarnessLabel(scratchFilterId);
-    const key = isProjectless
-      ? `scratch:${scratchFilterId}`
-      : canonicalProjectId
-        ? `project:${canonicalProjectId}`
-        : `workspace:${rawPath}`;
-    let group = map.get(key);
+    const meta = resolveThreadGroupMeta(t);
+    const itemSort = sortScore(t);
+    let group = map.get(meta.key);
     if (!group) {
-      const label = isProjectless
-        ? `临时对话 · ${harnessLabel}`
-        : (projectLabel || pathBase(canonicalProjectId || rawPath) || "临时对话");
       group = {
-        key,
-        label,
-        path: isProjectless ? "" : rawPath,
-        isProjectless,
+        key: meta.key,
+        label: meta.label,
+        path: meta.path,
+        isProjectless: meta.isProjectless,
         items: [],
       };
-      map.set(key, group);
-      latestByGroup.set(key, t.updatedAt ?? 0);
-    } else {
-      latestByGroup.set(key, Math.max(latestByGroup.get(key) ?? 0, t.updatedAt ?? 0));
+      map.set(meta.key, group);
+      latestByGroup.set(meta.key, orderState?.groupSortAt.get(meta.key) ?? itemSort);
+    } else if (!orderState?.groupSortAt.has(meta.key)) {
+      latestByGroup.set(meta.key, Math.max(latestByGroup.get(meta.key) ?? 0, itemSort));
     }
     group.items.push(t);
   }
+
   const groups = [...map.values()];
   const labelCounts = new Map<string, number>();
   for (const g of groups) {
@@ -589,20 +849,66 @@ export function groupThreads(threads: ThreadSummary[]): ThreadGroup[] {
   });
 }
 
-function temporaryHarnessLabel(harnessID: string): string {
-  switch (harnessID) {
-    case "antigravity":
-    case "antigravity-cli":
-    case "antigravity-desktop": return "AGY";
-    case "dsh": return "DSH";
-    case "codex": return "Codex";
-    default: return harnessID || "未知引擎";
+export function captureGroupLayoutSnapshot(groups: ThreadGroup[]): Map<string, string[]> {
+  const layout = new Map<string, string[]>();
+  for (const group of groups) {
+    layout.set(group.key, group.items.map(item => threadOrderKey(item)));
   }
+  return layout;
 }
 
-export function threadSourceBadge(thread: Pick<ThreadSummary, "harnessId">, harnessFilter: string): string {
-  if (thread.harnessId === "antigravity-cli") return harnessFilter === "antigravity" ? "CLI" : "AGY CLI";
-  return "";
+/** Preserves current visual row/group positions while pointer hovers inside sidebar list. */
+export function stabilizeGroupsWhileHovered(
+  groups: ThreadGroup[],
+  frozenLayout: ReadonlyMap<string, string[]> | null,
+): ThreadGroup[] {
+  if (!frozenLayout || frozenLayout.size === 0) return groups;
+  const groupRank = new Map<string, number>();
+  let idx = 0;
+  for (const key of frozenLayout.keys()) groupRank.set(key, idx++);
+
+  const orderedGroups = [...groups].sort((a, b) => {
+    const ra = groupRank.get(a.key);
+    const rb = groupRank.get(b.key);
+    if (ra !== undefined && rb !== undefined) return ra - rb;
+    if (ra !== undefined) return -1;
+    if (rb !== undefined) return 1;
+    return 0;
+  });
+
+  return orderedGroups.map(group => {
+    const itemKeys = frozenLayout.get(group.key);
+    if (!itemKeys || itemKeys.length === 0) return group;
+    const itemRank = new Map<string, number>();
+    itemKeys.forEach((k, i) => itemRank.set(k, i));
+    const items = [...group.items].sort((a, b) => {
+      const ra = itemRank.get(threadOrderKey(a));
+      const rb = itemRank.get(threadOrderKey(b));
+      if (ra !== undefined && rb !== undefined) return ra - rb;
+      if (ra !== undefined) return -1;
+      if (rb !== undefined) return 1;
+      return 0;
+    });
+    return { ...group, items };
+  });
+}
+
+function temporaryHarnessLabel(harnessID: string): string {
+  return formatHarnessDisplayName({ id: harnessID, name: harnessID });
+}
+
+export function threadSourceBadge(
+  thread: Pick<ThreadSummary, "harnessId" | "harnessName">,
+  harnessFilter: string,
+): string {
+  if (harnessFilter === "antigravity") {
+    if (thread.harnessId === "antigravity-cli") return "CLI";
+    if (thread.harnessId === "antigravity-desktop") return "桌面";
+    return "";
+  }
+  if (harnessFilter !== "all") return "";
+  if (thread.harnessId === "antigravity-cli") return "Antigravity CLI";
+  return formatHarnessDisplayName({ id: thread.harnessId, name: thread.harnessName });
 }
 
 export function canRenameThread(thread: Pick<ThreadSummary, "harnessId" | "readOnly">, harnesses: HarnessDescriptor[]): boolean {
@@ -757,18 +1063,9 @@ export function resolveEffortChoices(
 
 export function describeHarnessModelBehavior(harness: HarnessDescriptor | null | undefined): string {
   if (harness?.id === "antigravity-cli" || harness?.kind === "antigravity") return "沿用本机 Antigravity 默认模型";
-  if (harness?.kind === "dsh") return "沿用本机 DSH 默认配置";
+  if (harness?.id === "claude" || harness?.kind === "claude") return "沿用本机 Claude Code 默认模型";
+  if (harness?.kind === "dsh") return "沿用本机 DeepSeek Harness 默认配置";
   return "沿用本机默认模型";
-}
-
-export function formatHarnessShortName(harness: Pick<HarnessDescriptor, "id" | "name">): string {
-  switch (harness.id) {
-    case "codex": return "Codex";
-    case "antigravity-cli": return "AGY";
-    case "antigravity-desktop": return "AGY";
-    case "dsh": return "DSH";
-    default: return harness.name;
-  }
 }
 
 export function syncNewHarnessWithFilter(
@@ -777,10 +1074,28 @@ export function syncNewHarnessWithFilter(
   currentHarnessId: string,
 ): string {
   if (filterId === "all") return currentHarnessId;
-  const matched = harnesses.find(h => h.id === filterId)
-    ?? harnesses.find(h => harnessFilterID(h.id) === filterId && h.mode === "readwrite");
-  if (matched && matched.online && matched.mode === "readwrite") return matched.id;
+  const matched = harnesses.find(h => h.id === filterId && h.online && h.mode === "readwrite")
+    ?? harnesses.find(h => harnessFilterID(h.id) === filterId && h.online && h.mode === "readwrite");
+  if (matched) return matched.id;
   return currentHarnessId;
+}
+
+/**
+ * Resolves the target Agent when the user explicitly initiates a new conversation:
+ * - Under "all" filter, restores the user's preferred Composer Agent (not polluted by prior directory browsing).
+ * - Under a specific Agent filter, contextually adopts that Agent if it is online and writable.
+ */
+export function resolveContextualNewHarness(
+  filterId: string,
+  harnesses: HarnessDescriptor[],
+  preferredHarnessId: string,
+): string {
+  const validPreferred = harnesses.find(h => h.id === preferredHarnessId && h.online && h.mode === "readwrite")?.id
+    ?? harnesses.find(h => h.online && h.mode === "readwrite")?.id
+    ?? preferredHarnessId
+    ?? "codex";
+  if (filterId === "all") return validPreferred;
+  return syncNewHarnessWithFilter(filterId, harnesses, validPreferred);
 }
 
 export function groupTurnItems(items: ThreadItem[]): TurnDisplaySegment[] {
@@ -958,6 +1273,7 @@ export function buildCockpitSummary(input: {
   hosts: { deviceId: string; label: string }[];
   threadsByHost: Record<string, ThreadSummary[]>;
   requestsByHost: Record<string, PendingServerRequest[]>;
+  orderByHost?: Record<string, ThreadOrderState | undefined>;
 }): CockpitSummary {
   const orderedHosts = [...input.hosts].sort((a, b) => {
     if (a.deviceId === input.activeHostId) return -1;
@@ -968,7 +1284,8 @@ export function buildCockpitSummary(input: {
   const pendingRequests: CockpitPendingItem[] = [];
   const runningThreads: CockpitThreadItem[] = [];
   for (const host of orderedHosts) {
-    const hostThreads = input.threadsByHost[host.deviceId] ?? [];
+    const hostThreads = dedupeThreads(input.threadsByHost[host.deviceId] ?? []);
+    const hostOrder = input.orderByHost?.[host.deviceId];
     const byId = new Map(hostThreads.map(t => [t.id, t]));
     for (const req of input.requestsByHost[host.deviceId] ?? []) {
       const threadId = typeof req.params.threadId === "string" ? req.params.threadId : "";
@@ -983,34 +1300,39 @@ export function buildCockpitSummary(input: {
     }
     const activeInHost = hostThreads
       .filter(t => !t.archived && t.status?.type === "active")
-      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+      .sort((a, b) => {
+        const pinA = hostOrder?.records.get(threadOrderKey(a))?.activePinSeq ?? null;
+        const pinB = hostOrder?.records.get(threadOrderKey(b))?.activePinSeq ?? null;
+        if (pinA !== null && pinB !== null && pinA !== pinB) return pinA - pinB;
+        if (pinA !== null) return -1;
+        if (pinB !== null) return 1;
+        return ((b.updatedAt ?? 0) - (a.updatedAt ?? 0)) || a.id.localeCompare(b.id);
+      });
     for (const thread of activeInHost) {
       runningThreads.push({ hostId: host.deviceId, hostLabel: host.label, thread });
     }
   }
 
-  runningThreads.sort((a, b) => {
-    const aActive = a.hostId === input.activeHostId ? 0 : 1;
-    const bActive = b.hostId === input.activeHostId ? 0 : 1;
-    if (aActive !== bActive) return aActive - bActive;
-    return (b.thread.updatedAt ?? 0) - (a.thread.updatedAt ?? 0);
-  });
-
   const activeHostEntry = orderedHosts.find(h => h.deviceId === input.activeHostId);
+  const activeHostOrder = activeHostEntry ? input.orderByHost?.[activeHostEntry.deviceId] : undefined;
   const runningActiveIds = new Set(
     runningThreads.filter(item => item.hostId === input.activeHostId).map(item => item.thread.id),
   );
   const recentThreads: CockpitThreadItem[] = activeHostEntry
-    ? (input.threadsByHost[activeHostEntry.deviceId] ?? [])
+    ? dedupeThreads(input.threadsByHost[activeHostEntry.deviceId] ?? [])
       .filter(t => !t.archived && !runningActiveIds.has(t.id))
-      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+      .sort((a, b) => {
+        const scoreA = activeHostOrder?.records.get(threadOrderKey(a))?.sortAt ?? (a.updatedAt ?? 0);
+        const scoreB = activeHostOrder?.records.get(threadOrderKey(b))?.sortAt ?? (b.updatedAt ?? 0);
+        return (scoreB - scoreA) || a.id.localeCompare(b.id);
+      })
       .slice(0, 6)
       .map(thread => ({ hostId: activeHostEntry.deviceId, hostLabel: activeHostEntry.label, thread }))
     : [];
 
   return {
     pendingRequests,
-    runningThreads: runningThreads.slice(0, 6),
+    runningThreads,
     recentThreads,
   };
 }

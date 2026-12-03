@@ -301,6 +301,17 @@ dialog::backdrop {
   color: var(--amber);
   background: var(--amber-bg);
 }
+.badge-running {
+  height: 18px;
+  padding: 0 6px;
+  color: var(--ink-secondary);
+  background: var(--inset);
+}
+
+@keyframes pulse-running-dot {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.42; }
+}
 
 .status-dot {
   width: 6px;
@@ -314,6 +325,13 @@ dialog::backdrop {
 }
 .status-dot.running {
   background: var(--amber);
+  animation: pulse-running-dot 2s ease-in-out infinite;
+}
+.status-dot.unread {
+  background: var(--accent);
+}
+.status-dot.failed {
+  background: var(--danger);
 }
 
 /* Native Top-Layer Popovers (progressive Anchor Positioning + graceful fallback) */
@@ -406,6 +424,11 @@ dialog::backdrop {
   max-width: min(352px, calc(100vw - 24px));
 }
 
+.popover-panel.agent-filter-popover {
+  min-width: 256px;
+  max-width: min(312px, calc(100vw - 24px));
+}
+
 .popover-panel.popover-model-panel {
   min-width: min(304px, calc(100vw - 24px));
   max-width: min(352px, calc(100vw - 24px));
@@ -461,6 +484,7 @@ dialog::backdrop {
   flex-shrink: 0;
 }
 .popover-item-body {
+  flex: 1;
   display: flex;
   flex-direction: column;
   gap: 1px;
@@ -477,6 +501,14 @@ dialog::backdrop {
   line-height: 1.35;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.popover-item-trailing {
+  margin-left: auto;
+  padding-top: 1px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 /* Merged reasoning effort rail inside model popover */
@@ -720,6 +752,18 @@ dialog::backdrop {
   color: var(--ink);
   flex-shrink: 0;
 }
+.brand-home-btn {
+  border: 0;
+  background: transparent;
+  padding: 4px 6px;
+  margin-left: -6px;
+  border-radius: var(--r-xs);
+  cursor: pointer;
+  transition: background-color 140ms var(--ease-out);
+}
+.brand-home-btn:hover {
+  background: var(--hover-bg);
+}
 .brand-mark {
   width: 19px;
   height: 19px;
@@ -727,7 +771,7 @@ dialog::backdrop {
 
 .host-trigger {
   min-width: 0;
-  max-width: 172px;
+  max-width: 168px;
   min-block-size: max(var(--ctl-sm), var(--target-size));
   display: inline-flex;
   align-items: center;
@@ -773,11 +817,75 @@ dialog::backdrop {
 .sidebar-primary-row {
   display: flex;
   align-items: center;
-  gap: var(--sp-1);
+  gap: 5px;
+}
+
+.overview-nav-btn {
+  flex-shrink: 0;
+  min-block-size: max(var(--ctl-md), var(--target-size));
+  padding: 0 9px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink-secondary);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms var(--ease-out), border-color 140ms var(--ease-out), color 140ms var(--ease-out);
+}
+.overview-nav-btn .ui-icon {
+  width: 14px;
+  height: 14px;
+}
+.overview-nav-btn:hover:not(:disabled) {
+  background: var(--hover-bg);
+  border-color: var(--border-strong);
+  color: var(--ink);
+}
+.overview-nav-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-strong);
+  font-weight: 600;
+}
+.overview-nav-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.nav-pill {
+  height: 17px;
+  min-width: 17px;
+  padding: 0 5px;
+  border-radius: var(--r-pill);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.nav-pill.is-amber {
+  background: var(--amber-bg);
+  color: var(--amber);
+}
+.nav-pill.is-running {
+  background: var(--inset);
+  color: var(--ink-secondary);
+}
+.overview-nav-btn.active .nav-pill.is-running {
+  background: var(--surface);
+  color: var(--accent-strong);
 }
 
 .new-chat-btn {
   flex: 1;
+  min-width: 0;
   min-block-size: max(var(--ctl-md), var(--target-size));
   padding: 0 10px;
   border-radius: var(--r-sm);
@@ -791,7 +899,12 @@ dialog::backdrop {
   justify-content: center;
   gap: 6px;
   cursor: pointer;
+  white-space: nowrap;
   transition: background-color 140ms var(--ease-out), border-color 140ms var(--ease-out);
+}
+.new-chat-btn .ui-icon {
+  width: 14px;
+  height: 14px;
 }
 .new-chat-btn:hover:not(:disabled) {
   background: var(--hover-bg);
@@ -860,13 +973,102 @@ dialog::backdrop {
   color: var(--ink);
 }
 
-.harness-segmented {
-  width: 100%;
-  overflow-x: auto;
-  scrollbar-width: none;
+/* Compact Agent Filter Popover Trigger + Running Quick-Filter */
+.sidebar-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
-.harness-segmented::-webkit-scrollbar {
-  display: none;
+
+.agent-filter-trigger {
+  flex: 1;
+  min-width: 0;
+  min-block-size: max(var(--ctl-sm), var(--target-size));
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  border: 1px solid transparent;
+  background: var(--inset);
+  color: var(--ink-secondary);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: background-color 140ms var(--ease-out), border-color 140ms var(--ease-out), color 140ms var(--ease-out);
+}
+.agent-filter-trigger:hover {
+  background: var(--hover-bg);
+  border-color: var(--border);
+  color: var(--ink);
+}
+.agent-filter-trigger.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-strong);
+  font-weight: 600;
+}
+.filter-trigger-icon {
+  width: 13px;
+  height: 13px;
+  color: var(--muted);
+}
+.agent-filter-trigger.active .filter-trigger-icon {
+  color: var(--accent-strong);
+}
+.filter-trigger-label {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.filter-trigger-count {
+  font-size: 11px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.agent-filter-trigger.active .filter-trigger-count {
+  color: var(--accent-strong);
+}
+.filter-trigger-caret {
+  width: 12px;
+  height: 12px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.running-filter-btn {
+  flex-shrink: 0;
+  min-block-size: max(var(--ctl-sm), var(--target-size));
+  padding: 0 9px;
+  border-radius: var(--r-sm);
+  border: 1px solid transparent;
+  background: var(--inset);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms var(--ease-out), border-color 140ms var(--ease-out), color 140ms var(--ease-out);
+}
+.running-filter-btn.has-running {
+  color: var(--ink-secondary);
+}
+.running-filter-btn:hover {
+  background: var(--hover-bg);
+  border-color: var(--border);
+  color: var(--ink);
+}
+.running-filter-btn.active {
+  background: var(--amber-bg);
+  border-color: var(--amber-border);
+  color: var(--amber);
+  font-weight: 600;
 }
 
 .thread-list {
@@ -892,8 +1094,16 @@ dialog::backdrop {
   color: var(--muted);
 }
 
-.sidebar-empty {
+.sidebar-empty-wrap {
   margin: var(--sp-6) var(--sp-3);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+.sidebar-empty {
+  margin: 0;
   font-size: var(--text-sm);
   color: var(--muted);
   text-align: center;
@@ -1084,7 +1294,8 @@ dialog::backdrop {
   transition: color 120ms var(--ease-out);
 }
 .thread-row:hover .thread-item,
-.thread-item.selected {
+.thread-item.selected,
+.thread-row.is-unread .thread-item {
   color: var(--ink);
 }
 .thread-item-name {
@@ -1096,6 +1307,9 @@ dialog::backdrop {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.thread-row.is-unread .thread-item-name {
+  font-weight: 500;
 }
 .thread-item.selected .thread-item-name {
   font-weight: 600;
@@ -1125,7 +1339,19 @@ dialog::backdrop {
   color: var(--amber);
   white-space: nowrap;
 }
+.thread-readonly-wrap {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.thread-readonly-icon {
+  width: 12px;
+  height: 12px;
+  color: var(--muted);
+  opacity: 0.78;
+}
 .thread-source-badge {
+  max-width: 96px;
   font-size: 11px;
   font-weight: 500;
   line-height: 1.2;
@@ -1133,6 +1359,8 @@ dialog::backdrop {
   border-radius: 4px;
   background: var(--inset);
   color: var(--ink-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .thread-row.selected .thread-source-badge {
@@ -1140,7 +1368,7 @@ dialog::backdrop {
   background: var(--surface);
 }
 
-/* Actions swap in place of timestamp on hover/focus (zero dead column width at rest) */
+/* Actions swap in place of timestamp & source badge on hover/focus (zero dead column width at rest) */
 .thread-row-actions {
   display: none;
   align-items: center;
@@ -1153,7 +1381,9 @@ dialog::backdrop {
   display: inline-flex;
 }
 .thread-row.has-actions:hover .thread-item-time,
-.thread-row.has-actions:focus-within .thread-item-time {
+.thread-row.has-actions:focus-within .thread-item-time,
+.thread-row.has-actions:hover .thread-source-badge,
+.thread-row.has-actions:focus-within .thread-source-badge {
   display: none;
 }
 
@@ -1205,7 +1435,8 @@ dialog::backdrop {
   .thread-row.selected .thread-row-actions {
     display: inline-flex;
   }
-  .thread-row.selected .thread-item-time {
+  .thread-row.selected .thread-item-time,
+  .thread-row.selected .thread-source-badge {
     display: none;
   }
   .thread-action-btn,
@@ -1588,6 +1819,18 @@ dialog::backdrop {
   align-items: center;
   gap: var(--sp-2);
   text-wrap: pretty;
+}
+.cockpit-expand-btn {
+  align-self: flex-start;
+  margin-top: 2px;
+}
+.cockpit-expand-caret {
+  width: 13px;
+  height: 13px;
+  transition: transform 140ms var(--ease-out);
+}
+.cockpit-expand-caret.open {
+  transform: rotate(180deg);
 }
 .cockpit-recent-list {
   border-radius: var(--r-md);

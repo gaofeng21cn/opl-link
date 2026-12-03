@@ -1,7 +1,7 @@
-import { useId, useRef } from "react";
+import { useId, useRef, type RefObject } from "react";
 import type { HarnessDescriptor } from "../protocol/index.ts";
 import {
-  describeHarnessModelBehavior, formatByteSize, formatEffortLabel, formatHarnessShortName, getDefaultModelChoice,
+  describeHarnessModelBehavior, formatByteSize, formatEffortLabel, formatHarnessDisplayName, getDefaultModelChoice,
   resolveEffortChoices, supportsHarnessModels, type ModelChoice,
 } from "../ui-helpers.ts";
 import {
@@ -16,6 +16,7 @@ export interface ProjectDirectoryOption {
 
 interface ComposerProps {
   mode: "centered" | "docked";
+  textareaRef?: RefObject<HTMLTextAreaElement | null>;
   isReadOnlyThread: boolean;
   agyCliOnline: boolean;
   isNewThread: boolean;
@@ -56,6 +57,7 @@ function hidePopoverSafe(el: HTMLDivElement | null) {
 
 export function Composer({
   mode,
+  textareaRef,
   isReadOnlyThread,
   agyCliOnline,
   isNewThread,
@@ -117,7 +119,7 @@ export function Composer({
             disabled={submitting || disabled}
             onClick={onHandoff}
           >
-            {sendingHint ? "正在接力…" : "在 AGY CLI 接力继续"}
+            {sendingHint ? "正在接力…" : "在 Antigravity CLI 接力继续"}
           </button>
         )}
       </div>
@@ -149,17 +151,10 @@ export function Composer({
       ? `默认 (${formatEffortLabel(effortInfo.defaultEffort)})`
       : "默认";
 
-  const harnessDisplayName = (h: Pick<HarnessDescriptor, "id" | "name"> | null | undefined) => {
-    if (!h) return "电脑引擎";
-    if (h.id === "codex") return "Codex";
-    if (h.id === "antigravity-cli" || h.id === "antigravity-desktop" || h.id === "antigravity") return "Antigravity";
-    if (h.id === "dsh") return "DSH";
-    return h.name;
-  };
-  const harnessShort = activeHarness ? formatHarnessShortName(activeHarness) : "选择引擎";
+  const harnessLabel = activeHarness ? formatHarnessDisplayName(activeHarness) : "选择 Agent";
   const placeholder = activeTurnRunning
     ? "任务进行中，输入补充指令…"
-    : `向 ${harnessDisplayName(activeHarness)} 发送指令…`;
+    : `向 ${activeHarness ? formatHarnessDisplayName(activeHarness) : "电脑 Agent"} 发送指令…`;
 
   const activeProject = projectOptions.find(opt => opt.path === selectedProjectPath) ?? projectOptions[0] ?? null;
 
@@ -200,6 +195,7 @@ export function Composer({
         </div>
       )}
       <textarea
+        ref={textareaRef}
         className="composer-textarea scroller"
         aria-label="输入消息"
         placeholder={placeholder}
@@ -223,10 +219,10 @@ export function Composer({
                 type="button"
                 className="tool-btn"
                 popoverTarget={harnessPopId}
-                title="选择新建对话所使用的运行引擎"
+                title="选择新建对话所使用的执行 Agent"
               >
                 <IconTerminal />
-                <span className="tool-pill-label">{harnessShort}</span>
+                <span className="tool-pill-label">{harnessLabel}</span>
                 <IconChevronDown className="tool-pill-caret" />
               </button>
               <div
@@ -235,7 +231,7 @@ export function Composer({
                 popover="auto"
                 className={`popover-panel ${popDirClass}`}
               >
-                <div className="popover-heading">选择运行引擎</div>
+                <div className="popover-heading">选择执行 Agent</div>
                 {writableHarnesses.map(h => {
                   const chosen = h.id === newHarnessId;
                   return (
@@ -250,7 +246,7 @@ export function Composer({
                     >
                       <span className="popover-item-check">{chosen ? <IconCheck /> : null}</span>
                       <span className="popover-item-body">
-                        <span className="popover-item-title">{harnessDisplayName(h)}</span>
+                        <span className="popover-item-title">{formatHarnessDisplayName(h)}</span>
                         <span className="popover-item-desc">
                           {supportsHarnessModels(h) ? "支持指定模型与思考深度" : describeHarnessModelBehavior(h)}
                         </span>
@@ -261,9 +257,9 @@ export function Composer({
               </div>
             </>
           ) : (
-            <span className="tool-chip" title={`当前对话绑定引擎：${harnessDisplayName(activeHarness)}`}>
+            <span className="tool-chip" title={`当前对话绑定 Agent：${formatHarnessDisplayName(activeHarness)}`}>
               <IconTerminal />
-              <span>{harnessShort}</span>
+              <span>{harnessLabel}</span>
             </span>
           )}
 
@@ -317,7 +313,7 @@ export function Composer({
                   type="button"
                   className={`tool-btn${selectedModel || activeEffortValue ? " is-custom" : ""}`}
                   popoverTarget={modelPopId}
-                  title="选择 Codex 模型与深度思考强度"
+                  title="选择模型与深度思考强度"
                 >
                   <IconCpu />
                   <span className="tool-pill-label">{modelButtonLabel}</span>
@@ -368,7 +364,7 @@ export function Composer({
                   )}
                   {models.length > 0 && (
                     <>
-                      <div className="popover-heading">Codex 模型</div>
+                      <div className="popover-heading">可用模型</div>
                       <button
                         type="button"
                         className={`popover-item${!selectedModel ? " selected" : ""}`}
