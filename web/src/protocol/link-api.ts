@@ -10,6 +10,8 @@ import { decodeJSON, record, string } from "./wire.ts";
 const SCHEMA = "opl_link_studio_wire.v2";
 export interface EventStreamOptions {
   onStateChange?: (state: "connected" | "reconnecting") => void;
+  partial?: boolean;
+  initialAfterSeq?: number;
 }
 const JSON_LIMIT = 16 * 1024 * 1024;
 const STREAM_LIMIT = 64 * 1024 * 1024;
@@ -49,7 +51,8 @@ export class SSEParser {
         const event = record(decodeJSON(utf8(this.data.join("\n"))));
         this.data = [];
         this.size = 0;
-        yield { method: string(event.method), params: record(event.params) };
+        const seq = typeof event.seq === "number" && Number.isSafeInteger(event.seq) ? event.seq : undefined;
+        yield { method: string(event.method), params: record(event.params), ...(seq === undefined ? {} : { seq }) };
       } else if (line.startsWith("data:") || line === "data") {
         const value = line.slice(5).replace(/^ /, "");
         this.size += utf8(value).length + (this.data.length ? 1 : 0);
@@ -268,6 +271,7 @@ export class LinkAPI {
   ): Promise<void> {
     let backoffMs = 1000;
     let reclaimedSinceSuccess = false;
+    let lastSeq = options?.initialAfterSeq ?? 0;
     while (!signal.aborted) {
       const usedToken = this.token;
       try {
@@ -275,8 +279,12 @@ export class LinkAPI {
         signal.throwIfAborted();
         const id = crypto.randomUUID();
         try {
+          const query = new URLSearchParams();
+          if (options?.partial) query.set("partial", "1");
+          if (lastSeq > 0) query.set("afterSeq", String(lastSeq));
+          const path = query.size ? "/api/link/events?" + query.toString() : "/api/link/events";
           const head = await this.transport.httpOpen({
-            id, path: "/api/link/events", method: "GET", headers: this.headers({ accept: "text/event-stream" }),
+            id, path, method: "GET", headers: this.headers({ accept: "text/event-stream" }),
           }, epoch, signal);
           if (head.status !== 200) throw new HostError(head.status, "link_event_stream_rejected", "Host rejected the event stream");
           if (head.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "text/event-stream") {
@@ -295,6 +303,11 @@ export class LinkAPI {
             for (const event of parser.push(data)) {
               if (signal.aborted) break;
               this.assertEpoch(epoch);
+              if (typeof event.seq === "number" && Number.isSafeInteger(event.seq) && event.seq > 0) lastSeq = event.seq;
+              if (event.method === "host/ready" && record(event.params).streamReset === true) {
+                const latestSeq = Number(record(event.params).latestSeq);
+                lastSeq = Number.isSafeInteger(latestSeq) && latestSeq > 0 ? latestSeq : 0;
+              }
               onEvent(event);
             }
             if (done || total === STREAM_LIMIT) { if (done) parser.finish(); break; }

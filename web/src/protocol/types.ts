@@ -71,7 +71,9 @@ export interface ThreadItem extends Fields {
   status?: string;
   text?: string;
 }
-export interface ThreadTurn extends Fields { id: string; status: string; items: ThreadItem[] }
+export interface TurnFailure { kind: string; hint?: string; detail?: string; recoverable?: boolean }
+export interface ConversationTurn extends Fields { id: string; status: string; items: ThreadItem[]; failure?: TurnFailure }
+export interface ThreadTurn extends ConversationTurn {}
 export interface ThreadSummary extends Fields {
   id: string;
   name: string;
@@ -150,7 +152,7 @@ export interface DownloadedWorkspaceFile {
 }
 export interface TurnReceipt { accepted: true; threadId: string; turnId: string }
 export interface HandoffReceipt { accepted: true; threadId: string; turnId?: string }
-export interface OwnerEvent { method: string; params: Fields & { threadId?: string; harnessId?: string } }
+export interface OwnerEvent { method: string; params: Fields & { threadId?: string; harnessId?: string }; seq?: number }
 export interface WorkspaceEntry { name: string; relativePath: string; kind: "file" | "directory"; sizeBytes?: number }
 export interface WorkspaceListing {
   schema: "opl_thread_workspace_listing.v1"; threadId: string; relativePath: string;

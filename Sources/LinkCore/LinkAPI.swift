@@ -11,9 +11,10 @@ final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sen
 public struct OwnerEvent: Equatable, Sendable {
     public let method: String
     public let params: JSONValue
+    public let seq: Int?
     public init(_ value: JSONValue) throws {
         guard let method = value["method"].string else { throw LinkError.invalidResponse }
-        self.method = method; self.params = value["params"]
+        self.method = method; self.params = value["params"]; self.seq = value["seq"].integer
     }
 }
 
@@ -204,15 +205,16 @@ public actor LinkAPI {
             }
         } catch { try? output.close(); try? FileManager.default.removeItem(at: file); throw error }
     }
-    public func events() -> AsyncThrowingStream<OwnerEvent, Error> {
+    public func events(afterSeq: Int? = nil, partial: Bool = false) -> AsyncThrowingStream<OwnerEvent, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
                     guard !closed else { throw LinkError.disconnected }
+                    let query = Self.eventQuery(afterSeq: afterSeq, partial: partial)
                     if let relay {
                         let generation = try await relay.sessionEpoch(), id = UUID().uuidString
                         do {
-                            let head = try await remoteOpen(relay, id: id, generation: generation, path: "events", method: "GET", body: nil, headers: ["Accept": "text/event-stream"])
+                            let head = try await remoteOpen(relay, id: id, generation: generation, path: "events", query: query, method: "GET", body: nil, headers: ["Accept": "text/event-stream"])
                             try Self.validate(status: head.status, data: Data())
                             guard head.headers["content-type"]?.contains("text/event-stream") == true else { throw LinkError.invalidResponse }
                             var parser = SSEByteParser(), length = 0
@@ -228,7 +230,7 @@ public actor LinkAPI {
                         } catch { await remoteClose(relay, id: id, generation: generation); throw error }
                         await remoteClose(relay, id: id, generation: generation)
                     } else {
-                        var request = try makeRequest("events", headers: ["Accept": "text/event-stream"]); request.timeoutInterval = 60
+                        var request = try makeRequest("events", query: query, headers: ["Accept": "text/event-stream"]); request.timeoutInterval = 60
                         let (bytes, response) = try await session.bytes(for: request)
                         try Self.validate(response, data: Data())
                         guard (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type")?.contains("text/event-stream") == true else { throw LinkError.invalidResponse }
@@ -331,6 +333,12 @@ public actor LinkAPI {
         }
         params["headers"] = .array(requestHeaders.sorted { $0.key < $1.key }.map { .array([.string($0.key.lowercased()), .string($0.value)]) })
         return .object(params)
+    }
+    static func eventQuery(afterSeq: Int? = nil, partial: Bool = false) -> [URLQueryItem] {
+        var query: [URLQueryItem] = []
+        if partial { query.append(URLQueryItem(name: "partial", value: "1")) }
+        if let afterSeq, afterSeq > 0 { query.append(URLQueryItem(name: "afterSeq", value: String(afterSeq))) }
+        return query
     }
     private func remoteClose(_ relay: RelayTransport, id: String, generation: UUID) async {
         // Stream cancellation must still release its exact old-session handle.

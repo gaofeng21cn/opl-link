@@ -332,12 +332,30 @@ public struct Conversation: Identifiable, Equatable, Codable, Sendable {
             activeTurnID = turn.id; state = .running
             if !turns.contains(where: { $0.id == turn.id }) { turns.append(turn) }
         case "turn/completed":
-            let turn = ConversationTurn(p["turn"])
-            if let index = turns.firstIndex(where: { $0.id == turn.id }) {
-                if !turn.items.isEmpty { turns[index] = turn } else { turns[index].status = turn.status }
+            var turn = ConversationTurn(p["turn"])
+            if let failure = TurnFailure(p["failure"]) { turn.failure = failure }
+            let targetID = p["turn"].object == nil ? p["turnId"].string : turn.id
+            if let index = turns.firstIndex(where: { $0.id == (targetID ?? turn.id) }) {
+                if !turn.items.isEmpty || p["turn"].object != nil { turns[index] = turn }
+                else { turns[index].status = p["status"].string ?? turn.status; turns[index].failure = turn.failure }
             }
             activeTurnID = nil
             state = turn.status == "failed" ? .failed : ["interrupted", "cancelled"].contains(turn.status) ? .interrupted : .idle
+        case "turn/stalled":
+            let turnID = p["turnId"].string ?? activeTurnID
+            guard let turnID else { return }
+            ensureTurn(turnID)
+            if let index = turns.firstIndex(where: { $0.id == turnID }), let failure = TurnFailure(p["failure"]) {
+                turns[index].failure = failure
+            }
+        case "agent/draft":
+            guard let turnID = p["turnId"].string else { return }
+            ensureTurn(turnID)
+            guard let index = turns.firstIndex(where: { $0.id == turnID }) else { return }
+            turns[index].applyStreamingDraft(itemID: p["itemId"].string,
+                                             text: p["text"].string ?? "",
+                                             reasoning: p["reasoning"].string ?? "",
+                                             clear: p["clear"].bool == true)
         case "item/started", "item/completed":
             let turnID = p["turnId"].string ?? activeTurnID ?? "live"
             let item = TimelineItem(p["item"])
@@ -369,15 +387,83 @@ public struct Conversation: Identifiable, Equatable, Codable, Sendable {
     }
 }
 
+public struct TurnFailure: Codable, Hashable, Sendable {
+    public let kind: String
+    public let hint: String
+    public let detail: String?
+    public let recoverable: Bool?
+
+    public init(kind: String, hint: String, detail: String? = nil, recoverable: Bool? = nil) {
+        self.kind = kind; self.hint = hint; self.detail = detail; self.recoverable = recoverable
+    }
+    public init?(_ value: JSONValue) {
+        guard let kind = value["kind"].string, !kind.isEmpty else { return nil }
+        self.init(kind: kind, hint: value["hint"].string ?? "", detail: value["detail"].string, recoverable: value["recoverable"].bool)
+    }
+}
+
 public struct ConversationTurn: Identifiable, Equatable, Codable, Sendable {
     public let id: String
     public var status: String
     public var items: [TimelineItem]
-    public init(id: String, status: String, items: [TimelineItem]) { self.id = id; self.status = status; self.items = items }
+    public var failure: TurnFailure?
+    public var streamingDraftText: String = ""
+    public var streamingDraftReasoning: String = ""
+    private var streamingDraftOriginalText: [String: String] = [:]
+    private var streamingDraftItemIDs: Set<String> = []
+    private var streamingDraftReasoningIDs: Set<String> = []
+
+    public init(id: String, status: String, items: [TimelineItem], failure: TurnFailure? = nil) {
+        self.id = id; self.status = status; self.items = items; self.failure = failure
+    }
     public init(_ value: JSONValue) {
         id = value["id"].string ?? UUID().uuidString
         status = value["status"].string ?? "inProgress"
         items = value["items"].array.map(TimelineItem.init)
+        failure = TurnFailure(value["failure"])
+    }
+    private enum CodingKeys: String, CodingKey { case id, status, items, failure }
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        status = try values.decode(String.self, forKey: .status)
+        items = try values.decode([TimelineItem].self, forKey: .items)
+        failure = try values.decodeIfPresent(TurnFailure.self, forKey: .failure)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(id, forKey: .id); try values.encode(status, forKey: .status); try values.encode(items, forKey: .items)
+        try values.encodeIfPresent(failure, forKey: .failure)
+    }
+    public mutating func applyStreamingDraft(itemID: String?, text: String, reasoning: String, clear: Bool) {
+        if clear {
+            for (id, original) in streamingDraftOriginalText {
+                if let index = items.firstIndex(where: { $0.id == id }) { items[index].text = original }
+            }
+            items.removeAll { streamingDraftItemIDs.contains($0.id) || streamingDraftReasoningIDs.contains($0.id) }
+            streamingDraftOriginalText.removeAll(); streamingDraftItemIDs.removeAll(); streamingDraftReasoningIDs.removeAll()
+            streamingDraftText = ""; streamingDraftReasoning = ""
+            return
+        }
+        streamingDraftText = text; streamingDraftReasoning = reasoning
+        if !text.isEmpty {
+            let targetID = (itemID?.isEmpty == false ? itemID! : id + ":draft")
+            if let index = items.firstIndex(where: { $0.id == targetID }) {
+                if streamingDraftOriginalText[targetID] == nil { streamingDraftOriginalText[targetID] = items[index].text }
+                items[index].text = text
+            } else {
+                items.append(TimelineItem(id: targetID, kind: .assistant, text: text)); streamingDraftItemIDs.insert(targetID)
+            }
+        }
+        if !reasoning.isEmpty {
+            let reasoningID = (itemID.map { $0 + ":reasoning" }) ?? (id + ":reasoning")
+            if let index = items.firstIndex(where: { $0.id == reasoningID }) {
+                if streamingDraftOriginalText[reasoningID] == nil { streamingDraftOriginalText[reasoningID] = items[index].text }
+                items[index].text = reasoning
+            } else {
+                items.append(TimelineItem(id: reasoningID, kind: .reasoning, text: reasoning, title: "思考")); streamingDraftReasoningIDs.insert(reasoningID)
+            }
+        }
     }
     public var process: [TimelineItem] { items.filter { $0.kind == .tool || $0.kind == .reasoning || $0.kind == .plan } }
     public var messages: [TimelineItem] { items.filter { $0.kind == .user || $0.kind == .assistant } }

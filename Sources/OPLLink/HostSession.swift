@@ -353,7 +353,9 @@ final class HostSession {
                         Task { await self.sampleTransport() }
                     }
                     guard self.isCurrent(current, client), !Task.isCancelled else { return }
-                    for try await event in await client.events() {
+                    let initialAfterSeq = (self.capabilities.contains("resumableEvents") && self.projection.lastEventSeq > 0) ? self.projection.lastEventSeq : nil
+                    let usePartial = self.capabilities.contains("streamingDrafts")
+                    for try await event in await client.events(afterSeq: initialAfterSeq, partial: usePartial) {
                         guard self.isCurrent(current, client), !Task.isCancelled else { return }
                         if event.method == "host/ready" {
                             if let readyHarnesses = event.params["harnesses"].array.nilIfEmpty {
@@ -905,6 +907,19 @@ final class HostSession {
         guard suspended else { return }
         suspended = false
         if !demo, connection != nil { await connectSelected() }
+    }
+    func resumeFromForeground() async {
+        if suspended {
+            await resume()
+            return
+        }
+        guard !demo, connection != nil, let api else { return }
+        do {
+            try await api.resumeTransportIfNeeded()
+            try? await refresh(using: api, generation: generation)
+        } catch {
+            await reconnect()
+        }
     }
     func loadDemo() {
         for key in inFlightMutations.values { markUncertain(key) }

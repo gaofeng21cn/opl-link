@@ -3,7 +3,7 @@ import test from "node:test";
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { base64, decodeUTF8, utf8 } from "../src/protocol/encoding.ts";
-import { HostError, LinkAPI } from "../src/protocol/link-api.ts";
+import { HostError, LinkAPI, SSEParser } from "../src/protocol/link-api.ts";
 import { RelayError, type LoopbackRequest } from "../src/protocol/relay-transport.ts";
 
 test("legacy gzip rejection is retried only before invocation and remembered per epoch", async () => {
@@ -99,6 +99,42 @@ test("openEvents automatically reconnects across transient transport failures un
   assert.ok(states.includes("reconnecting"));
   assert.ok(states.includes("connected"));
   assert.deepEqual(events, ["host/ready"]);
+});
+
+test("SSE keeps numeric seq, ignores id lines, and reconnects with partial cursor", async () => {
+  const parser = new SSEParser();
+  assert.deepEqual([...parser.push(utf8('id: 7\ndata: {"seq":7,"method":"host/ready","params":{}}\n\n'))], [
+    { seq: 7, method: "host/ready", params: {} },
+  ]);
+
+  const paths: string[] = [];
+  let reads = 0;
+  const controller = new AbortController();
+  const api = new LinkAPI({
+    transportMode: "relay", epoch: 1, connect: async () => 1,
+    httpOpen: async request => { paths.push(request.path); return { status: 200, headers: { "content-type": "text/event-stream" } }; },
+    httpRead: async () => {
+      reads++;
+      if (reads === 1) return { data: utf8('id: 5\ndata: {"seq":5,"method":"turn/started","params":{}}\n\n'), done: true };
+      controller.abort();
+      return { data: utf8('data: {"method":"host/ready","params":{}}\n\n'), done: true };
+    },
+    httpClose: async () => {}, close() {},
+  });
+  await api.openEvents(() => {}, () => {}, controller.signal, { partial: true, initialAfterSeq: 4 });
+  assert.equal(paths[0], "/api/link/events?partial=1&afterSeq=4");
+  assert.equal(paths[1], "/api/link/events?partial=1&afterSeq=5");
+
+  const legacyPaths: string[] = [];
+  const legacyController = new AbortController();
+  const legacy = new LinkAPI({
+    transportMode: "relay", epoch: 1, connect: async () => 1,
+    httpOpen: async request => { legacyPaths.push(request.path); return { status: 200, headers: { "content-type": "text/event-stream" } }; },
+    httpRead: async () => { legacyController.abort(); return { data: new Uint8Array(), done: true }; },
+    httpClose: async () => {}, close() {},
+  });
+  await legacy.openEvents(() => {}, () => {}, legacyController.signal, { initialAfterSeq: 0 });
+  assert.deepEqual(legacyPaths, ["/api/link/events"]);
 });
 
 test("renameThread, uploadAttachment chunks+SHA256, deleteUpload and downloadWorkspaceFile ranged chunks", async () => {

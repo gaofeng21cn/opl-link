@@ -344,3 +344,79 @@ test("router admits readonly setArchived by capability and restricts new-thread 
   assert.equal(blockedUpload.status, 403);
 });
 
+test("event stream assigns seq, resumes from the ring, coalesces partial drafts, and preserves failures", async t => {
+  const cwd = await temporary(t);
+  const dataDir = join(cwd, "data");
+  await mkdir(dataDir, { mode: 0o700 });
+  const codex = new Harness("codex", [thread("thread", cwd)]);
+  const router = new MultiHarnessRouter([codex], cwd);
+  const companion = await createLinkCompanion({ hostCore: router, dataDir, internet, hostName: "fixture" });
+  const loop = new LinkLoopback({ context: peer, handle: (...args) => companion.handle(...args) });
+  t.after(async () => { loop.closeAll(); await companion.close(); });
+  const token = (await http(loop, "POST", "/account/claim", { deviceName: "Test phone" })).json.token;
+  const open = async (path: string) => {
+    const id = randomUUID();
+    const head = await loop.call({ op: "http.open", id, port: LINK_VIRTUAL_PORT, method: "GET", path: "/api/link" + path,
+      headers: [["authorization", "Bearer " + token], ["accept", "text/event-stream"]] });
+    assert.equal(head.status, 200);
+    return id;
+  };
+  const read = async (id: string) => Buffer.from((await loop.call({ op: "http.read", id })).data, "base64").toString();
+  const payloads = (value: string) => [...value.matchAll(/data: (.+)\n\n/g)].map(match => JSON.parse(match[1]) as Record<string, any>);
+  const ready = JSON.parse((await read(await open("/events"))).match(/data: (.+)\n\n/)![1]);
+  assert.equal(ready.params.latestSeq, 0);
+  assert.ok(ready.params.capabilities.includes("streamingDrafts"));
+
+  const legacyID = await open("/events");
+  await read(legacyID);
+  codex.emit("event", { method: "turn/started", params: { threadId: "thread", turnId: "turn", turn: { id: "turn", status: "inProgress", items: [] } } });
+  const started = await read(legacyID);
+  assert.match(started, /id: 1\n/);
+  assert.equal(JSON.parse(started.match(/data: (.+)\n\n/)![1]).seq, 1);
+  codex.emit("event", { method: "item/agentMessage/delta", params: { threadId: "thread", turnId: "turn", itemId: "message", delta: "甲" } });
+  const rawDelta = await read(legacyID);
+  assert.doesNotMatch(rawDelta, /id:/);
+  assert.equal(JSON.parse(rawDelta.match(/data: (.+)\n\n/)![1]).params.delta, "甲");
+
+  await new Promise(resolve => setTimeout(resolve, 120));
+  const partialID = await open("/events?partial=1");
+  const partialReady = await read(partialID);
+  assert.match(partialReady, /host\/ready/);
+  const initialFrames = payloads(partialReady);
+  const initialDraft = initialFrames.find(frame => frame.method === "agent/draft") ?? payloads(await read(partialID)).find(frame => frame.method === "agent/draft");
+  assert.equal(initialDraft?.params.whole, true);
+  codex.emit("event", { method: "item/agentMessage/delta", params: { threadId: "thread", turnId: "turn", itemId: "message", delta: "乙" } });
+  assert.match(await read(legacyID), /item\/agentMessage\/delta/);
+  await new Promise(resolve => setTimeout(resolve, 120));
+  const draft = JSON.parse((await read(partialID)).match(/data: (.+)\n\n/)![1]);
+  assert.equal(draft.method, "agent/draft");
+  assert.equal(draft.seq, 0);
+  assert.equal(draft.params.text, "甲乙");
+  codex.emit("event", { method: "turn/completed", params: { threadId: "thread", turnId: "turn", turn: { id: "turn", status: "failed", items: [] }, failure: { kind: "TIMEOUT", hint: "重试", recoverable: true } } });
+  const completionFrames = payloads(await read(partialID));
+  const moreCompletionFrames = completionFrames.some(frame => frame.params?.clear === true) && completionFrames.some(frame => frame.method === "turn/completed") ? [] : payloads(await read(partialID));
+  const clear = [...completionFrames, ...moreCompletionFrames].find(frame => frame.params?.clear === true)!;
+  const completed = [...completionFrames, ...moreCompletionFrames].find(frame => frame.method === "turn/completed")!;
+  assert.equal(clear.method, "agent/draft");
+  assert.equal(clear.params.clear, true);
+  assert.equal(completed.seq, 2);
+  assert.equal(completed.params.failure.kind, "TIMEOUT");
+  await loop.call({ op: "close", id: legacyID });
+  await loop.call({ op: "close", id: partialID });
+
+  for (let index = 0; index < 2001; index++) {
+    codex.emit("event", { method: "item/started", params: { threadId: "thread", turnId: "ring", item: { id: "item-" + index, type: "commandExecution" } } });
+  }
+  const resetID = await open("/events?afterSeq=1");
+  const reset = JSON.parse((await read(resetID)).match(/data: (.+)\n\n/)![1]);
+  assert.equal(reset.params.streamReset, true);
+  assert.ok(reset.params.oldestSeq > 1);
+  const latest = reset.params.latestSeq;
+  await loop.call({ op: "close", id: resetID });
+  const replayID = await open("/events?afterSeq=" + (latest - 1));
+  const replayFrames = payloads(await read(replayID));
+  const replay = replayFrames.find(frame => frame.seq === latest) ?? payloads(await read(replayID)).find(frame => frame.seq === latest)!;
+  assert.equal(replay.seq, latest);
+  await loop.call({ op: "close", id: replayID });
+});
+

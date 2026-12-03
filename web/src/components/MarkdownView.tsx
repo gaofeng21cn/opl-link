@@ -1,5 +1,6 @@
-import { useState, type ReactNode } from "react";
-import { parseMarkdownBlocks, tokenizeInline, type MarkdownBlock } from "../ui-helpers.ts";
+import { memo, useMemo, useState, type ReactNode } from "react";
+import remend from "remend";
+import { parseMarkdownBlocks, prepareStreamingMarkdown, tokenizeInline, type MarkdownBlock } from "../ui-helpers.ts";
 import { IconCheck, IconCopy } from "./Icons.tsx";
 
 function renderInline(text: string): ReactNode[] {
@@ -39,7 +40,7 @@ function CodeFence({ lang, code }: { lang: string; code: string }) {
   );
 }
 
-function BlockNode({ block }: { block: MarkdownBlock }) {
+const BlockNode = memo(function BlockNode({ block }: { block: MarkdownBlock }) {
   switch (block.kind) {
     case "heading":
       if (block.level === 1) return <h1>{renderInline(block.text)}</h1>;
@@ -76,13 +77,19 @@ function BlockNode({ block }: { block: MarkdownBlock }) {
         </div>
       );
   }
-}
+});
 
-export function MarkdownView({ text }: { text: string }) {
-  const blocks = parseMarkdownBlocks(text);
+export function MarkdownView({ text, streaming = false }: { text: string; streaming?: boolean }) {
+  const { stable, active } = useMemo(
+    () => (streaming ? prepareStreamingMarkdown(text, remend) : { stable: text, active: "" }),
+    [text, streaming],
+  );
+  const stableBlocks = useMemo(() => (stable ? parseMarkdownBlocks(stable) : []), [stable]);
+  const activeBlocks = useMemo(() => (active ? parseMarkdownBlocks(active) : []), [active]);
   return (
     <div className="md-body">
-      {blocks.map((block, idx) => <BlockNode key={idx} block={block} />)}
+      {stableBlocks.map((block, idx) => <BlockNode key={`s-${idx}`} block={block} />)}
+      {activeBlocks.map((block, idx) => <BlockNode key={`a-${idx}`} block={block} />)}
     </div>
   );
 }

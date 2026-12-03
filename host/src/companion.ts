@@ -9,13 +9,13 @@ import type { LinkHandler, LinkRequest, LinkResponse, PeerContext } from "./loop
 import { LINK_METHODS, MUTATIONS, type LinkMethod, type MultiHarnessRouter, validatePayload } from "./router.js";
 import { errorCode, privateDirectory, readPrivateJson, sha256, stableJson, writePrivateJson } from "./runtime.js";
 import { LinkUploads, type UploadScope } from "./uploads.js";
-import { LinkError, fields, isRecord, required, string, type Fields, type OwnerEvent } from "./types.js";
+import { LinkError, array, fields, isRecord, required, string, type Fields, type OwnerEvent } from "./types.js";
 import { CHUNK_BYTES } from "./workspace.js";
 
 export { LINK_METHODS } from "./router.js";
 export const LINK_SCHEMA = "opl_link_studio_wire.v2";
 export const DEVICE_STATE = "link-host-devices.json";
-const FEATURES = ["readThreadWindow", "readThreadSlim", "gzipResponse", "multiHarness"];
+const FEATURES = ["readThreadWindow", "readThreadSlim", "gzipResponse", "multiHarness", "streamingDrafts", "resumableEvents"];
 const PAIR_TTL = 120_000;
 const DEVICE_TTL = 30 * 24 * 60 * 60_000;
 export const EPHEMERAL_IDLE_TTL = 30_000;
@@ -36,7 +36,16 @@ interface Device {
   remotePeerId?: string; remotePeerKey?: string; revokedAt?: string; ephemeral?: boolean;
 }
 interface Reservation { hash: string; result?: Promise<unknown>; unknown?: boolean }
-interface Stream { device: Device; timer?: NodeJS.Timeout; bytes: number; events: boolean }
+interface Stream { device: Device; timer?: NodeJS.Timeout; bytes: number; events: boolean; partial?: boolean }
+interface DurableEvent extends OwnerEvent { seq: number }
+interface DraftState {
+  threadId: string;
+  turnId: string;
+  itemId?: string;
+  text: string;
+  reasoning: string;
+  timer?: NodeJS.Timeout;
+}
 interface Pairing { expiresAt: number; remote: boolean }
 interface State { schema: "opl_link_host_devices.v1"; hostId: string; devices: Device[]; operations: { key: string; hash: string }[] }
 
@@ -114,11 +123,99 @@ export async function createLinkCompanion({ hostCore, dataDir, now = Date.now, h
   const pairs = new Map<string, Pairing>();
   const accountClaims = new Map<string, Promise<unknown>>();
   const streams = new Map<LinkResponse, Stream>();
+  const durableEvents: DurableEvent[] = [];
+  const drafts = new Map<string, DraftState>();
   const cleanupTimers = new Map<string, NodeJS.Timeout>();
   const uploads = await LinkUploads.open(join(dataDir, "uploads"), now);
   const capabilities = [...LINK_METHODS, ...FEATURES];
   let closed = false;
   let writes: Promise<void> = Promise.resolve();
+  let latestSeq = 0;
+
+  const durableMethods = new Set([
+    "turn/started", "turn/completed", "turn/stalled", "item/started", "item/completed",
+    "harnesses/changed", "codex/server-request", "codex/server-requests-cleared",
+  ]);
+  const isDurable = (method: string) => durableMethods.has(method) || method.startsWith("thread/");
+  const draftKey = (threadId: string, turnId: string) => threadId + "\u0000" + turnId;
+  const threadIdFrom = (event: OwnerEvent) => string(event.params.threadId) || string(fields(event.params.turn).threadId);
+  const turnIdFrom = (event: OwnerEvent) => string(event.params.turnId) || string(fields(event.params.turn).id) || string(fields(event.params.turn).turnId);
+  const oldestSeq = () => durableEvents[0]?.seq ?? 0;
+
+  function rememberDurable(event: OwnerEvent): DurableEvent {
+    const durable: DurableEvent = { ...event, seq: ++latestSeq };
+    durableEvents.push(durable);
+    if (durableEvents.length > 2000) durableEvents.shift();
+    return durable;
+  }
+
+  function draftFrame(state: DraftState, whole: boolean, clear = false) {
+    return "data: " + JSON.stringify({ seq: 0, method: "agent/draft", params: {
+      threadId: state.threadId, turnId: state.turnId, ...(state.itemId ? { itemId: state.itemId } : {}),
+      text: clear ? "" : state.text, reasoning: clear ? "" : state.reasoning, whole, ...(clear ? { clear: true } : {})
+    } }) + "\n\n";
+  }
+
+  function emitDraft(state: DraftState, whole: boolean, clear = false) {
+    const data = draftFrame(state, whole, clear);
+    for (const [res, stream] of streams) {
+      if (!stream.events || !stream.partial) continue;
+      if (!deviceActive(stream.device)) { closeStream(res, true); continue; }
+      frame(res, data);
+    }
+  }
+
+  function flushDraft(key: string, whole = false) {
+    const state = drafts.get(key);
+    if (!state) return;
+    if (state.timer) { clearTimeout(state.timer); state.timer = undefined; }
+    if (state.text || state.reasoning) emitDraft(state, whole);
+  }
+
+  function scheduleDraft(state: DraftState) {
+    if (state.timer) return;
+    state.timer = setTimeout(() => {
+      state.timer = undefined;
+      if (drafts.get(draftKey(state.threadId, state.turnId)) === state) emitDraft(state, false);
+    }, 100);
+    state.timer.unref();
+  }
+
+  function clearDraft(threadId: string, turnId: string) {
+    const key = draftKey(threadId, turnId);
+    const state = drafts.get(key) ?? { threadId, turnId, text: "", reasoning: "" };
+    flushDraft(key, true);
+    if (state.timer) clearTimeout(state.timer);
+    emitDraft(state, true, true);
+    drafts.delete(key);
+  }
+
+  function updateDraft(event: OwnerEvent) {
+    const threadId = threadIdFrom(event), turnId = turnIdFrom(event);
+    if (!threadId || !turnId) return;
+    const key = draftKey(threadId, turnId);
+    let state = drafts.get(key);
+    if (!state) { state = { threadId, turnId, text: "", reasoning: "" }; drafts.set(key, state); }
+    const itemId = string(event.params.itemId);
+    if (itemId) state.itemId = itemId;
+    const delta = string(event.params.delta);
+    if (event.method === "item/agentMessage/delta") state.text += delta;
+    else state.reasoning += delta;
+    scheduleDraft(state);
+  }
+
+  function seedDraft(event: OwnerEvent) {
+    if (event.method !== "turn/started") return;
+    const threadId = threadIdFrom(event), turn = fields(event.params.turn), turnId = turnIdFrom(event);
+    if (!threadId || !turnId) return;
+    const state: DraftState = { threadId, turnId, text: "", reasoning: "" };
+    for (const raw of array(turn.items)) {
+      const item = fields(raw), type = string(item.type);
+      if (type === "agentMessage") { state.itemId = string(item.id) || state.itemId; state.text += string(item.text); }
+      if (type === "reasoning") state.reasoning += array(item.summary).map(value => string(fields(value).text)).join("\n") || array(item.content).map(value => string(fields(value).text)).join("\n");
+    }
+    drafts.set(draftKey(threadId, turnId), state);
+  }
 
   function persist() {
     const data: State = { schema: "opl_link_host_devices.v1", hostId: host.id, devices: [...devices.values()].map(device => ({ ...device })),
@@ -367,7 +464,22 @@ export async function createLinkCompanion({ hostCore, dataDir, now = Date.now, h
       res.end();
     }
   }
-  function events(res: LinkResponse, device: Device) {
+  function parseAfterSeq(req: LinkRequest): number {
+    const target = new URL(req.url ?? "/", "http://localhost");
+    const header = req.headers["last-event-id"];
+    const raw = target.searchParams.get("afterSeq") ?? (typeof header === "string" ? header : undefined);
+    if (raw === null || raw === undefined || raw === "") return 0;
+    if (!/^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw))) throw new LinkError("invalid_link_request", "afterSeq is invalid");
+    return Number(raw);
+  }
+
+  function events(res: LinkResponse, device: Device, req: LinkRequest) {
+    const target = new URL(req.url ?? "/", "http://localhost");
+    const afterSeq = parseAfterSeq(req);
+    const partial = target.searchParams.get("partial") === "1";
+    const oldest = oldestSeq();
+    const streamReset = afterSeq > 0 && (afterSeq > latestSeq || (oldest > 0 && afterSeq < oldest - 1));
+    const replay = !streamReset && afterSeq > 0 ? durableEvents.filter(event => event.seq > afterSeq) : [];
     cancelCleanup(device.id);
     res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform", "x-accel-buffering": "no" });
     const timer = setInterval(() => {
@@ -378,15 +490,30 @@ export async function createLinkCompanion({ hostCore, dataDir, now = Date.now, h
       }
     }, heartbeatMs);
     timer.unref();
-    streams.set(res, { device, timer, bytes: 0, events: true });
+    streams.set(res, { device, timer, bytes: 0, events: true, partial });
     res.once("close", () => closeStream(res));
-    frame(res, "data: " + JSON.stringify({ method: "host/ready", params: { host, capabilities, harnesses: hostCore.harnesses() } }) + "\n\n");
+    frame(res, "data: " + JSON.stringify({ method: "host/ready", params: {
+      host, capabilities, harnesses: hostCore.harnesses(), latestSeq,
+      ...(streamReset ? { streamReset: true, oldestSeq: oldest } : {})
+    } }) + "\n\n");
+    for (const event of replay) {
+      if (partial && (event.method === "item/agentMessage/delta" || event.method === "item/reasoning/textDelta")) continue;
+      frame(res, "id: " + event.seq + "\n" + "data: " + JSON.stringify(event) + "\n\n");
+    }
+    if (partial) {
+      for (const state of drafts.values()) if (state.text || state.reasoning) frame(res, draftFrame(state, true));
+    }
   }
   const onEvent = (event: OwnerEvent) => {
-    const data = "data: " + JSON.stringify(event) + "\n\n";
+    if (event.method === "item/agentMessage/delta" || event.method === "item/reasoning/textDelta") updateDraft(event);
+    if (event.method === "turn/started") seedDraft(event);
+    const threadId = threadIdFrom(event), turnId = turnIdFrom(event);
+    if (event.method === "turn/completed" && threadId && turnId) clearDraft(threadId, turnId);
+    const durable = isDurable(event.method) ? rememberDurable(event) : undefined;
+    const data = durable ? "id: " + durable.seq + "\n" + "data: " + JSON.stringify(durable) + "\n\n" : "data: " + JSON.stringify(event) + "\n\n";
     for (const [res, stream] of streams) {
       if (!deviceActive(stream.device)) closeStream(res, true);
-      else if (stream.events) frame(res, data);
+      else if (stream.events && !(stream.partial && (event.method === "item/agentMessage/delta" || event.method === "item/reasoning/textDelta"))) frame(res, data);
     }
   };
   hostCore.on("event", onEvent);
@@ -455,7 +582,7 @@ export async function createLinkCompanion({ hostCore, dataDir, now = Date.now, h
         return;
       }
       if (suffix === "/disconnect" && req.method === "POST") { await json(await revokeDevice(device.id, false)); return; }
-      if (suffix === "/events" && req.method === "GET") { events(res, device); return; }
+      if (suffix === "/events" && req.method === "GET") { events(res, device, req); return; }
       if (suffix === "/download" && (req.method === "GET" || req.method === "POST")) {
         await download(req, res, target, device); return;
       }
@@ -490,6 +617,8 @@ export async function createLinkCompanion({ hostCore, dataDir, now = Date.now, h
     for (const timer of cleanupTimers.values()) clearTimeout(timer);
     cleanupTimers.clear();
     hostCore.off("event", onEvent);
+    for (const state of drafts.values()) if (state.timer) clearTimeout(state.timer);
+    drafts.clear();
     for (const res of streams.keys()) closeStream(res, true);
     await Promise.all([...accountClaims.values()].map(claim => claim.catch(() => {})));
     await uploads.close();

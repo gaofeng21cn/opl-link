@@ -4,7 +4,7 @@ import { remoteHost, remoteLoopback } from "./vendor.js";
 
 export const LINK_VIRTUAL_PORT = 43177;
 const ORIGIN = "http://127.0.0.1:" + LINK_VIRTUAL_PORT;
-const SAFE_HEADERS = new Set(["authorization", "content-type", "accept", "if-match", "accept-encoding"]);
+const SAFE_HEADERS = new Set(["authorization", "content-type", "accept", "if-match", "accept-encoding", "last-event-id"]);
 const MAX_READ = 64 * 1024;
 const MAX_RESPONSE = 64 * 1024 * 1024;
 type Value = string | number | string[];

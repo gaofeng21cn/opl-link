@@ -32,6 +32,7 @@ interface ComposerProps {
   onDraftChange: (value: string) => void;
   activeTurnRunning: boolean;
   submitting: boolean;
+  sendingHint?: boolean;
   disabled?: boolean;
   disconnectedNotice?: string | null;
   onReconnect?: () => void;
@@ -71,6 +72,7 @@ export function Composer({
   onDraftChange,
   activeTurnRunning,
   submitting,
+  sendingHint = submitting,
   disabled = false,
   disconnectedNotice = null,
   onReconnect,
@@ -115,7 +117,7 @@ export function Composer({
             disabled={submitting || disabled}
             onClick={onHandoff}
           >
-            {submitting ? "正在接力…" : "在 AGY CLI 接力继续"}
+            {sendingHint ? "正在接力…" : "在 AGY CLI 接力继续"}
           </button>
         )}
       </div>
@@ -464,7 +466,7 @@ export function Composer({
           <button
             type="button"
             className="icon-cta primary"
-            aria-label={submitting ? "正在发送" : activeTurnRunning ? "发送补充指令" : "发送消息"}
+            aria-label={sendingHint ? "正在发送" : activeTurnRunning ? "发送补充指令" : "发送消息"}
             title={disabled ? "连接恢复后可发送（已保留草稿）" : activeTurnRunning ? "发送补充指令" : "发送（Cmd/Ctrl + Enter）"}
             disabled={submitting || disabled || !draft.trim()}
             onClick={onSend}

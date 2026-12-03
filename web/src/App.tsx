@@ -19,7 +19,7 @@ import { RenameThreadDialog } from "./components/RenameThreadDialog.tsx";
 import { SignInView } from "./components/SignInView.tsx";
 import { WorkspaceInspector, type InspectorTabKey } from "./components/WorkspaceInspector.tsx";
 import {
-  buildCockpitSummary, canArchiveThread, canRenameThread, dedupeThreads, describePendingRequest, describeProcessItem,
+  applyStreamingDraftToSnapshot, buildCockpitSummary, canArchiveThread, canRenameThread, dedupeThreads, describePendingRequest, describeProcessItem,
   disambiguateHostLabel, draftStorageKey, extractText, formatHarnessShortName, formatRelativeTime, groupThreads,
   groupTurnItems, harnessFilterOptions, hostsEquivalent, matchesHarnessFilter, normalizeDisplayHosts, normalizeModels,
   pickPreferredHost, prependOlderTurns, readCumulativeRelayBytes, requestsEquivalent, resolveEffortChoices, sanitizeDisplayText,
@@ -132,7 +132,7 @@ function TurnRow({
           const text = extractText(seg.item);
           return text ? (
             <div key={seg.id} className="msg-assistant">
-              <MarkdownView text={text} />
+              <MarkdownView text={text} streaming={turn.status === "inProgress"} />
             </div>
           ) : null;
         }
@@ -145,6 +145,11 @@ function TurnRow({
           />
         );
       })}
+      {turn.status === "failed" && (
+        <div className="error-banner" role="alert">
+          {turn.failure?.hint?.trim() || "这次执行未完成，可展开上方过程详情或继续提问。"}
+        </div>
+      )}
     </div>
   );
 }
@@ -234,6 +239,16 @@ export default function App() {
   const [selectedModel, setSelectedModel] = useState("");
   const [selectedEffort, setSelectedEffort] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [showSendingHint, setShowSendingHint] = useState(false);
+
+  useEffect(() => {
+    if (!submitting) {
+      setShowSendingHint(false);
+      return;
+    }
+    const timer = setTimeout(() => setShowSendingHint(true), 400);
+    return () => clearTimeout(timer);
+  }, [submitting]);
 
   const [activeRequest, setActiveRequest] = useState<PendingServerRequest | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -513,6 +528,7 @@ export default function App() {
         await refreshDirectoryAndRequests(client, hostId, showArchivedRef.current);
         if (cancelled) return;
         setConnectionState("connected");
+        const supportsStreamingDrafts = Array.isArray(boot.capabilities) && boot.capabilities.includes("streamingDrafts");
 
         void client.listModels().then(raw => {
           if (cancelled) return;
@@ -551,10 +567,35 @@ export default function App() {
               scheduleDirRefresh(client);
             }
             const evThreadId = typeof event.params.threadId === "string" ? event.params.threadId : "";
-            if (evThreadId && evThreadId === selectedThreadRef.current) {
+            if (event.method === "agent/draft") {
+              if (!evThreadId) return;
+              const entry = ensureHostCache(hostId);
+              const existingSnap = entry.snapshots.get(evThreadId) ?? (snapshotRef.current?.id === evThreadId ? snapshotRef.current : null);
+              if (existingSnap) {
+                const p = event.params as Fields;
+                const nextSnap = applyStreamingDraftToSnapshot(existingSnap, {
+                  turnId: typeof p.turnId === "string" ? p.turnId : undefined,
+                  itemId: typeof p.itemId === "string" ? p.itemId : undefined,
+                  text: typeof p.text === "string" ? p.text : undefined,
+                  reasoning: typeof p.reasoning === "string" ? p.reasoning : undefined,
+                  clear: p.clear === true,
+                });
+                if (nextSnap !== existingSnap) {
+                  entry.snapshots.set(evThreadId, nextSnap);
+                  if (entry.selectedThreadId === evThreadId) entry.threadSnapshot = nextSnap;
+                  bumpCacheVersion();
+                  if (selectedHostIdRef.current === hostId && selectedThreadRef.current === evThreadId) {
+                    setThreadSnapshot(nextSnap);
+                  }
+                }
+              }
+              return;
+            }
+            const isRawDelta = event.method === "item/agentMessage/delta" || event.method === "item/reasoning/textDelta";
+            if (evThreadId && evThreadId === selectedThreadRef.current && !(supportsStreamingDrafts && isRawDelta)) {
               scheduleTailRefresh(client, evThreadId);
             }
-            if (["turn/completed", "turn/started", "thread/started", "thread/name/updated", "thread/archived", "thread/unarchived"].includes(event.method)) {
+            if (["turn/completed", "turn/started", "turn/stalled", "thread/started", "thread/name/updated", "thread/archived", "thread/unarchived"].includes(event.method)) {
               scheduleDirRefresh(client);
             }
           },
@@ -573,6 +614,7 @@ export default function App() {
           },
           abort.signal,
           {
+            partial: supportsStreamingDrafts,
             onStateChange: state => {
               if (!cancelled) {
                 setConnectionState(state);
@@ -1384,6 +1426,7 @@ export default function App() {
       onDraftChange={handleDraftChange}
       activeTurnRunning={false}
       submitting={submitting}
+      sendingHint={showSendingHint}
       disabled={composerDisabled}
       disconnectedNotice={disconnectedComposerNotice}
       onReconnect={handleReconnect}
@@ -1984,6 +2027,7 @@ export default function App() {
               onDraftChange={handleDraftChange}
               activeTurnRunning={activeTurnRunning}
               submitting={submitting}
+              sendingHint={showSendingHint}
               disabled={composerDisabled}
               disconnectedNotice={disconnectedComposerNotice}
               onReconnect={handleReconnect}
