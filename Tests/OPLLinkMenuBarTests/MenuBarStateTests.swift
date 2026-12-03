@@ -227,16 +227,22 @@ final class MenuBarStateTests: XCTestCase {
     func testDisplayHarnessesUnifiesAntigravityAndUsesDSHName() {
         let items = [
             HostHarnessItem(id: "codex", kind: "codex", name: "Codex", mode: "readwrite", online: true, enabled: true, statusDetail: nil, capabilities: nil),
+            HostHarnessItem(id: "claude", kind: "claude", name: "Claude Code", mode: "readwrite", online: true, enabled: true, statusDetail: nil, capabilities: nil),
             HostHarnessItem(id: "antigravity-cli", kind: "antigravity", name: "Antigravity CLI", mode: "readwrite", online: true, enabled: true, statusDetail: nil, capabilities: nil),
             HostHarnessItem(id: "antigravity-desktop", kind: "antigravity", name: "Antigravity 桌面", mode: "readonly", online: true, enabled: true, statusDetail: nil, capabilities: nil),
-            HostHarnessItem(id: "dsh", kind: "dsh", name: "OPL DSH", mode: "readwrite", online: true, enabled: true, statusDetail: nil, capabilities: nil),
+            HostHarnessItem(id: "dsh", kind: "dsh", name: "OPL DSH", mode: "readwrite", online: false, enabled: true, statusDetail: nil, capabilities: nil),
+            HostHarnessItem(id: "gemini", kind: "acp", name: "gemini", mode: "readwrite", online: true, enabled: true, statusDetail: nil, capabilities: nil),
         ]
         let rows = MenuBarStatusLogic.displayHarnesses(from: items)
-        XCTAssertEqual(rows.map(\.id), ["codex", "antigravity", "dsh"])
-        XCTAssertEqual(rows.map(\.name), ["Codex", "Antigravity", "DSH"])
-        XCTAssertEqual(rows[1].harnessIDs, ["antigravity-cli", "antigravity-desktop"])
-        XCTAssertFalse(rows[1].isReadOnly)
-        XCTAssertEqual(rows[1].statusLabel, "可远程控制")
+        XCTAssertEqual(rows.map(\.id), ["codex", "claude", "antigravity", "dsh", "gemini"])
+        XCTAssertEqual(rows.map(\.name), ["Codex", "Claude Code", "Antigravity", "DeepSeek Harness", "Gemini CLI"])
+        XCTAssertEqual(rows[2].harnessIDs, ["antigravity-cli", "antigravity-desktop"])
+        XCTAssertFalse(rows[2].isReadOnly)
+        XCTAssertEqual(rows[2].statusLabel, "可远程控制")
+        XCTAssertEqual(rows[3].statusLabel, "未检测到 DeepSeek Harness 环境")
+        XCTAssertEqual(MenuBarStatusLogic.harnessDisplayName(items[2]), "Antigravity CLI")
+        XCTAssertEqual(MenuBarStatusLogic.harnessDisplayName(items[3]), "Antigravity 桌面版")
+        XCTAssertEqual(MenuBarStatusLogic.harnessDisplayName(items[4]), "DeepSeek Harness")
 
         let readOnlyItems = [
             HostHarnessItem(id: "antigravity-cli", kind: "antigravity", name: "Antigravity", mode: "readonly", online: false, enabled: true, statusDetail: nil, capabilities: nil),

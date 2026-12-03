@@ -226,38 +226,81 @@ public enum MenuBarStatusLogic {
         return "手机远程已就绪 · \(onlineHarnesses) 个工具在线"
     }
 
+    private static let canonicalHarnessOrder = [
+        "codex", "claude", "antigravity", "dsh",
+        "gemini", "cursor", "opencode", "copilot", "kimi", "qwen"
+    ]
+
+    public static func canonicalGroupKey(for item: HostHarnessItem) -> String {
+        if item.id == "antigravity-cli" || item.id == "antigravity-desktop" || item.kind == "antigravity" {
+            return "antigravity"
+        }
+        return item.id
+    }
+
+    public static func canonicalGroupName(key: String, fallback: String) -> String {
+        switch key {
+        case "codex": return "Codex"
+        case "claude": return "Claude Code"
+        case "antigravity": return "Antigravity"
+        case "dsh": return "DeepSeek Harness"
+        case "opencode": return "OpenCode"
+        case "cursor": return "Cursor"
+        case "copilot": return "Copilot CLI"
+        case "kimi": return "Kimi"
+        case "qwen": return "Qwen Code"
+        case "gemini": return "Gemini CLI"
+        default:
+            let trimmed = fallback.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty, trimmed.uppercased() != "AGY", trimmed.uppercased() != "DSH" {
+                return trimmed
+            }
+            return key
+        }
+    }
+
+    private static func offlineStatusLabel(key: String, detail: String?) -> String {
+        switch key {
+        case "codex": return "未检测到 Codex CLI 或服务"
+        case "claude": return "未检测到 Claude Code CLI"
+        case "antigravity": return "未检测到 Antigravity 环境"
+        case "dsh": return "未检测到 DeepSeek Harness 环境"
+        default:
+            if let detail = detail?.trimmingCharacters(in: .whitespacesAndNewlines), !detail.isEmpty {
+                return detail
+            }
+            return "未检测到 \(canonicalGroupName(key: key, fallback: key)) 环境"
+        }
+    }
+
     public static func displayHarnesses(from harnesses: [HostHarnessItem]) -> [MenuBarHarnessRow] {
         var order: [String] = []
         var grouped: [String: [HostHarnessItem]] = [:]
         for item in harnesses {
-            let key = (item.id == "antigravity-cli" || item.id == "antigravity-desktop" || item.kind == "antigravity") ? "antigravity" : item.id
+            let key = canonicalGroupKey(for: item)
             if grouped[key] == nil { order.append(key) }
             grouped[key, default: []].append(item)
         }
-        return order.compactMap { key -> MenuBarHarnessRow? in
+        let sortedOrder = order.enumerated().sorted { lhs, rhs in
+            let lr = canonicalHarnessOrder.firstIndex(of: lhs.element) ?? (100 + lhs.offset)
+            let rr = canonicalHarnessOrder.firstIndex(of: rhs.element) ?? (100 + rhs.offset)
+            return lr == rr ? lhs.offset < rhs.offset : lr < rr
+        }.map(\.element)
+
+        return sortedOrder.compactMap { key -> MenuBarHarnessRow? in
             guard let items = grouped[key], let first = items.first else { return nil }
             let isEnabled = items.contains(where: \.isEnabled)
             let onlineItems = items.filter { $0.isEnabled && $0.online }
             let online = !onlineItems.isEmpty
             let isReadOnly = online && onlineItems.allSatisfy(\.isReadOnly)
-            let name: String = switch key {
-            case "codex": "Codex"
-            case "antigravity": "Antigravity"
-            case "dsh": "DSH"
-            default: first.name
-            }
+            let name = canonicalGroupName(key: key, fallback: first.name)
             let statusLabel: String
             if !isEnabled {
                 statusLabel = "已关闭"
             } else if online {
                 statusLabel = isReadOnly ? "只读实时监听" : "可远程控制"
             } else {
-                switch key {
-                case "codex": statusLabel = "未检测到 Codex CLI 或服务"
-                case "antigravity": statusLabel = "未检测到 Antigravity 环境"
-                case "dsh": statusLabel = "未检测到 DSH 环境"
-                default: statusLabel = first.statusDetail ?? "离线"
-                }
+                statusLabel = offlineStatusLabel(key: key, detail: first.statusDetail)
             }
             return MenuBarHarnessRow(
                 id: key,
@@ -273,10 +316,10 @@ public enum MenuBarStatusLogic {
 
     public static func harnessDisplayName(_ item: HostHarnessItem) -> String {
         switch item.id {
-        case "codex": return "Codex"
-        case "antigravity-cli", "antigravity-desktop", "antigravity": return "Antigravity"
-        case "dsh": return "DSH"
-        default: return item.name
+        case "antigravity-cli": return "Antigravity CLI"
+        case "antigravity-desktop": return "Antigravity 桌面版"
+        default:
+            return canonicalGroupName(key: canonicalGroupKey(for: item), fallback: item.name)
         }
     }
 
@@ -285,12 +328,7 @@ public enum MenuBarStatusLogic {
         if item.online {
             return item.isReadOnly ? "只读实时监听" : "可远程控制"
         }
-        switch item.id {
-        case "codex": return "未检测到 Codex CLI 或服务"
-        case "antigravity-cli", "antigravity-desktop", "antigravity": return "未检测到 Antigravity 环境"
-        case "dsh": return "未检测到 DSH 环境"
-        default: return item.statusDetail ?? "离线"
-        }
+        return offlineStatusLabel(key: canonicalGroupKey(for: item), detail: item.statusDetail)
     }
 }
 #endif

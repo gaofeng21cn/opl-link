@@ -327,7 +327,7 @@ struct MenuBarPanelView: View {
                     }
                 }
             } else {
-                Text("正在检测本机 Codex、Antigravity 与 DSH 环境…")
+                Text("正在检测本机 Codex、Claude Code、Antigravity 与 DeepSeek Harness 环境…")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
