@@ -358,7 +358,7 @@ test('configured web origin receives CORS headers on preflight, health and authe
   assert.equal(await preflight.text(), '');
   const health = await fetch(`${base}/healthz`, { headers: webHeaders });
   assertCors(health, 200);
-  assert.deepEqual(await health.json(), { status: 'ok', pushEnabled: false });
+  assert.deepEqual(await health.json(), { status: 'ok' });
 
   const host = await onlineHost(); const hostWire = wires.at(-1)!;
   assert.equal((await advertise(host, true)).status, 200);

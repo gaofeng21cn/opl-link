@@ -401,7 +401,7 @@ export function createRelayService(config: RelayConfig) {
     const reply = (status: number, value: unknown): void => json(res, status, value, headers);
     const url = new URL(req.url ?? '/', 'http://relay.invalid');
     const method = req.method;
-    if (method === 'GET' && ['/healthz', '/readyz'].includes(url.pathname) && !url.search) { reply(200, { status: 'ok', pushEnabled: push.isPushConfigured() }); return; }
+    if (method === 'GET' && ['/healthz', '/readyz'].includes(url.pathname) && !url.search) { reply(200, { status: 'ok' }); return; }
     rate(req, 'api', 1200);
     if (method === 'POST' && url.pathname === '/api/v1/devices/register' && !url.search) {
       const body = deviceRegistrationRequestSchema.parse(await readBody(req));

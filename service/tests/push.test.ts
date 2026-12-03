@@ -73,7 +73,7 @@ test('rejects unauthenticated and client callers and reports an unconfigured APN
   assert.equal(unconfigured.status, 503);
   assert.deepEqual(await unconfigured.json(), { error: 'PUSH_UNCONFIGURED' });
   const health = await (await fetch(`${base}/healthz`)).json();
-  assert.deepEqual(health, { status: 'ok', pushEnabled: false });
+  assert.deepEqual(health, { status: 'ok' });
 });
 
 test('uses a host-only authenticated request and invokes the injected APNs HTTP/2 sender', async () => {
