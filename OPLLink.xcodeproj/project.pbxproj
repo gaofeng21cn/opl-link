@@ -94,6 +94,7 @@
 		59441092961778B49D1BFC52 /* OPLLinkUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = OPLLinkUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		5D0D4E7704E7469551BE9368 /* MarkdownText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownText.swift; sourceTree = "<group>"; };
 		5F1138F3A3C822BD001BE73F /* Persistence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Persistence.swift; sourceTree = "<group>"; };
+		662FCED63ADC778FEDF9059F /* opl-link-wt-tf-auto */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "opl-link-wt-tf-auto"; path = .; sourceTree = SOURCE_ROOT; };
 		71CE8C01E836EDF225432A15 /* WebRTC.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = WebRTC.txt; sourceTree = "<group>"; };
 		73FB7570BBA63DEC0F390405 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		759EF6F81EA0A6331F7B433C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -106,7 +107,6 @@
 		B7A63E0560E2FFA6E84F3734 /* DemoContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoContent.swift; sourceTree = "<group>"; };
 		C1D9E9E9C13EEF52C28B90E8 /* swift-crypto.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "swift-crypto.txt"; sourceTree = "<group>"; };
 		C1FA697F1664654087C7ACD0 /* ConversationScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationScreen.swift; sourceTree = "<group>"; };
-		C7A34FF66808D916E82D8444 /* opl-link-ios-fix */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "opl-link-ios-fix"; path = .; sourceTree = SOURCE_ROOT; };
 		E0DE6961BA6345BE167BEE1C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		E2529B067530F70102CA9AB3 /* RemoteLiveTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteLiveTests.swift; sourceTree = "<group>"; };
 		E26C8B6AC23AB0B4414D688C /* LinkTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkTheme.swift; sourceTree = "<group>"; };
@@ -195,7 +195,7 @@
 		40942A646DA2DEB2A8E00CE7 /* Packages */ = {
 			isa = PBXGroup;
 			children = (
-				C7A34FF66808D916E82D8444 /* opl-link-ios-fix */,
+				662FCED63ADC778FEDF9059F /* opl-link-wt-tf-auto */,
 			);
 			name = Packages;
 			sourceTree = "<group>";

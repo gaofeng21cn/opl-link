@@ -1,0 +1,559 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+export const DEFAULT_ASC_BASE_URL = 'https://api.appstoreconnect.apple.com';
+export const DEFAULT_BUNDLE_ID = 'com.onepersonlab.link';
+export const DEFAULT_EXTERNAL_GROUP = 'OPL Link External';
+export const DEFAULT_LOCALE = 'zh-Hans';
+export const DEFAULT_CONFIG_REL_PATH = path.join('.config', 'opl', 'asc-testflight.json');
+
+const READY_BETA_EXTERNAL_STATES = new Set([
+  'IN_BETA_TESTING',
+  'WAITING_FOR_BETA_REVIEW',
+  'IN_BETA_REVIEW',
+  'READY_FOR_BETA_TESTING',
+  'BETA_APPROVED',
+]);
+
+const SUBMITTED_REVIEW_STATES = new Set([
+  'APPROVED',
+  'WAITING_FOR_REVIEW',
+  'IN_REVIEW',
+]);
+
+function expandHome(filePath, homeDir) {
+  if (!filePath || typeof filePath !== 'string') return '';
+  if (filePath === '~') return homeDir;
+  if (filePath.startsWith('~/') || filePath.startsWith('~\\')) {
+    return path.join(homeDir, filePath.slice(2));
+  }
+  return filePath;
+}
+
+function defaultSleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export function getDefaultAscConfigPath(homeDir = os.homedir()) {
+  return path.join(homeDir, DEFAULT_CONFIG_REL_PATH);
+}
+
+/**
+ * Load App Store Connect API configuration from explicit options, environment
+ * variables, and the local JSON config file (outside Git).
+ */
+export function loadAscConfig(options = {}) {
+  const env = options.env ?? process.env;
+  const homeDir = options.homeDir ?? env.HOME ?? os.homedir();
+  const required = Boolean(options.required);
+  const configPath = expandHome(
+    options.configPath ?? env.OPL_ASC_CONFIG_PATH ?? getDefaultAscConfigPath(homeDir),
+    homeDir,
+  );
+
+  let fileConfig = {};
+  let hasFile = false;
+  if (configPath && fs.existsSync(configPath)) {
+    const raw = fs.readFileSync(configPath, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error(`Invalid App Store Connect config JSON at ${configPath}`);
+    }
+    fileConfig = parsed;
+    hasFile = true;
+  } else if (options.configPath || env.OPL_ASC_CONFIG_PATH) {
+    throw new Error(`App Store Connect config file not found: ${configPath}`);
+  }
+
+  const keyId = String(options.keyId ?? env.OPL_ASC_KEY_ID ?? fileConfig.keyId ?? '').trim();
+  const issuerId = String(options.issuerId ?? env.OPL_ASC_ISSUER_ID ?? fileConfig.issuerId ?? '').trim();
+  const privateKeyPath = expandHome(
+    String(options.privateKeyPath ?? env.OPL_ASC_PRIVATE_KEY_PATH ?? fileConfig.privateKeyPath ?? '').trim(),
+    homeDir,
+  );
+  const inlinePrivateKey = String(options.privateKeyPem ?? env.OPL_ASC_PRIVATE_KEY ?? '').trim();
+  const bundleId = String(options.bundleId ?? env.OPL_ASC_BUNDLE_ID ?? fileConfig.bundleId ?? DEFAULT_BUNDLE_ID).trim();
+  const externalGroup = String(
+    options.externalGroup ?? env.OPL_ASC_EXTERNAL_GROUP ?? fileConfig.externalGroup ?? DEFAULT_EXTERNAL_GROUP,
+  ).trim();
+  const baseUrl = String(options.baseUrl ?? env.OPL_ASC_BASE_URL ?? fileConfig.baseUrl ?? DEFAULT_ASC_BASE_URL).trim();
+
+  const hasAnyAuth = Boolean(keyId || issuerId || privateKeyPath || inlinePrivateKey || hasFile);
+  if (!hasAnyAuth) {
+    if (required) {
+      throw new Error(
+        `App Store Connect API is not configured. Create ${configPath} or set OPL_ASC_KEY_ID, OPL_ASC_ISSUER_ID, and OPL_ASC_PRIVATE_KEY_PATH.`,
+      );
+    }
+    return null;
+  }
+
+  const missing = [];
+  if (!issuerId) missing.push('issuerId (OPL_ASC_ISSUER_ID)');
+  if (!keyId) missing.push('keyId (OPL_ASC_KEY_ID)');
+  if (!inlinePrivateKey && !privateKeyPath) missing.push('privateKeyPath (OPL_ASC_PRIVATE_KEY_PATH)');
+  if (missing.length > 0) {
+    throw new Error(`Incomplete App Store Connect API config; missing: ${missing.join(', ')}.`);
+  }
+
+  let privateKeyPem = inlinePrivateKey;
+  if (!privateKeyPem) {
+    if (!fs.existsSync(privateKeyPath)) {
+      throw new Error(`App Store Connect private key file not found at ${privateKeyPath}.`);
+    }
+    privateKeyPem = fs.readFileSync(privateKeyPath, 'utf8');
+  }
+  if (!privateKeyPem.includes('BEGIN PRIVATE KEY')) {
+    throw new Error(`Invalid .p8 private key format${privateKeyPath ? ` at ${privateKeyPath}` : ''}.`);
+  }
+
+  return {
+    issuerId,
+    keyId,
+    privateKeyPath: privateKeyPath || null,
+    privateKeyPem,
+    bundleId,
+    externalGroup,
+    baseUrl: baseUrl.replace(/\/+$/, ''),
+    configPath: hasFile ? configPath : null,
+  };
+}
+
+/**
+ * Create a short-lived ES256 JWT for the App Store Connect API.
+ */
+export function createAscJwt({ issuerId, keyId, privateKeyPem, nowSec = Math.floor(Date.now() / 1000), ttlSec = 900 }) {
+  if (!issuerId || !keyId || !privateKeyPem) {
+    throw new Error('createAscJwt requires issuerId, keyId, and privateKeyPem.');
+  }
+  const safeTtl = Math.min(Math.max(Number(ttlSec) || 900, 60), 1200);
+  const header = Buffer.from(JSON.stringify({ alg: 'ES256', kid: keyId, typ: 'JWT' })).toString('base64url');
+  const payload = Buffer.from(
+    JSON.stringify({
+      iss: issuerId,
+      iat: nowSec,
+      exp: nowSec + safeTtl,
+      aud: 'appstoreconnect-v1',
+    }),
+  ).toString('base64url');
+  const signingInput = `${header}.${payload}`;
+  const signature = crypto.sign('sha256', Buffer.from(signingInput), {
+    key: privateKeyPem,
+    dsaEncoding: 'ieee-p1363',
+  });
+  return `${signingInput}.${signature.toString('base64url')}`;
+}
+
+export class AscApiError extends Error {
+  constructor(message, { status, method, path: apiPath, errors = [] }) {
+    super(message);
+    this.name = 'AscApiError';
+    this.status = status;
+    this.method = method;
+    this.apiPath = apiPath;
+    this.errors = errors;
+  }
+}
+
+function formatAscError(status, method, apiPath, rawBody) {
+  let errors = [];
+  let summary = '';
+  try {
+    const parsed = rawBody ? JSON.parse(rawBody) : null;
+    if (Array.isArray(parsed?.errors)) {
+      errors = parsed.errors;
+      summary = errors
+        .map((e) => [e.code, e.title, e.detail].filter(Boolean).join(': '))
+        .filter(Boolean)
+        .join(' | ');
+    }
+  } catch {
+    summary = rawBody ? rawBody.slice(0, 300) : '';
+  }
+  const suffix = summary ? ` - ${summary}` : '';
+  return new AscApiError(`App Store Connect API ${method} ${apiPath} failed (HTTP ${status})${suffix}`, {
+    status,
+    method,
+    path: apiPath,
+    errors,
+  });
+}
+
+/**
+ * Create a lightweight App Store Connect REST client backed by ES256 JWTs.
+ */
+export function createAscClient({
+  issuerId,
+  keyId,
+  privateKeyPem,
+  baseUrl = DEFAULT_ASC_BASE_URL,
+  fetchImpl = globalThis.fetch,
+  nowMs = () => Date.now(),
+}) {
+  if (typeof fetchImpl !== 'function') {
+    throw new Error('fetch implementation is required for createAscClient.');
+  }
+  const normalizedBase = baseUrl.replace(/\/+$/, '');
+  let cachedToken = '';
+  let tokenExpiresAtSec = 0;
+
+  function getToken() {
+    const nowSec = Math.floor(nowMs() / 1000);
+    if (!cachedToken || nowSec >= tokenExpiresAtSec - 60) {
+      const ttlSec = 900;
+      cachedToken = createAscJwt({ issuerId, keyId, privateKeyPem, nowSec, ttlSec });
+      tokenExpiresAtSec = nowSec + ttlSec;
+    }
+    return cachedToken;
+  }
+
+  async function request(method, apiPath, body) {
+    const url = apiPath.startsWith('http://') || apiPath.startsWith('https://')
+      ? apiPath
+      : `${normalizedBase}${apiPath.startsWith('/') ? '' : '/'}${apiPath}`;
+    const headers = {
+      Authorization: `Bearer ${getToken()}`,
+      Accept: 'application/json',
+    };
+    let serializedBody;
+    if (body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      serializedBody = JSON.stringify(body);
+    }
+    const response = await fetchImpl(url, {
+      method,
+      headers,
+      body: serializedBody,
+    });
+    const text = await response.text();
+    if (!response.ok) {
+      throw formatAscError(response.status, method, apiPath, text);
+    }
+    if (!text) return null;
+    return JSON.parse(text);
+  }
+
+  return {
+    get: (apiPath) => request('GET', apiPath),
+    post: (apiPath, body) => request('POST', apiPath, body),
+    patch: (apiPath, body) => request('PATCH', apiPath, body),
+    request,
+  };
+}
+
+function findIncluded(included = [], type, id) {
+  if (!id) return null;
+  return included.find((item) => item?.type === type && item?.id === id) ?? null;
+}
+
+function extractBuildParts(response, shortVersion, buildNumber) {
+  const builds = Array.isArray(response?.data) ? response.data : response?.data ? [response.data] : [];
+  const included = Array.isArray(response?.included) ? response.included : [];
+  const targetVersion = buildNumber === undefined || buildNumber === null ? null : String(buildNumber);
+  const targetShort = shortVersion ? String(shortVersion) : null;
+
+  const matched = builds.find((b) => {
+    if (targetVersion !== null && String(b?.attributes?.version ?? '') !== targetVersion) return false;
+    if (!targetShort) return true;
+    const preRef = b?.relationships?.preReleaseVersion?.data;
+    const pre = findIncluded(included, 'preReleaseVersions', preRef?.id);
+    return !pre || String(pre?.attributes?.version ?? '') === targetShort;
+  });
+
+  if (!matched) return null;
+
+  const preRef = matched.relationships?.preReleaseVersion?.data;
+  const detailRef = matched.relationships?.buildBetaDetail?.data;
+  const reviewRef = matched.relationships?.betaAppReviewSubmission?.data;
+  const encRef = matched.relationships?.appEncryptionDeclaration?.data;
+
+  const preReleaseVersion = findIncluded(included, 'preReleaseVersions', preRef?.id);
+  const buildBetaDetail = findIncluded(included, 'buildBetaDetails', detailRef?.id);
+  const betaAppReviewSubmission = findIncluded(included, 'betaAppReviewSubmissions', reviewRef?.id);
+  const appEncryptionDeclaration = findIncluded(included, 'appEncryptionDeclarations', encRef?.id);
+  const betaGroups = included.filter((item) => item?.type === 'betaGroups');
+
+  return {
+    build: matched,
+    preReleaseVersion,
+    buildBetaDetail,
+    betaAppReviewSubmission,
+    appEncryptionDeclaration,
+    betaGroups,
+  };
+}
+
+async function fetchBuildWithIncludes(client, { appId, buildId, shortVersion, buildNumber }) {
+  const include = 'buildBetaDetail,appEncryptionDeclaration,preReleaseVersion,betaAppReviewSubmission,betaGroups';
+  if (buildId) {
+    const resp = await client.get(`/v1/builds/${encodeURIComponent(buildId)}?include=${include}`);
+    return extractBuildParts(resp, shortVersion, buildNumber);
+  }
+  const params = new URLSearchParams({
+    'filter[app]': appId,
+    'filter[version]': String(buildNumber),
+    include,
+    limit: '10',
+  });
+  if (shortVersion) {
+    params.set('filter[preReleaseVersion.version]', String(shortVersion));
+  }
+  const resp = await client.get(`/v1/builds?${params.toString()}`);
+  return extractBuildParts(resp, shortVersion, buildNumber);
+}
+
+async function resolveAttachedGroupIds(client, buildParts) {
+  const ids = new Set();
+  for (const group of buildParts.betaGroups ?? []) {
+    if (group?.id) ids.add(group.id);
+  }
+  const relData = buildParts.build?.relationships?.betaGroups?.data;
+  if (Array.isArray(relData)) {
+    for (const ref of relData) {
+      if (ref?.id) ids.add(ref.id);
+    }
+    return ids;
+  }
+  const refreshed = await fetchBuildWithIncludes(client, { buildId: buildParts.build.id });
+  for (const group of refreshed?.betaGroups ?? []) {
+    if (group?.id) ids.add(group.id);
+  }
+  for (const ref of refreshed?.build?.relationships?.betaGroups?.data ?? []) {
+    if (ref?.id) ids.add(ref.id);
+  }
+  return ids;
+}
+
+async function syncWhatsNew(client, buildId, whatsNew, locale = DEFAULT_LOCALE) {
+  const text = String(whatsNew ?? '').trim();
+  if (!text) return false;
+  const resp = await client.get(`/v1/builds/${encodeURIComponent(buildId)}/betaBuildLocalizations?limit=50`);
+  const existing = (resp?.data ?? []).find((item) => item?.attributes?.locale === locale);
+  if (existing) {
+    if (existing.attributes?.whatsNew === text) return false;
+    await client.patch(`/v1/betaBuildLocalizations/${encodeURIComponent(existing.id)}`, {
+      data: {
+        type: 'betaBuildLocalizations',
+        id: existing.id,
+        attributes: { whatsNew: text },
+      },
+    });
+    return true;
+  }
+  await client.post('/v1/betaBuildLocalizations', {
+    data: {
+      type: 'betaBuildLocalizations',
+      attributes: { locale, whatsNew: text },
+      relationships: {
+        build: {
+          data: { type: 'builds', id: buildId },
+        },
+      },
+    },
+  });
+  return true;
+}
+
+async function ensureCompliance(client, appId, buildParts) {
+  const usesNonExempt = buildParts.build?.attributes?.usesNonExemptEncryption;
+  if (usesNonExempt !== null && usesNonExempt !== undefined) {
+    return false;
+  }
+  const declResp = await client.get(
+    `/v1/appEncryptionDeclarations?filter[app]=${encodeURIComponent(appId)}&limit=50`,
+  );
+  const declarations = declResp?.data ?? [];
+  const candidate = declarations.find((d) => {
+    const state = d?.attributes?.appEncryptionDeclarationState;
+    return state === 'APPROVED' || state === 'EXEMPT' || d?.attributes?.exempt === true;
+  });
+  if (!candidate) {
+    throw new Error(
+      `Build ${buildParts.build.attributes?.version} is missing export compliance (usesNonExemptEncryption=null) and no approved/exempt App Encryption Declaration exists. Ensure ITSAppUsesNonExemptEncryption is set in Info.plist or answer export compliance once in App Store Connect.`,
+    );
+  }
+  await client.post(`/v1/appEncryptionDeclarations/${encodeURIComponent(candidate.id)}/relationships/builds`, {
+    data: [{ type: 'builds', id: buildParts.build.id }],
+  });
+  return true;
+}
+
+function buildStatusSummary({ app, group, parts, attachedToGroup, actions }) {
+  const externalBuildState = parts.buildBetaDetail?.attributes?.externalBuildState ?? null;
+  const betaReviewState = parts.betaAppReviewSubmission?.attributes?.betaReviewState ?? null;
+  const autoNotifyEnabled = parts.buildBetaDetail?.attributes?.autoNotifyEnabled ?? null;
+  return {
+    appId: app.id,
+    appName: app.attributes?.name ?? null,
+    bundleId: app.attributes?.bundleId ?? null,
+    buildId: parts.build.id,
+    shortVersion: parts.preReleaseVersion?.attributes?.version ?? null,
+    buildNumber: parts.build.attributes?.version ?? null,
+    processingState: parts.build.attributes?.processingState ?? null,
+    usesNonExemptEncryption: parts.build.attributes?.usesNonExemptEncryption ?? null,
+    externalGroupId: group.id,
+    externalGroupName: group.attributes?.name ?? null,
+    attachedToExternalGroup: attachedToGroup,
+    autoNotifyEnabled,
+    externalBuildState,
+    betaReviewState,
+    expirationDate: parts.build.attributes?.expirationDate ?? null,
+    actions,
+  };
+}
+
+/**
+ * Poll App Store Connect for a build, inspect or update compliance & localization,
+ * attach it to the target external TestFlight group, enable auto-notify, and
+ * submit for Beta App Review idempotently.
+ */
+export async function distributeBuildToExternalGroup({
+  client,
+  bundleId = DEFAULT_BUNDLE_ID,
+  shortVersion,
+  buildNumber,
+  groupName = DEFAULT_EXTERNAL_GROUP,
+  whatsNew = '',
+  locale = DEFAULT_LOCALE,
+  timeoutMs = 15 * 60 * 1000,
+  pollIntervalMs = 15 * 1000,
+  statusOnly = false,
+  sleepImpl = defaultSleep,
+  nowMs = () => Date.now(),
+  onProgress,
+}) {
+  if (!client) throw new Error('ASC client is required.');
+  if (!buildNumber) throw new Error('buildNumber is required.');
+
+  const appResp = await client.get(`/v1/apps?filter[bundleId]=${encodeURIComponent(bundleId)}&limit=5`);
+  const app = (appResp?.data ?? [])[0];
+  if (!app) {
+    throw new Error(`App not found in App Store Connect for bundleId "${bundleId}".`);
+  }
+
+  const groupsResp = await client.get(`/v1/apps/${encodeURIComponent(app.id)}/betaGroups?limit=200`);
+  const externalGroups = (groupsResp?.data ?? []).filter((g) => g?.attributes?.isInternalGroup === false);
+  const group = externalGroups.find((g) => g?.attributes?.name === groupName);
+  if (!group) {
+    const names = externalGroups.map((g) => g?.attributes?.name).filter(Boolean).join(', ') || 'none';
+    throw new Error(`External TestFlight group "${groupName}" not found (available external groups: ${names}).`);
+  }
+
+  const deadline = nowMs() + Math.max(0, Number(timeoutMs) || 0);
+  let parts = await fetchBuildWithIncludes(client, { appId: app.id, shortVersion, buildNumber });
+
+  if (statusOnly) {
+    if (!parts) {
+      throw new Error(`Build ${shortVersion ? `${shortVersion} ` : ''}(${buildNumber}) not found for ${bundleId}.`);
+    }
+    const attachedIds = await resolveAttachedGroupIds(client, parts);
+    return buildStatusSummary({
+      app,
+      group,
+      parts,
+      attachedToGroup: attachedIds.has(group.id),
+      actions: [],
+    });
+  }
+
+  while (true) {
+    const state = parts?.build?.attributes?.processingState;
+    if (state === 'VALID') break;
+    if (state === 'FAILED' || state === 'INVALID') {
+      throw new Error(`Build ${shortVersion ?? ''} (${buildNumber}) failed App Store Connect processing (${state}).`);
+    }
+    if (nowMs() >= deadline) {
+      throw new Error(
+        `Timed out waiting for build ${shortVersion ?? ''} (${buildNumber}) to finish processing (last state: ${state ?? 'NOT_FOUND'}).`,
+      );
+    }
+    if (typeof onProgress === 'function') {
+      onProgress(`Waiting for App Store Connect build ${shortVersion ?? ''} (${buildNumber}) processing (state: ${state ?? 'PENDING'})...`);
+    }
+    await sleepImpl(pollIntervalMs);
+    parts = await fetchBuildWithIncludes(client, { appId: app.id, shortVersion, buildNumber });
+  }
+
+  const actions = [];
+  if (await ensureCompliance(client, app.id, parts)) {
+    actions.push('linked_export_compliance');
+  }
+  if (await syncWhatsNew(client, parts.build.id, whatsNew, locale)) {
+    actions.push('updated_whats_new');
+  }
+
+  const attachedIds = await resolveAttachedGroupIds(client, parts);
+  if (!attachedIds.has(group.id)) {
+    await client.post(`/v1/betaGroups/${encodeURIComponent(group.id)}/relationships/builds`, {
+      data: [{ type: 'builds', id: parts.build.id }],
+    });
+    actions.push('attached_external_group');
+  }
+
+  let detail = parts.buildBetaDetail;
+  if (!detail) {
+    const detailResp = await client.get(`/v1/builds/${encodeURIComponent(parts.build.id)}/buildBetaDetail`);
+    detail = detailResp?.data ?? null;
+  }
+  if (detail && detail.attributes?.autoNotifyEnabled !== true) {
+    await client.patch(`/v1/buildBetaDetails/${encodeURIComponent(detail.id)}`, {
+      data: {
+        type: 'buildBetaDetails',
+        id: detail.id,
+        attributes: { autoNotifyEnabled: true },
+      },
+    });
+    actions.push('enabled_auto_notify');
+  }
+
+  const refreshedBeforeSubmit = await fetchBuildWithIncludes(client, { buildId: parts.build.id });
+  const currentExtState = refreshedBeforeSubmit?.buildBetaDetail?.attributes?.externalBuildState ?? '';
+  const currentReviewState = refreshedBeforeSubmit?.betaAppReviewSubmission?.attributes?.betaReviewState ?? '';
+  const alreadySubmitted =
+    READY_BETA_EXTERNAL_STATES.has(currentExtState) || SUBMITTED_REVIEW_STATES.has(currentReviewState);
+
+  if (!alreadySubmitted) {
+    if (currentExtState && currentExtState !== 'READY_FOR_BETA_SUBMISSION') {
+      throw new Error(
+        `Build ${shortVersion ?? ''} (${buildNumber}) cannot be submitted to external testing from state ${currentExtState}.`,
+      );
+    }
+    try {
+      await client.post('/v1/betaAppReviewSubmissions', {
+        data: {
+          type: 'betaAppReviewSubmissions',
+          relationships: {
+            build: {
+              data: { type: 'builds', id: parts.build.id },
+            },
+          },
+        },
+      });
+      actions.push('submitted_beta_review');
+    } catch (error) {
+      if (error instanceof AscApiError && error.status === 409) {
+        const afterConflict = await fetchBuildWithIncludes(client, { buildId: parts.build.id });
+        const extAfter = afterConflict?.buildBetaDetail?.attributes?.externalBuildState ?? '';
+        const revAfter = afterConflict?.betaAppReviewSubmission?.attributes?.betaReviewState ?? '';
+        if (!READY_BETA_EXTERNAL_STATES.has(extAfter) && !SUBMITTED_REVIEW_STATES.has(revAfter)) {
+          throw error;
+        }
+        actions.push('already_submitted_beta_review');
+      } else {
+        throw error;
+      }
+    }
+  }
+
+  const finalParts = await fetchBuildWithIncludes(client, { buildId: parts.build.id });
+  const finalGroupIds = await resolveAttachedGroupIds(client, finalParts);
+  return buildStatusSummary({
+    app,
+    group,
+    parts: finalParts,
+    attachedToGroup: finalGroupIds.has(group.id),
+    actions,
+  });
+}

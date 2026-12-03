@@ -36,6 +36,8 @@ targets:
       path: Sources/OPLLink/Info.plist
       properties:
         CFBundleDisplayName: "OPL Link"
+        # Standard third-party crypto (Noise/WebRTC/HPKE), non-France distribution declared exempt in App Store Connect.
+        ITSAppUsesNonExemptEncryption: false
         OPLLinkPushKeychainAccessGroup: "$(AppIdentifierPrefix)com.onepersonlab.link.shared"
         NSCameraUsageDescription: 用于扫描电脑 OPL App 生成的一次性配对二维码。
         NSLocalNetworkUsageDescription: 在你明确连接电脑时访问本地 OPL App。
