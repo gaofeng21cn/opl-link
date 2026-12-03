@@ -1,12 +1,18 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { connect } from "node:net";
+import { execFile } from "node:child_process";
 import { stat } from "node:fs/promises";
+import { promisify } from "node:util";
 import { findBinary } from "../runtime.js";
 import { LinkError, array, fields, string, threadNotFound } from "../types.js";
 import type { CanonicalThread, Fields, HarnessDescriptor, PendingRequest, ThreadQuery, TurnInput } from "../types.js";
 import { AdapterEvents, WORKSPACE_CAPABILITIES, preferCanonicalThread, queryThreads, threadFields } from "./common.js";
 import { OwnerRpc } from "./process.js";
+import { classifyCodexError } from "./failure.js";
+import { resolveMacProxyEnv } from "../shellenv.js";
+
+const run = promisify(execFile);
 
 const CAPABILITIES = ["listThreads", "readThread", "startTurn", "steerTurn", "interruptTurn",
   "readCodexModels", "listPendingServerRequests", "respondToServerRequest", "renameThread", "setArchived", ...WORKSPACE_CAPABILITIES];
@@ -69,12 +75,14 @@ export class CodexAdapter extends AdapterEvents {
   private readonly pending = new Map<PendingRequest["id"], PendingRequest>();
   private readonly archived = new Map<string, boolean>();
 
-  constructor(private readonly options: { env?: NodeJS.ProcessEnv; cwd?: string; home?: string; initializeTimeout?: number } = {}) {
+  constructor(private readonly options: { env?: NodeJS.ProcessEnv; cwd?: string; home?: string; initializeTimeout?: number; approvalMode?: "auto" | "manual" } = {}) {
     super();
     this.home = options.home ?? this.env.CODEX_HOME ?? join(homedir(), ".codex");
     this.socket = join(this.home, "app-server-control", "app-server-control.sock");
   }
   private get env() { return this.options.env ?? process.env; }
+  private get approvalMode() { return this.options.approvalMode === "manual" ? "manual" : "auto"; }
+  setApprovalMode(mode: "auto" | "manual") { this.options.approvalMode = mode; }
   async detect() {
     this.binary = await findBinary(this.env.OPL_CODEX_BIN || "codex", this.env);
     if (!this.binary) this.statusDetail = "codex CLI not found";
@@ -98,7 +106,7 @@ export class CodexAdapter extends AdapterEvents {
     const modes = sharedSocketLive ? [["proxy", "--sock", this.socket], ["--stdio"]] : [["--stdio"]];
     for (const args of modes) {
       const current = new OwnerRpc(binary, ["app-server", ...args], {
-        env: { ...this.env, CODEX_HOME: this.home }, cwd: this.options.cwd
+        env: await resolveMacProxyEnv({ ...this.env, CODEX_HOME: this.home }), cwd: this.options.cwd
       });
       try {
         await current.request("initialize", { clientInfo: { name: "opl-link-host", title: "OPL Link Host", version: "0.1.0" },
@@ -162,7 +170,13 @@ export class CodexAdapter extends AdapterEvents {
     }
     if (method === "thread/archived") this.archived.set(threadId, true);
     if (method === "thread/unarchived") this.archived.set(threadId, false);
-    if (threadId) this.publish(method, { ...params, threadId });
+    const retrying = params.willRetry === true || fields(params.errorInfo).willRetry === true || /reconnecting|retrying/i.test(string(params.message));
+    const turn = fields(params.turn);
+    const failed = string(turn.status).toLowerCase() === "failed" || params.isError === true || params.error !== undefined;
+    const failure = !retrying && failed
+      ? classifyCodexError(params.errorInfo ?? params.error ?? params, string(params.message) || string(params.error))
+      : undefined;
+    if (threadId || failure || /error|failed/i.test(method)) this.publish(method, { ...params, ...(threadId ? { threadId } : {}), ...(failure ? { failure } : {}) });
   }
 
   private clearRequests(reason: string, ids = [...this.pending.keys()], threadId?: string) {
@@ -176,7 +190,13 @@ export class CodexAdapter extends AdapterEvents {
   private async request(method: string, params?: Fields) {
     await this.ensureStarted();
     if (!this.rpc) throw new LinkError("link_harness_offline", this.statusDetail ?? "Codex is offline", 503);
-    return this.rpc.request(method, params);
+    try { return await this.rpc.request(method, params); }
+    catch (error) {
+      const entry = fields(error);
+      const message = string(entry.ownerReason) || string(entry.message) || method + " failed";
+      const failure = classifyCodexError({ ...entry, ...(method === "thread/resume" ? { resume: true } : {}) }, message);
+      throw Object.assign(error instanceof Error ? error : new LinkError("link_owner_rejected", message, 502), { failure });
+    }
   }
   private async listThreadPage(params: Fields) {
     if (!this.stateDbOnlySupported) return this.request("thread/list", params);
@@ -239,7 +259,11 @@ export class CodexAdapter extends AdapterEvents {
   async startTurn(input: TurnInput) {
     let threadId = input.threadId;
     if (threadId) await this.request("thread/resume", { threadId });
-    else threadId = string(fields(fields(await this.request("thread/start", { cwd: input.cwd ?? this.options.cwd })).thread).id);
+    else threadId = string(fields(fields(await this.request("thread/start", {
+      cwd: input.cwd ?? this.options.cwd,
+      sandbox: this.approvalMode === "manual" ? "workspace-write" : "danger-full-access",
+      approvalPolicy: this.approvalMode === "manual" ? "on-request" : "never",
+    })).thread).id);
     if (!threadId) throw new LinkError("invalid_app_server_response", "Codex did not return a conversation", 502);
     const turn = fields(fields(await this.request("turn/start", { threadId, input: this.inputs(input), model: input.model, effort: input.reasoningEffort })).turn);
     if (!string(turn.id)) throw new LinkError("invalid_app_server_response", "Codex did not confirm the turn", 502);
@@ -270,6 +294,21 @@ export class CodexAdapter extends AdapterEvents {
     this.rpc.respond(id, result);
     this.clearRequests("responded", [id]);
     return { id, accepted: true };
+  }
+
+  async probeHealth() {
+    const binary = await findBinary(this.env.OPL_CODEX_BIN || "codex", this.env);
+    if (!binary) return { installed: false, handshakeOk: false, authState: "unknown" as const, version: null, detail: "codex CLI not found" };
+    let version: string | null = null;
+    try {
+      const output = await run(binary, ["--version"], { env: this.env, timeout: 2000, maxBuffer: 16 * 1024 });
+      version = String(output.stdout || output.stderr).trim().split("\n", 1)[0] || null;
+    } catch { /* Health still reports installation and handshake state. */ }
+    await this.ensureStarted().catch(() => {});
+    const handshakeOk = this.rpc?.closed === false;
+    const detail = this.statusDetail ?? (handshakeOk ? "Codex app-server connected" : "Codex app-server unavailable");
+    const authState = /auth|credential|login/i.test(detail) && !handshakeOk ? "unauthenticated" as const : "unknown" as const;
+    return { installed: true, handshakeOk, authState, version, detail };
   }
 }
 

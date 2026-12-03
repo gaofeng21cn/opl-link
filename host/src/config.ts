@@ -13,6 +13,7 @@ export interface HostConfig {
   enabledHarnesses: string[];
   relayOrigin: string;
   singleIconCooperation: boolean;
+  approvalMode: "auto" | "manual";
   accountEmail?: string;
 }
 
@@ -21,7 +22,8 @@ export const DEFAULT_HOST_CONFIG = Object.freeze({
   remoteEnabled: true,
   enabledHarnesses: Object.freeze([...HOST_HARNESS_IDS]),
   relayOrigin: LINK_SERVICE_ORIGIN,
-  singleIconCooperation: true
+  singleIconCooperation: true,
+  approvalMode: "auto" as const,
 });
 
 function maskedEmail(value: unknown) {
@@ -38,6 +40,7 @@ export function normalizeHostConfig(raw: unknown): HostConfig {
     try { origin = relayOrigin(value.relayOrigin); } catch { /* Use the default origin. */ }
   }
   const accountEmail = maskedEmail(value.accountEmail);
+  const approvalMode = value.approvalMode === "manual" || value.approvalMode === "auto" ? value.approvalMode : DEFAULT_HOST_CONFIG.approvalMode;
   const configuredIds = value.enabledHarnesses;
   const enabledHarnesses = Array.isArray(configuredIds)
     ? [...new Set(configuredIds.filter(id => (HOST_HARNESS_IDS as readonly unknown[]).includes(id)))] as string[]
@@ -46,6 +49,7 @@ export function normalizeHostConfig(raw: unknown): HostConfig {
     schema: SCHEMA, relayOrigin: origin, enabledHarnesses,
     remoteEnabled: typeof value.remoteEnabled === "boolean" ? value.remoteEnabled : DEFAULT_HOST_CONFIG.remoteEnabled,
     singleIconCooperation: typeof value.singleIconCooperation === "boolean" ? value.singleIconCooperation : DEFAULT_HOST_CONFIG.singleIconCooperation,
+    approvalMode,
     ...(accountEmail ? { accountEmail } : {})
   };
 }

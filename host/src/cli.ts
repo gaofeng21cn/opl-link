@@ -21,6 +21,8 @@ import { MultiHarnessRouter } from "./router.js";
 import { errorCode, findOplBinary } from "./runtime.js";
 import { manageService, normalizeServicePath, stableNodeExecutable, type ServiceAction, type ServiceOptions } from "./service-manager.js";
 import { fields, LinkError, required, string, type Fields } from "./types.js";
+import { resolveMacProxyEnv } from "./shellenv.js";
+import { startPowerGuard } from "./power.js";
 
 const HARNESS_IDS: readonly string[] = HOST_HARNESS_IDS;
 const SERVICE_ACTIONS = ["install", "uninstall", "start", "stop", "restart", "status"];
@@ -32,7 +34,8 @@ const isOffline = (error: unknown) => ["ENOENT", "ECONNREFUSED"].includes(errorC
 const help = [
   "Usage: opl-link-host <command> [options]",
   "",
-  "  start [--data-dir PATH] [--harnesses IDS] [--relay ORIGIN] [--local-only] [--direct-port PORT]",
+  "  start [--data-dir PATH] [--harnesses IDS] [--relay ORIGIN] [--approval-mode auto|manual] [--local-only] [--direct-port PORT]",
+  "  doctor [--data-dir PATH] [--json]",
   "  status [--data-dir PATH] [--json] [--live]",
   "  pair [--data-dir PATH] [--json]",
   "  devices [--data-dir PATH] [--json]",
@@ -50,12 +53,12 @@ function chooseHarnesses(value: string) {
   if (ids.some(id => !HARNESS_IDS.includes(id))) throw new LinkError("invalid_link_harness", "Choose supported Harness IDs");
   return [...new Set(ids)];
 }
-function makeHarnesses(ids: string[], cwd: string, dataDir?: string) {
+function makeHarnesses(ids: string[], cwd: string, dataDir?: string, options: { env?: NodeJS.ProcessEnv; approvalMode?: "auto" | "manual" } = {}) {
   return ids.map(id => {
-    if (id === "codex") return new CodexAdapter({ cwd });
-    if (id === "antigravity-cli") return new AntigravityCliAdapter({ cwd, dataDir });
+    if (id === "codex") return new CodexAdapter({ cwd, env: options.env, approvalMode: options.approvalMode });
+    if (id === "antigravity-cli") return new AntigravityCliAdapter({ cwd, dataDir, env: options.env });
     if (id === "antigravity-desktop") return new AntigravityDesktopAdapter({ dataDir });
-    return new DshAdapter({ cwd, dataDir });
+    return new DshAdapter({ cwd, dataDir, env: options.env });
   });
 }
 async function detectedHarnesses(adapters: ReturnType<typeof makeHarnesses>, router: MultiHarnessRouter, offline = false) {
@@ -177,7 +180,9 @@ async function start(config: Config) {
   const buildInfo = await readBuildInfo();
   const cwd = process.cwd();
   let settings = { ...config.saved, ...config.overrides };
-  const adapters = makeHarnesses([...HARNESS_IDS], cwd, config.directory);
+  const shellEnv = await resolveMacProxyEnv();
+  const powerGuard = await startPowerGuard();
+  const adapters = makeHarnesses([...HARNESS_IDS], cwd, config.directory, { env: shellEnv, approvalMode: settings.approvalMode });
   const router = new MultiHarnessRouter(adapters, cwd, settings.enabledHarnesses);
   const hostName = process.env.OPL_LINK_HOST_NAME || hostname();
   let menuBarState: MenuBarState | undefined;
@@ -216,6 +221,7 @@ async function start(config: Config) {
   async function updateSettings(patch: Partial<HostConfig>) {
     config.saved = await saveHostConfig(config.directory, { ...config.saved, ...patch });
     settings = normalizeHostConfig({ ...settings, ...patch });
+    if (patch.approvalMode !== undefined) adapters.find(adapter => adapter instanceof CodexAdapter)?.setApprovalMode(patch.approvalMode);
   }
   function mutate(work: () => Promise<unknown>) {
     const result = mutations.then(() => {
@@ -299,7 +305,10 @@ async function start(config: Config) {
         case "setPreferences": return mutate(async () => {
           const value = request.singleIconCooperation;
           if (value !== undefined && typeof value !== "boolean") throw new LinkError("invalid_link_request", "singleIconCooperation is invalid");
+          const approvalMode = request.approvalMode;
+          if (approvalMode !== undefined && approvalMode !== "auto" && approvalMode !== "manual") throw new LinkError("invalid_link_request", "approvalMode is invalid");
           if (value !== undefined) await updateSettings({ singleIconCooperation: value });
+          if (approvalMode !== undefined) await updateSettings({ approvalMode });
           return { config: settings };
         });
         case "authorizeAccount": return mutate(() => authorizeAccount(request));
@@ -388,7 +397,7 @@ async function start(config: Config) {
     stopping = true;
     process.off("SIGTERM", signal);
     process.off("SIGINT", signal);
-    const results = await Promise.allSettled([control?.close(), direct?.close(), companion?.close(), internet?.close(), router.stop()]);
+    const results = await Promise.allSettled([control?.close(), direct?.close(), companion?.close(), internet?.close(), router.stop(), powerGuard.stop()]);
     const failure = results.find(result => result.status === "rejected");
     if (failure?.status === "rejected") throw failure.reason;
   }
@@ -434,11 +443,79 @@ async function status(config: Config, live: boolean) {
   pairedDevices: devices.length, devices, harnesses };
 }
 
+async function probeRelay(origin: string, enabled: boolean) {
+  if (!enabled) return { reachable: false, detail: "Remote relay disabled" };
+  try {
+    const response = await fetch(new URL("/healthz", origin), { method: "GET", redirect: "manual", signal: AbortSignal.timeout(1500) });
+    return { reachable: response.ok, status: response.status, detail: response.ok ? "Relay reachable" : "Relay returned HTTP " + response.status };
+  } catch (error) {
+    return { reachable: false, detail: error instanceof Error ? error.message : "Relay unreachable" };
+  }
+}
+
+async function doctor(config: Config) {
+  const settings = normalizeHostConfig({ ...config.saved, ...config.overrides });
+  const issues: string[] = [];
+  const directoryInfo = await lstat(config.directory).catch(() => undefined);
+  const dataDir = {
+    path: config.directory,
+    exists: Boolean(directoryInfo),
+    permissions: directoryInfo ? (directoryInfo.mode & 0o777).toString(8).padStart(3, "0") : null,
+    ownerOnly: Boolean(directoryInfo?.isDirectory() && (directoryInfo.mode & 0o777) === 0o700),
+  };
+  if (!dataDir.exists) issues.push("Host data directory does not exist");
+  else if (!directoryInfo?.isDirectory() || !dataDir.ownerOnly) issues.push("Host data directory must be an owner-only 0700 directory");
+
+  const credentialInfo = await lstat(join(config.directory, CREDENTIAL_FILE)).catch(() => undefined);
+  const account = { ...(await offlineAccountStatus(config.directory)), credentialPrivate: Boolean(credentialInfo?.isFile() && (credentialInfo.mode & 0o777) === 0o600) };
+  const remoteEnabled = !config.localOnly && settings.remoteEnabled;
+  const relay = { origin: settings.relayOrigin, enabled: remoteEnabled, credentialsPresent: account.credentialFilePresent,
+    ...(await probeRelay(settings.relayOrigin, remoteEnabled)) };
+  if (remoteEnabled && !account.credentialFilePresent) issues.push("Relay credentials are missing");
+  if (account.credentialFilePresent && !account.credentialPrivate) issues.push("Relay credentials must be stored in a private 0600 file");
+  if (remoteEnabled && relay.reachable === false && account.credentialFilePresent) issues.push("Relay is unreachable");
+
+  const service = await serviceSummary(config.service);
+  let hostRunning = false;
+  try { hostRunning = Boolean(fields(await invokeControl(config.directory, { command: "status" })).running); } catch { /* Host may be stopped. */ }
+  const serviceFile = string(fields(service).file) || undefined;
+  const serviceMatches = service.installed && serviceFile
+    ? (await readFile(serviceFile, "utf8").catch(() => "")).includes(config.directory)
+    : false;
+  const splitBrain = serviceMatches && Boolean(service.active) !== hostRunning;
+  if (splitBrain) issues.push("Service state and running Host state disagree");
+
+  const shellEnv = await resolveMacProxyEnv();
+  const proxy = process.platform === "darwin"
+    ? { detected: Boolean(shellEnv.HTTP_PROXY || shellEnv.HTTPS_PROXY || shellEnv.ALL_PROXY), disabled: process.env.OPL_LINK_DISABLE_SCUTIL_PROXY === "1" }
+    : { detected: false, disabled: true, detail: "macOS proxy detection not applicable" };
+  const adapters = makeHarnesses([...HARNESS_IDS], process.cwd(), config.directory, { env: shellEnv, approvalMode: settings.approvalMode });
+  const enabled = new Set(settings.enabledHarnesses);
+  const harnesses = await Promise.all(adapters.map(async adapter => {
+    const descriptor = adapter.descriptor();
+    if (!enabled.has(descriptor.id)) return { id: descriptor.id, installed: false, handshakeOk: false, authState: "disabled", remediation: "Enable this Harness in Host settings" };
+    if (adapter instanceof CodexAdapter) {
+      const health = await adapter.probeHealth();
+      const remediation = health.installed && health.handshakeOk ? null : health.detail;
+      if (!health.installed || !health.handshakeOk) issues.push(`${descriptor.id}: ${health.detail}`);
+      return { id: descriptor.id, ...health, remediation };
+    }
+    const detected: Fields = await (adapter as unknown as { detect(): Promise<Fields> }).detect().catch(() => ({} as Fields));
+    const installed = Boolean(detected.binary || detected.found || detected.home);
+    const handshakeOk = Boolean(adapter.descriptor().online);
+    const remediation = installed && handshakeOk ? null : (string(detected.statusDetail) || descriptor.statusDetail || "Install or start this Harness");
+    if (!installed || !handshakeOk) issues.push(`${descriptor.id}: ${remediation}`);
+    return { id: descriptor.id, installed, handshakeOk, authState: "unknown", version: null, detail: remediation, remediation };
+  }));
+  await Promise.allSettled(adapters.map(adapter => adapter.stop()));
+  return { healthy: issues.length === 0, issues, dataDir, account, relay, service: { ...service, hostRunning, splitBrain }, proxy, harnesses };
+}
+
 export async function main(args = process.argv.slice(2)) {
   const { values, positionals } = parseArgs({ args, allowPositionals: true, options: {
     help: { type: "boolean", short: "h" }, json: { type: "boolean" }, live: { type: "boolean" },
     "data-dir": { type: "string" }, harnesses: { type: "string" }, relay: { type: "string" },
-    "local-only": { type: "boolean" }, "direct-port": { type: "string" }
+    "local-only": { type: "boolean" }, "direct-port": { type: "string" }, "approval-mode": { type: "string" }
   } });
   const [command, argument, ...extra] = positionals;
   if (!command || command === "help" || values.help) { console.log(help); return; }
@@ -448,10 +525,14 @@ export async function main(args = process.argv.slice(2)) {
   const port = portNumber(values["direct-port"]);
   const enabledHarnesses = values.harnesses === undefined ? undefined : chooseHarnesses(values.harnesses);
   const origin = values.relay === undefined ? undefined : relayOrigin(values.relay);
-  const overrides = { ...(enabledHarnesses ? { enabledHarnesses } : {}), ...(origin ? { relayOrigin: origin } : {}) };
+  const approvalValue = values["approval-mode"] === undefined ? undefined : String(values["approval-mode"]);
+  if (approvalValue !== undefined && approvalValue !== "auto" && approvalValue !== "manual") throw new LinkError("invalid_link_cli", "Choose approval mode auto or manual");
+  const approvalMode: "auto" | "manual" | undefined = approvalValue as "auto" | "manual" | undefined;
+  const overrides = { ...(enabledHarnesses ? { enabledHarnesses } : {}), ...(origin ? { relayOrigin: origin } : {}), ...(approvalMode ? { approvalMode } : {}) };
   const service: ServiceOptions = { node: stableNodeExecutable(process.execPath), cli: fileURLToPath(import.meta.url), dataDir: directory,
     cwd: process.cwd(), path: normalizeServicePath(process.env.PATH), args: [
       ...(enabledHarnesses ? ["--harnesses", enabledHarnesses.join(",")] : []), ...(origin ? ["--relay", origin] : []),
+      ...(approvalMode ? ["--approval-mode", approvalMode] : []),
       ...(localOnly ? ["--local-only"] : []), ...(port === undefined ? [] : ["--direct-port", String(port)])
     ] };
   const json = (value: unknown) => console.log(JSON.stringify(value, null, 2));
@@ -461,6 +542,16 @@ export async function main(args = process.argv.slice(2)) {
   });
   switch (command) {
     case "start": await start({ directory, saved: await loadHostConfig(directory), overrides, localOnly, port, service }); return;
+    case "doctor": {
+      const result = await doctor({ directory, saved: await loadHostConfig(directory), overrides, localOnly, port, service });
+      if (values.json) json(result);
+      else {
+        console.log("OPL Link Host doctor " + (result.healthy ? "healthy" : "action required"));
+        for (const issue of result.issues) console.log("- " + issue);
+      }
+      process.exitCode = result.healthy ? 0 : 1;
+      return;
+    }
     case "status": {
       const result = fields(await status({ directory, saved: await loadHostConfig(directory), overrides, localOnly, port, service }, Boolean(values.live)));
       if (values.json) json(result);
