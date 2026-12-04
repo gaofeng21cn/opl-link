@@ -80,7 +80,7 @@ export class LinkUploads {
   }
   create(deviceId: string, payload: Fields, scope: UploadScope) {
     return this.serial(async () => {
-      if (Object.keys(payload).some(key => !["requestId", "harnessId", "threadId", "cwd", "name", "mimeType", "size", "sha256"].includes(key))) throw invalidUpload();
+      if (Object.keys(payload).some(key => !["requestId", "harnessId", "threadId", "forkFromThreadId", "cwd", "name", "mimeType", "size", "sha256"].includes(key))) throw invalidUpload();
       const requestId = required(payload.requestId, "requestId", 128);
       if (!/^[A-Za-z0-9_-]{16,128}$/.test(requestId)) throw invalidUpload();
       const filename = name(payload.name);

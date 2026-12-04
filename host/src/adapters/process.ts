@@ -48,8 +48,10 @@ function parsePs(output: string): DescendantProcess[] {
 /** List live descendants on macOS and Linux. */
 export async function sampleDescendants(rootPid: number): Promise<DescendantProcess[]> {
   if (process.platform === "win32" || !Number.isInteger(rootPid) || rootPid < 1) return [];
-  const output = await run("ps", ["-eo", "pid=,ppid=,lstart=,command="], { timeout: 1000, maxBuffer: 2 * 1024 * 1024 })
-    .then(value => value.stdout).catch(() => "");
+  const output = await Promise.resolve()
+    .then(() => run("ps", ["-eo", "pid=,ppid=,lstart=,command="], { timeout: 1000, maxBuffer: 2 * 1024 * 1024 }))
+    .then(value => value.stdout)
+    .catch(() => "");
   const rows = parsePs(output);
   const byParent = new Map<number, DescendantProcess[]>();
   for (const row of rows) {

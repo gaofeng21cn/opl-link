@@ -6,7 +6,7 @@ struct AccountSignInCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let _ = store.pending2FAToken {
+            if store.pending2FAToken != nil {
                 Text("输入双重认证（2FA）验证码")
                     .font(.caption.weight(.medium))
                 TextField("6 位验证码", text: $store.totpCodeInput)
@@ -17,7 +17,6 @@ struct AccountSignInCard: View {
                         store.submitSignIn()
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(MacLinkTheme.accent)
                     .controlSize(.small)
                     .disabled(store.isMutating)
 
@@ -30,7 +29,7 @@ struct AccountSignInCard: View {
             } else {
                 Text("登录 OPL 账号后，登录同一账号的手机即可自动发现这台电脑。")
                     .font(.caption)
-                    .foregroundStyle(MacLinkTheme.muted)
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
                 TextField("邮箱", text: $store.emailInput)
@@ -46,7 +45,6 @@ struct AccountSignInCard: View {
                         store.submitSignIn()
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(MacLinkTheme.accent)
                     .controlSize(.small)
                     .disabled(store.isMutating)
 
@@ -66,7 +64,7 @@ struct AccountSignInCard: View {
             }
         }
         .padding(10)
-        .background(MacLinkTheme.inset, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }
 #endif

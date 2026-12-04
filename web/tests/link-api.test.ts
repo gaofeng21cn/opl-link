@@ -339,3 +339,61 @@ test("LinkAPI re-claims once on Host 401 and stops openEvents cleanly on fatal S
   assert.equal(sessionErrors.length, 1);
   assert.ok(base64(utf8("x")).length > 0 && HostError.name === "HostError");
 });
+
+test("LinkAPI supports releaseThread, forkThread, and maps 409 link_thread_locked conflicts", async () => {
+  const invoked: Array<{ method: string; payload: Record<string, unknown> }> = [];
+  let failLocked = true;
+  const api = new LinkAPI({
+    transportMode: "relay",
+    epoch: 1,
+    connect: async () => 1,
+    httpOpen: async req => {
+      const body = JSON.parse(decodeUTF8(req.body!));
+      invoked.push({ method: body.method, payload: body.payload });
+      if (body.method === "startTurn" && body.payload.threadId === "locked-1" && failLocked) {
+        return { status: 409, headers: {} };
+      }
+      return { status: 200, headers: {} };
+    },
+    httpRead: async () => {
+      const last = invoked.at(-1)!;
+      if (last.method === "startTurn" && last.payload.threadId === "locked-1" && failLocked) {
+        return {
+          data: utf8(JSON.stringify({
+            error: { code: "link_thread_locked", message: "当前对话正在被桌面端或其他客户端占用" },
+          })),
+          done: true,
+        };
+      }
+      if (last.method === "releaseThread") {
+        return { data: utf8(JSON.stringify({ result: { released: ["locked-1"] } })), done: true };
+      }
+      return {
+        data: utf8(JSON.stringify({ result: { accepted: true, threadId: "forked-2", turnId: "turn-2" } })),
+        done: true,
+      };
+    },
+    httpClose: async () => {},
+    close() {},
+  });
+
+  await assert.rejects(
+    () => api.startTurn("locked-1", { prompt: "hello", harnessId: "codex" }),
+    (err: unknown) => err instanceof HostError && err.status === 409 && err.code === "link_thread_locked",
+  );
+
+  const forked = await api.forkThread("locked-1", { prompt: "hello", harnessId: "codex" });
+  assert.equal(forked.threadId, "forked-2");
+  assert.deepEqual(invoked[1], {
+    method: "startTurn",
+    payload: { forkFromThreadId: "locked-1", prompt: "hello", harnessId: "codex" },
+  });
+
+  failLocked = false;
+  const released = await api.releaseThread("locked-1", "codex");
+  assert.deepEqual(released.released, ["locked-1"]);
+  assert.deepEqual(invoked[2], {
+    method: "releaseThread",
+    payload: { threadId: "locked-1", harnessId: "codex" },
+  });
+});

@@ -14,7 +14,7 @@ struct MenuBarPanelView: View {
                 Divider()
                 OPLMenuBarErrorBanner(
                     message: error,
-                    tint: MacLinkTheme.attention,
+                    tint: .orange,
                     onDismiss: { store.errorMessage = nil }
                 )
             }
@@ -45,7 +45,7 @@ struct MenuBarPanelView: View {
             title: store.computerName,
             subtitle: MenuBarStatusLogic.statusSummary(status: store.status, isStarting: store.isStartingHost),
             statusColor: headerStatusColor,
-            subtitleColor: store.visualMode == .linkAttention ? MacLinkTheme.attention : .secondary
+            subtitleColor: store.visualMode == .linkAttention ? .orange : .secondary
         ) {
             Image(nsImage: MenuBarIconRenderer.render(mode: store.visualMode))
                 .resizable()
@@ -70,7 +70,7 @@ struct MenuBarPanelView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: "macwindow")
-                    .foregroundStyle(MacLinkTheme.accent)
+                    .foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("One Person Lab 正在运行")
                         .font(.subheadline.weight(.semibold))
@@ -113,7 +113,6 @@ struct MenuBarPanelView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(MacLinkTheme.accent)
                 .controlSize(.small)
 
                 Button {
@@ -139,7 +138,7 @@ struct MenuBarPanelView: View {
                                     HStack(spacing: 6) {
                                         Image(systemName: thread.status == "running" ? "circle.dotted" : "bubble.left")
                                             .font(.caption2)
-                                            .foregroundStyle(MacLinkTheme.accent)
+                                            .foregroundStyle(thread.status == "running" ? Color.accentColor : .secondary)
                                         Text(thread.displayTitle)
                                             .font(.caption)
                                             .lineLimit(1)
@@ -172,13 +171,12 @@ struct MenuBarPanelView: View {
         let account = store.status?.account
         let relayStatus = store.status?.relay.status ?? "stopped"
         let needsAuth = relayStatus == "account_required" || (account?.signedIn == false && (store.status?.pairedDevices ?? 0) == 0)
-        let highlight = relayStatus == "account_required" && (store.status?.remoteEnabled ?? false)
 
         VStack(alignment: .leading, spacing: 10) {
             if account?.signedIn == true && !store.showSignInForm {
                 HStack(spacing: 8) {
                     Image(systemName: "person.crop.circle")
-                        .foregroundStyle(MacLinkTheme.accent)
+                        .foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(account?.email ?? "OPL 账号已授权")
                             .font(.subheadline.weight(.medium))
@@ -225,7 +223,6 @@ struct MenuBarPanelView: View {
                             Task { await store.bootDaemon() }
                         }
                         .buttonStyle(.borderedProminent)
-                        .tint(MacLinkTheme.accent)
                         .controlSize(.small)
                     }
                 }
@@ -244,7 +241,6 @@ struct MenuBarPanelView: View {
                                 store.reuseOplAccount()
                             }
                             .buttonStyle(.borderedProminent)
-                            .tint(MacLinkTheme.accent)
                             .controlSize(.small)
                             .disabled(store.isMutating)
                         }
@@ -267,7 +263,6 @@ struct MenuBarPanelView: View {
             }
         }
         .padding(OPLMenuBarStyle.sectionPadding)
-        .background(highlight ? MacLinkTheme.attentionSurface : Color.clear)
     }
 
     private var harnessesSection: some View {
@@ -309,7 +304,7 @@ struct MenuBarPanelView: View {
                                 }
                                 Text(item.statusLabel)
                                     .font(.caption2)
-                                    .foregroundStyle(item.online ? MacLinkTheme.accent : .secondary)
+                                    .foregroundStyle(.secondary)
                                     .lineLimit(1)
                             }
                             Spacer()
@@ -369,7 +364,6 @@ struct MenuBarPanelView: View {
                     Label(store.pairing == nil ? "配对二维码" : "关闭码", systemImage: "qrcode")
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(MacLinkTheme.accent)
                 .controlSize(.small)
                 .disabled(store.isMutating || store.status?.remoteEnabled != true || store.status?.relay.status != "ready")
             }
@@ -409,15 +403,18 @@ struct MenuBarPanelView: View {
             ForEach(sorted) { device in
                 let isWeb = device.name.localizedCaseInsensitiveContains("web")
                 HStack(spacing: 8) {
+                    Circle()
+                        .fill(device.isConnected ? Color.green : Color.secondary.opacity(0.5))
+                        .frame(width: 6, height: 6)
                     Image(systemName: isWeb ? "globe" : "iphone")
-                        .foregroundStyle(device.isConnected ? MacLinkTheme.accent : .secondary)
+                        .foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(device.name)
                             .font(.caption.weight(.medium))
                             .lineLimit(1)
                         Text(device.isConnected ? "在线" : "上次连接：" + Self.relativeDate(device.lastSeenAt))
                             .font(.caption2)
-                            .foregroundStyle(device.isConnected ? MacLinkTheme.accent : .secondary)
+                            .foregroundStyle(.secondary)
                     }
                     Spacer()
                     Button(device.isConnected ? "断开" : "移除") {
@@ -487,7 +484,7 @@ struct MenuBarPanelView: View {
         case .linkOnlyReady, .appAndLinkActive:
             return .green
         case .linkConnecting:
-            return .blue
+            return .accentColor
         case .linkPaused, .appActiveLinkPaused:
             return .secondary
         case .linkAttention:
@@ -498,7 +495,7 @@ struct MenuBarPanelView: View {
     private func relayStatusColor(_ status: String) -> Color {
         switch status {
         case "ready": return .green
-        case "connecting", "reconnecting": return .blue
+        case "connecting", "reconnecting": return .accentColor
         case "disabled": return .secondary
         default: return .orange
         }

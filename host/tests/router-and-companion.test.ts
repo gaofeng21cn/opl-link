@@ -421,3 +421,55 @@ test("event stream assigns seq, resumes from the ring, coalesces partial drafts,
   await loop.call({ op: "close", id: replayID });
 });
 
+test("companion tracks active event streams, routes releaseThread, and stages attachments for forkFromThreadId", async t => {
+  const cwd = await temporary(t);
+  const dataDir = join(cwd, "data");
+  await mkdir(dataDir, { mode: 0o700 });
+  const counts: number[] = [];
+  const released: Array<string | undefined> = [];
+  const codex = Object.assign(new Harness("codex", [thread("locked-thread", cwd)]), {
+    setActiveClientCount(count: number) { counts.push(count); },
+    async releaseThread(threadId?: string) { released.push(threadId); return { released: [threadId ?? "all"] }; },
+  });
+  const router = new MultiHarnessRouter([codex], cwd);
+  const companion = await createLinkCompanion({ hostCore: router, dataDir, internet, hostName: "fixture" });
+  const loop = new LinkLoopback({ context: peer, handle: (...args) => companion.handle(...args) });
+  t.after(async () => { loop.closeAll(); await companion.close(); });
+
+  const token = (await http(loop, "POST", "/account/claim", { deviceName: "Test phone" })).json.token;
+  const bootstrap = await http(loop, "GET", "/bootstrap", undefined, token);
+  assert.ok(bootstrap.json.capabilities.includes("releaseThread"));
+  assert.ok(bootstrap.json.capabilities.includes("forkThread"));
+
+  const eventId = randomUUID();
+  await loop.call({ op: "http.open", id: eventId, port: LINK_VIRTUAL_PORT, method: "GET",
+    path: "/api/link/events", headers: [["authorization", "Bearer " + token], ["accept", "text/event-stream"]] });
+  await loop.call({ op: "http.read", id: eventId });
+  assert.deepEqual(counts, [0, 1]);
+
+  const rel = await http(loop, "POST", "/invoke", { method: "releaseThread", payload: { threadId: "locked-thread" } }, token);
+  assert.equal(rel.status, 200);
+  assert.deepEqual(released, ["locked-thread"]);
+
+  const bytes = Buffer.from("fork attachment");
+  const upload = await http(loop, "POST", "/uploads", {
+    requestId: randomUUID(), threadId: "locked-thread", name: "note.txt", mimeType: "text/plain",
+    size: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex"),
+  }, token);
+  assert.equal((await http(loop, "PUT", "/uploads/" + upload.json.id, { offset: 0, base64: bytes.toString("base64") }, token)).json.status, "complete");
+
+  const forked = await http(loop, "POST", "/invoke", {
+    method: "startTurn",
+    requestId: randomUUID(),
+    payload: { forkFromThreadId: "locked-thread", prompt: "continue on branch", attachments: [{ uploadId: upload.json.id }] },
+  }, token);
+  assert.equal(forked.status, 200);
+  assert.equal(codex.lastInput?.forkFromThreadId, "locked-thread");
+  assert.equal(await readFile(codex.lastInput?.inputs[0].path, "utf8"), "fork attachment");
+
+  await loop.call({ op: "close", id: eventId });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(counts, [0, 1, 0]);
+});
+
+

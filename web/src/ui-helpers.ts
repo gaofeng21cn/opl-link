@@ -1353,3 +1353,19 @@ export function buildCockpitSummary(input: {
     recentThreads,
   };
 }
+
+export function isWriterLockConflictError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const code = typeof (err as { code?: unknown }).code === "string" ? (err as { code: string }).code : "";
+  if (code === "link_thread_locked") return true;
+  const message = err instanceof Error ? err.message : "";
+  return /already has an active writer|对话正在被桌面端或其他客户端占用/i.test(message);
+}
+
+export function canForkLockedThread(
+  thread: Pick<ThreadSummary, "harnessId" | "readOnly"> | null | undefined,
+  capabilities: readonly string[] | null | undefined,
+): boolean {
+  if (!thread || thread.readOnly || thread.harnessId !== "codex") return false;
+  return Array.isArray(capabilities) && capabilities.includes("forkThread");
+}

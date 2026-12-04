@@ -519,7 +519,7 @@ export class AntigravityDesktopAdapter extends AdapterEvents {
   private online = false;
   private timer?: NodeJS.Timeout;
   private stopped = false;
-  private readonly watched = new Map<string, { watcher: FSWatcher; thread?: CanonicalThread; timer?: NodeJS.Timeout; pinned: boolean; file: string; busy?: boolean }>();
+  private readonly watched = new Map<string, { watcher?: FSWatcher; poll?: NodeJS.Timeout; lastSize?: number; lastMtimeMs?: number; thread?: CanonicalThread; timer?: NodeJS.Timeout; pinned: boolean; file: string; busy?: boolean }>();
   private readonly brain: AntigravityBrain;
 
   constructor(options: { env?: NodeJS.ProcessEnv; home?: string; dataDir?: string } = {}) {
@@ -569,7 +569,8 @@ export class AntigravityDesktopAdapter extends AdapterEvents {
     if (!current) return;
     this.watched.delete(id);
     clearTimeout(current.timer);
-    current.watcher.close();
+    clearInterval(current.poll);
+    current.watcher?.close();
   }
   private async refreshWatches() {
     const online = await this.brain.exists();
@@ -587,16 +588,35 @@ export class AntigravityDesktopAdapter extends AdapterEvents {
     const located = await this.brain.locate(id).catch(() => undefined);
     if (!located || this.stopped || this.watched.has(id)) return;
     if (this.watched.size >= MAX_WATCHES) this.unwatch(this.watched.keys().next().value!);
+    let watcher: FSWatcher | undefined;
     try {
-      const watcher = watch(dirname(located.file), { persistent: false }, () => this.schedule(id));
-      const value = { watcher, thread, pinned, file: located.file };
-      this.watched.set(id, value);
-      watcher.once("error", () => this.unwatch(id));
-      if (!thread) void this.brain.read(id).then(initial => {
-        const current = this.watched.get(id);
-        if (current === value) current.thread ??= initial;
+      watcher = watch(dirname(located.file), { persistent: false }, () => this.schedule(id));
+    } catch { /* Stat fallback below handles restricted filesystems. */ }
+    const value: { watcher?: FSWatcher; poll?: NodeJS.Timeout; lastSize?: number; lastMtimeMs?: number; thread?: CanonicalThread; timer?: NodeJS.Timeout; pinned: boolean; file: string; busy?: boolean } = {
+      watcher,
+      lastSize: located.info.size,
+      lastMtimeMs: located.info.mtimeMs,
+      thread,
+      pinned,
+      file: located.file,
+    };
+    const poll = setInterval(() => {
+      void stat(value.file).then(info => {
+        if (info.size !== value.lastSize || info.mtimeMs !== value.lastMtimeMs) {
+          value.lastSize = info.size;
+          value.lastMtimeMs = info.mtimeMs;
+          this.schedule(id);
+        }
       }).catch(() => {});
-    } catch { /* The owner may have moved or deleted this transcript. */ }
+    }, 400);
+    poll.unref();
+    value.poll = poll;
+    this.watched.set(id, value);
+    watcher?.once("error", () => { watcher?.close(); value.watcher = undefined; });
+    if (!thread) void this.brain.read(id).then(initial => {
+      const current = this.watched.get(id);
+      if (current === value) current.thread ??= initial;
+    }).catch(() => {});
   }
   private schedule(id: string) {
     const current = this.watched.get(id);

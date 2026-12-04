@@ -618,3 +618,14 @@ test("threadsEquivalent and requestsEquivalent short-circuit identical polling p
   assert.equal(requestsEquivalent(reqA, [{ ...reqA[0], method: "item/fileChange/requestApproval" }]), false);
   assert.equal(requestsEquivalent(reqA, [{ ...reqA[0], params: { threadId: "t1", command: "pwd" } }]), false);
 });
+
+test("isWriterLockConflictError and canForkLockedThread detect Codex writer-lock conflicts and fork capability", async () => {
+  const { isWriterLockConflictError, canForkLockedThread } = await import("../src/ui-helpers.ts");
+  assert.equal(isWriterLockConflictError(Object.assign(new Error("locked"), { code: "link_thread_locked" })), true);
+  assert.equal(isWriterLockConflictError(new Error("thread 123 already has an active writer")), true);
+  assert.equal(isWriterLockConflictError(new Error("network timeout")), false);
+  assert.equal(canForkLockedThread({ harnessId: "codex", readOnly: false }, ["forkThread"]), true);
+  assert.equal(canForkLockedThread({ harnessId: "codex", readOnly: false }, []), false);
+  assert.equal(canForkLockedThread({ harnessId: "claude", readOnly: false }, ["forkThread"]), false);
+  assert.equal(canForkLockedThread({ harnessId: "codex", readOnly: true }, ["forkThread"]), false);
+});

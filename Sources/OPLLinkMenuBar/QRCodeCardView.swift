@@ -19,10 +19,10 @@ struct QRCodeCardView: View {
                 Spacer()
                 Text("\(secondsRemaining)s")
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(MacLinkTheme.attention)
+                    .foregroundStyle(.secondary)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(MacLinkTheme.attentionSurface, in: Capsule())
+                    .background(.quaternary, in: Capsule())
             }
 
             HStack(alignment: .center, spacing: 12) {
@@ -33,27 +33,26 @@ struct QRCodeCardView: View {
                         .scaledToFit()
                         .frame(width: 112, height: 112)
                         .padding(8)
-                        .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
                     if let fingerprint = pairing.hostFingerprint, !fingerprint.isEmpty {
                         Text("核对电脑指纹")
                             .font(.caption)
-                            .foregroundStyle(MacLinkTheme.muted)
+                            .foregroundStyle(.secondary)
                         Text(fingerprint)
                             .font(.system(.caption, design: .monospaced).weight(.semibold))
                             .textSelection(.enabled)
                     }
                     Text("单次有效，扫完自动建立端到端加密通道。")
                         .font(.caption2)
-                        .foregroundStyle(MacLinkTheme.muted)
+                        .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
 
                     HStack(spacing: 6) {
                         Button(copied ? "已复制" : "复制链接", action: onCopy)
                             .buttonStyle(.borderedProminent)
-                            .tint(MacLinkTheme.accent)
                             .controlSize(.small)
                         Button("刷新", action: onRefresh)
                             .buttonStyle(.bordered)
@@ -67,7 +66,7 @@ struct QRCodeCardView: View {
             }
         }
         .padding(10)
-        .background(MacLinkTheme.inset, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
     private static func makeQRCode(for text: String) -> NSImage? {

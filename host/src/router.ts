@@ -14,7 +14,7 @@ const DISALLOWED_WORKSPACES = new Set([
   "/", "/etc", "/private", "/private/etc", "/private/var", "/system", "/usr", "/bin", "/sbin", "/var",
   "/dev", "/proc", "/sys", "/library", "/applications", "/volumes",
 ]);
-export const READ_METHODS = ["listThreads", "readThread", "readThreadItem", "listPendingServerRequests", "readCodexModels",
+export const READ_METHODS = ["listThreads", "readThread", "readThreadItem", "releaseThread", "listPendingServerRequests", "readCodexModels",
   "listThreadWorkspace", "readThreadWorkspaceFile", "readThreadWorkspaceGit"] as const;
 export const MUTATIONS = ["startTurn", "steerTurn", "interruptTurn", "respondToServerRequest", "renameThread", "setArchived"] as const;
 export const LINK_METHODS = [...READ_METHODS, ...MUTATIONS];
@@ -28,7 +28,8 @@ const payloadKeys: Record<LinkMethod, readonly string[]> = {
   listThreads: ["archived", "limit", "searchTerm", "workspace", "projectKey"],
   readThread: ["threadId", "includeTurns", "slim", "tailTurns", "beforeTurnId", "afterTurnId", "ifRevision"],
   readThreadItem: ["threadId", "turnId", "itemId"],
-  startTurn: ["threadId", "cwd", "prompt", "model", "reasoningEffort", "attachments", "handoffFrom"],
+  releaseThread: ["threadId"],
+  startTurn: ["threadId", "forkFromThreadId", "cwd", "prompt", "model", "reasoningEffort", "attachments", "handoffFrom"],
   steerTurn: ["threadId", "expectedTurnId", "prompt", "attachments"],
   interruptTurn: ["threadId", "turnId"],
   listPendingServerRequests: [],
@@ -46,7 +47,7 @@ export function validatePayload(method: LinkMethod, payload: Fields) {
   if (Object.keys(payload).some(key => key !== "harnessId" && !payloadKeys[method].includes(key))) {
     throw new LinkError("link_method_payload_rejected", "Unsupported method payload");
   }
-  for (const key of ["harnessId", "threadId", "turnId", "itemId", "expectedTurnId", "name", "model", "reasoningEffort"]) {
+  for (const key of ["harnessId", "threadId", "forkFromThreadId", "turnId", "itemId", "expectedTurnId", "name", "model", "reasoningEffort"]) {
     if (payload[key] !== undefined) required(payload[key], key);
   }
   for (const key of ["cwd", "workspace", "relativePath", "searchTerm", "projectKey"]) {
@@ -61,6 +62,12 @@ export function validatePayload(method: LinkMethod, payload: Fields) {
   if (payload.prompt !== undefined && (typeof payload.prompt !== "string" || payload.prompt.length > 200_000)) {
     throw new LinkError("invalid_link_prompt", "Message is too large");
   }
+  if (method === "startTurn" && payload.threadId !== undefined && payload.forkFromThreadId !== undefined) {
+    throw new LinkError("invalid_link_request", "Provide either threadId or forkFromThreadId");
+  }
+  if (method === "startTurn" && payload.handoffFrom !== undefined && (payload.threadId !== undefined || payload.forkFromThreadId !== undefined)) {
+    throw new LinkError("invalid_link_handoff", "A handoff creates a new conversation");
+  }
   if (method === "readThread") validateThreadProjectionOptions(payload);
 }
 
@@ -71,6 +78,7 @@ export class MultiHarnessRouter extends EventEmitter {
   private readonly requests = new Map<string, string>();
   private readonly isTemporaryWorkspace: (path: string) => boolean;
   private enabledIds?: Set<string>;
+  private activeClientCount?: number;
   private lifecycle = Promise.resolve();
   constructor(
     adapters: HarnessAdapter[] = [],
@@ -87,6 +95,7 @@ export class MultiHarnessRouter extends EventEmitter {
     const { id } = adapter.descriptor();
     if (this.adapters.has(id)) throw new Error("Duplicate Harness: " + id);
     this.adapters.set(id, adapter);
+    if (this.activeClientCount !== undefined) adapter.setActiveClientCount?.(this.activeClientCount);
     adapter.on("event", (event: OwnerEvent) => {
       if (!this.isEnabled(id)) return;
       const threadId = ownerEventThreadId(event);
@@ -99,6 +108,12 @@ export class MultiHarnessRouter extends EventEmitter {
       }
       this.emit("event", { method: event.method, params: { ...event.params, ...(threadId ? { threadId } : {}), harnessId: id } });
     });
+  }
+  setActiveClientCount(count: number) {
+    this.activeClientCount = Math.max(0, Math.trunc(count));
+    for (const adapter of this.adapters.values()) {
+      adapter.setActiveClientCount?.(this.activeClientCount);
+    }
   }
   private requestKey(id: unknown) { return typeof id + ":" + String(id); }
   private rememberRequest(id: unknown, owner: string) {
@@ -247,15 +262,17 @@ export class MultiHarnessRouter extends EventEmitter {
   async approveTarget(method: LinkMethod, payload: Fields) {
     const harnessId = string(payload.harnessId);
     const threadId = string(payload.threadId);
+    const forkFromThreadId = string(payload.forkFromThreadId);
     const requestOwner = this.requests.get(this.requestKey(payload.id));
     if (payload.handoffFrom !== undefined) {
-      if (threadId) throw new LinkError("invalid_link_handoff", "A handoff creates a new conversation");
+      if (threadId || forkFromThreadId) throw new LinkError("invalid_link_handoff", "A handoff creates a new conversation");
       const adapter = this.writable(this.adapter(harnessId || "antigravity-cli"));
       if (!adapter.handoffFromReadOnly || adapter.descriptor().id !== "antigravity-cli") throw unsupported();
       return adapter;
     }
     if (harnessId) return method === "setArchived" ? this.archivable(this.adapter(harnessId)) : this.writable(this.adapter(harnessId));
     if (threadId) return method === "setArchived" ? this.archivable((await this.resolveThread(threadId)).adapter) : this.writable((await this.resolveThread(threadId)).adapter);
+    if (forkFromThreadId) return this.writable((await this.resolveThread(forkFromThreadId)).adapter);
     if (method === "startTurn") {
       const candidate = this.enabledAdapters().find(adapter => adapter.descriptor().online && adapter.descriptor().mode === "readwrite" && adapter.startTurn);
       if (candidate) return candidate;
@@ -286,6 +303,21 @@ export class MultiHarnessRouter extends EventEmitter {
     return { ...result, accepted: true };
   }
 
+  private async releaseThreads(threadId?: string, harnessId?: string) {
+    const candidates = harnessId
+      ? [this.adapter(harnessId)]
+      : threadId && this.owners.has(threadId)
+        ? [this.adapter(this.owners.get(threadId)!)]
+        : this.enabledAdapters();
+    const results = await Promise.allSettled(
+      candidates
+        .filter(adapter => adapter.descriptor().online && adapter.releaseThread)
+        .map(adapter => adapter.releaseThread!(threadId)),
+    );
+    const released = results.flatMap(res => res.status === "fulfilled" ? res.value.released : []);
+    return { released: [...new Set(released)] };
+  }
+
   async invoke(method: LinkMethod, payload: Fields = {}, inputs?: Fields[], admitted?: HarnessAdapter): Promise<unknown> {
     validatePayload(method, payload);
     const harnessId = string(payload.harnessId) || undefined;
@@ -300,6 +332,7 @@ export class MultiHarnessRouter extends EventEmitter {
       case "readThreadItem": return readSingleThreadItem(await this.readThread(threadId(), harnessId), {
         turnId: required(payload.turnId, "turnId"), itemId: required(payload.itemId, "itemId")
       });
+      case "releaseThread": return this.releaseThreads(string(payload.threadId) || undefined, harnessId);
       case "listPendingServerRequests": return this.pendingRequests(harnessId);
       case "readCodexModels": {
         const adapter = this.online(this.adapter(harnessId || "codex"));
@@ -327,18 +360,29 @@ export class MultiHarnessRouter extends EventEmitter {
     }
     const target = admitted ?? await this.approveTarget(method, payload);
     const adapter = method === "setArchived" ? this.archivable(target) : this.writable(target);
-    const input: TurnInput = { threadId: string(payload.threadId) || undefined, cwd: string(payload.cwd) || this.cwd,
-      prompt: string(payload.prompt), model: string(payload.model) || undefined, reasoningEffort: string(payload.reasoningEffort) || undefined, inputs };
+    const forkFromThreadId = string(payload.forkFromThreadId) || undefined;
+    const input: TurnInput = {
+      threadId: string(payload.threadId) || undefined,
+      ...(forkFromThreadId ? { forkFromThreadId } : {}),
+      cwd: string(payload.cwd) || this.cwd,
+      prompt: string(payload.prompt),
+      model: string(payload.model) || undefined,
+      reasoningEffort: string(payload.reasoningEffort) || undefined,
+      inputs,
+    };
     switch (method) {
       case "startTurn": {
         if (payload.handoffFrom !== undefined) return this.handoff(adapter, payload.handoffFrom, input);
         if (!adapter.startTurn) throw unsupported();
-        if (!input.threadId) {
+        if (input.forkFromThreadId && !adapter.descriptor().capabilities.includes("forkThread") && adapter.descriptor().id !== "codex") {
+          throw unsupported();
+        }
+        if (!input.threadId && !input.forkFromThreadId) {
           const allowedCwd = await this.isAllowedWorkspace(input.cwd ?? this.cwd);
           if (!allowedCwd) throw new LinkError("invalid_link_workspace", "Choose an existing project workspace or the host workspace", 403);
           input.cwd = allowedCwd;
         }
-        if (input.threadId) input.cwd = undefined;
+        if (input.threadId || input.forkFromThreadId) input.cwd = undefined;
         const result = await adapter.startTurn(input);
         this.remember(result.threadId, adapter.descriptor().id);
         return result;
@@ -410,4 +454,3 @@ export class MultiHarnessRouter extends EventEmitter {
       })) throw new LinkError("invalid_link_response", "Invalid answer or unknown question");
   }
 }
-

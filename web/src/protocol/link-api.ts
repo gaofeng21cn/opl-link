@@ -2,8 +2,8 @@ import { base64, concatBytes, utf8 } from "./encoding.ts";
 import { RelayError, type LoopbackRequest, type RelayTransport, type TransportEpoch, type TransportStats } from "./relay-transport.ts";
 import type {
   BootstrapResponse, DownloadedWorkspaceFile, Fields, GitSummary, HandoffReceipt, OwnerEvent, PendingServerRequest,
-  ReadThreadOptions, SteerParams, ThreadItemResult, ThreadQuery, ThreadSnapshot, ThreadSummary, TurnParams, TurnReceipt,
-  UnchangedThread, UploadReceipt, UploadedAttachment, WorkspaceFile, WorkspaceListing,
+  ReadThreadOptions, ReleaseThreadReceipt, SteerParams, ThreadItemResult, ThreadQuery, ThreadSnapshot, ThreadSummary,
+  TurnParams, TurnReceipt, UnchangedThread, UploadReceipt, UploadedAttachment, WorkspaceFile, WorkspaceListing,
 } from "./types.ts";
 import { decodeJSON, record, string } from "./wire.ts";
 
@@ -169,6 +169,15 @@ export class LinkAPI {
 
   startThread(params: TurnParams) { return this.invoke<TurnReceipt>("startTurn", { ...params }); }
   startTurn(threadId: string, params: TurnParams) { return this.invoke<TurnReceipt>("startTurn", { ...params, threadId }); }
+  forkThread(forkFromThreadId: string, params: TurnParams) {
+    return this.invoke<TurnReceipt>("startTurn", { ...params, forkFromThreadId });
+  }
+  releaseThread(threadId?: string, harnessId?: string) {
+    return this.invoke<ReleaseThreadReceipt>("releaseThread", {
+      ...(threadId ? { threadId } : {}),
+      ...(harnessId ? { harnessId } : {}),
+    });
+  }
   steerTurn(threadId: string, params: SteerParams) { return this.invoke("steerTurn", { ...params, threadId }); }
   renameThread(threadId: string, name: string, harnessId?: string) {
     return this.invoke<{ threadId: string; name: string }>("renameThread", { threadId, name, harnessId });
