@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -556,4 +557,81 @@ export async function distributeBuildToExternalGroup({
     attachedToGroup: finalGroupIds.has(group.id),
     actions,
   });
+}
+
+function extractPlistScalarViaPlutil(plistPath, keyPath) {
+  try {
+    const out = execFileSync('plutil', ['-extract', keyPath, 'raw', plistPath], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    return { available: true, value: out.trim() };
+  } catch (error) {
+    if (error && typeof error === 'object' && error.code === 'ENOENT') {
+      return { available: false, value: '' };
+    }
+    return { available: true, value: '' };
+  }
+}
+
+function extractXmlDictBlock(xml, keyName) {
+  const keyMatch = new RegExp(`<key>\\s*${keyName}\\s*</key>\\s*<dict>`).exec(xml);
+  if (!keyMatch) return null;
+  let cursor = keyMatch.index + keyMatch[0].length;
+  let depth = 1;
+  const tagRe = /<\/?dict\b[^>]*>/g;
+  tagRe.lastIndex = cursor;
+  let match;
+  while ((match = tagRe.exec(xml)) !== null) {
+    if (match[0].startsWith('</')) {
+      depth -= 1;
+      if (depth === 0) return xml.slice(cursor, match.index);
+    } else if (!match[0].endsWith('/>')) {
+      depth += 1;
+    }
+  }
+  return null;
+}
+
+function extractXmlString(xmlBlock, keyName) {
+  if (!xmlBlock) return '';
+  const match = new RegExp(`<key>\\s*${keyName}\\s*</key>\\s*<string>([^<]*)</string>`).exec(xmlBlock);
+  return match ? match[1].trim() : '';
+}
+
+/**
+ * Read CFBundleShortVersionString and CFBundleVersion from an Xcode .xcarchive
+ * Info.plist (or app Info.plist) without converting `<date>`/`<data>` keys to JSON.
+ */
+export function readArchiveVersions(archiveInfoPlistPath, options = {}) {
+  const usePlutil = options.usePlutil !== false;
+  let shortVersion = '';
+  let buildNumber = '';
+  let plutilAvailable = usePlutil;
+
+  if (usePlutil) {
+    const shortApp = extractPlistScalarViaPlutil(archiveInfoPlistPath, 'ApplicationProperties.CFBundleShortVersionString');
+    plutilAvailable = shortApp.available;
+    if (plutilAvailable) {
+      shortVersion =
+        shortApp.value ||
+        extractPlistScalarViaPlutil(archiveInfoPlistPath, 'CFBundleShortVersionString').value;
+      buildNumber =
+        extractPlistScalarViaPlutil(archiveInfoPlistPath, 'ApplicationProperties.CFBundleVersion').value ||
+        extractPlistScalarViaPlutil(archiveInfoPlistPath, 'CFBundleVersion').value;
+    }
+  }
+
+  if (!plutilAvailable) {
+    const xml = fs.readFileSync(archiveInfoPlistPath, 'utf8');
+    const appProps = extractXmlDictBlock(xml, 'ApplicationProperties');
+    const block = appProps ?? xml;
+    shortVersion = extractXmlString(block, 'CFBundleShortVersionString');
+    buildNumber = extractXmlString(block, 'CFBundleVersion');
+  }
+
+  if (!shortVersion || !buildNumber) {
+    throw new Error(`Unable to read CFBundleShortVersionString / CFBundleVersion from ${archiveInfoPlistPath}.`);
+  }
+  return { shortVersion, buildNumber };
 }

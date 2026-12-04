@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,6 +7,7 @@ import {
   createAscClient,
   distributeBuildToExternalGroup,
   loadAscConfig,
+  readArchiveVersions,
 } from './asc-testflight.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -90,20 +91,6 @@ function requireTeamID() {
     throw new Error('Set OPL_APPLE_TEAM_ID to your 10-character Apple Developer Team ID before running archive/export/upload.');
   }
   return teamID;
-}
-
-function readArchiveVersions(archiveInfoPlistPath) {
-  const rawJson = execFileSync('plutil', ['-convert', 'json', '-o', '-', archiveInfoPlistPath], {
-    encoding: 'utf8',
-  });
-  const parsed = JSON.parse(rawJson);
-  const props = parsed.ApplicationProperties ?? parsed;
-  const shortVersion = String(props?.CFBundleShortVersionString ?? '').trim();
-  const buildNumber = String(props?.CFBundleVersion ?? '').trim();
-  if (!shortVersion || !buildNumber) {
-    throw new Error(`Unable to read CFBundleShortVersionString / CFBundleVersion from ${archiveInfoPlistPath}.`);
-  }
-  return { shortVersion, buildNumber };
 }
 
 async function runExternalDistribution({ shortVersion, buildNumber, flags, required }) {
