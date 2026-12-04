@@ -599,12 +599,44 @@ function extractXmlString(xmlBlock, keyName) {
   return match ? match[1].trim() : '';
 }
 
+function extractPlistVersionsViaPython(plistPath) {
+  try {
+    const out = execFileSync(
+      'python3',
+      [
+        '-c',
+        [
+          'import json, plistlib, sys',
+          'with open(sys.argv[1], "rb") as fh:',
+          '    doc = plistlib.load(fh)',
+          'app = doc.get("ApplicationProperties") if isinstance(doc, dict) else None',
+          'src = app if isinstance(app, dict) else (doc if isinstance(doc, dict) else {})',
+          'short = str(src.get("CFBundleShortVersionString") or (doc.get("CFBundleShortVersionString") if isinstance(doc, dict) else "") or "").strip()',
+          'build = str(src.get("CFBundleVersion") or (doc.get("CFBundleVersion") if isinstance(doc, dict) else "") or "").strip()',
+          'print(json.dumps({"shortVersion": short, "buildNumber": build}))',
+        ].join('\n'),
+        plistPath,
+      ],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    const parsed = JSON.parse(out);
+    return {
+      available: true,
+      shortVersion: String(parsed?.shortVersion ?? '').trim(),
+      buildNumber: String(parsed?.buildNumber ?? '').trim(),
+    };
+  } catch {
+    return { available: false, shortVersion: '', buildNumber: '' };
+  }
+}
+
 /**
  * Read CFBundleShortVersionString and CFBundleVersion from an Xcode .xcarchive
  * Info.plist (or app Info.plist) without converting `<date>`/`<data>` keys to JSON.
  */
 export function readArchiveVersions(archiveInfoPlistPath, options = {}) {
   const usePlutil = options.usePlutil !== false;
+  const usePythonPlistlib = options.usePythonPlistlib !== false;
   let shortVersion = '';
   let buildNumber = '';
   let plutilAvailable = usePlutil;
@@ -622,7 +654,15 @@ export function readArchiveVersions(archiveInfoPlistPath, options = {}) {
     }
   }
 
-  if (!plutilAvailable) {
+  if (!plutilAvailable && usePythonPlistlib && fs.existsSync(archiveInfoPlistPath)) {
+    const pyParsed = extractPlistVersionsViaPython(archiveInfoPlistPath);
+    if (pyParsed.available) {
+      shortVersion = pyParsed.shortVersion;
+      buildNumber = pyParsed.buildNumber;
+    }
+  }
+
+  if (!plutilAvailable && (!shortVersion || !buildNumber)) {
     const xml = fs.readFileSync(archiveInfoPlistPath, 'utf8');
     const appProps = extractXmlDictBlock(xml, 'ApplicationProperties');
     const block = appProps ?? xml;
