@@ -10,6 +10,7 @@ import {
   createAscJwt,
   distributeBuildToExternalGroup,
   loadAscConfig,
+  readArchiveVersions,
 } from './asc-testflight.mjs';
 
 function makeTempP8Pair() {
@@ -430,4 +431,75 @@ test('distributeBuildToExternalGroup tolerates 409 review conflict and errors cl
     assert.match(err.message, /Insufficient role/);
     return true;
   });
+});
+
+test('readArchiveVersions extracts versions from xcarchive Info.plist containing date and data fields', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'asc-plist-test-'));
+  try {
+    const archivePlistPath = path.join(tmpRoot, 'ArchiveInfo.plist');
+    fs.writeFileSync(
+      archivePlistPath,
+      `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>ApplicationProperties</key>
+  <dict>
+    <key>ApplicationPath</key>
+    <string>Applications/OPL Link.app</string>
+    <key>Architectures</key>
+    <array><string>arm64</string></array>
+    <key>CFBundleIdentifier</key>
+    <string>com.onepersonlab.link</string>
+    <key>CFBundleShortVersionString</key>
+    <string>2.0.0</string>
+    <key>CFBundleVersion</key>
+    <string>21</string>
+    <key>ExtraBinary</key>
+    <data>AQID</data>
+  </dict>
+  <key>CreationDate</key>
+  <date>2026-12-04T01:34:50Z</date>
+</dict>
+</plist>`,
+    );
+
+    assert.deepEqual(readArchiveVersions(archivePlistPath), {
+      shortVersion: '2.0.0',
+      buildNumber: '21',
+    });
+    assert.deepEqual(readArchiveVersions(archivePlistPath, { usePlutil: false }), {
+      shortVersion: '2.0.0',
+      buildNumber: '21',
+    });
+
+    const appPlistPath = path.join(tmpRoot, 'AppInfo.plist');
+    fs.writeFileSync(
+      appPlistPath,
+      `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+  <key>CFBundleShortVersionString</key>
+  <string>2.1.0</string>
+  <key>CFBundleVersion</key>
+  <string>42</string>
+</dict>
+</plist>`,
+    );
+    assert.deepEqual(readArchiveVersions(appPlistPath), {
+      shortVersion: '2.1.0',
+      buildNumber: '42',
+    });
+    assert.deepEqual(readArchiveVersions(appPlistPath, { usePlutil: false }), {
+      shortVersion: '2.1.0',
+      buildNumber: '42',
+    });
+
+    const badPlistPath = path.join(tmpRoot, 'MissingVersion.plist');
+    fs.writeFileSync(badPlistPath, '<plist version="1.0"><dict><key>ArchiveVersion</key><integer>2</integer></dict></plist>');
+    assert.throws(() => readArchiveVersions(badPlistPath), /Unable to read CFBundleShortVersionString/);
+    assert.throws(() => readArchiveVersions(badPlistPath, { usePlutil: false }), /Unable to read CFBundleShortVersionString/);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
 });
