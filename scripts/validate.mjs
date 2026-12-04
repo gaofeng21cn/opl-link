@@ -28,7 +28,7 @@ for (const file of [
   'service/package.json', 'service/package-lock.json', 'service/src/main.ts', 'service/Dockerfile',
   'service/vendor/dsh-remote/source.json', '.github/workflows/link-service.yml',
   'host/package.json', 'host/package-lock.json', 'host/src/cli.ts',
-  'host/vendor/dsh-remote/provenance.json', '.github/workflows/link-host.yml',
+  'host/vendor/dsh-remote/provenance.json', '.github/workflows/ci.yml',
   'Sources/OPLLinkMenuBar/OPLLinkMenuBarApp.swift', 'scripts/build-macos-app.sh',
 ]) await access(path.join(root, file));
 console.log('JSON, local document links and required native/Relay resources are valid.');
