@@ -29,6 +29,7 @@ final class HostSession {
     var sending = false
     var reconnecting = false
     var error: String?
+    var threadLockedConflict = false
     private(set) var threadReadError: String?
     var loadingThread: Bool { threadReadTask != nil }
     var syncingThread = false
@@ -132,6 +133,22 @@ final class HostSession {
             && online
             && !demo
             && writableHarnesses.contains(where: { $0.id == "antigravity-cli" && $0.online })
+    }
+    var canForkLockedConversation: Bool {
+        online
+            && !demo
+            && !isSelectedReadOnly
+            && selectedConversation != nil
+            && capabilities.contains("forkThread")
+            && (selectedConversation?.harnessFilterID ?? "codex") == "codex"
+    }
+    private func releaseIdleThread(_ threadID: String?, harnessID: String?, using client: LinkAPI? = nil) {
+        guard !demo, capabilities.contains("releaseThread"), let targetClient = client ?? api else { return }
+        if let harnessID, !harnessID.isEmpty, harnessID != "codex" { return }
+        var payload: [String: JSONValue] = [:]
+        if let threadID, !threadID.isEmpty { payload["threadId"] = .string(threadID) }
+        if multiHarnessSupported { payload["harnessId"] = .string("codex") }
+        Task { _ = try? await targetClient.invoke("releaseThread", .object(payload)) }
     }
     func harness(for conversation: Conversation?) -> HarnessInfo? {
         guard let conversation else { return nil }
@@ -525,7 +542,11 @@ final class HostSession {
             }
             return
         }
+        if let prev = selection, prev != id {
+            releaseIdleThread(prev, harnessID: projection.selected?.harnessID ?? selectedHarnessHint)
+        }
         if sending { markUncertain(draftKey) }
+        threadLockedConflict = false
         composingNewConversation = false
         selection = id; selectedHarnessHint = harnessID; newConversationCwd = nil; resetThreadRead()
         pendingRequest = nil; resetComposerOperation(); attachments = []; phoneContext = nil; selectedModel = ""; reasoningEffort = ""
@@ -730,6 +751,10 @@ final class HostSession {
     }
     private func resetComposerOperation() { composerEpoch = UUID(); activeSendID = nil; sending = false }
     func clearSelectionToOverview() {
+        if let prev = selection {
+            releaseIdleThread(prev, harnessID: projection.selected?.harnessID ?? selectedHarnessHint)
+        }
+        threadLockedConflict = false
         composingNewConversation = false
         selection = nil
         selectedHarnessHint = nil
@@ -738,7 +763,11 @@ final class HostSession {
         projection.selected = nil
     }
     func newConversation(harnessID: String? = nil, workspace: String? = nil) {
+        if let prev = selection {
+            releaseIdleThread(prev, harnessID: projection.selected?.harnessID ?? selectedHarnessHint)
+        }
         if sending { markUncertain(draftKey) }
+        threadLockedConflict = false
         if let harnessID { selectedHarnessID = harnessID }
         composingNewConversation = true
         newConversationCwd = workspace
@@ -780,28 +809,32 @@ final class HostSession {
             if isCurrent(current, api) { self.error = error.localizedDescription }
         }
     }
-    func send(steer: Bool = false) async {
+    func send(steer: Bool = false, forkLockedThread: Bool = false) async {
         guard canSend else { return }
         if demo { error = "这是演示模式。连接电脑后可以发送消息和附件。"; return }
         guard let api else { return }
+        let effectiveSteer = steer && !forkLockedThread
         let submitted = draft, key = draftKey, originSelection = selection, current = generation
         let composer = composerEpoch, sendID = UUID(), submittedIDs = Set(attachments.map(\.id))
         let submittedModel = selectedModel, submittedEffort = reasoningEffort
         let targetHarnessID = selectedConversation?.harnessID ?? selectedHarnessID
         let contextText = phoneContext.map { "\n\n[OPL Link 手机能力，仅本次请求使用]\n\($0.text)\n[/OPL Link 手机能力]" } ?? ""
         var payload: [String: JSONValue] = ["prompt": .string(submitted + contextText)]
-        if let selection { payload["threadId"] = .string(selection) }
-        else if let targetCwd = newConversationCwd ?? defaultWorkspace, !targetCwd.isEmpty {
+        if forkLockedThread, let originSelection {
+            payload["forkFromThreadId"] = .string(originSelection)
+        } else if let selection {
+            payload["threadId"] = .string(selection)
+        } else if let targetCwd = newConversationCwd ?? defaultWorkspace, !targetCwd.isEmpty {
             payload["cwd"] = .string(targetCwd)
         }
         if multiHarnessSupported { payload["harnessId"] = .string(targetHarnessID) }
-        if !steer && !submittedModel.isEmpty { payload["model"] = .string(submittedModel) }
-        if !steer && !submittedEffort.isEmpty { payload["reasoningEffort"] = .string(submittedEffort) }
-        if steer, let turnID = selectedConversation?.activeTurnID { payload["expectedTurnId"] = .string(turnID) }
-        sending = true; activeSendID = sendID; error = nil
+        if !effectiveSteer && !submittedModel.isEmpty { payload["model"] = .string(submittedModel) }
+        if !effectiveSteer && !submittedEffort.isEmpty { payload["reasoningEffort"] = .string(submittedEffort) }
+        if effectiveSteer, let turnID = selectedConversation?.activeTurnID { payload["expectedTurnId"] = .string(turnID) }
+        sending = true; activeSendID = sendID; error = nil; threadLockedConflict = false
         var businessStarted = false
+        var uploaded: [JSONValue] = []
         do {
-            var uploaded: [JSONValue] = []
             for attachment in attachments.filter({ submittedIDs.contains($0.id) }) {
                 let reference = try await api.upload(attachment, threadID: originSelection, cwd: selectedConversation?.workspace ?? newConversationCwd ?? defaultWorkspace, requestID: UUID().uuidString)
                 guard isCurrent(current, api), composerEpoch == composer, selection == originSelection else { return }
@@ -809,7 +842,7 @@ final class HostSession {
             }
             if !uploaded.isEmpty { payload["attachments"] = .array(uploaded) }
             businessStarted = true
-            let result = try await performMutation(api, method: steer ? "steerTurn" : "startTurn", payload: .object(payload), threadID: originSelection)
+            let result = try await performMutation(api, method: effectiveSteer ? "steerTurn" : "startTurn", payload: .object(payload), threadID: originSelection)
             Task { for reference in uploaded { if let id = reference["uploadId"].string { try? await api.removeUpload(id) } } }
             guard isCurrent(current, api) else { return }
             if preferences.drafts[key] == submitted { preferences.drafts[key] = "" }
@@ -821,7 +854,7 @@ final class HostSession {
                     let promotedScope = multiHarnessSupported ? targetHarnessID : (selectedConversation?.harnessFilterID ?? "codex")
                     orderState.promote("\(promotedScope)\0\(threadID)", at: Date(), active: true)
                     composingNewConversation = false
-                    if originSelection == nil {
+                    if originSelection == nil || (forkLockedThread && threadID != originSelection) {
                         let remaining = preferences.drafts[key] ?? ""
                         selection = threadID
                         selectedHarnessHint = multiHarnessSupported ? targetHarnessID : nil
@@ -850,8 +883,16 @@ final class HostSession {
             if activeSendID == sendID { activeSendID = nil; sending = false }
             if !businessStarted {
                 self.error = error.localizedDescription
-            } else if let failure = error as? LinkError, case .server(let status, _, _) = failure, status < 500 {
-                self.error = error.localizedDescription
+            } else if let failure = error as? LinkError, case .server(let status, let code, _) = failure, status < 500 {
+                let refs = uploaded
+                Task { for reference in refs { if let id = reference["uploadId"].string { try? await api.removeUpload(id) } } }
+                if !forkLockedThread, originSelection != nil,
+                   code == "link_thread_locked" || failure.localizedDescription.localizedCaseInsensitiveContains("already has an active writer") {
+                    threadLockedConflict = true
+                    self.error = nil
+                } else {
+                    self.error = error.localizedDescription
+                }
             } else {
                 operationUncertain = true; self.error = LinkError.unknownOutcome.localizedDescription
                 do { try await refresh(using: api, generation: current) } catch { }
@@ -863,7 +904,7 @@ final class HostSession {
         verifiedUncertain.remove(key); preferences.save()
     }
     private func performMutation(_ client: LinkAPI, method: String, payload: JSONValue, threadID: String? = nil) async throws -> JSONValue {
-        let operation = UUID(), key = "\(ownerPreferenceKey):\(threadID ?? payload["threadId"].string ?? selection ?? "new")"
+        let operation = UUID(), key = "\(ownerPreferenceKey):\(threadID ?? payload["threadId"].string ?? payload["forkFromThreadId"].string ?? selection ?? "new")"
         inFlightMutations[operation] = key
         defer { inFlightMutations.removeValue(forKey: operation) }
         do { return try await client.invoke(method, payload) }
@@ -984,6 +1025,11 @@ final class HostSession {
         guard !demo, !suspended else { return }
         for key in inFlightMutations.values { markUncertain(key) }
         if sending { markUncertain(draftKey) }
+        threadLockedConflict = false
+        let activeThread = selection
+        let activeHarnessID = projection.selected?.harnessID ?? selectedHarnessHint
+        let shouldRelease = capabilities.contains("releaseThread") && (activeHarnessID == nil || activeHarnessID == "codex")
+        let includeHarness = multiHarnessSupported
         suspended = true
         resetThreadRead()
         connectionAttempt = UUID()
@@ -993,7 +1039,17 @@ final class HostSession {
         projection.disconnected()
         let old = api
         api = nil
-        if let old { closing = Task { await old.close() } }
+        if let old {
+            closing = Task {
+                if shouldRelease {
+                    var payload: [String: JSONValue] = [:]
+                    if let activeThread, !activeThread.isEmpty { payload["threadId"] = .string(activeThread) }
+                    if includeHarness { payload["harnessId"] = .string("codex") }
+                    _ = try? await old.invoke("releaseThread", .object(payload))
+                }
+                await old.close()
+            }
+        }
     }
     func resume() async {
         guard suspended else { return }

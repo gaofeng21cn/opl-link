@@ -109,6 +109,39 @@ struct ConversationScreen: View {
                                 .disabled(model.loadingThread)
                         }
                     }
+                    if model.threadLockedConflict {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Label("该对话正在电脑或其他客户端打开", systemImage: "lock.circle")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(LinkTheme.ink)
+                            Text("草稿与附件已安全保留。关闭另一端窗口后可直接重试，或分叉出新分支继续对话。")
+                                .font(.caption)
+                                .foregroundStyle(LinkTheme.muted)
+                            HStack(spacing: 10) {
+                                Button("重试发送") {
+                                    following = true
+                                    Task { await model.send() }
+                                }
+                                .buttonStyle(.bordered)
+                                .disabled(!model.canSend)
+                                .accessibilityIdentifier("retryLockedSend")
+                                if model.canForkLockedConversation {
+                                    Button("分叉新分支并发送") {
+                                        following = true
+                                        Task { await model.send(forkLockedThread: true) }
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .foregroundStyle(LinkTheme.onAccent)
+                                    .disabled(!model.canSend)
+                                    .accessibilityIdentifier("forkLockedSend")
+                                }
+                            }
+                            .font(.subheadline.weight(.medium))
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(LinkTheme.attentionSurface, in: RoundedRectangle(cornerRadius: 14))
+                    }
                     if let error = model.error {
                         VStack(alignment: .leading, spacing: 10) {
                             Label(error, systemImage: "exclamationmark.circle").font(.subheadline).foregroundStyle(.red)

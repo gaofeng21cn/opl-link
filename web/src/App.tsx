@@ -19,14 +19,15 @@ import { RenameThreadDialog } from "./components/RenameThreadDialog.tsx";
 import { SignInView } from "./components/SignInView.tsx";
 import { WorkspaceInspector, type InspectorTabKey } from "./components/WorkspaceInspector.tsx";
 import {
-  applyStreamingDraftToSnapshot, buildCockpitSummary, canArchiveThread, canRenameThread, captureGroupLayoutSnapshot,
-  createThreadOrderState, dedupeThreads, describePendingRequest, describeProcessItem, disambiguateHostLabel,
-  draftStorageKey, extractText, formatHarnessDisplayName, formatHostDirectoryError, formatRelativeTime, groupThreads, groupTurnItems,
-  harnessFilterOptions, hostsEquivalent, isThreadUnreadCompleted, markThreadOrderRead, matchesHarnessFilter,
-  normalizeDisplayHosts, normalizeModels, pickPreferredHost, prependOlderTurns, readCumulativeRelayBytes,
-  reconcileThreadOrderState, requestsEquivalent, resolveContextualNewHarness, resolveEffortChoices, sanitizeDisplayText,
-  stabilizeGroupsWhileHovered, supportsHarnessModels, threadDisplayInfo, threadOrderKey, threadSourceBadge,
-  threadsEquivalent, writeCumulativeRelayBytes,
+  applyStreamingDraftToSnapshot, buildCockpitSummary, canArchiveThread, canForkLockedThread, canRenameThread,
+  captureGroupLayoutSnapshot, createThreadOrderState, dedupeThreads, describePendingRequest, describeProcessItem,
+  disambiguateHostLabel, draftStorageKey, extractText, formatHarnessDisplayName, formatHostDirectoryError,
+  formatRelativeTime, groupThreads, groupTurnItems, harnessFilterOptions, hostsEquivalent, isThreadUnreadCompleted,
+  isWriterLockConflictError, markThreadOrderRead, matchesHarnessFilter, normalizeDisplayHosts, normalizeModels,
+  pickPreferredHost, prependOlderTurns, readCumulativeRelayBytes, reconcileThreadOrderState, requestsEquivalent,
+  resolveContextualNewHarness, resolveEffortChoices, sanitizeDisplayText, stabilizeGroupsWhileHovered,
+  supportsHarnessModels, threadDisplayInfo, threadOrderKey, threadSourceBadge, threadsEquivalent,
+  writeCumulativeRelayBytes,
   type CockpitPendingItem, type HarnessFilterOption, type ModelChoice, type ThreadGroup, type ThreadOrderState,
 } from "./ui-helpers.ts";
 
@@ -293,6 +294,11 @@ export default function App() {
   const [renamingThread, setRenamingThread] = useState<ThreadSummary | null>(null);
   const [renamingBusy, setRenamingBusy] = useState(false);
   const [renameError, setRenameError] = useState<string | null>(null);
+  const [lockedConflict, setLockedConflict] = useState<{
+    hostId: string;
+    threadId: string;
+    message: string;
+  } | null>(null);
   const [pendingConfirmation, setPendingConfirmation] = useState<
     | { kind: "archive"; api: LinkAPI; hostId: string; item: ThreadSummary }
     | { kind: "reset-relay-usage" }
@@ -302,6 +308,7 @@ export default function App() {
   const selectedThreadRef = useRef<string | null>(null);
   const snapshotRef = useRef<ThreadSnapshot | null>(null);
   const apiRef = useRef<LinkAPI | null>(null);
+  const bootstrapRef = useRef<BootstrapResponse | null>(null);
   const showArchivedRef = useRef(false);
   const selectedHostIdRef = useRef<string | null>(null);
   const preferredHarnessRef = useRef("codex");
@@ -335,10 +342,31 @@ export default function App() {
   selectedThreadRef.current = selectedThreadId;
   snapshotRef.current = threadSnapshot;
   apiRef.current = api;
+  bootstrapRef.current = bootstrap;
   showArchivedRef.current = showArchived;
   selectedHostIdRef.current = selectedHostId;
   preferredHarnessRef.current = preferredHarnessId;
   connectionStateRef.current = connectionState;
+
+  const releaseIdleCodexThread = useCallback((threadId?: string | null, harnessId?: string | null) => {
+    const client = apiRef.current;
+    const caps = bootstrapRef.current?.capabilities;
+    if (!client || !Array.isArray(caps) || !caps.includes("releaseThread")) return;
+    if (harnessId && harnessId !== "codex") return;
+    void client.releaseThread(threadId || undefined, "codex").catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        const prev = snapshotRef.current;
+        releaseIdleCodexThread(prev?.id ?? selectedThreadRef.current, prev?.harnessId);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [releaseIdleCodexThread]);
 
   const activeDraftKey = draftStorageKey(selectedHostId, selectedThreadId);
   const draft = draftsByKey[activeDraftKey] ?? "";
@@ -810,6 +838,12 @@ export default function App() {
   }, []);
 
   const openThread = useCallback(async (summary: ThreadSummary) => {
+    const prevId = selectedThreadRef.current;
+    const prevSnap = snapshotRef.current;
+    if (prevId && prevId !== summary.id) {
+      releaseIdleCodexThread(prevId, prevSnap?.id === prevId ? prevSnap.harnessId : undefined);
+    }
+    setLockedConflict(null);
     const hostId = selectedHostIdRef.current;
     const cached = hostId ? ensureHostCache(hostId) : undefined;
     const cachedSnap = cached?.snapshots.get(summary.id) ?? null;
@@ -844,7 +878,7 @@ export default function App() {
     } finally {
       setLoadingThread(false);
     }
-  }, [ensureHostCache, bumpCacheVersion]);
+  }, [ensureHostCache, bumpCacheVersion, releaseIdleCodexThread]);
 
   const loadOlder = async () => {
     const client = apiRef.current;
@@ -983,6 +1017,11 @@ export default function App() {
   };
 
   const handleOpenCockpit = useCallback(() => {
+    const prevSnap = snapshotRef.current;
+    if (selectedThreadRef.current) {
+      releaseIdleCodexThread(selectedThreadRef.current, prevSnap?.harnessId);
+    }
+    setLockedConflict(null);
     if (selectedHostId) {
       const cached = ensureHostCache(selectedHostId);
       cached.selectedThreadId = null;
@@ -1005,9 +1044,14 @@ export default function App() {
     requestAnimationFrame(() => {
       messagesScrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
     });
-  }, [selectedHostId, harnesses, ensureHostCache, bumpCacheVersion]);
+  }, [selectedHostId, harnesses, ensureHostCache, bumpCacheVersion, releaseIdleCodexThread]);
 
   const handleStartNewChat = useCallback((projectPath?: string) => {
+    const prevSnap = snapshotRef.current;
+    if (selectedThreadRef.current) {
+      releaseIdleCodexThread(selectedThreadRef.current, prevSnap?.harnessId);
+    }
+    setLockedConflict(null);
     if (selectedHostId) {
       const cached = ensureHostCache(selectedHostId);
       cached.selectedThreadId = null;
@@ -1030,7 +1074,7 @@ export default function App() {
     requestAnimationFrame(() => {
       composerTextareaRef.current?.focus();
     });
-  }, [selectedHostId, harnessFilter, harnesses, ensureHostCache, bumpCacheVersion]);
+  }, [selectedHostId, harnessFilter, harnesses, ensureHostCache, bumpCacheVersion, releaseIdleCodexThread]);
 
   const handleDraftChange = useCallback((value: string) => {
     setDraftsByKey(prev => ({ ...prev, [activeDraftKey]: value }));
@@ -1095,19 +1139,20 @@ export default function App() {
     }
   };
 
-  const handleSend = async () => {
+  const handleSend = async (options?: { forkLockedThread?: boolean }) => {
     const client = apiRef.current;
     const submitKey = activeDraftKey;
     const text = (draftsByKey[submitKey] ?? "").trim();
     const submitAttachments = attachmentsByKey[submitKey] ?? [];
     const hostId = selectedHostIdRef.current;
-    if (!client || !text || submitting || !hostId) return;
+    if (!client || (!text && submitAttachments.length === 0) || submitting || !hostId) return;
+    const forkMode = options?.forkLockedThread === true;
     setSubmitting(true);
     setHostError(null);
     let uploadedIds: string[] = [];
+    const current = snapshotRef.current;
     try {
-      const current = snapshotRef.current;
-      const inProgress = current?.turns.find(t => t.status === "inProgress");
+      const inProgress = !forkMode ? current?.turns.find(t => t.status === "inProgress") : undefined;
       const activeEffortChoices = resolveEffortChoices(models, selectedModel).efforts;
       const validEffort = selectedEffort && activeEffortChoices.some(e => e.value === selectedEffort) ? selectedEffort : "";
       const modelOptions = canPickModels
@@ -1131,8 +1176,29 @@ export default function App() {
         ? { attachments: uploadedIds.map(uploadId => ({ uploadId })) }
         : {};
 
-      if (current && inProgress) {
+      if (current && forkMode) {
+        const forked = await client.forkThread(current.id, {
+          prompt: text,
+          harnessId: current.harnessId,
+          ...modelOptions,
+          ...attachmentRefs,
+        });
+        setLockedConflict(null);
+        const cached = ensureHostCache(hostId);
+        cached.selectedThreadId = forked.threadId;
+        setSelectedThreadId(forked.threadId);
+        const bumpedKey = threadOrderKey({ id: forked.threadId, harnessId: current.harnessId });
+        await refreshDirectoryAndRequests(client, hostId, showArchivedRef.current, [bumpedKey]);
+        const snap = await client.readThread(forked.threadId, { slim: true, tailTurns: 15, harnessId: current.harnessId });
+        if (!snap.unchanged) {
+          cached.snapshots.set(forked.threadId, snap);
+          cached.threadSnapshot = snap;
+          bumpCacheVersion();
+          setThreadSnapshot(snap);
+        }
+      } else if (current && inProgress) {
         await client.steerTurn(current.id, { prompt: text, expectedTurnId: inProgress.id, harnessId: current.harnessId });
+        setLockedConflict(null);
         const bumpedKey = threadOrderKey({ id: current.id, harnessId: current.harnessId });
         void refreshDirectoryAndRequests(client, hostId, showArchivedRef.current, [bumpedKey]).catch(() => {});
       } else if (current) {
@@ -1142,6 +1208,7 @@ export default function App() {
           ...modelOptions,
           ...attachmentRefs,
         });
+        setLockedConflict(null);
         const bumpedKey = threadOrderKey({ id: current.id, harnessId: current.harnessId });
         void refreshDirectoryAndRequests(client, hostId, showArchivedRef.current, [bumpedKey]).catch(() => {});
       } else {
@@ -1152,6 +1219,7 @@ export default function App() {
           ...modelOptions,
           ...attachmentRefs,
         });
+        setLockedConflict(null);
         const cached = ensureHostCache(hostId);
         cached.selectedThreadId = created.threadId;
         setSelectedThreadId(created.threadId);
@@ -1177,12 +1245,22 @@ export default function App() {
           return next;
         });
       }
-      if (current) await refreshActiveTail(client, hostId, current.id);
+      if (current && !forkMode) await refreshActiveTail(client, hostId, current.id);
     } catch (err) {
       if (uploadedIds.length > 0) {
         await Promise.allSettled(uploadedIds.map(uploadId => client.deleteUpload(uploadId)));
       }
-      setHostError(err instanceof Error ? `${err.message}` : "发送失败，请刷新核对当前对话状态");
+      if (!forkMode && current && isWriterLockConflictError(err)) {
+        setLockedConflict({
+          hostId,
+          threadId: current.id,
+          message: err instanceof Error && err.message.trim()
+            ? err.message
+            : "当前对话正在被桌面端或其他客户端占用，可稍后重试或分叉新分支继续。",
+        });
+      } else {
+        setHostError(err instanceof Error ? `${err.message}` : "发送失败，请刷新核对当前对话状态");
+      }
     } finally {
       setSubmitting(false);
     }
@@ -2274,6 +2352,34 @@ export default function App() {
             ) : (
               <div className="messages-column">
                 {hostError && <div className="error-banner" role="alert">{hostError}</div>}
+                {lockedConflict && lockedConflict.hostId === selectedHostId && lockedConflict.threadId === threadSnapshot.id && (
+                  <div className="lock-conflict-banner" role="alert">
+                    <div className="lock-conflict-title">该对话正在桌面端或其他客户端打开</div>
+                    <div className="lock-conflict-desc">
+                      草稿与附件已安全保留。你可以在关闭另一端窗口后点击重试，或直接分叉出新分支继续对话。
+                    </div>
+                    <div className="lock-conflict-actions">
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={submitting || composerDisabled}
+                        onClick={() => void handleSend()}
+                      >
+                        重试发送
+                      </button>
+                      {canForkLockedThread(threadSnapshot, bootstrap?.capabilities) && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          disabled={submitting || composerDisabled}
+                          onClick={() => void handleSend({ forkLockedThread: true })}
+                        >
+                          分叉新分支并发送
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
 
                 {threadSnapshot.hasOlderTurns && (
                   <div className="older-bar">

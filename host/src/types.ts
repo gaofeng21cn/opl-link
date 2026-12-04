@@ -36,6 +36,7 @@ export interface OwnerEvent { method: string; params: Fields & { threadId?: stri
 export interface ThreadQuery { archived?: boolean; limit?: number; searchTerm?: string; workspace?: string; harnessId?: string; projectKey?: string }
 export interface TurnInput {
   threadId?: string;
+  forkFromThreadId?: string;
   cwd?: string;
   prompt?: string;
   model?: string;
@@ -54,6 +55,8 @@ export interface HarnessAdapter {
   startTurn?(input: TurnInput): Promise<TurnReceipt>;
   steerTurn?(input: TurnInput & { threadId: string; expectedTurnId: string }): Promise<unknown>;
   interruptTurn?(threadId: string, turnId: string): Promise<unknown>;
+  releaseThread?(threadId?: string): Promise<{ released: string[] }>;
+  setActiveClientCount?(count: number): void;
   listPendingServerRequests?(): Promise<PendingRequest[]>;
   respondToServerRequest?(id: PendingRequest["id"], result: Fields): Promise<unknown>;
   readModels?(): Promise<unknown>;
@@ -85,4 +88,3 @@ export function required(value: unknown, name: string, max = 200): string {
 export function threadNotFound() {
   return new LinkError("link_thread_not_found", "Conversation is unavailable", 404);
 }
-

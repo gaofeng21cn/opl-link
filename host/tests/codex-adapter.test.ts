@@ -1,16 +1,20 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
 import { applyConfiguredModelDefaults, CodexAdapter } from "../dist/adapters/codex.js";
+import { MultiHarnessRouter } from "../dist/router.js";
+import { LinkError } from "../dist/types.js";
 import { mockBinary, temporary } from "./helpers.ts";
 
 const server = [
   'const { createInterface } = require("node:readline");',
   'if (process.argv.includes("proxy") && process.env.FAIL_PROXY) process.exit(2);',
   'if (process.argv[2] !== "app-server" || !["proxy","--stdio"].includes(process.argv[3])) process.exit(4);',
+  'if (!process.argv.includes("thread_unload_delay_secs=0")) process.exit(5);',
   'const send = value => process.stdout.write(JSON.stringify(value) + "\\n");',
   'const thread = { id: "codex-thread", name: "fixture", cwd: process.cwd(), updatedAt: 42, turns: [] };',
   'createInterface({ input: process.stdin }).on("line", line => {',
@@ -201,7 +205,6 @@ test("Codex listThreads sends useStateDbOnly, falls back on -32602, and deduplic
 
   assert.deepEqual((await legacyAdapter.listThreads({ archived: false })).data.map(item => item.id), ["legacy-1"]);
   assert.deepEqual((await legacyAdapter.listThreads({ archived: false })).data.map(item => item.id), ["legacy-1"]);
-  const { readFile } = await import("node:fs/promises");
   const logged = (await readFile(callLog, "utf8")).trim().split("\n").map(line => JSON.parse(line));
   assert.equal(logged.length, 3);
   assert.equal(logged[0].useStateDbOnly, true);
@@ -230,10 +233,126 @@ test("Codex sends approval policy only when starting a new thread", async t => {
   await adapter.start();
   await adapter.startTurn({ cwd: home, prompt: "new" });
   await adapter.startTurn({ threadId: "thread-1", prompt: "resume" });
-  const calls = (await import("node:fs/promises")).readFile(log, "utf8").then(value => value.trim().split("\n").map(line => JSON.parse(line)));
-  const rows = await calls;
+  const rows = (await readFile(log, "utf8")).trim().split("\n").map(line => JSON.parse(line));
   assert.deepEqual(rows[0], { method: "thread/start", params: { cwd: home, sandbox: "workspace-write", approvalPolicy: "on-request" } });
   assert.deepEqual(rows[1], { method: "thread/resume", params: { threadId: "thread-1" } });
 });
 
+test("Codex dual-trigger lease protects active/approval turns, auto-releases on idle or disconnect, and forks locked threads", async t => {
+  const home = await temporary(t);
+  const log = join(home, "lease-calls.jsonl");
+  const leaseServer = [
+    'const { createInterface } = require("node:readline");',
+    'const fs = require("node:fs");',
+    'const send = value => process.stdout.write(JSON.stringify(value) + "\\n");',
+    'const log = entry => fs.appendFileSync(process.env.CALL_LOG, JSON.stringify(entry) + "\\n");',
+    'let turnCounter = 0;',
+    'createInterface({ input: process.stdin }).on("line", line => {',
+    ' const p = JSON.parse(line);',
+    ' if (p.method === "initialized") return;',
+    ' if (p.method) log({ method: p.method, params: p.params });',
+    ' if (p.method === "thread/resume" && p.params.threadId === "locked-by-desktop") {',
+    '  send({ id: p.id, error: { code: -32600, message: "thread locked-by-desktop already has an active writer" } });',
+    '  return;',
+    ' }',
+    ' if (p.method === "thread/read") {',
+    '  send({ id: p.id, result: { thread: { id: p.params.threadId, name: "Locked", cwd: process.cwd(), updatedAt: 10, turns: [] } } });',
+    '  return;',
+    ' }',
+    ' if (p.method === "thread/fork") {',
+    '  send({ id: p.id, result: { thread: { id: "forked-thread-1", forkedFromId: p.params.threadId, cwd: process.cwd() } } });',
+    '  return;',
+    ' }',
+    ' if (p.method === "thread/start" || p.method === "thread/resume") {',
+    '  send({ id: p.id, result: { thread: { id: p.params.threadId || "thread-auto" } } });',
+    '  return;',
+    ' }',
+    ' if (p.method === "turn/start") {',
+    '  const turnId = "turn-" + (++turnCounter);',
+    '  const prompt = p.params.input[0]?.text || "";',
+    '  send({ id: p.id, result: { turn: { id: turnId, status: "inProgress" } } });',
+    '  if (prompt === "needs-approval") {',
+    '   setTimeout(() => send({ id: "req-approve", method: "item/commandExecution/requestApproval", params: { threadId: p.params.threadId, turnId, availableDecisions: ["accept", "decline"] } }), 15);',
+    '  } else if (prompt === "auto-finish") {',
+    '   setTimeout(() => send({ method: "turn/completed", params: { threadId: p.params.threadId, turn: { id: turnId, status: "completed" } } }), 15);',
+    '  }',
+    '  return;',
+    ' }',
+    ' if (p.result && p.id === "req-approve") {',
+    '  send({ method: "serverRequest/resolved", params: { requestId: "req-approve", threadId: "thread-auto" } });',
+    '  setTimeout(() => send({ method: "turn/completed", params: { threadId: "thread-auto", turn: { id: "turn-1", status: "completed" } } }), 15);',
+    '  return;',
+    ' }',
+    ' if (p.method === "thread/unsubscribe") {',
+    '  send({ id: p.id, result: { status: "unsubscribed" } });',
+    '  setTimeout(() => {',
+    '   send({ method: "thread/status/changed", params: { threadId: p.params.threadId, status: { type: "notLoaded" } } });',
+    '   send({ method: "thread/closed", params: { threadId: p.params.threadId } });',
+    '  }, 10);',
+    '  return;',
+    ' }',
+    ' if (p.id !== undefined) send({ id: p.id, result: {} });',
+    '});',
+  ].join("\n");
 
+  const binary = await mockBinary(home, "codex", leaseServer);
+  const adapter = new CodexAdapter({
+    home,
+    cwd: home,
+    idleUnloadMs: 80,
+    env: { ...process.env, OPL_CODEX_BIN: binary, CALL_LOG: log },
+  });
+  const router = new MultiHarnessRouter([adapter], home);
+  router.setActiveClientCount(1);
+  t.after(() => router.stop());
+  await router.start();
+
+  const observedEvents: string[] = [];
+  router.on("event", ev => observedEvents.push(ev.method));
+
+  // 1. Active turn + pending approval must NOT release even if releaseThread or client=0 is called.
+  const reqEvent = once(router, "event");
+  await router.invoke("startTurn", { cwd: home, prompt: "needs-approval", harnessId: "codex" });
+  await reqEvent;
+  const blockedRelease = await router.invoke("releaseThread", { threadId: "thread-auto", harnessId: "codex" }) as { released: string[] };
+  assert.deepEqual(blockedRelease.released, []);
+  router.setActiveClientCount(0);
+  await delay(100);
+  let calls = (await readFile(log, "utf8")).trim().split("\n").map(line => JSON.parse(line));
+  assert.equal(calls.some(c => c.method === "thread/unsubscribe"), false);
+
+  // 2. Answering approval -> turn/completed with activeClientCount === 0 releases immediately (0s fast path).
+  await router.invoke("respondToServerRequest", {
+    id: "req-approve",
+    harnessId: "codex",
+    response: { result: { decision: "accept" } },
+  });
+  await delay(70);
+  calls = (await readFile(log, "utf8")).trim().split("\n").map(line => JSON.parse(line));
+  assert.equal(calls.some(c => c.method === "thread/unsubscribe" && c.params.threadId === "thread-auto"), true);
+  // Self-induced thread/closed noise is suppressed.
+  assert.equal(observedEvents.includes("thread/closed"), false);
+
+  // 3. With activeClientCount = 1 (e.g. mobile web tab stays open), idleUnloadMs fallback releases after completion.
+  router.setActiveClientCount(1);
+  await router.invoke("startTurn", { threadId: "thread-auto", prompt: "auto-finish", harnessId: "codex" });
+  await delay(160);
+  calls = (await readFile(log, "utf8")).trim().split("\n").map(line => JSON.parse(line));
+  assert.equal(calls.filter(c => c.method === "thread/unsubscribe" && c.params.threadId === "thread-auto").length, 2);
+
+  // 4. Desktop writer-lock conflict returns HTTP 409 link_thread_locked, and forkFromThreadId branches cleanly.
+  await assert.rejects(
+    () => router.invoke("startTurn", { threadId: "locked-by-desktop", prompt: "hello", harnessId: "codex" }),
+    (err: unknown) => err instanceof LinkError && err.code === "link_thread_locked" && err.httpStatus === 409,
+  );
+  const forkedReceipt = await router.invoke("startTurn", {
+    forkFromThreadId: "locked-by-desktop",
+    prompt: "auto-finish",
+    harnessId: "codex",
+  }) as { threadId: string; turnId: string; accepted: true };
+  assert.equal(forkedReceipt.threadId, "forked-thread-1");
+  await delay(30);
+  // Explicit releaseThread fast path while client is still connected:
+  const manualRelease = await router.invoke("releaseThread", { threadId: "forked-thread-1", harnessId: "codex" }) as { released: string[] };
+  assert.deepEqual(manualRelease.released, ["forked-thread-1"]);
+});

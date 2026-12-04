@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { classifyAcpError, classifyClaudeResult, classifyCodexError, classifyTextFailure, redactSecrets, tailBytes } from "../dist/adapters/failure.js";
+import {
+  classifyAcpError,
+  classifyClaudeResult,
+  classifyCodexError,
+  classifyTextFailure,
+  isWriterLockConflict,
+  redactSecrets,
+  tailBytes,
+} from "../dist/adapters/failure.js";
 
 test("failure redaction keeps prose and removes credential-shaped values", () => {
   assert.equal(redactSecrets("basic authentication is enabled"), "basic authentication is enabled");
@@ -11,10 +19,15 @@ test("failure redaction keeps prose and removes credential-shaped values", () =>
   assert.match(redactSecrets("0123456789abcdef0123456789abcdef0123456789"), /\[REDACTED\]/);
 });
 
-test("failure classification observes context and numeric HTTP boundaries", () => {
+test("failure classification observes context, writer-lock conflicts, and numeric HTTP boundaries", () => {
   assert.equal(classifyTextFailure("token limit exceeded").kind, "CONTEXT_OVERFLOW");
   assert.equal(classifyTextFailure("402913 tokens remain").kind, "UNKNOWN");
   assert.equal(classifyTextFailure("HTTP 429 Too Many Requests").kind, "RATE_LIMIT");
+  assert.equal(isWriterLockConflict("thread 01a2 already has an active writer"), true);
+  const lockFailure = classifyCodexError({ ownerCode: -32600 }, "thread 01a2 already has an active writer");
+  assert.equal(lockFailure.kind, "THREAD_LOCKED");
+  assert.equal(lockFailure.httpStatus, 409);
+  assert.equal(lockFailure.retryable, true);
   assert.equal(classifyCodexError({ type: "usageLimitExceeded", retryAfterSeconds: 4 }, "usage").kind, "QUOTA");
   assert.equal(classifyCodexError({ type: "responseStreamDisconnected" }, "stream").kind, "NETWORK");
   assert.equal(classifyClaudeResult({ terminal_reason: "prompt_too_long", is_error: false }, "").kind, "CONTEXT_OVERFLOW");
@@ -28,4 +41,3 @@ test("tailBytes keeps a UTF-8 boundary", () => {
   assert.ok(Buffer.byteLength(value) <= 7);
   assert.doesNotThrow(() => Buffer.from(value, "utf8").toString("utf8"));
 });
-

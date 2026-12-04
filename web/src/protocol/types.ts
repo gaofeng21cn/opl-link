@@ -132,7 +132,9 @@ export interface TurnParams {
   reasoningEffort?: string;
   attachments?: AttachmentInput[];
   harnessId?: string;
+  forkFromThreadId?: string;
 }
+export interface ReleaseThreadReceipt { released: string[] }
 export interface SteerParams { prompt?: string; attachments?: AttachmentInput[]; harnessId?: string; expectedTurnId: string }
 export interface UploadReceipt {
   id: string;

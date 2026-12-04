@@ -8,6 +8,7 @@ export type FailureKind =
   | "NETWORK"
   | "CONTEXT_OVERFLOW"
   | "RESUME_REJECTED"
+  | "THREAD_LOCKED"
   | "MODEL_UNAVAILABLE"
   | "STALLED"
   | "TIMEOUT"
@@ -25,8 +26,12 @@ export interface StructuredFailure {
 }
 
 const retryable = new Set<FailureKind>([
-  "QUOTA", "RATE_LIMIT", "PROVIDER_ERROR", "NETWORK", "MODEL_UNAVAILABLE", "STALLED", "TIMEOUT", "AGENT_CRASHED",
+  "QUOTA", "RATE_LIMIT", "PROVIDER_ERROR", "NETWORK", "THREAD_LOCKED", "MODEL_UNAVAILABLE", "STALLED", "TIMEOUT", "AGENT_CRASHED",
 ]);
+
+export function isWriterLockConflict(text: string): boolean {
+  return /(?:already has an active writer|thread-store conflict|this conversation is open in another|this is open in another app)/i.test(text);
+}
 
 function result(kind: FailureKind, message: string, options: Partial<Pick<StructuredFailure, "retryAfterSeconds" | "httpStatus">> = {}): StructuredFailure {
   const hints: Record<FailureKind, string> = {
@@ -37,6 +42,7 @@ function result(kind: FailureKind, message: string, options: Partial<Pick<Struct
     NETWORK: "Check network connectivity, proxy settings, and the provider endpoint. / 检查网络、代理和服务端点。",
     CONTEXT_OVERFLOW: "Shorten the prompt or start a fresh conversation. / 缩短提示词或新建会话。",
     RESUME_REJECTED: "The saved conversation cannot be resumed. Start a new conversation. / 保存的会话无法恢复，请新建会话。",
+    THREAD_LOCKED: "This conversation is open in another Codex client on the computer. Close it there to retry, or branch into a new conversation. / 该对话正在电脑端其他 Codex 客户端中打开，请关闭电脑端对应窗口后重试，或分叉新分支继续。",
     MODEL_UNAVAILABLE: "Choose an available model or wait for the model to return. / 选择可用模型或等待模型恢复。",
     STALLED: "The Harness stopped making progress. Inspect its log and retry. / Harness 已停止进展，请检查日志后重试。",
     TIMEOUT: "The Harness exceeded its time limit. Retry or reduce the request. / Harness 超时，请重试或缩小请求。",
@@ -96,6 +102,9 @@ export function classifyTextFailure(text: string): StructuredFailure {
   const status = /(?:^|[^0-9])([45][0-9]{2})(?:[^0-9]|$)/.exec(text)?.[1];
   const numericStatus = status ? Number(status) : undefined;
 
+  if (isWriterLockConflict(text)) {
+    return result("THREAD_LOCKED", message, { httpStatus: 409 });
+  }
   // Keep context before quota because providers often describe context as a token limit.
   if (has(text, /context(?:\s+window)?\s+(?:exceed|limit|length|too\s+long)|prompt\s+too\s+long|maximum\s+context|(?:maximum|max)\s+tokens?|token\s+(?:limit|budget)|too\s+many\s+tokens|context_window_exceeded/i)) {
     return result("CONTEXT_OVERFLOW", message, numericStatus ? { httpStatus: numericStatus } : {});
@@ -130,6 +139,7 @@ export function classifyCodexError(errorInfo: unknown, message: string): Structu
   const combined = `${describe(errorInfo)} ${message}`;
   const status = statusOf(info);
   const retry = retryAfter(info);
+  if (isWriterLockConflict(combined)) return result("THREAD_LOCKED", message, { httpStatus: 409 });
   if (has(combined, /contextWindowExceeded|context_window_exceeded/i)) return result("CONTEXT_OVERFLOW", message, { ...(status ? { httpStatus: status } : {}) });
   if (has(combined, /usageLimitExceeded/i)) return result("QUOTA", message, { ...(status ? { httpStatus: status } : {}), ...(retry !== undefined ? { retryAfterSeconds: retry } : {}) });
   if (has(combined, /rateLimitExceeded/i)) return result("RATE_LIMIT", message, { ...(status ? { httpStatus: status } : {}), ...(retry !== undefined ? { retryAfterSeconds: retry } : {}) });
@@ -170,4 +180,3 @@ export function failureFromError(error: unknown, fallback = "Harness request fai
   const value = fields(error);
   return classifyTextFailure(string(value.message) || fallback);
 }
-

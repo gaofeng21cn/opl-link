@@ -16,7 +16,7 @@ import { CHUNK_BYTES } from "./workspace.js";
 export { LINK_METHODS } from "./router.js";
 export const LINK_SCHEMA = "opl_link_studio_wire.v2";
 export const DEVICE_STATE = "link-host-devices.json";
-const FEATURES = ["readThreadWindow", "readThreadSlim", "gzipResponse", "multiHarness", "streamingDrafts", "resumableEvents", "e2eePush"];
+const FEATURES = ["readThreadWindow", "readThreadSlim", "gzipResponse", "multiHarness", "streamingDrafts", "resumableEvents", "e2eePush", "forkThread"];
 const PAIR_TTL = 120_000;
 const DEVICE_TTL = 30 * 24 * 60 * 60_000;
 export const EPHEMERAL_IDLE_TTL = 30_000;
@@ -364,14 +364,26 @@ export async function createLinkCompanion({ hostCore, dataDir, now = Date.now, h
     return operation;
   }
 
+  function activeEventStreamCount() {
+    let count = 0;
+    for (const [res, stream] of streams) {
+      if (stream.events && deviceActive(stream.device) && !res.destroyed && !res.writableEnded) count++;
+    }
+    return count;
+  }
+  hostCore.setActiveClientCount(0);
+
   function closeStream(res: LinkResponse, abort = false) {
     const stream = streams.get(res);
     if (!stream) return;
     clearInterval(stream.timer);
     streams.delete(res);
     if (abort) res.destroy();
-    if (stream.events && !closed && deviceActive(stream.device)) {
-      scheduleEphemeralCleanup(stream.device);
+    if (stream.events) {
+      hostCore.setActiveClientCount(activeEventStreamCount());
+      if (!closed && deviceActive(stream.device)) {
+        scheduleEphemeralCleanup(stream.device);
+      }
     }
   }
   async function revokeDevice(id: string, relay = true) {
@@ -398,7 +410,7 @@ export async function createLinkCompanion({ hostCore, dataDir, now = Date.now, h
   }
 
   async function scope(payload: Fields, harnessId: string): Promise<UploadScope> {
-    const threadId = string(payload.threadId);
+    const threadId = string(payload.threadId) || string(payload.forkFromThreadId);
     const canonical = threadId
       ? await hostCore.readThread(threadId, harnessId)
       : payload.handoffFrom !== undefined ? await hostCore.readThread(required(fields(payload.handoffFrom).threadId, "threadId"),
@@ -498,6 +510,7 @@ export async function createLinkCompanion({ hostCore, dataDir, now = Date.now, h
     }, heartbeatMs);
     timer.unref();
     streams.set(res, { device, timer, bytes: 0, events: true, partial });
+    hostCore.setActiveClientCount(activeEventStreamCount());
     res.once("close", () => closeStream(res));
     frame(res, "data: " + JSON.stringify({ method: "host/ready", params: {
       host, capabilities, harnesses: hostCore.harnesses(), latestSeq,
@@ -653,4 +666,3 @@ export async function createLinkCompanion({ hostCore, dataDir, now = Date.now, h
   }
   return { host, handle, createPairing, readDevices, revokeDevice, close };
 }
-

@@ -2264,6 +2264,32 @@ dialog::backdrop {
   gap: var(--sp-3);
   flex-wrap: wrap;
 }
+.lock-conflict-banner {
+  width: 100%;
+  background: var(--amber-bg);
+  border: 1px solid var(--amber-border);
+  color: var(--ink);
+  border-radius: var(--r-md);
+  padding: 12px 14px;
+  font-size: var(--text-sm);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.lock-conflict-title {
+  font-weight: 600;
+  color: var(--amber);
+}
+.lock-conflict-desc {
+  color: var(--ink-secondary);
+  line-height: 1.45;
+}
+.lock-conflict-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
 
 /* Elevated Composer Dock + Soft Top Gradient Veil */
 .composer-dock {
