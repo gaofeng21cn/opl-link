@@ -151,14 +151,23 @@ for arch in ${VERIFY_ARCHS[@]+"${VERIFY_ARCHS[@]}"}; do
   bundle_wrtc "$node_arch" "$arch"
 done
 
-ICON_SOURCE="$ROOT/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
+ICON_SOURCE="$MACOS_RESOURCES/AppIcon.png"
+[[ -f "$ICON_SOURCE" ]] || ICON_SOURCE="$ROOT/assets/branding/opl-link-logo.png"
 ICON_SET="$STAGING/AppIcon.iconset"
 mkdir "$ICON_SET"
 for size in 16 32 128 256 512; do
   sips -z "$size" "$size" "$ICON_SOURCE" --out "$ICON_SET/icon_${size}x${size}.png" >/dev/null
   sips -z "$((size * 2))" "$((size * 2))" "$ICON_SOURCE" --out "$ICON_SET/icon_${size}x${size}@2x.png" >/dev/null
 done
-iconutil -c icns "$ICON_SET" -o "$RESOURCES/AppIcon.icns"
+if ! iconutil -c icns "$ICON_SET" -o "$RESOURCES/AppIcon.icns" 2>/dev/null; then
+  python3 - "$ICON_SET" "$RESOURCES/AppIcon.icns" <<'PY'
+import os, struct, sys
+d, out = sys.argv[1], sys.argv[2]
+entries = [(b"icp4","icon_16x16.png"),(b"ic11","icon_16x16@2x.png"),(b"icp5","icon_32x32.png"),(b"ic12","icon_32x32@2x.png"),(b"ic07","icon_128x128.png"),(b"ic13","icon_128x128@2x.png"),(b"ic08","icon_256x256.png"),(b"ic14","icon_256x256@2x.png"),(b"ic09","icon_512x512.png"),(b"ic10","icon_512x512@2x.png")]
+body = b"".join(t + struct.pack(">I", 8 + len(b)) + b for t, f in entries for b in [open(os.path.join(d, f), "rb").read()])
+open(out, "wb").write(b"icns" + struct.pack(">I", 8 + len(body)) + body)
+PY
+fi
 
 is_standalone_node() {
   local dependencies

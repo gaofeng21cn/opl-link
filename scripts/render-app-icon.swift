@@ -1,25 +1,30 @@
-// Original geometric mark. No third-party artwork or SF Symbols image is embedded.
 import AppKit
-let size = CGSize(width: 1024, height: 1024)
-let context = CGContext(data: nil, width: 1024, height: 1024, bitsPerComponent: 8, bytesPerRow: 4096, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
-NSGraphicsContext.saveGraphicsState()
-NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
-NSColor(calibratedRed: 0.953, green: 0.965, blue: 0.985, alpha: 1).setFill()
-NSRect(origin: .zero, size: size).fill()
-let blue = NSColor(calibratedRed: 0.298, green: 0.396, blue: 0.678, alpha: 1)
-blue.setStroke()
-func link(_ center: CGPoint) {
-    let path = NSBezierPath(roundedRect: NSRect(x: -192, y: -112, width: 384, height: 224), xRadius: 112, yRadius: 112)
-    let transform = AffineTransform(translationByX: center.x, byY: center.y)
-    var rotate = AffineTransform(rotationByDegrees: 42)
-    rotate.append(transform)
-    path.transform(using: rotate)
-    path.lineWidth = 62
-    path.lineCapStyle = .round
-    path.stroke()
+import Foundation
+
+// Syncs the canonical 1254px OPL Liquid Glass brand mark to the 1024x1024 RGBA macOS MenuBar AppIcon
+// (preserving the exact 824x824 [100..923] squircle and transparent outer corners).
+let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+let srcURL = root.appendingPathComponent("assets/branding/opl-link-logo.png")
+let dstURL = root.appendingPathComponent("Resources/OPLLinkMenuBar/AppIcon.png")
+
+guard let src = NSImage(contentsOf: srcURL),
+      let rep = NSBitmapImageRep(
+          bitmapDataPlanes: nil, pixelsWide: 1024, pixelsHigh: 1024,
+          bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+          isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+      ),
+      let ctx = NSGraphicsContext(bitmapImageRep: rep) else {
+    fatalError("Unable to load canonical OPL Link logo at \(srcURL.path)")
 }
-link(CGPoint(x: 408, y: 408))
-link(CGPoint(x: 616, y: 616))
+
+NSGraphicsContext.saveGraphicsState()
+NSGraphicsContext.current = ctx
+ctx.imageInterpolation = .high
+NSColor.clear.setFill()
+NSRect(x: 0, y: 0, width: 1024, height: 1024).fill(using: .copy)
+src.draw(in: NSRect(x: 0, y: 0, width: 1024, height: 1024), from: .zero, operation: .sourceOver, fraction: 1.0)
 NSGraphicsContext.restoreGraphicsState()
-let bitmap = NSBitmapImageRep(cgImage: context.makeImage()!)
-try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png"))
+
+try FileManager.default.createDirectory(at: dstURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+try rep.representation(using: .png, properties: [:])!.write(to: dstURL)
+print("Synced 1024x1024 RGBA macOS AppIcon to \(dstURL.path)")
