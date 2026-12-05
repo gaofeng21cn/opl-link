@@ -16,6 +16,7 @@
 <p align="center">随时查看电脑端多引擎进展 · 加密本地缓存秒开与分页加载 · 回复审批与预览成果 · 全程端到端加密</p>
 
 <p align="center">
+  <a href="https://github.com/gaofeng21cn/opl-link/releases/latest"><img src="https://img.shields.io/github/v/release/gaofeng21cn/opl-link?label=Latest%20release" alt="最新发布版本" /></a>
   <img src="https://img.shields.io/badge/iOS%20%2F%20iPadOS-17%2B-blue.svg" alt="iOS 与 iPadOS 17+" />
   <img src="https://img.shields.io/badge/Node.js-24%2B%20Standalone%20Host-339933.svg" alt="Node.js 24+ 独立后台宿主" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="Apache-2.0 许可证" /></a>
@@ -81,7 +82,23 @@ OPL Link 让你的 iPhone 和 iPad 随时接管自己电脑上的 AI 工作流�
 
 ### 方式一：macOS 原生菜单栏助手 `OPL Link.app`（推荐，零命令行）
 
-在 macOS 上直接打开轻量原生菜单栏助手 **`OPL Link.app`**（源码位于 `Sources/OPLLinkMenuBar/`，可通过 `scripts/build-macos-app.sh` 一键打包），自动拉起并托管唯一的 `opl-link-host` 后台，无需终端敲命令：
+可通过以下任一方式安装已签名的 macOS 菜单栏助手。两者安装同一个通用架构应用，适用于 Apple Silicon 与 Intel，要求 macOS 13.5+，并内置本地 Host 所需的 Node 运行时：
+
+1. **方式 A（Homebrew，推荐）**：安装 Cask 并启动应用：
+
+   ```sh
+   brew tap gaofeng21cn/one-person-lab && brew install --cask opl-link && open -a "OPL Link"
+   ```
+
+2. **方式 B（固定直链 DMG）**：下载 [OPL-Link.dmg](https://github.com/gaofeng21cn/opl-link/releases/latest/download/OPL-Link.dmg) 与 [OPL-Link.dmg.sha256](https://github.com/gaofeng21cn/opl-link/releases/latest/download/OPL-Link.dmg.sha256)。该通用架构安装包支持 Apple Silicon 与 Intel，要求 macOS 13.5+，并提供 Apple 签名公证与 Sparkle 2 自动更新。将两个文件放在同一目录并校验下载：
+
+   ```sh
+   shasum -a 256 -c OPL-Link.dmg.sha256
+   ```
+
+   校验结果显示 `OK` 后，打开 DMG，将 **`OPL Link.app`** 拖入 `/Applications`。
+
+安装完成后启动 **`OPL Link.app`**，即可使用轻量菜单栏图标自动拉起并托管唯一的 `opl-link-host` 后台：
 
 - **点击即连**：一键复用本机 OPL 登录态、支持邮箱密码/2FA 直接登录 OPL 账号，或在弹窗内直接展示 120 秒配对二维码与安全指纹，管理已配对手机与开机自启。
 - **按引擎单独开关**：Codex、Claude Code、Antigravity CLI 与 Antigravity 桌面（只读）状态一目了然、随时单独启停。
@@ -133,7 +150,8 @@ node dist/cli.js pair
 
 | 平台 / 组件 | 当前状态 | 说明 |
 | --- | --- | --- |
-| **iPhone & iPad (iOS 17+)** | 外部测试 / 源码构建 | 面向 TestFlight 分发或 Xcode 16+ 本地打包 |
+| **macOS Menu Bar Assistant (OPL Link.app, macOS 13.5+)** | Signed Universal DMG & Homebrew Cask（正式签名分发） | Homebrew Cask 或 GitHub Releases 固定直链 DMG；内置 Node 运行时 |
+| **iPhone & iPad (iOS 17+)** | 维护者 TestFlight 邀请 / 源码构建 | 当前通过维护者 TestFlight 邀请或本地 Xcode 16+ 构建；参阅 [iOS 安装与分发说明](docs/ios-distribution.md)。GitHub Releases 发布的是电脑端 `OPL-Link.dmg`，而非 `.ipa`。 |
 | **浏览器云端工作台 (`web/`)** | Web / Cloud Run | 无状态 Auth BFF + 浏览器内存 Noise IK 端到端加密直连中继 |
 | **独立后台宿主 (`host/`)** | Node.js 24+ (`macOS` / `Linux`) | 常驻后台多 Harness 守护进程，统一接入 Codex、Claude Code 与 Antigravity |
 | **Relay 中继服务 (`service/`)** | 单容器镜像 | 集成 Node Relay 与官方 coturn，用于托管服务或自行部署 |
@@ -170,6 +188,8 @@ npm ci --prefix host --ignore-scripts
 npm run check --prefix host
 npm test --prefix host
 ```
+
+如需从源码构建 macOS 菜单栏助手，源码位于 `Sources/OPLLinkMenuBar/`，运行 `./scripts/build-macos-app.sh` 即可打包；传入 `--bundle-node` 会嵌入 Node 运行时。
 
 真实主机联调、跨语言 Noise 互操作验证以及传入 `OPL_APPLE_TEAM_ID` 打包 TestFlight 的流程，请参阅 [开发与测试指南](docs/development.md) 与 [iOS 安装与分发说明](docs/ios-distribution.md)。
 
