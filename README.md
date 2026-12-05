@@ -90,7 +90,7 @@ Install the signed macOS menu bar assistant through either route. Both install t
 1. **Option A (Homebrew, recommended)**: install the cask and launch the app:
 
    ```sh
-   brew tap gaofeng21cn/one-person-lab && brew install --cask opl-link && open -a "OPL Link"
+   brew tap gaofeng21cn/one-person-lab && brew install --cask opl-fleet-link && open -a "OPL Fleet Link"
    ```
 
 2. **Option B (fixed direct DMG)**: download [OPL-Link.dmg](https://github.com/gaofeng21cn/opl-link/releases/latest/download/OPL-Link.dmg) and [OPL-Link.dmg.sha256](https://github.com/gaofeng21cn/opl-link/releases/latest/download/OPL-Link.dmg.sha256). The universal build supports Apple Silicon and Intel, requires macOS 13.5+, and ships with Apple signing and notarization plus Sparkle 2 automatic updates. Put both files in the same folder and verify the download:
@@ -149,7 +149,7 @@ node host/dist/cli.js pair
 
 | Component | Status | Notes |
 | --- | --- | --- |
-| **macOS Menu Bar Companion ([`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link), macOS 13.5+)** | Signed Universal DMG & Homebrew Cask | Extracted to [`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link) in `v0.3.0+`; transitional `v0.2.5` universal DMG & `opl-link` Cask live today |
+| **macOS Menu Bar Companion ([`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link), macOS 13.5+)** | Signed Universal DMG & Homebrew Cask | Extracted to [`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link) in `v0.3.0+`; Homebrew Cask `opl-fleet-link` + transitional `v0.2.5` `OPL-Link.dmg` |
 | **iPhone & iPad (iOS 17+)** | Maintainer TestFlight Invite / Source Build | Currently available through a maintainer TestFlight invitation or a local Xcode 16+ build; see [iOS Distribution](docs/ios-distribution.md). GitHub Releases publishes the macOS `OPL-Link.dmg`, not an `.ipa`. |
 | **Cloud Web Workbench (`web/`)** | Browser / Cloud Run | Stateless Auth BFF + browser-side Noise IK E2EE direct to Relay (`wss://`) |
 | **Standalone Computer Host ([`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link) `host/`)** | Node.js 24+ (`macOS` / `Linux`) | Maintained in [`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link) for Codex, Claude Code, and Antigravity CLI/Desktop |

@@ -89,7 +89,7 @@ OPL Link 让你的 iPhone 和 iPad 随时接管自己电脑上的 AI 工作流�
 1. **方式 A（Homebrew，推荐）**：安装 Cask 并启动应用：
 
    ```sh
-   brew tap gaofeng21cn/one-person-lab && brew install --cask opl-link && open -a "OPL Link"
+   brew tap gaofeng21cn/one-person-lab && brew install --cask opl-fleet-link && open -a "OPL Fleet Link"
    ```
 
 2. **方式 B（固定直链 DMG）**：下载 [OPL-Link.dmg](https://github.com/gaofeng21cn/opl-link/releases/latest/download/OPL-Link.dmg) 与 [OPL-Link.dmg.sha256](https://github.com/gaofeng21cn/opl-link/releases/latest/download/OPL-Link.dmg.sha256)。该通用架构安装包支持 Apple Silicon 与 Intel，要求 macOS 13.5+，并提供 Apple 签名公证与 Sparkle 2 自动更新。将两个文件放在同一目录并校验下载：
@@ -153,7 +153,7 @@ node host/dist/cli.js pair
 
 | 平台 / 组件 | 当前状态 | 说明 |
 | --- | --- | --- |
-| **macOS 菜单栏伴侣（[`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)，macOS 13.5+）** | Signed Universal DMG & Homebrew Cask（正式签名分发） | `v0.3.0+` 归属 [`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)；当前可直接安装 `v0.2.5` 公证通用 DMG 或 `opl-link` Cask |
+| **macOS 菜单栏伴侣（[`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)，macOS 13.5+）** | Signed Universal DMG & Homebrew Cask（正式签名分发） | `v0.3.0+` 归属 [`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)；Homebrew Cask 已迁移为 `opl-fleet-link`；`v0.3.0` 签名包发布前可直接下载 `v0.2.5` 公证 DMG |
 | **iPhone & iPad (iOS 17+)** | 维护者 TestFlight 邀请 / 源码构建 | 当前通过维护者 TestFlight 邀请或本地 Xcode 16+ 构建；参阅 [iOS 安装与分发说明](docs/ios-distribution.md)。GitHub Releases 发布的是电脑端 `OPL-Link.dmg`，而非 `.ipa`。 |
 | **浏览器云端工作台 (`web/`)** | Web / Cloud Run | 无状态 Auth BFF + 浏览器内存 Noise IK 端到端加密直连中继 |
 | **独立后台宿主 (`host/`)** | Node.js 24+ (`macOS` / `Linux`) | 常驻后台多 Harness 守护进程，统一接入 Codex、Claude Code 与 Antigravity |
