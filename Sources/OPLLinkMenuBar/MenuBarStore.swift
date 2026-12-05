@@ -2,6 +2,7 @@
 import AppKit
 import Combine
 import Foundation
+import OPLFleetBridgeKit
 
 @MainActor
 public final class MenuBarStore: ObservableObject {
@@ -22,17 +23,31 @@ public final class MenuBarStore: ObservableObject {
     @Published public var pending2FAToken: String?
     @Published public var isIconHidden: Bool
     @Published public var isOplAppInstalled = false
+    @Published public private(set) var bridgeYieldedToLeader = false
 
     private static let hiddenKey = "oplLinkMenuBarIconHidden"
     private let client: ControlSocketClient
     private let autoStart: Bool
+    private let fleetBridgeBus: FleetBridgeBus
+    private var forceVisibleForPairing = false
     private var pollTask: Task<Void, Never>?
     private var countdownTask: Task<Void, Never>?
 
-    public init(client: ControlSocketClient = ControlSocketClient(), autoStart: Bool = true) {
+    public init(
+        client: ControlSocketClient = ControlSocketClient(),
+        autoStart: Bool = true,
+        fleetBridgeBus: FleetBridgeBus = FleetBridgeBus()
+    ) {
         self.client = client
         self.autoStart = autoStart
+        self.fleetBridgeBus = fleetBridgeBus
         self.isIconHidden = UserDefaults.standard.bool(forKey: Self.hiddenKey)
+    }
+
+    public var shouldInsertMenuBarItem: Bool {
+        if isIconHidden { return false }
+        if forceVisibleForPairing { return true }
+        return !bridgeYieldedToLeader
     }
 
     public func start() {
@@ -55,17 +70,23 @@ public final class MenuBarStore: ObservableObject {
         pollTask = nil
         countdownTask?.cancel()
         countdownTask = nil
+        if autoStart {
+            fleetBridgeBus.removeSlot(.link)
+        }
     }
 
     public func showMenuBarIcon() {
-        guard isIconHidden else { return }
         isIconHidden = false
         UserDefaults.standard.set(false, forKey: Self.hiddenKey)
+        if bridgeYieldedToLeader {
+            forceVisibleForPairing = true
+        }
         Task { await sendHeartbeatOnly() }
     }
 
     public func hideMenuBarIcon() {
         isIconHidden = true
+        forceVisibleForPairing = false
         UserDefaults.standard.set(true, forKey: Self.hiddenKey)
         Task { await sendHeartbeatOnly() }
     }
@@ -92,6 +113,9 @@ public final class MenuBarStore: ObservableObject {
 
     public func refreshOnce(sendHeartbeat: Bool = false) async {
         isOplAppInstalled = HostProcessSupervisor.findInstalledOplApp() != nil
+        if autoStart {
+            drainFleetBridgeActions()
+        }
         do {
             if sendHeartbeat {
                 let cooperation = status?.config.singleIconCooperation ?? true
@@ -111,6 +135,73 @@ public final class MenuBarStore: ObservableObject {
             }
         }
         updateVisualMode()
+        if autoStart {
+            syncFleetBridgeSlotAndElection()
+        }
+    }
+
+    private func drainFleetBridgeActions() {
+        for cmd in fleetBridgeBus.drainActions(for: .link) {
+            switch cmd.action {
+            case "open_opl_app":
+                openOplApp()
+            case "toggle_opl_app_window":
+                let visible = status?.oplApp?.windowVisible == true
+                triggerOplAppAction(visible ? "hideWindow" : "showWindow")
+            case "new_opl_task":
+                if status?.oplApp?.connected == true {
+                    triggerOplAppAction("newTask")
+                } else {
+                    openOplApp()
+                }
+            case "set_remote_enabled":
+                let enabled = cmd.arguments["enabled"] == "true"
+                toggleRemote(enabled)
+            case "open_link_pairing":
+                forceVisibleForPairing = true
+                isIconHidden = false
+                UserDefaults.standard.set(false, forKey: Self.hiddenKey)
+                createPairing()
+            default:
+                break
+            }
+        }
+    }
+
+    private func syncFleetBridgeSlotAndElection() {
+        let devices = status?.devices ?? []
+        let connectedCount = devices.filter(\.isConnected).count
+        let rows = MenuBarStatusLogic.displayHarnesses(from: status?.harnesses ?? [])
+        let onlineHarnesses = rows.filter { $0.isEnabled && $0.online }.count
+
+        let linkPayload = FleetLinkSlotPayload(
+            remoteEnabled: status?.remoteEnabled ?? false,
+            relayStatus: status?.relay.status ?? "stopped",
+            connectedDevices: connectedCount,
+            pairedDevices: status?.pairedDevices ?? devices.count,
+            oplAppConnected: status?.oplApp?.connected ?? false,
+            oplAppWindowVisible: status?.oplApp?.windowVisible ?? false,
+            oplAppRunningCount: runningCount,
+            onlineHarnesses: onlineHarnesses
+        )
+
+        try? fleetBridgeBus.publishSlot(
+            FleetBridgeSlotEnvelope(
+                slotId: .link,
+                appName: "OPL Link",
+                link: linkPayload
+            )
+        )
+
+        let globalCoop = UserDefaults.standard.object(forKey: FleetBridgeElection.cooperationDefaultsKey) as? Bool ?? true
+        let cooperation = globalCoop && singleIconCooperation
+        let activeSlots = fleetBridgeBus.readActiveSlots()
+        let evaluated = FleetBridgeElection.evaluate(
+            selfSlot: .link,
+            cooperationEnabled: cooperation,
+            slots: activeSlots
+        )
+        bridgeYieldedToLeader = !evaluated.shouldShowStatusItem
     }
 
     private func sendHeartbeatOnly() async {
@@ -187,6 +278,10 @@ public final class MenuBarStore: ObservableObject {
     }
 
     public func toggleSingleIconCooperation(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: FleetBridgeElection.cooperationDefaultsKey)
+        if enabled {
+            forceVisibleForPairing = false
+        }
         mutate {
             try await self.client.setPreferences(singleIconCooperation: enabled)
             try? await self.client.sendMenuBarHeartbeat(singleIconCooperation: enabled, hidden: self.isIconHidden)
@@ -212,6 +307,7 @@ public final class MenuBarStore: ObservableObject {
         pairing = nil
         pairingSecondsRemaining = 0
         copiedPairingURL = false
+        forceVisibleForPairing = false
         countdownTask?.cancel()
         countdownTask = nil
     }

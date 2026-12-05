@@ -49,7 +49,7 @@ struct OPLLinkMenuBarApp: App {
     var body: some Scene {
         MenuBarExtra(
             isInserted: Binding(
-                get: { !store.isIconHidden },
+                get: { store.shouldInsertMenuBarItem },
                 set: { inserted in
                     if inserted { store.showMenuBarIcon() }
                     else { store.hideMenuBarIcon() }

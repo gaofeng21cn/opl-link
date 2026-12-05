@@ -12,7 +12,7 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-crypto.git", exact: "4.0.0"),
         .package(url: "https://github.com/stasel/WebRTC.git", exact: "157.0.0"),
         .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.10.1"),
-        .package(url: "https://github.com/gaofeng21cn/opl-mac-menubar-kit", from: "0.3.0")
+        .package(url: "https://github.com/gaofeng21cn/opl-menubar-kit", from: "0.4.1")
     ],
     targets: [
         .target(name: "LinkCore", dependencies: [.product(name: "Noise", package: "swift-noise"), .product(name: "Crypto", package: "swift-crypto"), .product(name: "WebRTC", package: "WebRTC")]),
@@ -21,7 +21,8 @@ let package = Package(
             name: "OPLLinkMenuBar",
             dependencies: [
                 .product(name: "Sparkle", package: "Sparkle", condition: .when(platforms: [.macOS])),
-                .product(name: "OPLMacMenuBarKit", package: "opl-mac-menubar-kit", condition: .when(platforms: [.macOS]))
+                .product(name: "OPLMacMenuBarKit", package: "opl-menubar-kit", condition: .when(platforms: [.macOS])),
+                .product(name: "OPLFleetBridgeKit", package: "opl-menubar-kit", condition: .when(platforms: [.macOS]))
             ],
             path: "Sources/OPLLinkMenuBar",
             linkerSettings: [

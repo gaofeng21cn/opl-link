@@ -231,6 +231,11 @@ public final class ControlSocketClient: @unchecked Sendable {
         }
         defer { Darwin.close(fd) }
 
+        var noSigPipe: Int32 = 1
+        _ = withUnsafePointer(to: &noSigPipe) { ptr in
+            setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, ptr, socklen_t(MemoryLayout<Int32>.size))
+        }
+
         var tv = timeval(
             tv_sec: Int(timeout),
             tv_usec: __darwin_suseconds_t((timeout - floor(timeout)) * 1_000_000)

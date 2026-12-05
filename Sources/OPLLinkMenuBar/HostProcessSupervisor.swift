@@ -354,7 +354,9 @@ public enum HostProcessSupervisor {
         }
         process.environment = env
         process.standardInput = FileHandle.nullDevice
-        if let logHandle = FileHandle(forWritingAtPath: logPath) {
+        let logHandle = FileHandle(forWritingAtPath: logPath)
+        defer { try? logHandle?.close() }
+        if let logHandle {
             _ = try? logHandle.seekToEnd()
             process.standardOutput = logHandle
             process.standardError = logHandle
