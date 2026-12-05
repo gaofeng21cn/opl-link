@@ -31,7 +31,7 @@
   <a href="#开发者与自托管">开发者与自托管</a>
 </p>
 
-OPL Link 让你的 iPhone 和 iPad 随时接管自己电脑上的 AI 工作流。无论电脑端运行的是 **[One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app)**，还是轻量级独立后台守护进程 **`OPL Link Host`**（`host/`），都能免翻墙高速连回本地或远端主机——实时查看任务进度、续发消息或运行中插话、回应关键审批与提问、上传附件，并下载或分享产出文件；而对话历史、模型凭据与执行权限始终保留在你自己的电脑上。
+OPL Link 让你的 iPhone 和 iPad 随时接管自己电脑上的 AI 工作流。无论电脑端运行的是 **[One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app)**，还是电脑端独立伴侣 **[OPL Fleet Link](https://github.com/gaofeng21cn/opl-fleet-link)**（`host/` 与 macOS 菜单栏），都能免翻墙高速连回本地或远端主机——实时查看任务进度、续发消息或运行中插话、回应关键审批与提问、上传附件，并下载或分享产出文件；而对话历史、模型凭据与执行权限始终保留在你自己的电脑上。
 
 <table>
   <tr>
@@ -68,7 +68,7 @@ OPL Link 让你的 iPhone 和 iPad 随时接管自己电脑上的 AI 工作流�
 
 ## 支持的多 Harness 范围与真实边界
 
-配合独立后台程序 **`opl-link-host`**（`host/`）使用时，界面会根据各引擎实际公开能力动态适配，不提供无法执行的假按钮：
+配合电脑端 **[`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)**（`opl-link-host`）使用时，界面会根据各引擎实际公开能力动态适配，不提供无法执行的假按钮：
 
 | Harness | 权限模式 | 本地对接机制 | 手机端能力说明 |
 | --- | --- | --- | --- |
@@ -80,7 +80,9 @@ OPL Link 让你的 iPhone 和 iPad 随时接管自己电脑上的 AI 工作流�
 
 ## 快速开始
 
-### 方式一：macOS 原生菜单栏助手 `OPL Link.app`（推荐，零命令行）
+### 方式一：macOS 菜单栏伴侣（[`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)，推荐，零命令行）
+
+自 `v0.3.0` 起，电脑端远程宿主与 macOS 菜单栏伴侣已独立拆仓至 **[`gaofeng21cn/opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)**（**OPL Fleet Link**，接入 `OPLFleetBridgeKit` 单图标自动合体）。在 `opl-fleet-link` `v0.3.0` 首个签名公证 DMG 发布前，可直接安装当前已公证的 `v0.2.5` 通用正式版（共用同一 `com.onepersonlab.link-host` 服务与配对密钥，后续平滑升级无需重配）：
 
 可通过以下任一方式安装已签名的 macOS 菜单栏助手。两者安装同一个通用架构应用，适用于 Apple Silicon 与 Intel，要求 macOS 13.5+，并内置本地 Host 所需的 Node 运行时：
 
@@ -107,24 +109,25 @@ OPL Link 让你的 iPhone 和 iPad 随时接管自己电脑上的 AI 工作流�
   - **只用 OPL Link（未开 OPL App）**：右上角只显示简洁双相接几何环（带连接中/已暂停/需登录徽标），弹窗无任何冗余内容；
   - **两者都用（单图标智能合并）**：OPL App 自动让出重复托盘，右上角合成「环内实心核心」单一图标，点开顶部自带 OPL App 快捷操控条；退出 OPL App 后主程序立刻释放内存，同一图标原地切回远程图标继续保持手机在线。
 
-### 方式二：Linux 无界面工作站 / 服务器命令行（`opl-link-host`）
+### 方式二：Linux 无界面工作站 / 服务器命令行（[`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)）
 
-适合 GPU 工作站或无图形界面的服务器环境：
+适合 GPU 工作站或无图形界面的服务器环境，克隆 **[`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)** 并运行 Node.js 24+ `host/` 命令行：
 
 ```sh
-cd host
-npm ci --ignore-scripts
-npm run build
+git clone https://github.com/gaofeng21cn/opl-fleet-link.git
+cd opl-fleet-link
+npm ci --prefix host --ignore-scripts
+npm run build --prefix host
 
-# 查看本机检测到的 Codex / Antigravity / DSH 状态
-node dist/cli.js status --json
+# 查看本机检测到的 Codex / Claude Code / Antigravity 状态
+node host/dist/cli.js status --json
 
 # 前台启动，或安装为系统开机后台服务（macOS LaunchAgent / Linux systemd --user）
-node dist/cli.js start
-node dist/cli.js service install
+node host/dist/cli.js start
+node host/dist/cli.js service install
 
 # 生成一次性 120 秒配对二维码与指纹
-node dist/cli.js pair
+node host/dist/cli.js pair
 ```
 
 ### 方式三：从 One Person Lab App 设置页一键开启
@@ -150,7 +153,7 @@ node dist/cli.js pair
 
 | 平台 / 组件 | 当前状态 | 说明 |
 | --- | --- | --- |
-| **macOS Menu Bar Assistant (OPL Link.app, macOS 13.5+)** | Signed Universal DMG & Homebrew Cask（正式签名分发） | Homebrew Cask 或 GitHub Releases 固定直链 DMG；内置 Node 运行时 |
+| **macOS 菜单栏伴侣（[`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)，macOS 13.5+）** | Signed Universal DMG & Homebrew Cask（正式签名分发） | `v0.3.0+` 归属 [`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)；当前可直接安装 `v0.2.5` 公证通用 DMG 或 `opl-link` Cask |
 | **iPhone & iPad (iOS 17+)** | 维护者 TestFlight 邀请 / 源码构建 | 当前通过维护者 TestFlight 邀请或本地 Xcode 16+ 构建；参阅 [iOS 安装与分发说明](docs/ios-distribution.md)。GitHub Releases 发布的是电脑端 `OPL-Link.dmg`，而非 `.ipa`。 |
 | **浏览器云端工作台 (`web/`)** | Web / Cloud Run | 无状态 Auth BFF + 浏览器内存 Noise IK 端到端加密直连中继 |
 | **独立后台宿主 (`host/`)** | Node.js 24+ (`macOS` / `Linux`) | 常驻后台多 Harness 守护进程，统一接入 Codex、Claude Code 与 Antigravity |
@@ -189,7 +192,7 @@ npm run check --prefix host
 npm test --prefix host
 ```
 
-如需从源码构建 macOS 菜单栏助手，源码位于 `Sources/OPLLinkMenuBar/`，运行 `./scripts/build-macos-app.sh` 即可打包；传入 `--bundle-node` 会嵌入 Node 运行时。
+电脑端独立宿主（`host/`）与 macOS 菜单栏伴侣（`Sources/OPLFleetLinkMenuBar/`）源码构建现已迁移至 **[`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)**。
 
 真实主机联调、跨语言 Noise 互操作验证以及传入 `OPL_APPLE_TEAM_ID` 打包 TestFlight 的流程，请参阅 [开发与测试指南](docs/development.md) 与 [iOS 安装与分发说明](docs/ios-distribution.md)。
 

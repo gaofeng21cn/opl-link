@@ -31,7 +31,7 @@
   <a href="#for-developers--self-hosting">For Developers</a>
 </p>
 
-OPL Link brings your computers' local AI coding and research sessions to your iPhone and iPad. Whether your desktop runs **[One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app)** or the lightweight standalone **`OPL Link Host`** background daemon (`host/`), you can pick up work anywhere over fast domestic or cross-network Noise-encrypted connections — watching live progress, sending follow-ups or mid-run steering, answering approvals, attaching files, and downloading workspace results while every file, key, and runtime stays on your own computer.
+OPL Link brings your computers' local AI coding and research sessions to your iPhone and iPad. Whether your desktop runs **[One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app)** or the lightweight computer-side **[OPL Fleet Link](https://github.com/gaofeng21cn/opl-fleet-link)** companion (`host/` & macOS menu bar), you can pick up work anywhere over fast domestic or cross-network Noise-encrypted connections — watching live progress, sending follow-ups or mid-run steering, answering approvals, attaching files, and downloading workspace results while every file, key, and runtime stays on your own computer.
 
 <table>
   <tr>
@@ -69,7 +69,7 @@ OPL Link brings your computers' local AI coding and research sessions to your iP
 
 ## Supported Harnesses
 
-When running the standalone **`opl-link-host`** daemon (`host/`), each computer exposes only the capabilities each local Harness genuinely supports:
+When paired with the computer-side **[`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)** daemon (`opl-link-host`), each computer exposes only the capabilities each local Harness genuinely supports:
 
 | Harness | Mode | Local Backing | Mobile Capabilities |
 | --- | --- | --- | --- |
@@ -81,7 +81,9 @@ When running the standalone **`opl-link-host`** daemon (`host/`), each computer 
 
 ## How It Works
 
-### Option 1: macOS Menu Bar Assistant (`OPL Link.app`, Zero-Terminal Recommended)
+### Option 1: macOS Menu Bar Companion ([`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link), Zero-Terminal Recommended)
+
+Starting in `v0.3.0`, the computer-side remote host and macOS menu bar companion live in **[`gaofeng21cn/opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)** (**OPL Fleet Link**, integrating into `OPLFleetBridgeKit` single-icon election). While `opl-fleet-link` `v0.3.0` finishes Apple signing & notarization setup, install the live notarized `v0.2.5` universal build (sharing the same `com.onepersonlab.link-host` service and Noise pairing keys):
 
 Install the signed macOS menu bar assistant through either route. Both install the same universal app for Apple Silicon and Intel, require macOS 13.5+, and include a bundled Node runtime for the local Host:
 
@@ -109,18 +111,19 @@ After installation, launch **`OPL Link.app`** for a lightweight menu bar icon th
   - When **only OPL Link** is active, the menu bar renders the clean interlocking Link rings (`connecting`, `paused`, and `attention` cues).
   - When **both OPL App and OPL Link** run together, OPL App automatically yields its duplicate tray icon into a single unified icon (centering the OPL workbench core inside the Link rings), adds an inline One Person Lab quick bar to the popover, and keeps remote access online after you quit OPL App.
 
-### Option 2: Headless Linux / Server CLI (`opl-link-host`)
+### Option 2: Headless Linux / Server CLI ([`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link))
 
-For Linux workstations, GPU servers, or automated setups without a desktop GUI:
+For Linux workstations, GPU servers, or automated setups without a desktop GUI, clone **[`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)** and run the Node.js 24+ `host/` CLI:
 
 ```sh
-cd host
-npm ci --ignore-scripts
-npm run build
-node dist/cli.js status --json
-node dist/cli.js start
-node dist/cli.js service install
-node dist/cli.js pair
+git clone https://github.com/gaofeng21cn/opl-fleet-link.git
+cd opl-fleet-link
+npm ci --prefix host --ignore-scripts
+npm run build --prefix host
+node host/dist/cli.js status --json
+node host/dist/cli.js start
+node host/dist/cli.js service install
+node host/dist/cli.js pair
 ```
 
 ### Option 3: Built Into One Person Lab App
@@ -146,10 +149,10 @@ node dist/cli.js pair
 
 | Component | Status | Notes |
 | --- | --- | --- |
-| **macOS Menu Bar Assistant (OPL Link.app, macOS 13.5+)** | Signed Universal DMG & Homebrew Cask | Homebrew Cask or fixed direct DMG from GitHub Releases; bundled Node runtime |
+| **macOS Menu Bar Companion ([`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link), macOS 13.5+)** | Signed Universal DMG & Homebrew Cask | Extracted to [`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link) in `v0.3.0+`; transitional `v0.2.5` universal DMG & `opl-link` Cask live today |
 | **iPhone & iPad (iOS 17+)** | Maintainer TestFlight Invite / Source Build | Currently available through a maintainer TestFlight invitation or a local Xcode 16+ build; see [iOS Distribution](docs/ios-distribution.md). GitHub Releases publishes the macOS `OPL-Link.dmg`, not an `.ipa`. |
 | **Cloud Web Workbench (`web/`)** | Browser / Cloud Run | Stateless Auth BFF + browser-side Noise IK E2EE direct to Relay (`wss://`) |
-| **Standalone Host (`host/`)** | Node.js 24+ (`macOS` / `Linux`) | Cross-platform background daemon for Codex, Claude Code, and Antigravity CLI/Desktop |
+| **Standalone Computer Host ([`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link) `host/`)** | Node.js 24+ (`macOS` / `Linux`) | Maintained in [`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link) for Codex, Claude Code, and Antigravity CLI/Desktop |
 | **Relay Service (`service/`)** | Containerized | Single container bundling the Node Relay + coturn for hosted or self-hosted deployments |
 | **Android** | Early Development | Tracked separately in [`opl-link-android`](https://github.com/gaofeng21cn/opl-link-android) |
 
@@ -179,13 +182,9 @@ xcodebuild -project OPLLink.xcodeproj -scheme OPLLink \
   -destination 'generic/platform=iOS Simulator' \
   -derivedDataPath /tmp/opl-link-derived CODE_SIGNING_ALLOWED=NO build
 
-# 4. Standalone multi-harness host checks & tests
-npm ci --prefix host --ignore-scripts
-npm run check --prefix host
-npm test --prefix host
 ```
 
-To build the macOS menu bar assistant from source, use `Sources/OPLLinkMenuBar/` and run `./scripts/build-macos-app.sh`; pass `--bundle-node` to embed the Node runtime.
+Computer-side standalone Host (`host/`) and macOS menu bar companion (`Sources/OPLFleetLinkMenuBar/`) builds now live in **[`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)**.
 
 See [Development & Testing](docs/development.md) and [iOS Distribution](docs/ios-distribution.md) for live integration lanes and TestFlight archiving (`OPL_APPLE_TEAM_ID`).
 
