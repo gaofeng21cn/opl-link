@@ -16,6 +16,7 @@
 <p align="center">Continue live desktop &amp; CLI sessions · Instant mobile cache &amp; pagination · Approvals &amp; file delivery · End-to-end encrypted</p>
 
 <p align="center">
+  <a href="https://github.com/gaofeng21cn/opl-link/releases/latest"><img src="https://img.shields.io/github/v/release/gaofeng21cn/opl-link?label=Latest%20release" alt="Latest release" /></a>
   <img src="https://img.shields.io/badge/iOS%20%2F%20iPadOS-17%2B-blue.svg" alt="iOS and iPadOS 17+" />
   <img src="https://img.shields.io/badge/Node.js-24%2B%20Standalone%20Host-339933.svg" alt="Node.js 24+ Standalone Host" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="Apache-2.0 License" /></a>
@@ -82,7 +83,23 @@ When running the standalone **`opl-link-host`** daemon (`host/`), each computer 
 
 ### Option 1: macOS Menu Bar Assistant (`OPL Link.app`, Zero-Terminal Recommended)
 
-On macOS, launch **`OPL Link.app`** (packaged from `Sources/OPLLinkMenuBar` via `scripts/build-macos-app.sh`) for a lightweight menu bar icon that manages `opl-link-host` automatically without any terminal commands:
+Install the signed macOS menu bar assistant through either route. Both install the same universal app for Apple Silicon and Intel, require macOS 13.5+, and include a bundled Node runtime for the local Host:
+
+1. **Option A (Homebrew, recommended)**: install the cask and launch the app:
+
+   ```sh
+   brew tap gaofeng21cn/one-person-lab && brew install --cask opl-link && open -a "OPL Link"
+   ```
+
+2. **Option B (fixed direct DMG)**: download [OPL-Link.dmg](https://github.com/gaofeng21cn/opl-link/releases/latest/download/OPL-Link.dmg) and [OPL-Link.dmg.sha256](https://github.com/gaofeng21cn/opl-link/releases/latest/download/OPL-Link.dmg.sha256). The universal build supports Apple Silicon and Intel, requires macOS 13.5+, and ships with Apple signing and notarization plus Sparkle 2 automatic updates. Put both files in the same folder and verify the download:
+
+   ```sh
+   shasum -a 256 -c OPL-Link.dmg.sha256
+   ```
+
+   After the checksum reports `OK`, open the DMG and drag **`OPL Link.app`** into `/Applications`.
+
+After installation, launch **`OPL Link.app`** for a lightweight menu bar icon that manages `opl-link-host` automatically:
 
 - **One-click account & QR setup**: Reuse an existing local OPL session, sign in with your OPL account (with 2FA support), or pop open a 120-second QR code and fingerprint directly inside the menu bar card.
 - **Per-Harness toggles & Launch at Login**: Enable or pause remote access and toggle Codex, Claude Code, Antigravity CLI, or Antigravity Desktop (read-only) individually.
@@ -129,7 +146,8 @@ node dist/cli.js pair
 
 | Component | Status | Notes |
 | --- | --- | --- |
-| **iPhone & iPad (iOS 17+)** | External Beta / Source Build | TestFlight beta distribution or local Xcode 16+ build |
+| **macOS Menu Bar Assistant (OPL Link.app, macOS 13.5+)** | Signed Universal DMG & Homebrew Cask | Homebrew Cask or fixed direct DMG from GitHub Releases; bundled Node runtime |
+| **iPhone & iPad (iOS 17+)** | Maintainer TestFlight Invite / Source Build | Currently available through a maintainer TestFlight invitation or a local Xcode 16+ build; see [iOS Distribution](docs/ios-distribution.md). GitHub Releases publishes the macOS `OPL-Link.dmg`, not an `.ipa`. |
 | **Cloud Web Workbench (`web/`)** | Browser / Cloud Run | Stateless Auth BFF + browser-side Noise IK E2EE direct to Relay (`wss://`) |
 | **Standalone Host (`host/`)** | Node.js 24+ (`macOS` / `Linux`) | Cross-platform background daemon for Codex, Claude Code, and Antigravity CLI/Desktop |
 | **Relay Service (`service/`)** | Containerized | Single container bundling the Node Relay + coturn for hosted or self-hosted deployments |
@@ -166,6 +184,8 @@ npm ci --prefix host --ignore-scripts
 npm run check --prefix host
 npm test --prefix host
 ```
+
+To build the macOS menu bar assistant from source, use `Sources/OPLLinkMenuBar/` and run `./scripts/build-macos-app.sh`; pass `--bundle-node` to embed the Node runtime.
 
 See [Development & Testing](docs/development.md) and [iOS Distribution](docs/ios-distribution.md) for live integration lanes and TestFlight archiving (`OPL_APPLE_TEAM_ID`).
 
