@@ -9,6 +9,7 @@ export const DEFAULT_BUNDLE_ID = 'com.onepersonlab.link';
 export const DEFAULT_EXTERNAL_GROUP = 'OPL Link External';
 export const DEFAULT_LOCALE = 'zh-Hans';
 export const DEFAULT_CONFIG_REL_PATH = path.join('.config', 'opl', 'asc-testflight.json');
+export const MAX_PUBLIC_LINK_LIMIT = 10000;
 
 const READY_BETA_EXTERNAL_STATES = new Set([
   'IN_BETA_TESTING',
@@ -305,6 +306,51 @@ async function fetchBuildWithIncludes(client, { appId, buildId, shortVersion, bu
   return extractBuildParts(resp, shortVersion, buildNumber);
 }
 
+async function fetchLatestBuildWithIncludes(client, appId) {
+  const include = 'buildBetaDetail,appEncryptionDeclaration,preReleaseVersion,betaAppReviewSubmission,betaGroups';
+  const params = new URLSearchParams({
+    'filter[app]': appId,
+    sort: '-uploadedDate',
+    include,
+    limit: '10',
+  });
+  const resp = await client.get(`/v1/builds?${params.toString()}`);
+  const builds = Array.isArray(resp?.data) ? resp.data : [];
+  const candidate =
+    builds.find((b) => b?.attributes?.expired !== true && b?.attributes?.processingState === 'VALID') ??
+    builds.find((b) => b?.attributes?.expired !== true) ??
+    builds[0];
+  if (!candidate) return null;
+  return extractBuildParts({ data: [candidate], included: resp?.included ?? [] }, null, null);
+}
+
+async function fetchAppAndBetaGroups(client, bundleId) {
+  const appResp = await client.get(`/v1/apps?filter[bundleId]=${encodeURIComponent(bundleId)}&limit=5`);
+  const app = (appResp?.data ?? [])[0];
+  if (!app) {
+    throw new Error(`App not found in App Store Connect for bundleId "${bundleId}".`);
+  }
+  const groupsResp = await client.get(`/v1/apps/${encodeURIComponent(app.id)}/betaGroups?limit=200`);
+  const allGroups = groupsResp?.data ?? [];
+  return { app, allGroups };
+}
+
+function findExternalGroup(allGroups, groupName) {
+  const externalGroups = allGroups.filter((g) => g?.attributes?.isInternalGroup === false);
+  const group = externalGroups.find((g) => g?.attributes?.name === groupName);
+  if (!group) {
+    const names = externalGroups.map((g) => g?.attributes?.name).filter(Boolean).join(', ') || 'none';
+    throw new Error(`External TestFlight group "${groupName}" not found (available external groups: ${names}).`);
+  }
+  return group;
+}
+
+function findManualInternalGroups(allGroups) {
+  return allGroups.filter(
+    (g) => g?.attributes?.isInternalGroup === true && g?.attributes?.hasAccessToAllBuilds === false,
+  );
+}
+
 async function resolveAttachedGroupIds(client, buildParts) {
   const ids = new Set();
   for (const group of buildParts.betaGroups ?? []) {
@@ -381,7 +427,8 @@ async function ensureCompliance(client, appId, buildParts) {
   return true;
 }
 
-function buildStatusSummary({ app, group, parts, attachedToGroup, actions }) {
+function buildStatusSummary({ app, group, internalGroups = [], attachedIds = new Set(), parts, attachedToGroup, actions }) {
+  const internalBuildState = parts.buildBetaDetail?.attributes?.internalBuildState ?? null;
   const externalBuildState = parts.buildBetaDetail?.attributes?.externalBuildState ?? null;
   const betaReviewState = parts.betaAppReviewSubmission?.attributes?.betaReviewState ?? null;
   const autoNotifyEnabled = parts.buildBetaDetail?.attributes?.autoNotifyEnabled ?? null;
@@ -397,7 +444,18 @@ function buildStatusSummary({ app, group, parts, attachedToGroup, actions }) {
     externalGroupId: group.id,
     externalGroupName: group.attributes?.name ?? null,
     attachedToExternalGroup: attachedToGroup,
+    publicLinkEnabled: group.attributes?.publicLinkEnabled ?? null,
+    publicLinkLimitEnabled: group.attributes?.publicLinkLimitEnabled ?? null,
+    publicLinkLimit: group.attributes?.publicLinkLimit ?? null,
+    publicLink: group.attributes?.publicLink ?? null,
+    internalGroups: internalGroups.map((g) => ({
+      id: g.id,
+      name: g.attributes?.name ?? null,
+      hasAccessToAllBuilds: g.attributes?.hasAccessToAllBuilds ?? null,
+      attached: g.attributes?.hasAccessToAllBuilds === true || attachedIds.has(g.id),
+    })),
     autoNotifyEnabled,
+    internalBuildState,
     externalBuildState,
     betaReviewState,
     expirationDate: parts.build.attributes?.expirationDate ?? null,
@@ -405,17 +463,109 @@ function buildStatusSummary({ app, group, parts, attachedToGroup, actions }) {
   };
 }
 
+function buildPublicLinkSummary({ app, group, actions }) {
+  return {
+    appId: app.id,
+    appName: app.attributes?.name ?? null,
+    bundleId: app.attributes?.bundleId ?? null,
+    externalGroupId: group.id,
+    externalGroupName: group.attributes?.name ?? null,
+    publicLinkEnabled: group.attributes?.publicLinkEnabled ?? false,
+    publicLinkLimitEnabled: group.attributes?.publicLinkLimitEnabled ?? false,
+    publicLinkLimit: group.attributes?.publicLinkLimit ?? null,
+    publicLink: group.attributes?.publicLink ?? null,
+    actions,
+  };
+}
+
+/**
+ * Inspect or configure the TestFlight Public Link on an external beta group.
+ * Passing enabled=true without limit (or limit='max') disables any artificial
+ * cap so Apple's full TestFlight external capacity (10,000 testers) applies.
+ */
+export async function configureExternalPublicLink({
+  client,
+  bundleId = DEFAULT_BUNDLE_ID,
+  groupName = DEFAULT_EXTERNAL_GROUP,
+  enabled,
+  limit,
+  statusOnly = false,
+}) {
+  if (!client) throw new Error('ASC client is required.');
+  const { app, allGroups } = await fetchAppAndBetaGroups(client, bundleId);
+  const group = findExternalGroup(allGroups, groupName);
+
+  if (statusOnly || enabled === undefined) {
+    return buildPublicLinkSummary({ app, group, actions: [] });
+  }
+
+  let attributes;
+  if (enabled) {
+    const useMax = limit === undefined || limit === null || limit === '' || String(limit).trim().toLowerCase() === 'max';
+    if (useMax) {
+      attributes = {
+        publicLinkEnabled: true,
+        publicLinkLimitEnabled: false,
+      };
+    } else {
+      const parsed = Number(limit);
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > MAX_PUBLIC_LINK_LIMIT) {
+        throw new Error(`Invalid publicLinkLimit "${limit}". Expected an integer between 1 and ${MAX_PUBLIC_LINK_LIMIT}, or "max".`);
+      }
+      attributes = {
+        publicLinkEnabled: true,
+        publicLinkLimitEnabled: true,
+        publicLinkLimit: parsed,
+      };
+    }
+  } else {
+    attributes = {
+      publicLinkEnabled: false,
+    };
+  }
+
+  const currentEnabled = group.attributes?.publicLinkEnabled === true;
+  const currentLimitEnabled = group.attributes?.publicLinkLimitEnabled === true;
+  const currentLimit = group.attributes?.publicLinkLimit ?? null;
+  const alreadyMatches = enabled
+    ? currentEnabled &&
+      currentLimitEnabled === attributes.publicLinkLimitEnabled &&
+      (!attributes.publicLinkLimitEnabled || currentLimit === attributes.publicLinkLimit)
+    : !currentEnabled;
+
+  if (alreadyMatches) {
+    return buildPublicLinkSummary({ app, group, actions: [] });
+  }
+
+  const resp = await client.patch(`/v1/betaGroups/${encodeURIComponent(group.id)}`, {
+    data: {
+      type: 'betaGroups',
+      id: group.id,
+      attributes,
+    },
+  });
+  const updatedGroup = resp?.data ?? (await client.get(`/v1/betaGroups/${encodeURIComponent(group.id)}`))?.data ?? group;
+  const action = !enabled
+    ? 'disabled_public_link'
+    : currentEnabled
+      ? 'updated_public_link'
+      : 'enabled_public_link';
+  return buildPublicLinkSummary({ app, group: updatedGroup, actions: [action] });
+}
+
 /**
  * Poll App Store Connect for a build, inspect or update compliance & localization,
- * attach it to the target external TestFlight group, enable auto-notify, and
- * submit for Beta App Review idempotently.
+ * attach it to manual internal groups (when enabled) and the target external
+ * TestFlight group, enable auto-notify, and submit for Beta App Review idempotently.
  */
 export async function distributeBuildToExternalGroup({
   client,
   bundleId = DEFAULT_BUNDLE_ID,
   shortVersion,
   buildNumber,
+  latest = false,
   groupName = DEFAULT_EXTERNAL_GROUP,
+  syncInternalGroups = true,
   whatsNew = '',
   locale = DEFAULT_LOCALE,
   timeoutMs = 15 * 60 * 1000,
@@ -426,33 +576,34 @@ export async function distributeBuildToExternalGroup({
   onProgress,
 }) {
   if (!client) throw new Error('ASC client is required.');
-  if (!buildNumber) throw new Error('buildNumber is required.');
+  if (!latest && !buildNumber) throw new Error('buildNumber is required (or pass latest: true).');
 
-  const appResp = await client.get(`/v1/apps?filter[bundleId]=${encodeURIComponent(bundleId)}&limit=5`);
-  const app = (appResp?.data ?? [])[0];
-  if (!app) {
-    throw new Error(`App not found in App Store Connect for bundleId "${bundleId}".`);
-  }
-
-  const groupsResp = await client.get(`/v1/apps/${encodeURIComponent(app.id)}/betaGroups?limit=200`);
-  const externalGroups = (groupsResp?.data ?? []).filter((g) => g?.attributes?.isInternalGroup === false);
-  const group = externalGroups.find((g) => g?.attributes?.name === groupName);
-  if (!group) {
-    const names = externalGroups.map((g) => g?.attributes?.name).filter(Boolean).join(', ') || 'none';
-    throw new Error(`External TestFlight group "${groupName}" not found (available external groups: ${names}).`);
-  }
+  const { app, allGroups } = await fetchAppAndBetaGroups(client, bundleId);
+  const group = findExternalGroup(allGroups, groupName);
+  const internalGroups = allGroups.filter((g) => g?.attributes?.isInternalGroup === true);
+  const manualInternalGroups = findManualInternalGroups(allGroups);
 
   const deadline = nowMs() + Math.max(0, Number(timeoutMs) || 0);
-  let parts = await fetchBuildWithIncludes(client, { appId: app.id, shortVersion, buildNumber });
+  const fetchTargetBuild = () =>
+    latest
+      ? fetchLatestBuildWithIncludes(client, app.id)
+      : fetchBuildWithIncludes(client, { appId: app.id, shortVersion, buildNumber });
+  let parts = await fetchTargetBuild();
 
   if (statusOnly) {
     if (!parts) {
-      throw new Error(`Build ${shortVersion ? `${shortVersion} ` : ''}(${buildNumber}) not found for ${bundleId}.`);
+      throw new Error(
+        latest
+          ? `No builds found in App Store Connect for ${bundleId}.`
+          : `Build ${shortVersion ? `${shortVersion} ` : ''}(${buildNumber}) not found for ${bundleId}.`,
+      );
     }
     const attachedIds = await resolveAttachedGroupIds(client, parts);
     return buildStatusSummary({
       app,
       group,
+      internalGroups,
+      attachedIds,
       parts,
       attachedToGroup: attachedIds.has(group.id),
       actions: [],
@@ -463,18 +614,22 @@ export async function distributeBuildToExternalGroup({
     const state = parts?.build?.attributes?.processingState;
     if (state === 'VALID') break;
     if (state === 'FAILED' || state === 'INVALID') {
-      throw new Error(`Build ${shortVersion ?? ''} (${buildNumber}) failed App Store Connect processing (${state}).`);
+      throw new Error(
+        `Build ${parts?.preReleaseVersion?.attributes?.version ?? shortVersion ?? ''} (${parts?.build?.attributes?.version ?? buildNumber ?? 'latest'}) failed App Store Connect processing (${state}).`,
+      );
     }
     if (nowMs() >= deadline) {
       throw new Error(
-        `Timed out waiting for build ${shortVersion ?? ''} (${buildNumber}) to finish processing (last state: ${state ?? 'NOT_FOUND'}).`,
+        `Timed out waiting for build ${shortVersion ?? ''} (${buildNumber ?? 'latest'}) to finish processing (last state: ${state ?? 'NOT_FOUND'}).`,
       );
     }
     if (typeof onProgress === 'function') {
-      onProgress(`Waiting for App Store Connect build ${shortVersion ?? ''} (${buildNumber}) processing (state: ${state ?? 'PENDING'})...`);
+      onProgress(
+        `Waiting for App Store Connect build ${parts?.preReleaseVersion?.attributes?.version ?? shortVersion ?? ''} (${parts?.build?.attributes?.version ?? buildNumber ?? 'latest'}) processing (state: ${state ?? 'PENDING'})...`,
+      );
     }
     await sleepImpl(pollIntervalMs);
-    parts = await fetchBuildWithIncludes(client, { appId: app.id, shortVersion, buildNumber });
+    parts = await fetchTargetBuild();
   }
 
   const actions = [];
@@ -486,10 +641,26 @@ export async function distributeBuildToExternalGroup({
   }
 
   const attachedIds = await resolveAttachedGroupIds(client, parts);
+  if (syncInternalGroups) {
+    let attachedAnyInternal = false;
+    for (const internalGroup of manualInternalGroups) {
+      if (!attachedIds.has(internalGroup.id)) {
+        await client.post(`/v1/betaGroups/${encodeURIComponent(internalGroup.id)}/relationships/builds`, {
+          data: [{ type: 'builds', id: parts.build.id }],
+        });
+        attachedIds.add(internalGroup.id);
+        attachedAnyInternal = true;
+      }
+    }
+    if (attachedAnyInternal) {
+      actions.push('attached_internal_group');
+    }
+  }
   if (!attachedIds.has(group.id)) {
     await client.post(`/v1/betaGroups/${encodeURIComponent(group.id)}/relationships/builds`, {
       data: [{ type: 'builds', id: parts.build.id }],
     });
+    attachedIds.add(group.id);
     actions.push('attached_external_group');
   }
 
@@ -518,7 +689,7 @@ export async function distributeBuildToExternalGroup({
   if (!alreadySubmitted) {
     if (currentExtState && currentExtState !== 'READY_FOR_BETA_SUBMISSION') {
       throw new Error(
-        `Build ${shortVersion ?? ''} (${buildNumber}) cannot be submitted to external testing from state ${currentExtState}.`,
+        `Build ${parts?.preReleaseVersion?.attributes?.version ?? shortVersion ?? ''} (${parts?.build?.attributes?.version ?? buildNumber ?? 'latest'}) cannot be submitted to external testing from state ${currentExtState}.`,
       );
     }
     try {
@@ -553,6 +724,8 @@ export async function distributeBuildToExternalGroup({
   return buildStatusSummary({
     app,
     group,
+    internalGroups,
+    attachedIds: finalGroupIds,
     parts: finalParts,
     attachedToGroup: finalGroupIds.has(group.id),
     actions,

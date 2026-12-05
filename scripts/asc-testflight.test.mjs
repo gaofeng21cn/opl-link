@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {
   AscApiError,
+  configureExternalPublicLink,
   createAscClient,
   createAscJwt,
   distributeBuildToExternalGroup,
@@ -502,4 +503,158 @@ test('readArchiveVersions extracts versions from xcarchive Info.plist containing
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
+});
+
+test('distributeBuildToExternalGroup syncs manual internal groups and supports --latest', async () => {
+  const { privateKeyPem } = makeTempP8Pair();
+  const attachedGroups = new Set();
+
+  const { fetchImpl, calls } = createMockFetch(({ method, url }) => {
+    const p = new URL(url).pathname;
+    if (method === 'GET' && p === '/v1/apps') {
+      return { status: 200, json: { data: [{ type: 'apps', id: 'app-1', attributes: { name: 'OPL Link', bundleId: 'com.onepersonlab.link' } }] } };
+    }
+    if (method === 'GET' && p === '/v1/apps/app-1/betaGroups') {
+      return {
+        status: 200,
+        json: {
+          data: [
+            { type: 'betaGroups', id: 'grp-int-manual', attributes: { name: 'OPL Link Internal', isInternalGroup: true, hasAccessToAllBuilds: false } },
+            { type: 'betaGroups', id: 'grp-int-auto', attributes: { name: 'Auto Internal', isInternalGroup: true, hasAccessToAllBuilds: true } },
+            {
+              type: 'betaGroups',
+              id: 'grp-ext',
+              attributes: {
+                name: 'OPL Link External',
+                isInternalGroup: false,
+                publicLinkEnabled: true,
+                publicLinkLimitEnabled: false,
+                publicLink: 'https://testflight.apple.com/join/TESTLINK',
+              },
+            },
+          ],
+        },
+      };
+    }
+    if (method === 'GET' && (p === '/v1/builds' || p === '/v1/builds/build-25')) {
+      const payload = {
+        type: 'builds',
+        id: 'build-25',
+        attributes: { version: '25', processingState: 'VALID', expired: false, usesNonExemptEncryption: false },
+        relationships: {
+          preReleaseVersion: { data: { type: 'preReleaseVersions', id: 'pre-1' } },
+          buildBetaDetail: { data: { type: 'buildBetaDetails', id: 'build-25' } },
+          betaAppReviewSubmission: { data: { type: 'betaAppReviewSubmissions', id: 'build-25' } },
+          betaGroups: { data: [...attachedGroups].map((id) => ({ type: 'betaGroups', id })) },
+        },
+      };
+      return {
+        status: 200,
+        json: {
+          data: p === '/v1/builds' ? [payload] : payload,
+          included: [
+            { type: 'preReleaseVersions', id: 'pre-1', attributes: { version: '2.0.0', platform: 'IOS' } },
+            {
+              type: 'buildBetaDetails',
+              id: 'build-25',
+              attributes: { autoNotifyEnabled: true, internalBuildState: 'IN_BETA_TESTING', externalBuildState: 'IN_BETA_TESTING' },
+            },
+            { type: 'betaAppReviewSubmissions', id: 'build-25', attributes: { betaReviewState: 'APPROVED' } },
+            ...[...attachedGroups].map((id) => ({ type: 'betaGroups', id, attributes: { name: id } })),
+          ],
+        },
+      };
+    }
+    if (method === 'POST' && p === '/v1/betaGroups/grp-int-manual/relationships/builds') {
+      attachedGroups.add('grp-int-manual');
+      return { status: 204 };
+    }
+    if (method === 'POST' && p === '/v1/betaGroups/grp-ext/relationships/builds') {
+      attachedGroups.add('grp-ext');
+      return { status: 204 };
+    }
+    throw new Error(`Unexpected API call: ${method} ${url}`);
+  });
+
+  const client = createAscClient({ issuerId: 'iss-1', keyId: 'KEY1', privateKeyPem, fetchImpl });
+  const summary = await distributeBuildToExternalGroup({ client, latest: true });
+
+  assert.equal(summary.buildNumber, '25');
+  assert.equal(summary.attachedToExternalGroup, true);
+  assert.equal(summary.publicLinkEnabled, true);
+  assert.equal(summary.publicLink, 'https://testflight.apple.com/join/TESTLINK');
+  assert.deepEqual(summary.actions, ['attached_internal_group', 'attached_external_group']);
+  assert.deepEqual(summary.internalGroups, [
+    { id: 'grp-int-manual', name: 'OPL Link Internal', hasAccessToAllBuilds: false, attached: true },
+    { id: 'grp-int-auto', name: 'Auto Internal', hasAccessToAllBuilds: true, attached: true },
+  ]);
+  assert.equal(
+    calls.some((c) => c.method === 'POST' && c.url.includes('grp-int-auto')),
+    false,
+    'automatic internal groups should never receive manual build attach POSTs',
+  );
+});
+
+test('configureExternalPublicLink supports status, max enable, capped limit, disable, and idempotency', async () => {
+  const { privateKeyPem } = makeTempP8Pair();
+  let groupAttrs = {
+    name: 'OPL Link External',
+    isInternalGroup: false,
+    publicLinkEnabled: false,
+    publicLinkLimitEnabled: false,
+    publicLinkLimit: null,
+    publicLink: null,
+  };
+
+  const { fetchImpl, calls } = createMockFetch(({ method, url, body }) => {
+    const p = new URL(url).pathname;
+    if (method === 'GET' && p === '/v1/apps') {
+      return { status: 200, json: { data: [{ type: 'apps', id: 'app-1', attributes: { name: 'OPL Link', bundleId: 'com.onepersonlab.link' } }] } };
+    }
+    if (method === 'GET' && p === '/v1/apps/app-1/betaGroups') {
+      return { status: 200, json: { data: [{ type: 'betaGroups', id: 'grp-ext', attributes: { ...groupAttrs } }] } };
+    }
+    if (method === 'PATCH' && p === '/v1/betaGroups/grp-ext') {
+      const next = body.data.attributes;
+      groupAttrs = {
+        ...groupAttrs,
+        ...next,
+        publicLinkLimit: next.publicLinkLimitEnabled ? next.publicLinkLimit : null,
+        publicLink: next.publicLinkEnabled ? 'https://testflight.apple.com/join/ABC12345' : null,
+      };
+      return { status: 200, json: { data: { type: 'betaGroups', id: 'grp-ext', attributes: { ...groupAttrs } } } };
+    }
+    throw new Error(`Unexpected API call: ${method} ${url}`);
+  });
+
+  const client = createAscClient({ issuerId: 'iss-1', keyId: 'KEY1', privateKeyPem, fetchImpl });
+
+  const initial = await configureExternalPublicLink({ client, statusOnly: true });
+  assert.equal(initial.publicLinkEnabled, false);
+  assert.deepEqual(initial.actions, []);
+
+  const enabledMax = await configureExternalPublicLink({ client, enabled: true });
+  assert.equal(enabledMax.publicLinkEnabled, true);
+  assert.equal(enabledMax.publicLinkLimitEnabled, false);
+  assert.equal(enabledMax.publicLink, 'https://testflight.apple.com/join/ABC12345');
+  assert.deepEqual(enabledMax.actions, ['enabled_public_link']);
+
+  const callCountAfterEnable = calls.length;
+  const idempotent = await configureExternalPublicLink({ client, enabled: true, limit: 'max' });
+  assert.deepEqual(idempotent.actions, []);
+  assert.equal(calls.length, callCountAfterEnable + 2); // only GET /apps and GET /betaGroups
+
+  const capped = await configureExternalPublicLink({ client, enabled: true, limit: 500 });
+  assert.equal(capped.publicLinkLimitEnabled, true);
+  assert.equal(capped.publicLinkLimit, 500);
+  assert.deepEqual(capped.actions, ['updated_public_link']);
+
+  const disabled = await configureExternalPublicLink({ client, enabled: false });
+  assert.equal(disabled.publicLinkEnabled, false);
+  assert.deepEqual(disabled.actions, ['disabled_public_link']);
+
+  await assert.rejects(
+    () => configureExternalPublicLink({ client, enabled: true, limit: 20000 }),
+    /Invalid publicLinkLimit/,
+  );
 });

@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  configureExternalPublicLink,
   createAscClient,
   distributeBuildToExternalGroup,
   loadAscConfig,
@@ -16,15 +17,21 @@ const USAGE = [
   'Usage:',
   '  node scripts/distribute-ios.mjs archive /absolute/output-directory',
   '  node scripts/distribute-ios.mjs export /absolute/output-directory',
-  '  node scripts/distribute-ios.mjs upload /absolute/output-directory [--no-external] [--whats-new "..."] [--group "..."] [--timeout-sec 900]',
-  '  node scripts/distribute-ios.mjs distribute-external --version <shortVersion> --build <buildNumber> [--whats-new "..."] [--group "..."] [--timeout-sec 900]',
-  '  node scripts/distribute-ios.mjs status --version <shortVersion> --build <buildNumber> [--group "..."]',
+  '  node scripts/distribute-ios.mjs upload /absolute/output-directory [--no-external] [--no-internal] [--whats-new "..."] [--group "..."] [--timeout-sec 900]',
+  '  node scripts/distribute-ios.mjs distribute-external (--latest | --version <shortVersion> --build <buildNumber>) [--no-internal] [--whats-new "..."] [--group "..."] [--timeout-sec 900]',
+  '  node scripts/distribute-ios.mjs status (--latest | --version <shortVersion> --build <buildNumber>) [--group "..."]',
+  '  node scripts/distribute-ios.mjs public-link [--enable|--disable] [--limit <1..10000|max>] [--group "..."]',
 ].join('\n');
 
 function parseArgs(argv) {
   const positionals = [];
   const flags = {
     noExternal: false,
+    noInternal: false,
+    latest: false,
+    enable: false,
+    disable: false,
+    limit: '',
     whatsNew: '',
     group: '',
     version: '',
@@ -50,6 +57,21 @@ function parseArgs(argv) {
     switch (key) {
       case '--no-external':
         flags.noExternal = true;
+        break;
+      case '--no-internal':
+        flags.noInternal = true;
+        break;
+      case '--latest':
+        flags.latest = true;
+        break;
+      case '--enable':
+        flags.enable = true;
+        break;
+      case '--disable':
+        flags.disable = true;
+        break;
+      case '--limit':
+        flags.limit = readValue();
         break;
       case '--whats-new':
         flags.whatsNew = readValue();
@@ -112,6 +134,7 @@ async function runExternalDistribution({ shortVersion, buildNumber, flags, requi
     shortVersion,
     buildNumber,
     groupName: ascConfig.externalGroup,
+    syncInternalGroups: !flags.noInternal,
     whatsNew: flags.whatsNew,
     timeoutMs: flags.timeoutSec * 1000,
     onProgress: (line) => console.log(line),
@@ -122,15 +145,37 @@ async function runExternalDistribution({ shortVersion, buildNumber, flags, requi
 
 async function main() {
   const { mode, positionals, flags } = parseArgs(process.argv.slice(2));
-  if (!['archive', 'export', 'upload', 'distribute-external', 'status'].includes(mode)) {
+  if (!['archive', 'export', 'upload', 'distribute-external', 'status', 'public-link'].includes(mode)) {
     throw new Error(USAGE);
+  }
+
+  if (mode === 'public-link') {
+    if (flags.enable && flags.disable) {
+      throw new Error(`--enable and --disable cannot be used together.\n${USAGE}`);
+    }
+    const ascConfig = loadAscConfig({
+      required: true,
+      externalGroup: flags.group || undefined,
+    });
+    const client = createAscClient(ascConfig);
+    const enabled = flags.enable ? true : flags.disable ? false : undefined;
+    const summary = await configureExternalPublicLink({
+      client,
+      bundleId: ascConfig.bundleId,
+      groupName: ascConfig.externalGroup,
+      enabled,
+      limit: flags.limit || undefined,
+      statusOnly: enabled === undefined,
+    });
+    console.log(JSON.stringify(summary, null, 2));
+    return;
   }
 
   if (mode === 'status' || mode === 'distribute-external') {
     const shortVersion = flags.version.trim();
     const buildNumber = flags.build.trim();
-    if (!shortVersion || !buildNumber) {
-      throw new Error(`--version and --build are required for ${mode}.\n${USAGE}`);
+    if (!flags.latest && (!shortVersion || !buildNumber)) {
+      throw new Error(`Pass --latest or both --version and --build for ${mode}.\n${USAGE}`);
     }
     const ascConfig = loadAscConfig({
       required: true,
@@ -140,9 +185,11 @@ async function main() {
     const summary = await distributeBuildToExternalGroup({
       client,
       bundleId: ascConfig.bundleId,
-      shortVersion,
-      buildNumber,
+      shortVersion: flags.latest ? undefined : shortVersion,
+      buildNumber: flags.latest ? undefined : buildNumber,
+      latest: flags.latest,
       groupName: ascConfig.externalGroup,
+      syncInternalGroups: !flags.noInternal,
       whatsNew: flags.whatsNew,
       timeoutMs: flags.timeoutSec * 1000,
       statusOnly: mode === 'status',
