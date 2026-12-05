@@ -9,7 +9,6 @@ import { join } from "node:path";
 import test from "node:test";
 import { getCACertificates, setDefaultCACertificates } from "node:tls";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { build } from "esbuild";
 import WebSocket from "ws";
 import { createWebServer, readConfig } from "../dist/server/index.js";
 import { BrowserSession, type SocketFactory, type OwnerEvent } from "../src/protocol/index.ts";
@@ -23,17 +22,11 @@ test("browser falls back to Relay on one socket and uses the real Host after lin
   const directory = await mkdtemp(join(tmpdir(), "opl-link-web-interop-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const output = join(directory, "dist", "interop.mjs");
-  await mkdir(join(directory, "vendor"));
-  await cp(join(repo, "host/vendor/dsh-remote"), join(directory, "vendor/dsh-remote"), { recursive: true });
+  await mkdir(join(directory, "dist"), { recursive: true });
+  await mkdir(join(directory, "vendor"), { recursive: true });
+  await cp(fileURLToPath(new URL("./fixtures/vendor/dsh-remote", import.meta.url)), join(directory, "vendor/dsh-remote"), { recursive: true });
+  await cp(fileURLToPath(new URL("./fixtures/host-interop.bundle.mjs", import.meta.url)), output);
   await symlink(join(repo, "web/node_modules"), join(directory, "node_modules"), "dir");
-  await build({
-    entryPoints: [fileURLToPath(new URL("./host-interop-entry.ts", import.meta.url))],
-    bundle: true, platform: "node", target: "node24", format: "esm", outfile: output,
-    nodePaths: [join(repo, "web/node_modules")],
-    alias: { "@dsh-remote/protocol": join(repo, "service/vendor/dsh-remote/packages/protocol/src/index.ts") },
-    // Keep Node's runtime require available to the bundled ws package.
-    banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' },
-  });
   const { createLinkCompanion, createLinkInternet, MultiHarnessRouter, createRelayService } =
     await import(pathToFileURL(output).href);
 

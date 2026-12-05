@@ -30,21 +30,6 @@ jobs:
           node-version: 22
       - run: node scripts/validate.mjs
 
-  host:
-    name: Link host daemon
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: host/package-lock.json
-      - run: npm ci --prefix host --ignore-scripts
-      - run: npm run check --prefix host
-      - run: npm test --prefix host
-
   web:
     name: Link web client
     runs-on: ubuntu-24.04
@@ -87,12 +72,8 @@ jobs:
           mkdir -p "$swift_scratch" "$derived_data"
           echo "OPL_LINK_SWIFT_SCRATCH=$swift_scratch" >> "$GITHUB_ENV"
           echo "OPL_LINK_DERIVED_DATA=$derived_data" >> "$GITHUB_ENV"
-      - name: Test LinkCore and OPLLinkMenuBar behavior
+      - name: Test LinkCore behavior
         run: swift test --scratch-path "$OPL_LINK_SWIFT_SCRATCH"
-      - name: Verify macOS Sparkle updater contract
-        run: ./Tests/sparkle-updater-contract.test.sh
-      - name: Build macOS menu bar release executable
-        run: swift build -c release --product OPLLinkMenuBar --scratch-path "$OPL_LINK_SWIFT_SCRATCH"
       - name: Verify Release endpoint policy
         run: swift test --configuration release --scratch-path "$OPL_LINK_SWIFT_SCRATCH" --filter testDecodedEndpointIsRevalidatedBeforeRequest
       - name: Build unsigned iOS Simulator app

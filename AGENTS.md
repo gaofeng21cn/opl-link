@@ -4,13 +4,13 @@
 
 ## 端侧开发与维护优先级
 
-- **P0 主战场 — Cloud 端（`web/` + `host/` + `service/`，公网入口 `https://remote.medopl.com` 与本机独立 Host）**：Cloud Web 部署后即时生效、迭代成本最低。所有新功能、体验优化、协议调整与问题修复**优先在 Cloud 端落地并第一时间上线验证**。
-- **P1 次优先 — iOS / iPadOS（`Sources/OPLLink`、`Sources/LinkCore`）与 macOS 菜单栏（`Sources/OPLLinkMenuBar`）**：待 Cloud 端方案验证稳定后同步对齐体验与能力，按需打包 iOS TestFlight 或重装 `/Applications/OPL Link.app`。
+- **P0 主战场 — Cloud 端（`web/` + `service/`，公网入口 `https://remote.medopl.com` 与本机独立 Host）**：Cloud Web 部署后即时生效、迭代成本最低。所有新功能、体验优化、协议调整与问题修复**优先在 Cloud 端落地并第一时间上线验证**。
+- **P1 次优先 — iOS / iPadOS（`Sources/OPLLink`、`Sources/LinkCore`）**：待 Cloud 端方案验证稳定后同步对齐体验与能力，按需打包 iOS TestFlight （电脑端 `OPL Fleet Link` 在 `app/opl-fleet-link` 独立维护）。
 - **P2 非日常维护 — Android（`gaofeng21cn/opl-link-android`）**：Android 非个人主力设备，仅服务少量外部用户需求，**不属于日常维护与同步发版范围**；默认不随日常改动跟进更新，仅在明确要求阶段性跨端对齐时集中同步与发包。
 
 ## Owner 边界
 
-- `one-person-lab-app/contracts/app-remote-companion.json`、`app-remote-companion-wire.json` 与 `app-remote-companion-internet.json` 持有跨端产品、业务 wire 与互联网接入 authority。本仓同时持有独立多 Harness Host（`host/`）、Cloud Web 客户端与 BFF（`web/`）、`service/` 一体化 Relay/coturn 服务、macOS 菜单栏助手（`OPLLinkMenuBar`）以及原生 iOS / iPadOS 客户端。
+- `one-person-lab-app/contracts/app-remote-companion.json`、`app-remote-companion-wire.json` 与 `app-remote-companion-internet.json` 持有跨端产品、业务 wire 与互联网接入 authority。本仓同时持有Cloud Web 客户端与 BFF（`web/`）、`service/` 一体化 Relay/coturn 服务、原生 iOS / iPadOS 客户端。
 - `opl-studio` 持有 `/api/link`、桌面配对设置与设备授权，并复用同一 `opl-codex-native` / Codex App Server。手机不启动 runtime、不另存历史真相、不管理模型凭据或 Package 生命周期。
 - 当前路线复用固定 DSH Remote v1 WebRTC/Relay、Noise IK 与 loopback HTTP/SSE。`service/` 只持有账户隔离的传输身份、设备授权关系和密文中继；公网域名、证书、持久卷与部署由独立部署实例持有。用户在 OPL App 与 Link 登录同一 OPL Gateway 账号后，Link 分别连接在线电脑，并支持查看全部或筛选单台。扫码核对电脑是备用入口。原生客户端依服务器能力使用 LAN/P2P → TURN → WSS Relay，每次失败重建 connection/Noise；未知业务 mutation 禁止重播。旧 Connector、Ably、腾讯 IM、Worker 和 Go 服务只从 Git 历史追溯。
 
