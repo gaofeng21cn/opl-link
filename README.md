@@ -74,6 +74,7 @@ When paired with the computer-side **[`opl-fleet-link`](https://github.com/gaofe
 | Harness | Mode | Local Backing | Mobile Capabilities |
 | --- | --- | --- | --- |
 | **Codex / OPL App** | Read / Write | Shared `codex app-server daemon` (`proxy --sock`) or `codex app-server --stdio` | Full control: list, read, start, steer, stop, approvals, questions, models, workspace files, rename, archive |
+| **Claude Code (`claude`)** | Read / Write | Native `~/.claude/projects` sessions + `claude -p --output-format stream-json` | List, read, start & continue (`--resume`), model switch, live partial message stream, workspace files, local archive |
 | **Antigravity CLI (`agy`)** | Read / Write | Official `agy acp --stdio` (`session/list`, `load`, `new`, `prompt`, `cancel`) | List, read, start & continue sessions, live tool/thinking stream, stop, workspace files, CLI handoff |
 | **Antigravity Desktop 2.0** | Read-Only Monitor | Read-only tail watcher over local desktop `transcript.jsonl` logs | Live read-only monitoring, history, workspace files, plus one-tap **"CLI 接力"** into `antigravity-cli` |
 
@@ -150,8 +151,8 @@ node host/dist/cli.js pair
 | Component | Status | Notes |
 | --- | --- | --- |
 | **macOS Menu Bar Companion ([`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link), macOS 13.5+)** | Signed Universal DMG & Homebrew Cask | Extracted to [`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link) in `v0.3.0+`; Homebrew Cask `opl-fleet-link` or fixed direct `OPL-Fleet-Link.dmg` |
-| **iPhone & iPad (iOS 17+)** | Maintainer TestFlight Invite / Source Build | Currently available through a maintainer TestFlight invitation or a local Xcode 16+ build; see [iOS Distribution](docs/ios-distribution.md). GitHub Releases publishes the macOS `OPL-Link.dmg`, not an `.ipa`. |
-| **Cloud Web Workbench (`web/`)** | Browser / Cloud Run | Stateless Auth BFF + browser-side Noise IK E2EE direct to Relay (`wss://`) |
+| **iPhone & iPad (iOS 17+)** | Maintainer TestFlight Invite / Source Build | Available through a maintainer TestFlight invitation or a local Xcode 16+ build; see [iOS Distribution](docs/ios-distribution.md). Computer-side DMG releases are published in [`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link). |
+| **Cloud Web Workbench (`web/`)** | Browser / Stateless Container | Stateless Auth BFF (`remote.medopl.com`) + browser-side Noise IK E2EE direct to Relay (`wss://`) |
 | **Standalone Computer Host ([`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link) `host/`)** | Node.js 24+ (`macOS` / `Linux`) | Maintained in [`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link) for Codex, Claude Code, and Antigravity CLI/Desktop |
 | **Relay Service (`service/`)** | Containerized | Single container bundling the Node Relay + coturn for hosted or self-hosted deployments |
 | **Android** | Early Development | Tracked separately in [`opl-link-android`](https://github.com/gaofeng21cn/opl-link-android) |

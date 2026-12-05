@@ -1,6 +1,8 @@
 # OPL Link Development & Testing
 
-Native development requires macOS, Xcode 16+ (Swift 6; minimum deployment target iOS 17.0), and [XcodeGen](https://github.com/yonaskolb/XcodeGen). Repository validation and the bundled Relay service require Node.js 22+.
+Native iOS/iPadOS development requires macOS, Xcode 16+ (Swift 6; minimum deployment target iOS 17.0), and [XcodeGen](https://github.com/yonaskolb/XcodeGen). Repository validation, Cloud Web (`web/`), and the Relay service (`service/`) require Node.js 22+.
+
+> **Repository Boundary**: Starting in `v0.3.0`, the computer-side standalone multi-harness daemon (`host/`) and macOS menu bar companion (`OPLFleetLinkMenuBar` / `OPL Fleet Link.app`) live in **[`gaofeng21cn/opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)**. This repository covers the native iOS/iPadOS client (`OPLLink` + `LinkCore`), Cloud Web workbench (`web/`), and containerized Relay + coturn service (`service/`).
 
 ## Standard Verification
 
@@ -11,11 +13,11 @@ xcodebuild -project OPLLink.xcodeproj -scheme OPLLink -destination 'generic/plat
 xcodebuild -project OPLLink.xcodeproj -scheme OPLLink -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -derivedDataPath /tmp/opl-link-derived CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM='' test
 ```
 
-- `npm test` validates repository JSON files, `Package.resolved` lockfiles, required native and Relay files, every local relative Markdown link, and runs `LinkCore` state and security-boundary tests (`swift test`).
+- `npm test` validates repository JSON files, `Package.resolved` lockfiles, required native and Relay files, every local relative Markdown link, App Store Connect TestFlight helper scripts, and `LinkCore` state and security-boundary tests (`swift test`).
 - SwiftPM package revisions are locked in `Package.resolved` and `OPLLink.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`.
 - Launch a Debug build with `--demo` to inspect realistic sample conversations without connecting to a real computer.
-- Native source CI runs the Swift tests, the macOS Sparkle contract test, and an unsigned iOS Simulator build. Simulator runs that exercise Keychain persistence use local ad-hoc signing (`CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=''`).
-- Keep prior native UI evidence distinct from internet transport qualification; see [the delivery plan](delivery-plan.md) for qualification boundaries.
+- Simulator runs that exercise Keychain persistence use local ad-hoc signing (`CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=''`).
+- Keep native UI evidence distinct from public internet transport qualification; see [the delivery plan](delivery-plan.md) for qualification boundaries.
 
 ## Live Host, Relay & Noise Interoperability Tests
 
@@ -50,7 +52,7 @@ OPL_NOISE_NODE_MODULE_ROOT=/path/to/node_modules/root \
 
 Both require `OPL_LINK_LIVE_PAIRING_FILE` and `OPL_LINK_LIVE_THREAD`. Set `OPL_LINK_LIVE_READONLY=1` to inspect existing responses, restore connections, and preview files in read-only mode.
 
-## Relay Service & Standalone Host Local Checks
+## Cloud Web (`web/`) & Relay Service (`service/`) Checks
 
 ```sh
 # Relay service (service/)
@@ -59,31 +61,11 @@ npm run check --prefix service
 npm test --prefix service
 npm run build --prefix service
 
-# Standalone multi-harness Host (host/)
-npm ci --prefix host --ignore-scripts
-npm run check --prefix host
-npm test --prefix host
-node host/dist/cli.js status --json
-
-# macOS native menu bar assistant (OPLLinkMenuBar -> dist/OPL Link.app)
-swift build --product OPLLinkMenuBar
-./scripts/build-macos-app.sh
+# Stateless Cloud Web workbench (web/)
+npm ci --prefix web --ignore-scripts
+npm run check --prefix web
+npm test --prefix web
+npm run build --prefix web
 ```
 
-See [the Relay service guide](../service/README.md) for container packaging, environment variables, API endpoints, and public qualification. Use `./scripts/build-macos-app.sh --bundle-node` to produce a standalone signed macOS `OPL Link.app` bundle, or use `node host/dist/cli.js start` / `node host/dist/cli.js service install` on headless servers.
-
-## macOS Release and Updater
-
-`Resources/OPLLinkMenuBar/Info.plist` defines the menu bar version, build number, and Sparkle feed. Sparkle 2 checks for updates every six hours by default and leaves installation to the user. The app records scheduled update availability for the menu bar panel. XCTest and bare Swift executables keep Sparkle disabled.
-
-```sh
-swift test
-./Tests/sparkle-updater-contract.test.sh
-OPL_LINK_ARCHS="arm64 x86_64" ./scripts/build-macos-app.sh --bundle-node auto
-```
-
-The universal build places `OPL Link.app` in `dist/` by default and embeds Sparkle, Node, and the lockfile-pinned WebRTC addons for Apple Silicon and Intel. Pass `--sign-identity "Developer ID Application: FENG GAO (SVVC4TA784)"` for hardened-runtime signing. When a running Host reports a different bundle version or build, the menu bar restarts it on launch using the same data directory and saved configuration.
-
-The bundled Node runtime for releases requires macOS 13.5 or later.
-
-The macOS release workflow runs for the tag matching `v` plus the bundle version. The shared OPL workflow signs and notarizes the universal app and DMG, then creates a signed Sparkle appcast. The release publishes `OPL-Link.dmg`, its SHA-256 checksum, and `appcast.xml`. Readback verifies the public assets, the Ed25519 signature, and the latest-release feed.
+See [the Relay service guide](../service/README.md) for single-container packaging, environment variables, API endpoints, and public qualification, and [iOS Distribution](ios-distribution.md) for TestFlight archiving (`OPL_APPLE_TEAM_ID`). For computer-side `host/` and `OPL Fleet Link.app` builds, see [`gaofeng21cn/opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link).

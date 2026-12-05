@@ -18,13 +18,11 @@ DSH Go 是本版的主要视觉参考：低饱和的中性色、清晰正文、�
 
 App 图标是本仓原创的两个相接几何环，脚本 `scripts/render-app-icon.swift` 生成 1024 px 无透明通道资产；启动页使用系统 link 符号。旧 LinkLogo 资产已移除，不包含 DSH Go 的商标、角色、截图或素材。
 
-## macOS 菜单栏四态单图标协同
+## 桌面端状态栏与舰桥协同（归属 `opl-fleet-link`）
 
-macOS 独立菜单栏助手（`OPLLinkMenuBar`）沿用同一套冷灰中性面、操作蓝与无绿强调视觉语言，状态栏图标使用 18×18pt 单色模板矢量图形（`isTemplate = true`）区分四类运行态：
-- **仅 OPL App**：继续由 OPL App 自己的 Electron 托盘承担，不额外常驻图标。
-- **仅 OPL Link**：空心双相接几何环；连接中加右下空心微环，需登录或注意加实心提示角标，远程暂停加 45° 斜断线。
-- **OPL App + OPL Link 双端协同（单图标模式）**：双相接环中心嵌入清晰实心 OPL 工作台核（存在运行中任务时附等宽数字），同时顶部浮出 One Person Lab 快捷控制卡；OPL App 退出时该卡收起并切回「仅 OPL Link」图形态，菜单栏退出或隐藏时 OPL App 自动恢复自有托盘。
-- **OPL App 在线 + OPL Link 暂停**：保留实心工作台核并把双环置为斜断线态，明确桌面运行与远程暂停状态。
+自电脑端拆仓起，macOS 菜单栏伴侣归属独立仓库 [`gaofeng21cn/opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)（`OPLFleetLinkMenuBar`，选主权重 `60`），接入 `OPLFleetBridgeKit` 自适应单图标合体协议并与 OPL App 协同：
+- **同机存在高权重舰桥（`OPL Fleet Host [100]` 或 `OPL Fleet Agent [80]`）**：`OPL Fleet Link` 自动隐藏独立状态栏图标，将远程开关、120s 配对二维码、已授权设备与本地 Harness 状态注入统一舰桥面板的「手机远控」标签页。
+- **单机独立运行（仅 `OPL Fleet Link` / `OPL App`）**：使用 18×18pt 单色模板矢量图形（`isTemplate = true`）呈现四态协同——仅 OPL App 时保留原生 Electron 托盘；仅 `OPL Fleet Link` 时展示空心双相接几何环（附连接中、需注意或 45° 斜断线暂停态）；两者同时运行时 OPL App 自动礼让重复托盘，由状态栏单图标嵌入实心工作台核并浮出快捷控制条。
 
 ## 原生导航与可用空间
 

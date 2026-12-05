@@ -73,6 +73,7 @@ OPL Link 让你的 iPhone 和 iPad 随时接管自己电脑上的 AI 工作流�
 | Harness | 权限模式 | 本地对接机制 | 手机端能力说明 |
 | --- | --- | --- | --- |
 | **Codex / OPL App** | 完整读写 | 优先接入本机共享 `codex app-server daemon`（`proxy --sock`），兼容回退 `codex app-server --stdio` | 全功能：历史读取、新建、续聊、run 中插话（steer）、停止、审批/问答、模型选择、工作区浏览下载、重命名、归档 |
+| **Claude Code (`claude`)** | 完整读写 | 扫描 `~/.claude/projects` 原生会话，执行期调用 `claude -p --output-format stream-json` | 历史读取、新建与续聊（`--resume`）、模型切换、实时消息流、工作区浏览与本地归档 |
 | **Antigravity CLI (`agy`)** | 完整读写 | 对接官方 `agy acp --stdio`（`session/list` / `load` / `new` / `prompt` / `cancel`） | 列出历史、新建与续聊、实时思考/工具流监控、停止执行、工作区文件浏览与接力 |
 | **Antigravity 桌面端 2.0** | 实时只读监控 | 合规只读监听本地桌面会话 `transcript.jsonl` 与产物目录 | 实时监控对话与进度、查看历史与产物文件；当同机 `agy CLI` 在线时提供一键**「CLI 接力」**继续工作 |
 
@@ -154,9 +155,9 @@ node host/dist/cli.js pair
 | 平台 / 组件 | 当前状态 | 说明 |
 | --- | --- | --- |
 | **macOS 菜单栏伴侣（[`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)，macOS 13.5+）** | Signed Universal DMG & Homebrew Cask（正式签名分发） | `v0.3.0+` 归属 [`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)；Homebrew Cask `opl-fleet-link` 或固定直链 `OPL-Fleet-Link.dmg` |
-| **iPhone & iPad (iOS 17+)** | 维护者 TestFlight 邀请 / 源码构建 | 当前通过维护者 TestFlight 邀请或本地 Xcode 16+ 构建；参阅 [iOS 安装与分发说明](docs/ios-distribution.md)。GitHub Releases 发布的是电脑端 `OPL-Link.dmg`，而非 `.ipa`。 |
-| **浏览器云端工作台 (`web/`)** | Web / Cloud Run | 无状态 Auth BFF + 浏览器内存 Noise IK 端到端加密直连中继 |
-| **独立后台宿主 (`host/`)** | Node.js 24+ (`macOS` / `Linux`) | 常驻后台多 Harness 守护进程，统一接入 Codex、Claude Code 与 Antigravity |
+| **iPhone & iPad (iOS 17+)** | 维护者 TestFlight 邀请 / 源码构建 | 当前通过维护者 TestFlight 邀请或本地 Xcode 16+ 构建；参阅 [iOS 安装与分发说明](docs/ios-distribution.md)。电脑端 DMG 安装包统一由 [`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link) 发布。 |
+| **浏览器云端工作台 (`web/`)** | 浏览器 / 无状态容器 | 无状态 Auth BFF（`remote.medopl.com`）+ 浏览器内存 Noise IK 端到端加密直连中继 |
+| **电脑端独立后台宿主（[`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link) `host/`）** | Node.js 24+ (`macOS` / `Linux`) | 由 [`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link) 维护，统一接入 Codex、Claude Code 与 Antigravity |
 | **Relay 中继服务 (`service/`)** | 单容器镜像 | 集成 Node Relay 与官方 coturn，用于托管服务或自行部署 |
 | **Android** | 早期开发中 | 蓝图与跨端协议规划见独立仓库 [`opl-link-android`](https://github.com/gaofeng21cn/opl-link-android) |
 
@@ -170,7 +171,7 @@ node host/dist/cli.js pair
 ### 环境要求
 
 - **iOS / Swift 开发**：macOS、Xcode 16+（Swift 6，最低部署 iOS 17.0）、[XcodeGen](https://github.com/yonaskolb/XcodeGen)
-- **独立后台宿主与 Relay 服务**：Node.js 24+（Relay 服务最低支持 Node 22+）
+- **Cloud Web 与 Relay 服务**：Node.js 22+（电脑端独立宿主见 [`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)）
 
 ### 快速本地验证
 
@@ -185,11 +186,6 @@ xcodegen generate
 xcodebuild -project OPLLink.xcodeproj -scheme OPLLink \
   -destination 'generic/platform=iOS Simulator' \
   -derivedDataPath /tmp/opl-link-derived CODE_SIGNING_ALLOWED=NO build
-
-# 4. 独立后台宿主类型检查与测试
-npm ci --prefix host --ignore-scripts
-npm run check --prefix host
-npm test --prefix host
 ```
 
 电脑端独立宿主（`host/`）与 macOS 菜单栏伴侣（`Sources/OPLFleetLinkMenuBar/`）源码构建现已迁移至 **[`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)**。
