@@ -83,7 +83,7 @@ When paired with the computer-side **[`opl-fleet-link`](https://github.com/gaofe
 
 ### Option 1: macOS Menu Bar Companion ([`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link), Zero-Terminal Recommended)
 
-Starting in `v0.3.0`, the computer-side remote host and macOS menu bar companion live in **[`gaofeng21cn/opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)** (**OPL Fleet Link**, integrating into `OPLFleetBridgeKit` single-icon election). While `opl-fleet-link` `v0.3.0` finishes Apple signing & notarization setup, install the live notarized `v0.2.5` universal build (sharing the same `com.onepersonlab.link-host` service and Noise pairing keys):
+Starting in `v0.3.0`, the computer-side remote host and macOS menu bar companion live in **[`gaofeng21cn/opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)** (**OPL Fleet Link**, integrating into `OPLFleetBridgeKit` single-icon election). Install the signed and notarized universal app (`macOS 13.5+`, Apple Silicon & Intel, embedded Node.js runtime) via Homebrew or fixed direct DMG:
 
 Install the signed macOS menu bar assistant through either route. Both install the same universal app for Apple Silicon and Intel, require macOS 13.5+, and include a bundled Node runtime for the local Host:
 
@@ -93,15 +93,15 @@ Install the signed macOS menu bar assistant through either route. Both install t
    brew tap gaofeng21cn/one-person-lab && brew install --cask opl-fleet-link && open -a "OPL Fleet Link"
    ```
 
-2. **Option B (fixed direct DMG)**: download [OPL-Link.dmg](https://github.com/gaofeng21cn/opl-link/releases/latest/download/OPL-Link.dmg) and [OPL-Link.dmg.sha256](https://github.com/gaofeng21cn/opl-link/releases/latest/download/OPL-Link.dmg.sha256). The universal build supports Apple Silicon and Intel, requires macOS 13.5+, and ships with Apple signing and notarization plus Sparkle 2 automatic updates. Put both files in the same folder and verify the download:
+2. **Option B (fixed direct DMG)**: download [OPL-Fleet-Link.dmg](https://github.com/gaofeng21cn/opl-fleet-link/releases/latest/download/OPL-Fleet-Link.dmg) and [OPL-Fleet-Link.dmg.sha256](https://github.com/gaofeng21cn/opl-fleet-link/releases/latest/download/OPL-Fleet-Link.dmg.sha256). The universal build supports Apple Silicon and Intel, requires macOS 13.5+, and ships with Apple signing and notarization plus Sparkle 2 automatic updates. Put both files in the same folder and verify the download:
 
    ```sh
-   shasum -a 256 -c OPL-Link.dmg.sha256
+   shasum -a 256 -c OPL-Fleet-Link.dmg.sha256
    ```
 
-   After the checksum reports `OK`, open the DMG and drag **`OPL Link.app`** into `/Applications`.
+   After the checksum reports `OK`, open the DMG and drag **`OPL Fleet Link.app`** into `/Applications`.
 
-After installation, launch **`OPL Link.app`** for a lightweight menu bar icon that manages `opl-link-host` automatically:
+After installation, launch **`OPL Fleet Link.app`** for a lightweight menu bar icon that manages `opl-link-host` automatically:
 
 - **One-click account & QR setup**: Reuse an existing local OPL session, sign in with your OPL account (with 2FA support), or pop open a 120-second QR code and fingerprint directly inside the menu bar card.
 - **Per-Harness toggles & Launch at Login**: Enable or pause remote access and toggle Codex, Claude Code, Antigravity CLI, or Antigravity Desktop (read-only) individually.
@@ -149,7 +149,7 @@ node host/dist/cli.js pair
 
 | Component | Status | Notes |
 | --- | --- | --- |
-| **macOS Menu Bar Companion ([`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link), macOS 13.5+)** | Signed Universal DMG & Homebrew Cask | Extracted to [`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link) in `v0.3.0+`; Homebrew Cask `opl-fleet-link` + transitional `v0.2.5` `OPL-Link.dmg` |
+| **macOS Menu Bar Companion ([`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link), macOS 13.5+)** | Signed Universal DMG & Homebrew Cask | Extracted to [`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link) in `v0.3.0+`; Homebrew Cask `opl-fleet-link` or fixed direct `OPL-Fleet-Link.dmg` |
 | **iPhone & iPad (iOS 17+)** | Maintainer TestFlight Invite / Source Build | Currently available through a maintainer TestFlight invitation or a local Xcode 16+ build; see [iOS Distribution](docs/ios-distribution.md). GitHub Releases publishes the macOS `OPL-Link.dmg`, not an `.ipa`. |
 | **Cloud Web Workbench (`web/`)** | Browser / Cloud Run | Stateless Auth BFF + browser-side Noise IK E2EE direct to Relay (`wss://`) |
 | **Standalone Computer Host ([`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link) `host/`)** | Node.js 24+ (`macOS` / `Linux`) | Maintained in [`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link) for Codex, Claude Code, and Antigravity CLI/Desktop |

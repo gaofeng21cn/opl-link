@@ -82,7 +82,7 @@ OPL Link 让你的 iPhone 和 iPad 随时接管自己电脑上的 AI 工作流�
 
 ### 方式一：macOS 菜单栏伴侣（[`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)，推荐，零命令行）
 
-自 `v0.3.0` 起，电脑端远程宿主与 macOS 菜单栏伴侣已独立拆仓至 **[`gaofeng21cn/opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)**（**OPL Fleet Link**，接入 `OPLFleetBridgeKit` 单图标自动合体）。在 `opl-fleet-link` `v0.3.0` 首个签名公证 DMG 发布前，可直接安装当前已公证的 `v0.2.5` 通用正式版（共用同一 `com.onepersonlab.link-host` 服务与配对密钥，后续平滑升级无需重配）：
+自 `v0.3.0` 起，电脑端远程宿主与 macOS 菜单栏伴侣已独立拆仓至 **[`gaofeng21cn/opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)**（**OPL Fleet Link**，接入 `OPLFleetBridgeKit` 单图标自动合体）。可通过 Homebrew 或固定直链安装已签名公证的通用架构伴侣应用（`macOS 13.5+`，支持 Apple Silicon 与 Intel，内置 Node.js 运行时）：
 
 可通过以下任一方式安装已签名的 macOS 菜单栏助手。两者安装同一个通用架构应用，适用于 Apple Silicon 与 Intel，要求 macOS 13.5+，并内置本地 Host 所需的 Node 运行时：
 
@@ -92,15 +92,15 @@ OPL Link 让你的 iPhone 和 iPad 随时接管自己电脑上的 AI 工作流�
    brew tap gaofeng21cn/one-person-lab && brew install --cask opl-fleet-link && open -a "OPL Fleet Link"
    ```
 
-2. **方式 B（固定直链 DMG）**：下载 [OPL-Link.dmg](https://github.com/gaofeng21cn/opl-link/releases/latest/download/OPL-Link.dmg) 与 [OPL-Link.dmg.sha256](https://github.com/gaofeng21cn/opl-link/releases/latest/download/OPL-Link.dmg.sha256)。该通用架构安装包支持 Apple Silicon 与 Intel，要求 macOS 13.5+，并提供 Apple 签名公证与 Sparkle 2 自动更新。将两个文件放在同一目录并校验下载：
+2. **方式 B（固定直链 DMG）**：下载 [OPL-Fleet-Link.dmg](https://github.com/gaofeng21cn/opl-fleet-link/releases/latest/download/OPL-Fleet-Link.dmg) 与 [OPL-Fleet-Link.dmg.sha256](https://github.com/gaofeng21cn/opl-fleet-link/releases/latest/download/OPL-Fleet-Link.dmg.sha256)。该通用架构安装包支持 Apple Silicon 与 Intel，要求 macOS 13.5+，并提供 Apple 签名公证与 Sparkle 2 自动更新。将两个文件放在同一目录并校验下载：
 
    ```sh
-   shasum -a 256 -c OPL-Link.dmg.sha256
+   shasum -a 256 -c OPL-Fleet-Link.dmg.sha256
    ```
 
-   校验结果显示 `OK` 后，打开 DMG，将 **`OPL Link.app`** 拖入 `/Applications`。
+   校验结果显示 `OK` 后，打开 DMG，将 **`OPL Fleet Link.app`** 拖入 `/Applications`。
 
-安装完成后启动 **`OPL Link.app`**，即可使用轻量菜单栏图标自动拉起并托管唯一的 `opl-link-host` 后台：
+安装完成后启动 **`OPL Fleet Link.app`**，即可使用轻量菜单栏图标自动拉起并托管唯一的 `opl-link-host` 后台：
 
 - **点击即连**：一键复用本机 OPL 登录态、支持邮箱密码/2FA 直接登录 OPL 账号，或在弹窗内直接展示 120 秒配对二维码与安全指纹，管理已配对手机与开机自启。
 - **按引擎单独开关**：Codex、Claude Code、Antigravity CLI 与 Antigravity 桌面（只读）状态一目了然、随时单独启停。
@@ -153,7 +153,7 @@ node host/dist/cli.js pair
 
 | 平台 / 组件 | 当前状态 | 说明 |
 | --- | --- | --- |
-| **macOS 菜单栏伴侣（[`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)，macOS 13.5+）** | Signed Universal DMG & Homebrew Cask（正式签名分发） | `v0.3.0+` 归属 [`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)；Homebrew Cask 已迁移为 `opl-fleet-link`；`v0.3.0` 签名包发布前可直接下载 `v0.2.5` 公证 DMG |
+| **macOS 菜单栏伴侣（[`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)，macOS 13.5+）** | Signed Universal DMG & Homebrew Cask（正式签名分发） | `v0.3.0+` 归属 [`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)；Homebrew Cask `opl-fleet-link` 或固定直链 `OPL-Fleet-Link.dmg` |
 | **iPhone & iPad (iOS 17+)** | 维护者 TestFlight 邀请 / 源码构建 | 当前通过维护者 TestFlight 邀请或本地 Xcode 16+ 构建；参阅 [iOS 安装与分发说明](docs/ios-distribution.md)。GitHub Releases 发布的是电脑端 `OPL-Link.dmg`，而非 `.ipa`。 |
 | **浏览器云端工作台 (`web/`)** | Web / Cloud Run | 无状态 Auth BFF + 浏览器内存 Noise IK 端到端加密直连中继 |
 | **独立后台宿主 (`host/`)** | Node.js 24+ (`macOS` / `Linux`) | 常驻后台多 Harness 守护进程，统一接入 Codex、Claude Code 与 Antigravity |
