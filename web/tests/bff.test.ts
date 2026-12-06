@@ -7,19 +7,34 @@ import { request as httpRequest } from "node:http";
 import test, { type TestContext } from "node:test";
 import { x25519 } from "@noble/curves/ed25519";
 import { createWebServer, readConfig } from "../dist/server/index.js";
-import { listen, mockUpstream, respond } from "./helpers.ts";
+import { listen, listenMockOidcCloud, mockUpstream, respond } from "./helpers.ts";
 
 const scope = randomBytes(32).toString("base64url");
 const hostId = randomUUID();
-const device = { deviceId: randomUUID(), role: "client", platform: "web", name: "Test browser", clientVersion: "0.1.0",
-  identityKey: Buffer.from(x25519.getPublicKey(randomBytes(32))).toString("base64url") };
+const device = {
+  deviceId: randomUUID(),
+  role: "client",
+  platform: "web",
+  name: "Test browser",
+  clientVersion: "0.1.0",
+  identityKey: Buffer.from(x25519.getPublicKey(randomBytes(32))).toString("base64url"),
+};
 const relayAccess = "fixture-relay-access-token";
-const verification = "fixture-temporary-token";
 const publicOrigin = "https://web.example.test";
+const email = "fixture@example.test";
 
-async function fixture(t: TestContext, { secure = false, grantSoon = false, legacy = false as boolean | number, relayDataEnabled = undefined as boolean | undefined } = {}) {
+async function fixture(
+  t: TestContext,
+  {
+    secure = false,
+    grantSoon = false,
+    accessTokenExpiresInSec = 900,
+    omitIdTokenEmail = false,
+    grantStatus = undefined as number | undefined,
+    relayDataEnabled = undefined as boolean | undefined,
+  } = {},
+) {
   const calls: { url: string; authorization?: string; scope?: string }[] = [];
-  let grants = 0;
   const relayOrigin = await listen(t, mockUpstream((req, res, body) => {
     calls.push({ url: req.url!, authorization: req.headers.authorization, scope: req.headers["x-opl-account"] as string });
     if (req.url === "/api/v1/link/account/hosts") {
@@ -27,37 +42,32 @@ async function fixture(t: TestContext, { secure = false, grantSoon = false, lega
     }
     if (req.url === "/api/v1/link/account/enroll") {
       assert.deepEqual(body, { hostDeviceId: hostId, device });
-      return respond(res, 200, { hostDeviceId: hostId, serverUrl: relayOrigin, accountScope: scope,
-        accessToken: relayAccess, refreshToken: "fixture-refresh-token", accessTokenExpiresAt: Date.now() + 60_000,
-        refreshTokenExpiresAt: Date.now() + 120_000 });
+      return respond(res, 200, {
+        hostDeviceId: hostId,
+        serverUrl: relayOrigin,
+        accountScope: scope,
+        accessToken: relayAccess,
+        refreshToken: "fixture-refresh-token",
+        accessTokenExpiresAt: Date.now() + 60_000,
+        refreshTokenExpiresAt: Date.now() + 120_000,
+      });
     }
     if (req.url === "/api/v1/link/account/session/" + device.deviceId && req.method === "DELETE") {
       return respond(res, 200, { status: "disconnected" });
     }
     respond(res, 404, {});
   }));
-  const gatewayOrigin = await listen(t, mockUpstream((req, res, body) => {
-    if (req.url === "/api/v1/auth/me") {
-      assert.equal(req.headers.authorization, "Bearer fixture-gateway-access");
-      return respond(res, 200, { code: 0, data: { id: 42, status: "active", email: "fixture@example.test" } });
-    }
-    if (req.url === "/api/v1/auth/login/2fa") assert.deepEqual(body, { temp_token: verification, totp_code: "012345" });
-    else {
-      assert.equal(req.url, "/api/v1/auth/login");
-      assert.equal(body.password, "fixture-password");
-      if (body.email === "2fa@example.test") return respond(res, 200, { code: 0, data: { requires_2fa: true, temp_token: verification } });
-    }
-    respond(res, 200, { code: 0, data: { access_token: "fixture-gateway-access" } });
-  }));
-  const cloudOrigin = await listen(t, mockUpstream((req, res, body) => {
-    assert.equal(req.headers.authorization, "Bearer fixture-gateway-access");
-    assert.deepEqual(body, { service: "link_relay", scope: "device:enroll" });
-    if (legacy) return respond(res, typeof legacy === "number" ? legacy : 404, { error: legacy === 503 ? "unavailable" : "unknown_service" });
-    grants++;
-    respond(res, 200, { service: "link_relay", enabled: true, actor_id: "42", origin: relayOrigin, grant_token: "fixture-grant-" + grants,
-      ...(relayDataEnabled !== undefined ? { limits: { relay_data_enabled: relayDataEnabled, turn_enabled: relayDataEnabled } } : {}),
-      expires_at: new Date(Date.now() + (grantSoon && grants === 1 ? 15_000 : 60_000)).toISOString() });
-  }));
+
+  const oidc = await listenMockOidcCloud(t, {
+    relayOrigin,
+    email,
+    omitIdTokenEmail,
+    accessTokenExpiresInSec,
+    grantSoon,
+    grantStatus,
+    relayDataEnabled,
+  });
+
   const staticRoot = await mkdtemp(join(tmpdir(), "opl-web-static-"));
   t.after(() => rm(staticRoot, { recursive: true, force: true }));
   await mkdir(join(staticRoot, "assets"));
@@ -65,18 +75,26 @@ async function fixture(t: TestContext, { secure = false, grantSoon = false, lega
   await writeFile(join(staticRoot, "assets", "fixture.js"), "export {};");
   await writeFile(join(staticRoot, "manifest.webmanifest"), JSON.stringify({ display: "standalone", start_url: "/" }));
   await writeFile(join(staticRoot, "icon-192.png"), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
-  const config = readConfig({ NODE_ENV: "test", OPL_WEB_ALLOW_LOOPBACK_UPSTREAMS: "1",
-    OPL_GATEWAY_ORIGIN: gatewayOrigin, OPL_CLOUD_ORIGIN: cloudOrigin, OPL_LINK_RELAY_ORIGIN: relayOrigin,
-    OPL_WEB_SESSION_SECRET: randomBytes(32).toString("hex"), ...(secure ? { OPL_WEB_PUBLIC_ORIGIN: publicOrigin } : {}) });
+
+  const config = readConfig({
+    NODE_ENV: "test",
+    OPL_WEB_ALLOW_LOOPBACK_UPSTREAMS: "1",
+    OPL_CLOUD_ORIGIN: oidc.cloudOrigin,
+    OPL_LINK_RELAY_ORIGIN: relayOrigin,
+    OPL_WEB_SESSION_SECRET: randomBytes(32).toString("hex"),
+    ...(secure ? { OPL_WEB_PUBLIC_ORIGIN: publicOrigin } : {}),
+  });
   const options = { staticRoot };
   const base = await listen(t, createWebServer(config, options));
+
   function request(path: string, body?: unknown, headers: Record<string, string> = {}, origin = base, method?: string) {
     return new Promise<Response>((resolve, reject) => {
       const req = httpRequest(origin + path, {
         method: method ?? (body === undefined ? "GET" : "POST"),
         headers: {
           ...(secure ? { host: new URL(publicOrigin).host, origin: publicOrigin, "x-forwarded-proto": "https" } : {}),
-          ...(body === undefined ? {} : { "content-type": "application/json" }), ...headers,
+          ...(body === undefined ? {} : { "content-type": "application/json" }),
+          ...headers,
         },
       }, async res => {
         try {
@@ -91,46 +109,97 @@ async function fixture(t: TestContext, { secure = false, grantSoon = false, lega
       req.end(body === undefined ? undefined : JSON.stringify(body));
     });
   }
-  return { request, calls, relayOrigin, config, options };
+
+  async function completeOidcLogin(returnTo?: string, callbackHeaders: Record<string, string> = {}) {
+    const startPath = returnTo ? `/api/auth/oidc/login?return_to=${encodeURIComponent(returnTo)}` : "/api/auth/oidc/login";
+    const start = await request(startPath);
+    assert.equal(start.status, 302);
+    const txCookie = start.headers.getSetCookie()[0]?.split(";")[0] ?? "";
+    assert.ok(txCookie.includes("opl_link_oidc_tx="));
+    const { code, state } = oidc.issueAuthCode(start.headers.get("location") ?? "");
+    return request(
+      `/api/auth/oidc/callback?code=${encodeURIComponent(code)}&state=${encodeURIComponent(state)}`,
+      undefined,
+      { cookie: txCookie, ...callbackHeaders },
+    );
+  }
+
+  return { request, completeOidcLogin, oidc, calls, relayOrigin, config, options };
 }
 
-const loginBody = { email: "fixture@example.test", password: "fixture-password" };
-const cookie = (response: Response) => response.headers.getSetCookie()[0].split(";")[0];
+function findSessionCookie(response: Response): string {
+  const match = response.headers.getSetCookie().find(c => c.includes("opl_link_session=") && !c.includes("Max-Age=0"));
+  assert.ok(match, "Expected session Set-Cookie header");
+  return match;
+}
 
-test("BFF signs in, refreshes the Cloud grant and shares an encrypted cookie across replicas", async t => {
-  const { request, calls, relayOrigin, config, options } = await fixture(t, { secure: true, grantSoon: true });
+const sessionHeader = (response: Response) => findSessionCookie(response).split(";")[0];
+
+test("BFF signs in via OIDC PKCE, rotates OIDC tokens & Cloud grants, and shares an encrypted __Host- cookie across replicas", async t => {
+  const { request, completeOidcLogin, oidc, calls, relayOrigin, config, options } = await fixture(t, {
+    secure: true,
+    grantSoon: true,
+    accessTokenExpiresInSec: 30,
+  });
   assert.equal((await request("/api/auth/me")).status, 401);
-  const login = await request("/api/auth/login", loginBody);
-  assert.deepEqual(await login.json(), { status: "signed_in", email: loginBody.email, relayOrigin });
-  const raw = login.headers.getSetCookie()[0];
+
+  const login = await completeOidcLogin("/hosts/work", {
+    "sec-fetch-site": "cross-site",
+    "sec-fetch-mode": "navigate",
+    "sec-fetch-dest": "document",
+  });
+  assert.equal(login.status, 302);
+  assert.equal(login.headers.get("location"), "/hosts/work");
+  const raw = findSessionCookie(login);
   assert.match(raw, /^__Host-opl_link_session=[A-Za-z0-9_-]+; Path=\/; HttpOnly; SameSite=Lax; Max-Age=\d+; Secure$/);
   assert.ok(raw.length < 4096);
-  assert.ok(!raw.includes("fixture-gateway-access"));
+  assert.ok(!raw.includes("fixture-oidc-access"));
+
   const replica = await listen(t, createWebServer(config, options));
-  const auth = { cookie: cookie(login) };
-  assert.deepEqual(await (await request("/api/auth/me", undefined, auth, replica)).json(), { signedIn: true, email: loginBody.email, relayOrigin });
+  const auth = { cookie: sessionHeader(login) };
+  assert.deepEqual(await (await request("/api/auth/me", undefined, auth, replica)).json(), {
+    signedIn: true,
+    email,
+    relayOrigin,
+  });
+
   const tampered = auth.cookie.replace(/=(.)/, (_, char) => "=" + (char === "A" ? "B" : "A"));
   assert.equal((await request("/api/auth/me", undefined, { cookie: tampered })).status, 401);
+
   const hosts = await request("/api/hosts", undefined, auth, replica);
   assert.equal((await hosts.json()).accountScope, scope);
   assert.equal(calls[0].authorization, "Bearer fixture-grant-2");
-  const enrollment = await request("/api/enroll", { hostDeviceId: hostId, device }, { cookie: cookie(hosts) });
+  assert.deepEqual(oidc.stats(), { grants: 2, tokenRefreshes: 1 });
+
+  const enrollment = await request("/api/enroll", { hostDeviceId: hostId, device }, { cookie: sessionHeader(hosts) });
   assert.equal(enrollment.status, 200);
   assert.equal((await enrollment.json()).deviceId, device.deviceId);
   assert.equal(calls[1].authorization, "Bearer fixture-grant-2");
-  const invalid = await request("/api/enroll", { hostDeviceId: hostId, device: { ...device, identityKey: Buffer.alloc(32).toString("base64url") } }, auth);
+
+  const invalid = await request(
+    "/api/enroll",
+    { hostDeviceId: hostId, device: { ...device, identityKey: Buffer.alloc(32).toString("base64url") } },
+    auth,
+  );
   assert.equal(invalid.status, 400);
   assert.equal(calls.length, 2);
 });
 
-test("BFF completes Gateway 2FA and uses an HttpOnly local test cookie", async t => {
-  const { request } = await fixture(t);
-  const login = await request("/api/auth/login", { ...loginBody, email: "2fa@example.test" });
-  assert.deepEqual(await login.json(), { status: "verification_required", tempToken: verification });
-  assert.deepEqual(login.headers.getSetCookie(), []);
-  const verified = await request("/api/auth/login/2fa", { tempToken: verification, totpCode: "012345" });
-  assert.match(cookie(verified), /^opl_link_session=/);
-  assert.equal((await verified.json()).status, "signed_in");
+test("BFF falls back to /oauth2/userinfo when ID token omits email, uses local HTTP cookie, and returns 410 on legacy password routes", async t => {
+  const { request, completeOidcLogin } = await fixture(t, { omitIdTokenEmail: true });
+  const login = await completeOidcLogin("//evil.example.test");
+  assert.equal(login.status, 302);
+  assert.equal(login.headers.get("location"), "/");
+  assert.match(sessionHeader(login), /^opl_link_session=/);
+  const me = await request("/api/auth/me", undefined, { cookie: sessionHeader(login) });
+  assert.equal((await me.json()).email, email);
+
+  const legacyLogin = await request("/api/auth/login", { email, password: "ignored" });
+  assert.equal(legacyLogin.status, 410);
+  assert.deepEqual(await legacyLogin.json(), { error: "password_login_disabled" });
+  const legacy2fa = await request("/api/auth/login/2fa", { tempToken: "ignored", totpCode: "012345" });
+  assert.equal(legacy2fa.status, 410);
+  assert.deepEqual(await legacy2fa.json(), { error: "password_login_disabled" });
 });
 
 test("BFF accepts cookie-free text beacon and JSON revocations and clears logout state", async t => {
@@ -153,10 +222,15 @@ test("BFF rejects cross-site API requests before auth, validates Origin and Host
   assert.equal(crossSite.status, 403);
   assert.equal(crossSite.headers.get("vary"), "Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site");
   assert.equal(crossSite.headers.get("cache-control"), "no-store");
-  assert.equal((await request("/api/auth/login", loginBody, { origin: "https://other.example.test" })).status, 403);
-  assert.equal((await request("/api/auth/login", loginBody, { host: "other.example.test" })).status, 403);
-  assert.equal((await request("/api/auth/login", loginBody, { host: "cloudrun.example.test", "x-forwarded-host": "other.example.test" })).status, 403);
-  assert.equal((await request("/api/auth/login", loginBody, { host: "cloudrun.example.test", "x-forwarded-host": new URL(publicOrigin).host })).status, 200);
+  const crossSiteCorsCallback = await request("/api/auth/oidc/callback?code=a&state=b", undefined, {
+    "sec-fetch-site": "cross-site",
+    "sec-fetch-mode": "cors",
+  });
+  assert.equal(crossSiteCorsCallback.status, 403);
+  assert.equal((await request("/api/auth/logout", {}, { origin: "https://other.example.test" })).status, 403);
+  assert.equal((await request("/api/auth/logout", {}, { host: "other.example.test" })).status, 403);
+  assert.equal((await request("/api/auth/logout", {}, { host: "cloudrun.example.test", "x-forwarded-host": "other.example.test" })).status, 403);
+  assert.equal((await request("/api/auth/logout", {}, { host: "cloudrun.example.test", "x-forwarded-host": new URL(publicOrigin).host })).status, 200);
   const html = await request("/hosts/example");
   assert.equal(html.status, 200);
   assert.equal(html.headers.get("cache-control"), "no-cache");
@@ -166,7 +240,9 @@ test("BFF rejects cross-site API requests before auth, validates Origin and Host
   assert.equal(html.headers.get("x-frame-options"), "DENY");
   assert.equal(html.headers.get("x-content-type-options"), "nosniff");
   assert.equal((await request("/assets/fixture.js")).headers.get("cache-control"), "public, max-age=31536000, immutable");
-  for (const path of ["/assets/missing", "/missing.js", "/api/missing"]) assert.equal((await request(path)).status, 404);
+  for (const path of ["/assets/missing", "/missing.js", "/api/missing", "/api/hosts?extra=1"]) {
+    assert.equal((await request(path)).status, 404);
+  }
   for (const path of ["/healthz", "/readyz"]) assert.deepEqual(await (await request(path)).json(), { status: "ok" });
   for (const path of ["/", "/hosts/example", "/healthz", "/readyz"]) {
     const headRes = await request(path, undefined, {}, undefined, "HEAD");
@@ -203,25 +279,31 @@ test("BFF serves PWA manifest and PNG icons, and the public manifest references 
   }
 });
 
-test("BFF legacy and 5xx Cloud fallback is limited to the canonical Relay", async t => {
-  const { request, config, options } = await fixture(t, { legacy: true });
-  assert.equal((await request("/api/auth/login", loginBody)).status, 403);
-  const server = createWebServer({ ...config, relayOrigin: "https://link.medopl.com" }, options);
-  const canonical = await listen(t, server);
-  const response = await request("/api/auth/login", loginBody, {}, canonical);
-  assert.equal(response.status, 200);
-  assert.equal((await response.json()).relayOrigin, "https://link.medopl.com");
+test("BFF fails closed without leaking OIDC tokens when Cloud service-grant returns 403 or 503", async t => {
+  const denied403 = await fixture(t, { grantStatus: 403 });
+  const res403 = await denied403.completeOidcLogin();
+  assert.equal(res403.status, 302);
+  assert.equal(res403.headers.get("location"), "/?auth_error=link_service_not_entitled");
+  assert.ok(res403.headers.getSetCookie().every(c => c.includes("Max-Age=0")));
 
-  const unavailable = await fixture(t, { legacy: 503 });
-  assert.equal((await unavailable.request("/api/auth/login", loginBody)).status, 403);
-  const canonicalUnavailable = await listen(t, createWebServer({ ...unavailable.config, relayOrigin: "https://link.medopl.com" }, unavailable.options));
-  const fallback503 = await unavailable.request("/api/auth/login", loginBody, {}, canonicalUnavailable);
-  assert.equal(fallback503.status, 200);
+  const unavailable503 = await fixture(t, { grantStatus: 503 });
+  const res503 = await unavailable503.completeOidcLogin();
+  assert.equal(res503.status, 302);
+  assert.equal(res503.headers.get("location"), "/?auth_error=upstream_unavailable");
+  assert.ok(res503.headers.getSetCookie().every(c => c.includes("Max-Age=0")));
 });
 
-test("BFF refuses Web sign-in when grant limits disable relay forwarding", async t => {
-  const { request } = await fixture(t, { relayDataEnabled: false });
-  const denied = await request("/api/auth/login", loginBody);
-  assert.equal(denied.status, 403);
-  assert.deepEqual(await denied.json(), { error: "link_relay_not_entitled" });
+test("BFF redirects with specific auth_error on relay_data_enabled=false, state mismatch, or user cancellation", async t => {
+  const { request, completeOidcLogin } = await fixture(t, { relayDataEnabled: false });
+  const denied = await completeOidcLogin();
+  assert.equal(denied.status, 302);
+  assert.equal(denied.headers.get("location"), "/?auth_error=link_relay_not_entitled");
+
+  const stateMismatch = await request("/api/auth/oidc/callback?code=abc&state=wrong");
+  assert.equal(stateMismatch.status, 302);
+  assert.equal(stateMismatch.headers.get("location"), "/?auth_error=oidc_state_invalid");
+
+  const cancelled = await request("/api/auth/oidc/callback?error=access_denied");
+  assert.equal(cancelled.status, 302);
+  assert.equal(cancelled.headers.get("location"), "/?auth_error=oidc_denied");
 });

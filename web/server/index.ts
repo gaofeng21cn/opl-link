@@ -1,5 +1,5 @@
 import { createPublicKey, diffieHellman, generateKeyPairSync } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { createReadStream, readFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname, resolve, sep } from "node:path";
@@ -23,18 +23,45 @@ const TYPES: Record<string, string> = {
   ".webmanifest": "application/manifest+json",
 };
 
+function checkedRedirectUri(value: string, allowLoopback = false) {
+  const url = new URL(value);
+  if ((url.protocol !== "https:" && !(allowLoopback && url.protocol === "http:" &&
+      ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname))) ||
+      url.username || url.password || url.search || url.hash) {
+    throw new Error("Invalid OPL_OIDC_REDIRECT_URI");
+  }
+  return url.toString();
+}
+
 export function readConfig(env: NodeJS.ProcessEnv = process.env) {
   const production = env.NODE_ENV === "production";
   const allowLoopback = env.OPL_WEB_ALLOW_LOOPBACK_UPSTREAMS === "1";
   if (production && allowLoopback) throw new Error("Loopback upstreams are reserved for tests");
   const port = Number(env.PORT ?? 8080);
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("Invalid PORT");
+  const oidcClientId = (env.OPL_OIDC_CLIENT_ID ?? "opl-link-web").trim();
+  if (!oidcClientId) throw new Error("Invalid OPL_OIDC_CLIENT_ID");
+  const secretFile = env.OPL_OIDC_CLIENT_SECRET_FILE?.trim();
+  const rawOidcSecret = env.OPL_OIDC_CLIENT_SECRET?.trim() || (secretFile ? readFileSync(secretFile, "utf8").trim() : "");
+  if (production && !rawOidcSecret) {
+    throw new Error("OPL_OIDC_CLIENT_SECRET or OPL_OIDC_CLIENT_SECRET_FILE is required in production");
+  }
+  const publicOrigin = env.OPL_WEB_PUBLIC_ORIGIN ? checkedOrigin(env.OPL_WEB_PUBLIC_ORIGIN) : undefined;
+  const oidcRedirectUri = env.OPL_OIDC_REDIRECT_URI?.trim()
+    ? checkedRedirectUri(env.OPL_OIDC_REDIRECT_URI.trim(), allowLoopback)
+    : publicOrigin
+      ? publicOrigin + "/api/auth/oidc/callback"
+      : undefined;
   return {
-    port, production, listenHost: env.OPL_WEB_LISTEN_HOST ?? "0.0.0.0",
+    port,
+    production,
+    listenHost: env.OPL_WEB_LISTEN_HOST ?? "0.0.0.0",
     relayOrigin: checkedOrigin(env.OPL_LINK_RELAY_ORIGIN ?? LEGACY_RELAY_ORIGIN, allowLoopback),
-    gatewayOrigin: checkedOrigin(env.OPL_GATEWAY_ORIGIN ?? "https://gateway.medopl.com", allowLoopback),
     cloudOrigin: checkedOrigin(env.OPL_CLOUD_ORIGIN ?? "https://cloud.medopl.com", allowLoopback),
-    publicOrigin: env.OPL_WEB_PUBLIC_ORIGIN ? checkedOrigin(env.OPL_WEB_PUBLIC_ORIGIN) : undefined,
+    publicOrigin,
+    oidcClientId,
+    oidcClientSecret: rawOidcSecret || "test-oidc-client-secret",
+    oidcRedirectUri,
     secret: sessionSecret(env.OPL_WEB_SESSION_SECRET, production),
   };
 }
@@ -57,11 +84,15 @@ export function createWebServer(config = readConfig(), options: { staticRoot?: s
     const api = apiPrefix || path.startsWith("/api/") || path === "/api";
     if (api && !apiPrefix) securityHeaders(res, config.relayOrigin, true);
     if (api) {
-      if (req.headers["sec-fetch-site"]?.split(",").some(value => value.trim().toLowerCase() === "cross-site")) {
-        throw new HTTPError(403, "cross_site_request");
-      }
       for (const name of ["host", "origin", "sec-fetch-site", "x-forwarded-proto", "x-forwarded-host"]) {
         if ((req.headersDistinct[name]?.length ?? 0) > 1) throw new HTTPError(400, "duplicate_request_header");
+      }
+      const isOidcNav = req.method === "GET" && (path === "/api/auth/oidc/login" || path === "/api/auth/oidc/callback");
+      const isOidcCallbackTopNav = req.method === "GET" && path === "/api/auth/oidc/callback" &&
+        (!req.headers["sec-fetch-mode"] || req.headers["sec-fetch-mode"].trim().toLowerCase() === "navigate") &&
+        (!req.headers["sec-fetch-dest"] || req.headers["sec-fetch-dest"].trim().toLowerCase() === "document");
+      if (!isOidcCallbackTopNav && req.headers["sec-fetch-site"]?.split(",").some(value => value.trim().toLowerCase() === "cross-site")) {
+        throw new HTTPError(403, "cross_site_request");
       }
       if (req.method !== "GET" && publicHost) {
         const rawForwarded = req.headers["x-forwarded-host"];
@@ -71,10 +102,10 @@ export function createWebServer(config = readConfig(), options: { staticRoot?: s
           throw new HTTPError(403, "request_origin_rejected");
         }
       }
-      if (url.search || path !== url.pathname) throw new HTTPError(404, "not_found");
+      if ((url.search && !isOidcNav) || path !== url.pathname) throw new HTTPError(404, "not_found");
       const secure = config.production || req.headers["x-forwarded-proto"] === "https" ||
         ("encrypted" in req.socket && req.socket.encrypted === true);
-      await handleAPI(req, res, path, secure);
+      await handleAPI(req, res, path, url, secure);
       return;
     }
     if ((req.method === "GET" || req.method === "HEAD") && (path === "/readyz" || path === "/healthz")) {
@@ -91,27 +122,40 @@ export function createWebServer(config = readConfig(), options: { staticRoot?: s
     await serveAsset(req, res, root, path);
   }
 
-  async function handleAPI(req: IncomingMessage, res: ServerResponse, path: string, secure: boolean) {
+  async function handleAPI(req: IncomingMessage, res: ServerResponse, path: string, url: URL, secure: boolean) {
     switch (req.method + " " + path) {
+      case "GET /api/auth/oidc/login": {
+        const redirectUri = config.oidcRedirectUri ?? resolveCallbackUri(req, config.publicOrigin, secure);
+        const { authorizeUrl, tx } = gateway.startOidcLogin(redirectUri, url.searchParams.get("return_to"));
+        cookies.writeOidcTx(res, secure, tx);
+        return redirect(res, authorizeUrl);
+      }
+      case "GET /api/auth/oidc/callback": {
+        if (url.searchParams.get("error")) {
+          res.setHeader("Set-Cookie", cookies.clearOidcTxCookies(secure));
+          return redirect(res, "/?auth_error=oidc_denied");
+        }
+        const tx = cookies.readOidcTx(req, secure);
+        const code = url.searchParams.get("code")?.trim() ?? "";
+        const state = url.searchParams.get("state")?.trim() ?? "";
+        if (!tx || !code || !state) {
+          res.setHeader("Set-Cookie", cookies.clearOidcTxCookies(secure));
+          return redirect(res, "/?auth_error=oidc_state_invalid");
+        }
+        try {
+          const session = await gateway.completeOidcCallback({ code, state, tx });
+          cookies.write(res, secure, session, cookies.clearOidcTxCookies(secure));
+          return redirect(res, tx.returnTo);
+        } catch (error) {
+          cookies.clear(res, secure);
+          const codeName = error instanceof HTTPError ? error.code : "auth_failed";
+          return redirect(res, "/?auth_error=" + encodeURIComponent(codeName));
+        }
+      }
       case "POST /api/auth/login":
       case "POST /api/auth/login/2fa": {
-        const body = await readBody(req);
-        let login;
-        if (path.endsWith("/2fa")) {
-          const totp = typeof body.totpCode === "string" ? body.totpCode.trim() : "";
-          if (!bearer(body.tempToken) || !/^\d{6,8}$/.test(totp)) throw new HTTPError(400, "invalid_verification");
-          login = await gateway.login({ temp_token: body.tempToken, totp_code: totp });
-        } else {
-          const email = typeof body.email === "string" ? body.email.trim() : "";
-          if (!email || email.length > 320 || typeof body.password !== "string" || !body.password || body.password.length > 4096) {
-            throw new HTTPError(400, "invalid_login");
-          }
-          login = await gateway.login({ email, password: body.password });
-        }
-        if (login.status === "verification_required") return json(res, 200, login);
-        cookies.write(res, secure, login.session);
-        const { email, relayOrigin } = login.session;
-        return json(res, 200, { status: "signed_in", email, relayOrigin });
+        await readBody(req, { optional: true });
+        throw new HTTPError(410, "password_login_disabled");
       }
       case "POST /api/auth/logout": {
         const body = await readBody(req, { optional: true, allowText: true });
@@ -135,7 +179,13 @@ export function createWebServer(config = readConfig(), options: { staticRoot?: s
           return json(res, 200, { signedIn: true, email: session.email, relayOrigin: session.relayOrigin });
         }
         const request = path === "/api/enroll" ? enrollment(await readBody(req)) : undefined;
-        const active = await gateway.refreshGrant(session);
+        let active: typeof session;
+        try {
+          active = await gateway.refreshGrant(session);
+        } catch (error) {
+          if (error instanceof HTTPError && error.status === 401) cookies.clear(res, secure);
+          throw error;
+        }
         if (active !== session) cookies.write(res, secure, active);
         if (request) {
           const data = await gateway.relay("/api/v1/link/account/enroll", "POST", active.grantToken, request, active.accountScope);
@@ -184,6 +234,18 @@ export function createWebServer(config = readConfig(), options: { staticRoot?: s
     });
   });
   return server;
+}
+
+function resolveCallbackUri(req: IncomingMessage, publicOrigin: string | undefined, secure: boolean) {
+  if (publicOrigin) return publicOrigin + "/api/auth/oidc/callback";
+  const host = req.headers.host?.trim();
+  if (!host || !/^[A-Za-z0-9._:\-[\]]+$/.test(host)) throw new HTTPError(400, "invalid_host");
+  return (secure ? "https://" : "http://") + host + "/api/auth/oidc/callback";
+}
+
+function redirect(res: ServerResponse, location: string) {
+  res.writeHead(302, { Location: location, "Cache-Control": "no-store" });
+  res.end();
 }
 
 function json(res: ServerResponse, status: number, value: unknown) {

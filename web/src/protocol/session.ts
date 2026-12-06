@@ -4,7 +4,7 @@ import { LinkAPI } from "./link-api.ts";
 import { RelayTransport, type RelayTransportOptions, type TransportStats } from "./relay-transport.ts";
 import type { BrowserRtcClientOptions } from "./browser-rtc.ts";
 import type {
-  AccountHostSummary, AccountHosts, ClientDevice, EnrollmentCredentials, LoginResult, SessionRevocation, SignedInSession,
+  AccountHostSummary, AccountHosts, ClientDevice, EnrollmentCredentials, SessionRevocation, SignedInSession,
 } from "./types.ts";
 
 export class SessionError extends Error {
@@ -105,12 +105,12 @@ export class BrowserSession {
     };
   }
 
-  login(email: string, password: string) {
-    return this.request<LoginResult>("/api/auth/login", { email, password });
-  }
-
-  verify2fa(tempToken: string, totpCode: string) {
-    return this.request<Extract<LoginResult, { status: "signed_in" }>>("/api/auth/login/2fa", { tempToken, totpCode });
+  oidcLoginUrl(returnTo?: string): string {
+    const clean = returnTo?.trim();
+    if (clean && clean.startsWith("/") && !clean.startsWith("//") && !clean.includes("\\")) {
+      return "/api/auth/oidc/login?return_to=" + encodeURIComponent(clean);
+    }
+    return "/api/auth/oidc/login";
   }
 
   async checkSession(): Promise<SignedInSession | { signedIn: false }> {

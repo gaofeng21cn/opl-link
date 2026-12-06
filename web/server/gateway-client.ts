@@ -1,6 +1,9 @@
-import { SESSION_TTL_MS, type Session } from "./session-cookie.js";
+import { createHash, createPublicKey, randomBytes, timingSafeEqual, verify as cryptoVerify, type JsonWebKey } from "node:crypto";
+import { OIDC_TX_TTL_MS, SESSION_TTL_MS, type OidcTransaction, type Session } from "./session-cookie.js";
 
 export const LEGACY_RELAY_ORIGIN = "https://link.medopl.com";
+const JWKS_CACHE_TTL_MS = 5 * 60 * 1000;
+
 export class HTTPError extends Error {
   constructor(readonly status: number, readonly code: string) { super(code); }
 }
@@ -21,40 +24,145 @@ export function checkedOrigin(value: string, allowLoopback = false) {
   return url.origin;
 }
 
-interface Upstreams { gatewayOrigin: string; cloudOrigin: string; relayOrigin: string }
-type AuthInput = { email: string; password: string } | { temp_token: string; totp_code: string };
+export function sanitizeReturnTo(raw: string | null | undefined): string {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed || !trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.includes("\\")) {
+    return "/";
+  }
+  return trimmed;
+}
+
+function safeEqualString(a: string, b: string): boolean {
+  const left = Buffer.from(a, "utf8");
+  const right = Buffer.from(b, "utf8");
+  if (left.length !== right.length) return false;
+  return timingSafeEqual(left, right);
+}
+
+interface Upstreams {
+  cloudOrigin: string;
+  relayOrigin: string;
+  oidcClientId: string;
+  oidcClientSecret: string;
+}
+
+interface CachedJwks {
+  fetchedAt: number;
+  keysByKid: Map<string, ReturnType<typeof createPublicKey>>;
+}
 
 export class GatewayClient {
+  private jwksCache: CachedJwks | null = null;
+
   constructor(private readonly origins: Upstreams, private readonly fetcher: typeof fetch = fetch) {}
 
-  async login(input: AuthInput) {
-    const secondFactor = "temp_token" in input;
-    const result = await this.call(this.origins.gatewayOrigin, "/api/v1/auth/login" + (secondFactor ? "/2fa" : ""), "POST", input);
-    if (!result.ok || result.data.code !== 0) throw new HTTPError(401, "link_auth_invalid");
-    const data = fields(result.data.data);
-    if (!secondFactor && data.requires_2fa === true) {
-      if (!bearer(data.temp_token)) throw new HTTPError(401, "link_auth_invalid");
-      // Gateway owns verification validity and the attempt limit.
-      return { status: "verification_required" as const, tempToken: data.temp_token };
+  startOidcLogin(redirectUri: string, rawReturnTo?: string | null): { authorizeUrl: string; tx: OidcTransaction } {
+    const state = randomBytes(24).toString("base64url");
+    const nonce = randomBytes(24).toString("base64url");
+    const codeVerifier = randomBytes(32).toString("base64url");
+    const codeChallenge = createHash("sha256").update(codeVerifier, "utf8").digest("base64url");
+    const returnTo = sanitizeReturnTo(rawReturnTo);
+    const expiresAt = Date.now() + OIDC_TX_TTL_MS;
+
+    const url = new URL("/oauth2/authorize", this.origins.cloudOrigin);
+    url.searchParams.set("response_type", "code");
+    url.searchParams.set("client_id", this.origins.oidcClientId);
+    url.searchParams.set("redirect_uri", redirectUri);
+    url.searchParams.set("scope", "openid profile email offline_access");
+    url.searchParams.set("state", state);
+    url.searchParams.set("nonce", nonce);
+    url.searchParams.set("code_challenge", codeChallenge);
+    url.searchParams.set("code_challenge_method", "S256");
+
+    return {
+      authorizeUrl: url.toString(),
+      tx: { state, nonce, codeVerifier, redirectUri, returnTo, expiresAt },
+    };
+  }
+
+  async completeOidcCallback(params: { code: string; state: string; tx: OidcTransaction }): Promise<Session> {
+    const { code, state, tx } = params;
+    if (!code || !state || tx.expiresAt <= Date.now() || !safeEqualString(state, tx.state)) {
+      throw new HTTPError(400, "oidc_state_invalid");
     }
-    if (!bearer(data.access_token)) throw new HTTPError(401, "link_auth_invalid");
-    const gatewayAccessToken = data.access_token;
-    const me = await this.call(this.origins.gatewayOrigin, "/api/v1/auth/me", "GET", undefined, gatewayAccessToken);
-    const profile = fields(me.data.data);
-    const actorId = typeof profile.id === "number" && Number.isSafeInteger(profile.id) && profile.id > 0
-      ? String(profile.id) : typeof profile.id === "string" ? profile.id.trim() : "";
-    const email = typeof profile.email === "string" ? profile.email.trim() : "";
-    if (!me.ok || me.data.code !== 0 || profile.status !== "active" || !actorId || !email) throw new HTTPError(401, "link_account_required");
+
+    const tokenData = await this.postForm("/oauth2/token", new URLSearchParams({
+      grant_type: "authorization_code",
+      code,
+      redirect_uri: tx.redirectUri,
+      client_id: this.origins.oidcClientId,
+      client_secret: this.origins.oidcClientSecret,
+      code_verifier: tx.codeVerifier,
+    }));
+
+    if (!tokenData.ok) {
+      throw new HTTPError(401, "link_auth_invalid");
+    }
+    const accessToken = tokenData.data.access_token;
+    const idToken = tokenData.data.id_token;
+    const refreshToken = typeof tokenData.data.refresh_token === "string" && bearer(tokenData.data.refresh_token)
+      ? tokenData.data.refresh_token
+      : undefined;
+    const expiresInSec = typeof tokenData.data.expires_in === "number" && Number.isFinite(tokenData.data.expires_in) && tokenData.data.expires_in > 0
+      ? Math.floor(tokenData.data.expires_in)
+      : 900;
+
+    if (!bearer(accessToken) || typeof idToken !== "string" || !idToken) {
+      throw new HTTPError(401, "link_auth_invalid");
+    }
+
+    const claims = await this.verifyIdToken(idToken, tx.nonce);
+    const actorId = typeof claims.sub === "string" ? claims.sub.trim() : "";
+    let email = typeof claims.email === "string" ? claims.email.trim() : "";
+    if (!actorId) throw new HTTPError(401, "link_account_required");
+
+    if (!email) {
+      const userinfo = await this.call(this.origins.cloudOrigin, "/oauth2/userinfo", "GET", undefined, accessToken);
+      if (!userinfo.ok) throw new HTTPError(401, "link_account_required");
+      const sub = typeof userinfo.data.sub === "string" ? userinfo.data.sub.trim() : "";
+      email = typeof userinfo.data.email === "string" ? userinfo.data.email.trim() : "";
+      if (sub !== actorId || !email) throw new HTTPError(401, "link_account_required");
+    }
+
     const issuedAt = Date.now();
     const expiresAt = issuedAt + SESSION_TTL_MS;
-    const grant = await this.grant(actorId, gatewayAccessToken, expiresAt);
-    const session: Session = { actorId, email, gatewayAccessToken, ...grant, relayOrigin: this.origins.relayOrigin, issuedAt, expiresAt };
-    return { status: "signed_in" as const, session };
+    const accessTokenExpiresAt = Math.min(expiresAt, issuedAt + expiresInSec * 1000);
+    const grant = await this.grant(actorId, accessToken);
+
+    return {
+      actorId,
+      email,
+      accessToken,
+      accessTokenExpiresAt,
+      ...(refreshToken ? { refreshToken } : {}),
+      ...grant,
+      relayOrigin: this.origins.relayOrigin,
+      issuedAt,
+      expiresAt,
+    };
   }
 
   async refreshGrant(session: Session): Promise<Session> {
     if (session.grantExpiresAt - Date.now() > 30_000) return session;
-    return { ...session, ...await this.grant(session.actorId, session.gatewayAccessToken, session.expiresAt) };
+
+    let current = session;
+    let refreshedAccess = false;
+    if (current.accessTokenExpiresAt - Date.now() <= 60_000) {
+      current = await this.refreshOidcTokens(current);
+      refreshedAccess = true;
+    }
+
+    try {
+      const grant = await this.grant(current.actorId, current.accessToken);
+      return { ...current, ...grant };
+    } catch (error) {
+      if (!refreshedAccess && error instanceof HTTPError && error.status === 401 && current.refreshToken) {
+        current = await this.refreshOidcTokens(current);
+        const grant = await this.grant(current.actorId, current.accessToken);
+        return { ...current, ...grant };
+      }
+      throw error;
+    }
   }
 
   async relay(path: string, method: "GET" | "POST" | "DELETE", token: string, body?: unknown, scope?: string, signal?: AbortSignal) {
@@ -67,28 +175,130 @@ export class GatewayClient {
     return response.data;
   }
 
-  private async grant(actorId: string, token: string, fallbackExpiresAt: number) {
-    const allowLegacyFallback = this.origins.relayOrigin === LEGACY_RELAY_ORIGIN;
-    let response;
+  private async refreshOidcTokens(session: Session): Promise<Session> {
+    if (!session.refreshToken) throw new HTTPError(401, "session_expired");
+    const tokenData = await this.postForm("/oauth2/token", new URLSearchParams({
+      grant_type: "refresh_token",
+      refresh_token: session.refreshToken,
+      client_id: this.origins.oidcClientId,
+      client_secret: this.origins.oidcClientSecret,
+    }));
+    if (!tokenData.ok) {
+      if (tokenData.status === 400 || tokenData.status === 401) {
+        throw new HTTPError(401, "session_expired");
+      }
+      throw new HTTPError(502, "upstream_unavailable");
+    }
+    const accessToken = tokenData.data.access_token;
+    if (!bearer(accessToken)) throw new HTTPError(401, "session_expired");
+    const refreshToken = typeof tokenData.data.refresh_token === "string" && bearer(tokenData.data.refresh_token)
+      ? tokenData.data.refresh_token
+      : session.refreshToken;
+    const expiresInSec = typeof tokenData.data.expires_in === "number" && Number.isFinite(tokenData.data.expires_in) && tokenData.data.expires_in > 0
+      ? Math.floor(tokenData.data.expires_in)
+      : 900;
+    const accessTokenExpiresAt = Math.min(session.expiresAt, Date.now() + expiresInSec * 1000);
+    return { ...session, accessToken, accessTokenExpiresAt, refreshToken };
+  }
+
+  private async verifyIdToken(idToken: string, expectedNonce: string): Promise<Record<string, unknown>> {
+    const segments = idToken.split(".");
+    if (segments.length !== 3) throw new HTTPError(401, "link_auth_invalid");
+    const [rawHeader, rawPayload, rawSig] = segments;
+    let header: Record<string, unknown>;
+    let payload: Record<string, unknown>;
+    let signature: Buffer;
     try {
-      response = await this.call(this.origins.cloudOrigin, "/api/v2/client/service-grant", "POST",
-        { service: "link_relay", scope: "device:enroll" }, token);
-    } catch (error) {
-      if (allowLegacyFallback) return { grantToken: token, grantExpiresAt: fallbackExpiresAt };
-      throw error;
+      header = fields(JSON.parse(Buffer.from(rawHeader, "base64url").toString("utf8")));
+      payload = fields(JSON.parse(Buffer.from(rawPayload, "base64url").toString("utf8")));
+      signature = Buffer.from(rawSig, "base64url");
+    } catch {
+      throw new HTTPError(401, "link_auth_invalid");
     }
-    if ((response.status === 404 || response.status >= 500) && allowLegacyFallback) {
-      return { grantToken: token, grantExpiresAt: fallbackExpiresAt };
+    if (header.alg !== "RS256" || typeof header.kid !== "string" || !header.kid) {
+      throw new HTTPError(401, "link_auth_invalid");
     }
+    const pubKey = await this.resolveSigningKey(header.kid);
+    const verified = cryptoVerify("RSA-SHA256", Buffer.from(`${rawHeader}.${rawPayload}`, "ascii"), pubKey, signature);
+    if (!verified) throw new HTTPError(401, "link_auth_invalid");
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (payload.iss !== this.origins.cloudOrigin) throw new HTTPError(401, "link_auth_invalid");
+    const aud = payload.aud;
+    const audMatches = typeof aud === "string"
+      ? aud === this.origins.oidcClientId
+      : Array.isArray(aud) && aud.includes(this.origins.oidcClientId);
+    if (!audMatches) throw new HTTPError(401, "link_auth_invalid");
+    if (typeof payload.exp !== "number" || payload.exp <= nowSec - 30) {
+      throw new HTTPError(401, "link_auth_invalid");
+    }
+    if (typeof payload.iat === "number" && payload.iat > nowSec + 60) {
+      throw new HTTPError(401, "link_auth_invalid");
+    }
+    if (typeof payload.nonce !== "string" || !safeEqualString(payload.nonce, expectedNonce)) {
+      throw new HTTPError(401, "link_auth_invalid");
+    }
+    return payload;
+  }
+
+  private async resolveSigningKey(kid: string) {
+    const now = Date.now();
+    if (this.jwksCache && now - this.jwksCache.fetchedAt < JWKS_CACHE_TTL_MS) {
+      const hit = this.jwksCache.keysByKid.get(kid);
+      if (hit) return hit;
+    }
+    const res = await this.call(this.origins.cloudOrigin, "/.well-known/jwks.json", "GET");
+    if (!res.ok || !Array.isArray(res.data.keys)) throw new HTTPError(502, "upstream_unavailable");
+    const keysByKid = new Map<string, ReturnType<typeof createPublicKey>>();
+    for (const rawKey of res.data.keys) {
+      const item = fields(rawKey);
+      if (item.kty === "RSA" && typeof item.kid === "string" && item.kid && typeof item.n === "string" && typeof item.e === "string") {
+        try {
+          keysByKid.set(item.kid, createPublicKey({ key: item as unknown as JsonWebKey, format: "jwk" }));
+        } catch { /* ignore malformed JWK */ }
+      }
+    }
+    this.jwksCache = { fetchedAt: now, keysByKid };
+    const found = keysByKid.get(kid);
+    if (!found) throw new HTTPError(401, "link_auth_invalid");
+    return found;
+  }
+
+  private async grant(actorId: string, token: string) {
+    const response = await this.call(this.origins.cloudOrigin, "/api/v2/client/service-grant", "POST",
+      { service: "link_relay", scope: "device:enroll" }, token);
     if (response.status === 401) throw new HTTPError(401, "link_auth_invalid");
+    if (response.status >= 500) throw new HTTPError(502, "upstream_unavailable");
     const value = response.data;
     const grantExpiresAt = typeof value.expires_at === "string" ? Date.parse(value.expires_at) : NaN;
     if (!response.ok || value.service !== "link_relay" || value.enabled !== true || value.actor_id !== actorId ||
         value.origin !== this.origins.relayOrigin || !bearer(value.grant_token) ||
-        !Number.isSafeInteger(grantExpiresAt) || grantExpiresAt <= Date.now()) throw new HTTPError(403, "link_service_not_entitled");
+        !Number.isSafeInteger(grantExpiresAt) || grantExpiresAt <= Date.now()) {
+      throw new HTTPError(403, "link_service_not_entitled");
+    }
     const limits = fields(value.limits);
     if (limits.relay_data_enabled === false) throw new HTTPError(403, "link_relay_not_entitled");
     return { grantToken: value.grant_token, grantExpiresAt };
+  }
+
+  private async postForm(path: string, form: URLSearchParams) {
+    try {
+      const url = this.origins.cloudOrigin + path;
+      const response = await this.fetcher(url, {
+        method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(8000),
+        headers: {
+          accept: "application/json",
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body: form.toString(),
+      });
+      return await this.readJsonResponse(response, url);
+    } catch (error) {
+      if (error instanceof HTTPError) throw error;
+      throw new HTTPError(502, "upstream_unavailable");
+    }
   }
 
   private async call(origin: string, path: string, method: string, body?: unknown, token?: string, scope?: string, signal?: AbortSignal) {
@@ -102,30 +312,37 @@ export class GatewayClient {
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
-      if (response.redirected || (response.url && response.url !== url) || (response.status >= 300 && response.status < 400)) {
-        await response.body?.cancel();
-        throw new Error("Upstream redirect");
-      }
-      const parts: Uint8Array[] = [];
-      let size = 0;
-      if (response.body) {
-        const reader = response.body.getReader();
-        try {
-          while (true) {
-            const chunk = await reader.read();
-            if (chunk.done) break;
-            size += chunk.value.length;
-            if (size > 1024 * 1024) throw new Error("Upstream response exceeds limit");
-            parts.push(chunk.value);
-          }
-        } finally { await reader.cancel().catch(() => {}); }
-      }
-      let data = {};
-      if (size) {
-        try { data = fields(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(parts)))); }
-        catch { if (response.ok) throw new Error("Invalid upstream JSON"); }
-      }
-      return { ok: response.ok, status: response.status, data: fields(data) };
-    } catch { throw new HTTPError(502, "upstream_unavailable"); }
+      return await this.readJsonResponse(response, url);
+    } catch (error) {
+      if (error instanceof HTTPError) throw error;
+      throw new HTTPError(502, "upstream_unavailable");
+    }
+  }
+
+  private async readJsonResponse(response: Response, expectedUrl: string) {
+    if (response.redirected || (response.url && response.url !== expectedUrl) || (response.status >= 300 && response.status < 400)) {
+      await response.body?.cancel();
+      throw new Error("Upstream redirect");
+    }
+    const parts: Uint8Array[] = [];
+    let size = 0;
+    if (response.body) {
+      const reader = response.body.getReader();
+      try {
+        while (true) {
+          const chunk = await reader.read();
+          if (chunk.done) break;
+          size += chunk.value.length;
+          if (size > 1024 * 1024) throw new Error("Upstream response exceeds limit");
+          parts.push(chunk.value);
+        }
+      } finally { await reader.cancel().catch(() => {}); }
+    }
+    let data = {};
+    if (size) {
+      try { data = fields(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(parts)))); }
+      catch { if (response.ok) throw new Error("Invalid upstream JSON"); }
+    }
+    return { ok: response.ok, status: response.status, data: fields(data) };
   }
 }

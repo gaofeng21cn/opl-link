@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import WebSocket from "ws";
 import { createWebServer, readConfig } from "../dist/server/index.js";
 import { BrowserSession, type SocketFactory, type OwnerEvent } from "../src/protocol/index.ts";
-import { eventually, listen, mockUpstream, respond } from "./helpers.ts";
+import { eventually, listen, listenMockOidcCloud, mockUpstream, respond } from "./helpers.ts";
 
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const email = "interop@example.test";
@@ -103,14 +103,17 @@ test("browser falls back to Relay on one socket and uses the real Host after lin
   await writeFile(join(hostData, "link-host-credentials.json"), JSON.stringify(persisted), { mode: 0o600 });
   await internet.start();
 
-  const cloudOrigin = await listen(t, mockUpstream((req, res, body) => {
-    assert.equal(req.url, "/api/v2/client/service-grant");
-    assert.deepEqual(body, { service: "link_relay", scope: "device:enroll" });
-    respond(res, 200, { service: "link_relay", enabled: true, actor_id: "42", origin: relayOrigin, grant_token: accountToken,
-      expires_at: new Date(Date.now() + 120_000).toISOString() });
-  }));
-  const bff = await listen(t, createWebServer(readConfig({ NODE_ENV: "test", OPL_WEB_ALLOW_LOOPBACK_UPSTREAMS: "1",
-    OPL_LINK_RELAY_ORIGIN: relayOrigin, OPL_GATEWAY_ORIGIN: gatewayOrigin, OPL_CLOUD_ORIGIN: cloudOrigin })));
+  const oidc = await listenMockOidcCloud(t, {
+    relayOrigin,
+    email,
+    grantTokenOverride: accountToken,
+  });
+  const bff = await listen(t, createWebServer(readConfig({
+    NODE_ENV: "test",
+    OPL_WEB_ALLOW_LOOPBACK_UPSTREAMS: "1",
+    OPL_LINK_RELAY_ORIGIN: relayOrigin,
+    OPL_CLOUD_ORIGIN: oidc.cloudOrigin,
+  })));
   let cookie = "";
   let wireCount = 0;
   let socketCount = 0;
@@ -136,7 +139,7 @@ test("browser falls back to Relay on one socket and uses the real Host after lin
       const headers = new Headers(init?.headers);
       if (cookie) headers.set("cookie", cookie);
       const response = await fetch(bff + path, { ...init, headers });
-      const issued = response.headers.getSetCookie()[0];
+      const issued = response.headers.getSetCookie().find(c => c.includes("opl_link_session=") && !c.includes("Max-Age=0"));
       if (issued) cookie = issued.split(";")[0];
       return response;
     },
@@ -157,7 +160,21 @@ test("browser falls back to Relay on one socket and uses the real Host after lin
   });
   t.after(() => offStats());
   t.after(() => session.logout().catch(() => {}));
-  assert.equal((await session.login(email, "fixture-password")).status, "signed_in");
+
+  const startRes = await fetch(bff + session.oidcLoginUrl(), { redirect: "manual" });
+  assert.equal(startRes.status, 302);
+  const txCookie = startRes.headers.getSetCookie()[0].split(";")[0];
+  const { code, state } = oidc.issueAuthCode(startRes.headers.get("location") ?? "");
+  const cbRes = await fetch(`${bff}/api/auth/oidc/callback?code=${encodeURIComponent(code)}&state=${encodeURIComponent(state)}`, {
+    redirect: "manual",
+    headers: { cookie: txCookie },
+  });
+  assert.equal(cbRes.status, 302);
+  const sessionCookie = cbRes.headers.getSetCookie().find(c => c.includes("opl_link_session=") && !c.includes("Max-Age=0"));
+  assert.ok(sessionCookie);
+  cookie = sessionCookie.split(";")[0];
+  assert.deepEqual(await session.checkSession(), { signedIn: true, email, relayOrigin });
+
   const host = await eventually(async () => (await session.fetchHosts()).items.find(item => item.online));
   assert.equal(host.deviceId, identity.deviceId);
   assert.equal(host.name, "Interop Host");
