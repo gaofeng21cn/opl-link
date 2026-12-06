@@ -14,8 +14,5 @@ let package = Package(
     targets: [
         .target(name: "LinkCore", dependencies: [.product(name: "Noise", package: "swift-noise"), .product(name: "Crypto", package: "swift-crypto"), .product(name: "WebRTC", package: "WebRTC")]),
         .testTarget(name: "LinkCoreTests", dependencies: ["LinkCore"], resources: [.copy("Fixtures")])
-            ]
-        ),
-        .testTarget(name: "OPLLinkMenuBarTests", dependencies: ["OPLLinkMenuBar"], path: "Tests/OPLLinkMenuBarTests")
     ]
 )
