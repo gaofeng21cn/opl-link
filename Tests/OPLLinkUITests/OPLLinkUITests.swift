@@ -86,7 +86,9 @@ final class OPLLinkUITests: XCTestCase {
         let app = XCUIApplication(); app.launchArguments = ["--demo"]; app.launch()
         XCTAssertTrue(app.staticTexts["演示 MacBook Pro"].waitForExistence(timeout: 10))
         let research = app.buttons["thread-demo-research"].firstMatch
-        XCTAssertTrue(research.waitForExistence(timeout: 5)); capture(app, "conversation-directory"); research.tap()
+        capture(app, "conversation-directory")
+        reveal(research, in: app)
+        XCTAssertTrue(research.waitForExistence(timeout: 5)); research.tap()
         XCTAssertTrue(app.textFields["messageComposer"].waitForExistence(timeout: 5))
         capture(app, "conversation-files")
         app.swipeDown()
@@ -193,6 +195,7 @@ final class OPLLinkUITests: XCTestCase {
     func testDirectorySeparatesTemporaryChatsAndExposesFiles() {
         let app = XCUIApplication(); app.launchArguments = ["--demo"]; app.launch()
         let research = app.buttons["thread-demo-research"].firstMatch
+        reveal(research, in: app)
         XCTAssertTrue(research.waitForExistence(timeout: 10))
         XCTAssertEqual(app.buttons.matching(identifier: "thread-demo-research").count, 1)
         XCTAssertFalse(app.staticTexts["过时研究标题"].exists)
@@ -214,6 +217,7 @@ final class OPLLinkUITests: XCTestCase {
     func testDraftSurvivesNativeOrientationChange() {
         let app = XCUIApplication(); app.launchArguments = ["--demo"]; app.launch()
         let research = app.buttons["thread-demo-research"].firstMatch
+        reveal(research, in: app)
         XCTAssertTrue(research.waitForExistence(timeout: 10)); research.tap()
         let composer = app.textFields["messageComposer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 5)); composer.tap()

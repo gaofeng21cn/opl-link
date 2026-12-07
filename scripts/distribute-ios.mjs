@@ -115,6 +115,24 @@ function requireTeamID() {
   return teamID;
 }
 
+function buildXcodeAuthArgs() {
+  const ascConfig = loadAscConfig({ required: false });
+  if (!ascConfig?.privateKeyPath || !ascConfig?.keyId || !ascConfig?.issuerId) {
+    return [];
+  }
+  if (!existsSync(ascConfig.privateKeyPath)) {
+    return [];
+  }
+  return [
+    '-authenticationKeyPath',
+    ascConfig.privateKeyPath,
+    '-authenticationKeyID',
+    ascConfig.keyId,
+    '-authenticationKeyIssuerID',
+    ascConfig.issuerId,
+  ];
+}
+
 async function runExternalDistribution({ shortVersion, buildNumber, flags, required }) {
   const ascConfig = loadAscConfig({
     required,
@@ -224,6 +242,7 @@ async function main() {
       archive,
       `DEVELOPMENT_TEAM=${teamID}`,
       '-allowProvisioningUpdates',
+      ...buildXcodeAuthArgs(),
     ]);
     return;
   }
@@ -247,6 +266,7 @@ async function main() {
     '-exportPath',
     path.join(directory, 'export'),
     '-allowProvisioningUpdates',
+    ...buildXcodeAuthArgs(),
   ]);
 
   if (mode === 'upload' && !flags.noExternal) {
