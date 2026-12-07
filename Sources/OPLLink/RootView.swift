@@ -1084,8 +1084,8 @@ struct SettingsSheet: View {
                     Button("扫码连接电脑") { dismiss(); Task { try? await Task.sleep(for: .milliseconds(300)); model.connectionSheet = true } }
                 }
                 Section("使用说明") {
-                    Text("任务在电脑上的 Codex、Claude Code、Antigravity、DeepSeek Harness 等 Agent 中执行。电脑需开机、联网，并运行 OPL Link Host 或 OPL App。")
-                    Text("已读过的对话会在手机本地加密缓存以实现秒开，但一切更新与写入仍以在线电脑为唯一权威。")
+                    Text("任务在你本人电脑的 OPL App 或 OPL Link Host 工作区中执行。电脑需保持开机、联网并登录同一账号。")
+                    Text("已读过的任务与记录会在本机安全缓存以实现快速打开，一切更新与操作仍以在线电脑工作区为唯一权威。")
                     Text("离开 App 后的进展，回到 App 即可自动同步查看。")
                 }.font(.subheadline).foregroundStyle(LinkTheme.muted)
                 Section {
