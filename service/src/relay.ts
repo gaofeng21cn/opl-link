@@ -13,6 +13,7 @@ import { CLIENT_OWNER_QUIET_MS, disconnectExpiredPeers } from './role-heartbeat.
 import { CloudGrantVerifier, type CloudGrantConfig } from './cloud-grant.js';
 import { hostDeviceDescriptorSchema, clientDeviceDescriptorSchema, deviceRegistrationRequestSchema, deviceRefreshRequestSchema, parseWireJson, type AccountDeviceDescriptor } from '../vendor/dsh-remote/packages/protocol/src/index.js';
 import { createPushForwarder, pushRequestSchema, type APNsConfig, type APNsSender } from './push.js';
+import { UsageTelemetryReporter } from './usage-telemetry.js';
 
 const SCOPE = /^[A-Za-z0-9_-]{43}$/;
 const MAX_BODY = 16 * 1024;
@@ -67,6 +68,7 @@ export interface RelayConfig {
   /** Programmatic test harness only. The production executable never enables it. */
   allowInsecureLoopbackForTests?: boolean;
   push?: { config?: APNsConfig; sender?: APNsSender; now?: () => number };
+  telemetry?: { url: string; token: string; serviceId?: string; reporterId?: string; flushIntervalMs?: number; fetch?: typeof fetch; now?: () => number };
 }
 
 function origin(value: string, allowLoopback = false): string {
@@ -175,6 +177,10 @@ export function createRelayService(config: RelayConfig) {
   const lifetime = new AbortController();
   const logger = new Logger('opl-link-relay', config.logLevel ?? 'info');
   const push = createPushForwarder(config.push);
+  const scopeToActorId = new Map<string, string>();
+  const usageTelemetry = config.telemetry
+    ? new UsageTelemetryReporter({ ...config.telemetry, allowInsecureLoopbackForTests: config.allowInsecureLoopbackForTests }, scopeToActorId, logger)
+    : undefined;
   const fetchIdentity = config.gatewayFetch ?? ((url: string, init: RequestInit) => fetch(url, init));
   const server = createServer({ requestTimeout: 15_000, headersTimeout: 10_000, maxHeaderSize: 16 * 1024 }, (req, res) => {
     void route(req, res).catch(error => {
@@ -268,6 +274,23 @@ export function createRelayService(config: RelayConfig) {
     });
     hub = { scope, store, gateway, transport, meta, metaFile, accountAccess, accountAccessFile, transportPolicy, transportPolicyFile, sockets: new Set(), lastUsed: Date.now(), enrollmentResponses: new Map() };
     const accountHub = hub;
+    if (usageTelemetry) {
+      const peers = gateway.peers;
+      const originalSet = peers.set.bind(peers);
+      const originalDelete = peers.delete.bind(peers);
+      peers.set = ((deviceId, peer) => {
+        const result = originalSet(deviceId, peer);
+        usageTelemetry.trackPeer(scope, peer);
+        return result;
+      }) as typeof peers.set;
+      peers.delete = ((deviceId: string) => {
+        const peer = peers.get(deviceId);
+        if (peer) usageTelemetry.finishPeer(peer);
+        return originalDelete(deviceId);
+      }) as typeof peers.delete;
+      const closeGateway = gateway.close.bind(gateway);
+      gateway.close = () => { usageTelemetry.finishScope(scope); closeGateway(); };
+    }
     requireHostGrant(gateway, (clientId, hostId) => grantedHost(accountHub, clientId) === hostId, () => accountHub.transportPolicy);
     writeMeta(hub);
     knownScopes.add(scope); hubs.set(scope, hub);
@@ -349,10 +372,12 @@ export function createRelayService(config: RelayConfig) {
       if (token.split('.').length === 3) {
         const verified = await cloudGrantVerifier.verify(token);
         if (verified) {
+          const scope = createHmac('sha256', secret)
+            .update(`opl-link-account\0${cloudGrantScopeOrigin}\0${verified.actorId}`)
+            .digest('base64url');
+          scopeToActorId.set(scope, verified.actorId);
           return {
-            scope: createHmac('sha256', secret)
-              .update(`opl-link-account\0${cloudGrantScopeOrigin}\0${verified.actorId}`)
-              .digest('base64url'),
+            scope,
             policy: {
               relayDataEnabled: verified.relayDataEnabled,
               turnEnabled: verified.turnEnabled,
@@ -374,8 +399,11 @@ export function createRelayService(config: RelayConfig) {
       if (closed) throw apiError('SERVICE_UNAVAILABLE', 503);
       const envelope = z.object({ code: z.literal(0), data: z.object({ id: z.number().int().positive().safe(), email: z.string().email().max(320), status: z.literal('active'), role: z.enum(['user', 'admin']) }) }).safeParse(value);
       if (!envelope.success) throw apiError('AUTH_INVALID', 401);
+      const actorId = String(envelope.data.data.id);
+      const scope = createHmac('sha256', secret).update(`opl-link-account\0${gatewayOrigin}\0${actorId}`).digest('base64url');
+      scopeToActorId.set(scope, actorId);
       return {
-        scope: createHmac('sha256', secret).update(`opl-link-account\0${gatewayOrigin}\0${envelope.data.data.id}`).digest('base64url'),
+        scope,
       };
     } catch (error) {
       if (error instanceof ApiError) throw error;
@@ -631,11 +659,13 @@ export function createRelayService(config: RelayConfig) {
     server,
     async close(): Promise<void> {
       if (closed) return; closed = true; clearInterval(cleanup); clearInterval(peerHeartbeat); lifetime.abort();
+      usageTelemetry?.finishAll();
       for (const hub of hubs.values()) hub.gateway.close();
       const force = setTimeout(() => { for (const socket of sockets) socket.destroy(); }, 1200); force.unref();
       server.closeAllConnections();
       await new Promise<void>((resolve, reject) => server.close(error => error && (error as NodeJS.ErrnoException).code !== 'ERR_SERVER_NOT_RUNNING' ? reject(error) : resolve()));
       if (sockets.size === 0) clearTimeout(force);
+      await usageTelemetry?.close();
       secret.fill(0);
     },
   };

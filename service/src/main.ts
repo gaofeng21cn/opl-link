@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
+import { hostname } from 'node:os';
 import { createRelayService } from './relay.js';
 import { parseIceConfig } from '../vendor/dsh-remote/apps/server/src/ice.js';
 
@@ -16,6 +17,10 @@ const ice = parseIceConfig({
   DSH_SERVER_TURN_TTL_SECONDS: process.env.OPL_LINK_TURN_TTL_SECONDS,
 });
 const cloudOrigin = process.env.OPL_CLOUD_ORIGIN?.trim().replace(/\/+$/, '');
+const telemetryToken = process.env.OPL_CLOUD_TELEMETRY_TOKEN?.trim()
+  || (process.env.OPL_CLOUD_TELEMETRY_TOKEN_FILE?.trim() ? readFileSync(process.env.OPL_CLOUD_TELEMETRY_TOKEN_FILE.trim(), 'utf8').trim() : undefined);
+const telemetryUrl = process.env.OPL_CLOUD_TELEMETRY_URL?.trim()
+  || (cloudOrigin && telemetryToken ? `${cloudOrigin}/api/v2/companion/usage-reports` : undefined);
 const grantPublicKeyRaw = process.env.OPL_CLOUD_GRANT_PUBLIC_KEY?.trim();
 const grantPublicKeyFile = process.env.OPL_CLOUD_GRANT_PUBLIC_KEY_FILE?.trim();
 const jwksUrl = process.env.OPL_CLOUD_JWKS_URL?.trim() || (cloudOrigin ? `${cloudOrigin}/.well-known/opl-grant-jwks.json` : undefined);
@@ -45,6 +50,12 @@ const app = createRelayService({
   cloudGrant,
   maxAccounts: number('OPL_LINK_MAX_ACCOUNTS'), maxConnections: number('OPL_LINK_MAX_CONNECTIONS'),
   maxConnectionsPerAccount: number('OPL_LINK_MAX_CONNECTIONS_PER_ACCOUNT'),
+  telemetry: telemetryToken && telemetryUrl ? {
+    url: telemetryUrl,
+    token: telemetryToken,
+    serviceId: process.env.OPL_CLOUD_SERVICE_ID?.trim() || 'link_relay',
+    reporterId: process.env.OPL_CLOUD_REPORTER_ID?.trim() || hostname(),
+  } : undefined,
 });
 secret.fill(0);
 const host = process.env.OPL_LINK_LISTEN_HOST ?? '0.0.0.0';
