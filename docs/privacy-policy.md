@@ -23,7 +23,7 @@ When you choose to sign in with an **OPL Gateway** account or enable encrypted p
 
 ## 3. Optional One-Shot Phone Capabilities / 可选手机能力（默认关闭、单次授权）
 
-OPL Link's core functionality is remote continuity for your computer's AI sessions. Calendar, Reminders, Location & Maps, Photos, Music, HealthKit, and AlarmKit are **strictly optional** and **disabled by default**:
+OPL Link's core functionality is encrypted remote continuity for your own desktop OPL App / OPL Link Host sessions. Calendar, Reminders, Location & Maps, Photos, Music, HealthKit, and AlarmKit are **strictly optional** and **disabled by default**:
 
 - Each capability runs **only** when you manually open the "手机能力" sheet inside a specific message and trigger a single request.
 - The result is attached only to that single message as explicit context and is cleared immediately after sending. The next message reverts to disabled.

@@ -16,32 +16,32 @@ This document owns the editable App Store listing copy, review guidance, and App
 
 ## Store Copy (`zh-Hans`)
 
-Subtitle (14 chars, max 30):
+Subtitle (17 chars, max 30):
 
-> 安全远程连接电脑上的 AI 助手
+> OPL App 端到端加密远程伴侣
 
 Promotional text:
 
-> 离开电脑后，随时用 iPhone 和 iPad 安全继续你的 Codex、Claude Code 与 Antigravity 对话、审阅代码改动与审批操作、下载预览工作区文件。
+> 离开电脑后，随时用 iPhone 和 iPad 安全连接你的桌面 OPL App，延续工作会话、审阅改动与审批操作，并按需下载预览工作区文件。
 
 Description:
 
-> OPL Link 是你个人电脑上 OPL App 与 OPL Link Host 的原生 iPhone 与 iPad 伴侣客户端，让你离开桌面后依然可以安全、顺畅地继续手头工作。
+> OPL Link 是你个人电脑上 OPL App 与 OPL Link Host 的原生 iPhone 与 iPad 远程伴侣客户端，让你离开桌面后依然可以安全、顺畅地继续手头工作。
 >
 > 核心能力：
 >
 > • 多电脑同账号发现与聚合：在手机与电脑登录同一 OPL Gateway 账号即可自动连接多台在线电脑，支持「全部电脑」聚合视图或单机筛选；同时支持 120 秒一次性二维码与粘贴链接配对。
-> • 跨端同一会话接力：以电脑端的真实会话为准，继续同一对话、运行中补充要求（Steer）或停止当前轮次，支持最多 5 个文件/图片附件。
+> • 跨端同一会话接力：以电脑端工作区的真实会话为准，继续同一工作流、运行中补充指令（Steer）或停止当前任务，支持最多 5 个文件与图片附件。
 > • 原生阅读与结构化决策：支持完整 Markdown 表格与可复制代码块；文件改动与命令审批底部弹窗可查看完整 Diff 后单次放行或拒绝；支持多题结构化问答交互。
-> • 工作区文件浏览与预览：按需安全下载工作区与对话提及文件，支持 Markdown 原生阅读、QuickLook 预览与系统分享。
+> • 工作区文件浏览与预览：按需安全下载工作区与会话提及文件，支持 Markdown 原生阅读、QuickLook 预览与系统分享。
 > • 端到端加密与自适应路径：固定采用 Noise IK 端到端加密，优先通过局域网直连或点对点直连，按需自动回退 TURN 与 WSS 中继，内置路径与字节诊断。
 > • 按需单次手机能力（可选、默认关闭）：可在单条消息中手动附带日历、提醒事项、位置、照片、音乐、最近 24 小时健康摘要或一次性闹钟，发送后即刻清除、不后台常驻。
 >
-> 内置离线演示模式：无需登录账号或连接电脑，点击首屏「先看看演示」即可完整体验目录聚合、Markdown 对话、审批面板与结构化问答。
+> 内置离线演示模式：无需登录账号或连接电脑，点击首屏「先看看演示」即可完整体验目录聚合、Markdown 阅读、审批面板与结构化问答。
 
 Keywords (`<= 100` chars):
 
-`AI助手,远程协作,Codex,开发者,端到端加密,工作流,文件预览,效率工具`
+`远程连接,远程协作,桌面伴侣,端到端加密,工作流,文件预览,效率工具,开发者`
 
 ## Public URLs
 
@@ -51,11 +51,11 @@ Keywords (`<= 100` chars):
 
 ## App Review Notes
 
-> OPL Link 2.0.0 is the native iOS/iPadOS companion app for a user's own desktop computers running OPL App / OPL Link Host. There is no in-app purchase, no third-party advertising, and no in-app account registration.
+> OPL Link 2.0.0 is the native iOS/iPadOS remote-companion client for a user's own desktop computers running OPL App / OPL Link Host. The app itself does not host or provide any generative AI or content-synthesis service; it is strictly an end-to-end encrypted remote continuity tool for the user's own local desktop workspace. There is no in-app purchase, no third-party advertising, and no in-app account registration.
 >
 > **Offline Demo Mode (No account, computer, or permissions required for review):**
 > 1. Launch OPL Link and tap **"先看看演示"** (Try Demo) at the bottom of the welcome screen.
-> 2. Browse the conversation directory grouped by project and temporary workspaces.
+> 2. Browse the task directory grouped by project and temporary workspaces.
 > 3. Open **"结直肠癌多组学研究汇报"** to inspect native Markdown rendering, tables, code blocks, referenced/modified files, composer draft persistence, and orientation/iPad split-view adaptation.
 > 4. Open **"整理项目参考材料"** and tap the bottom pending banner to inspect the native single-use command approval sheet (Approve Once / Reject).
 > 5. Open **"讲课幻灯片：术后随访"** and tap the bottom pending banner to inspect the multi-step structured question sheet.
