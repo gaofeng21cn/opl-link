@@ -18,30 +18,30 @@ This document owns the editable App Store listing copy, review guidance, and App
 
 Subtitle (17 chars, max 30):
 
-> OPL App 端到端加密远程伴侣
+> OPL App 桌面工作区远程伴侣
 
 Promotional text:
 
-> 离开电脑后，随时用 iPhone 和 iPad 安全连接你的桌面 OPL App，延续工作会话、审阅改动与审批操作，并按需下载预览工作区文件。
+> 离开电脑后，随时用 iPhone 和 iPad 连接你的个人电脑 OPL App，查看任务进度、审批本地操作并浏览下载工作区文件。
 
 Description:
 
-> OPL Link 是你个人电脑上 OPL App 与 OPL Link Host 的原生 iPhone 与 iPad 远程伴侣客户端，让你离开桌面后依然可以安全、顺畅地继续手头工作。
+> OPL Link 是你个人电脑上 OPL App 与 OPL Link Host 的原生 iPhone 与 iPad 远程伴侣工具，让你离开桌面后依然可以随时查看任务进度、审批本地操作并浏览工作区文件。
 >
-> 核心能力：
+> 核心功能：
 >
-> • 多电脑同账号发现与聚合：在手机与电脑登录同一 OPL Gateway 账号即可自动连接多台在线电脑，支持「全部电脑」聚合视图或单机筛选；同时支持 120 秒一次性二维码与粘贴链接配对。
-> • 跨端同一会话接力：以电脑端工作区的真实会话为准，继续同一工作流、运行中补充指令（Steer）或停止当前任务，支持最多 5 个文件与图片附件。
-> • 原生阅读与结构化决策：支持完整 Markdown 表格与可复制代码块；文件改动与命令审批底部弹窗可查看完整 Diff 后单次放行或拒绝；支持多题结构化问答交互。
-> • 工作区文件浏览与预览：按需安全下载工作区与会话提及文件，支持 Markdown 原生阅读、QuickLook 预览与系统分享。
-> • 端到端加密与自适应路径：固定采用 Noise IK 端到端加密，优先通过局域网直连或点对点直连，按需自动回退 TURN 与 WSS 中继，内置路径与字节诊断。
-> • 按需单次手机能力（可选、默认关闭）：可在单条消息中手动附带日历、提醒事项、位置、照片、音乐、最近 24 小时健康摘要或一次性闹钟，发送后即刻清除、不后台常驻。
+> • 多电脑连接与管理：登录与电脑端一致的 OPL Gateway 账号即可自动发现名下在线电脑，支持「全部电脑」聚合视图或单机筛选；同时支持扫描电脑端一次性二维码与粘贴链接连接。
+> • 跨端工作流接力：同步查看电脑端工作区的任务列表与运行进度，支持补充操作说明、中断当前执行，并可附带最多 5 个图片或文档附件。
+> • 原生阅读与单次审批：清晰排版 Markdown 表格与可复制代码块；支持底部原生面板查看命令详情与文件改动 Diff 后单次放行或拒绝，并支持多题结构化确认。
+> • 工作区文件浏览与预览：按需从电脑工作区下载任务关联文件，支持原生 Markdown 阅读、QuickLook 预览与系统分享。
+> • 自适应连接与路径诊断：优先使用局域网直连，内置连接状态与流量统计诊断视图，方便随时核对连接情况。
+> • 按需单次手机能力（可选、默认关闭）：仅在你单次主动选择时附带日历、提醒事项、位置、照片、音乐、最近 24 小时健康摘要或一次性闹钟信息，用完即清，不后台常驻。
 >
-> 内置离线演示模式：无需登录账号或连接电脑，点击首屏「先看看演示」即可完整体验目录聚合、Markdown 阅读、审批面板与结构化问答。
+> 内置离线演示模式：无需账号或电脑，点击首屏「先看看演示」即可体验完整界面与交互。
 
 Keywords (`<= 100` chars):
 
-`远程连接,远程协作,桌面伴侣,端到端加密,工作流,文件预览,效率工具,开发者`
+`远程伴侣,远程协作,桌面工具,工作区,文件预览,效率工具,开发者,审批`
 
 ## Public URLs
 
@@ -51,7 +51,7 @@ Keywords (`<= 100` chars):
 
 ## App Review Notes
 
-> OPL Link 2.0.0 is the native iOS/iPadOS remote-companion client for a user's own desktop computers running OPL App / OPL Link Host. The app itself does not host or provide any generative AI or content-synthesis service; it is strictly an end-to-end encrypted remote continuity tool for the user's own local desktop workspace. There is no in-app purchase, no third-party advertising, and no in-app account registration.
+> OPL Link 2.0.0 is the native iOS/iPadOS remote companion client for a user's own desktop computers running OPL App / OPL Link Host. It is strictly a single-user remote workspace continuity and approval tool—not a public messaging, social, or content-hosting platform. There is no in-app purchase, no third-party advertising, and no in-app account registration.
 >
 > **Offline Demo Mode (No account, computer, or permissions required for review):**
 > 1. Launch OPL Link and tap **"先看看演示"** (Try Demo) at the bottom of the welcome screen.
@@ -63,7 +63,7 @@ Keywords (`<= 100` chars):
 >
 > **Optional Permissions & HealthKit (Guideline 5.1.3):**
 > - Camera and Local Network permissions are only requested when the user explicitly initiates QR pairing or local computer discovery.
-> - Optional phone capabilities (Calendar, Reminders, Location, Photos, Music, HealthKit, Alarms) are strictly off by default and triggered only by explicit single-message user selection inside a live host session. HealthKit is strictly read-only (24h step count, walking/running distance, average heart rate), sent E2EE (Noise IK) only to the user's own paired computer for that single message, never stored on developer servers, never shared with third parties, and never used for ads or data mining.
+> - Optional phone capabilities (Calendar, Reminders, Location, Photos, Music, HealthKit, Alarms) are strictly off by default and triggered only by explicit single-message user selection inside a live host session. HealthKit is strictly read-only (24h step count, walking/running distance, average heart rate), sent directly to the user's own paired computer for that single message, never stored on developer servers, never shared with third parties, and never used for ads or data mining.
 
 ## App Privacy Questionnaire Checklist (ASC Web UI)
 
