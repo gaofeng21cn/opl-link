@@ -293,6 +293,9 @@ export class RelayTransport {
     return this.current?.phase === "ready" ? this.current.epoch : undefined;
   }
 
+  private relayStatsTimer: ReturnType<typeof setTimeout> | null = null;
+  private relayStatsDirty = false;
+
   stats(): TransportStats {
     const connection = this.current;
     const connected = connection?.phase === "ready";
@@ -319,9 +322,25 @@ export class RelayTransport {
   }
 
   private emitStats() {
+    this.relayStatsDirty = false;
+    if (this.relayStatsTimer !== null) {
+      clearTimeout(this.relayStatsTimer);
+      this.relayStatsTimer = null;
+    }
     try {
       this.onStatsChange?.(this.stats());
     } catch { /* ignore listener errors */ }
+  }
+
+  private scheduleRelayStatsEmit() {
+    this.relayStatsDirty = true;
+    if (this.relayStatsTimer !== null || this.closed) return;
+    this.relayStatsTimer = setTimeout(() => {
+      this.relayStatsTimer = null;
+      if (!this.relayStatsDirty) return;
+      this.relayStatsDirty = false;
+      this.emitStats();
+    }, 1000);
   }
 
   async rpc<T = unknown>(method: string, params: unknown, timeoutMs = 30_000, expectedEpoch?: TransportEpoch, signal?: AbortSignal): Promise<T> {
@@ -495,6 +514,7 @@ export class RelayTransport {
     if (type === "relay") {
       connection.relaySentBytes += length;
       this.sessionRelayBytes += length;
+      this.scheduleRelayStatsEmit();
     }
     try { connection.socket.send(text); }
     catch { throw disconnected(); }
@@ -618,6 +638,7 @@ export class RelayTransport {
     if (isRelay) {
       connection.relayReceivedBytes += ciphertext.length;
       this.sessionRelayBytes += ciphertext.length;
+      this.scheduleRelayStatsEmit();
     }
     if (message) this.receiveRPC(connection, message);
   }
@@ -718,6 +739,7 @@ export class RelayTransport {
         connection.receivedBytes += bytes.length;
         this.sessionReceivedBytes += bytes.length;
         this.sessionRelayBytes += bytes.length;
+        this.scheduleRelayStatsEmit();
         if (message) this.receiveRPC(connection, message);
         break;
       }

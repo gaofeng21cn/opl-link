@@ -1369,3 +1369,35 @@ export function canForkLockedThread(
   if (!thread || thread.readOnly || thread.harnessId !== "codex") return false;
   return Array.isArray(capabilities) && capabilities.includes("forkThread");
 }
+
+export const MAX_HOST_SNAPSHOTS = 24;
+
+export function getCachedSnapshot(
+  snapshots: Map<string, ThreadSnapshot>,
+  threadId: string,
+): ThreadSnapshot | undefined {
+  const snap = snapshots.get(threadId);
+  if (snap !== undefined) {
+    snapshots.delete(threadId);
+    snapshots.set(threadId, snap);
+  }
+  return snap;
+}
+
+export function setCachedSnapshot(
+  snapshots: Map<string, ThreadSnapshot>,
+  threadId: string,
+  snapshot: ThreadSnapshot,
+  maxEntries = MAX_HOST_SNAPSHOTS,
+  pinnedThreadId?: string | null,
+): void {
+  if (snapshots.has(threadId)) snapshots.delete(threadId);
+  snapshots.set(threadId, snapshot);
+  const cap = Math.max(1, maxEntries);
+  if (snapshots.size <= cap) return;
+  for (const key of snapshots.keys()) {
+    if (snapshots.size <= cap) break;
+    if (key === threadId || (pinnedThreadId && key === pinnedThreadId)) continue;
+    snapshots.delete(key);
+  }
+}

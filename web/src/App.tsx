@@ -22,10 +22,10 @@ import {
   applyStreamingDraftToSnapshot, buildCockpitSummary, canArchiveThread, canForkLockedThread, canRenameThread,
   captureGroupLayoutSnapshot, createThreadOrderState, dedupeThreads, describePendingRequest, describeProcessItem,
   disambiguateHostLabel, draftStorageKey, extractText, formatHarnessDisplayName, formatHostDirectoryError,
-  formatRelativeTime, groupThreads, groupTurnItems, harnessFilterOptions, hostsEquivalent, isThreadUnreadCompleted,
+  formatRelativeTime, getCachedSnapshot, groupThreads, groupTurnItems, harnessFilterOptions, hostsEquivalent, isThreadUnreadCompleted,
   isWriterLockConflictError, markThreadOrderRead, matchesHarnessFilter, normalizeDisplayHosts, normalizeModels,
   pickPreferredHost, prependOlderTurns, readCumulativeRelayBytes, reconcileThreadOrderState, requestsEquivalent,
-  resolveContextualNewHarness, resolveEffortChoices, sanitizeDisplayText, stabilizeGroupsWhileHovered,
+  resolveContextualNewHarness, resolveEffortChoices, sanitizeDisplayText, setCachedSnapshot, stabilizeGroupsWhileHovered,
   supportsHarnessModels, threadDisplayInfo, threadOrderKey, threadSourceBadge, threadsEquivalent,
   writeCumulativeRelayBytes,
   type CockpitPendingItem, type HarnessFilterOption, type ModelChoice, type ThreadGroup, type ThreadOrderState,
@@ -314,6 +314,8 @@ export default function App() {
   const preferredHarnessRef = useRef("codex");
   const connectionStateRef = useRef<ConnectionState>("idle");
   const hostDirectoryFailuresRef = useRef(0);
+  const hostRefreshInFlightRef = useRef(false);
+  const lastHostRefreshAtRef = useRef(0);
   const hostDirectoryErrorRef = useRef<string | null>(null);
   const hostCacheRef = useRef(new Map<string, HostCacheEntry>());
   const lastSessionRelayBytesRef = useRef(0);
@@ -401,8 +403,11 @@ export default function App() {
   }, [session]);
 
   const refreshHosts = useCallback(async (options?: { manual?: boolean }) => {
+    if (hostRefreshInFlightRef.current) return;
+    hostRefreshInFlightRef.current = true;
     try {
       const directory = await session.fetchHosts();
+      lastHostRefreshAtRef.current = Date.now();
       const displayHosts = normalizeDisplayHosts(directory.items);
       setHosts(prev => (hostsEquivalent(prev, displayHosts) ? prev : displayHosts));
       setSelectedHostId(prev => pickPreferredHost(displayHosts, prev));
@@ -421,6 +426,8 @@ export default function App() {
       const message = formatHostDirectoryError(err);
       hostDirectoryErrorRef.current = message;
       setHostError(message);
+    } finally {
+      hostRefreshInFlightRef.current = false;
     }
   }, [session]);
 
@@ -434,8 +441,29 @@ export default function App() {
       return;
     }
     void refreshHosts();
-    const timer = setInterval(() => { void refreshHosts(); }, 15_000);
-    return () => clearInterval(timer);
+    const timer = setInterval(() => {
+      if (typeof document === "undefined" || !document.hidden) {
+        void refreshHosts();
+      }
+    }, 15_000);
+    const onVisibilityChange = () => {
+      if (
+        typeof document !== "undefined"
+        && !document.hidden
+        && Date.now() - lastHostRefreshAtRef.current >= 5_000
+      ) {
+        void refreshHosts();
+      }
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
+    return () => {
+      clearInterval(timer);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
+    };
   }, [accountEmail, refreshHosts]);
 
   const captureSidebarAnchor = useCallback((hostId: string, archived: boolean) => {
@@ -531,8 +559,8 @@ export default function App() {
         oldestTurnId: preserved[0]?.id ?? res.oldestTurnId,
       };
     };
-    const merged = computeMerged(cached.snapshots.get(threadId) ?? (current?.id === threadId ? current : null));
-    cached.snapshots.set(threadId, merged);
+    const merged = computeMerged(getCachedSnapshot(cached.snapshots, threadId) ?? (current?.id === threadId ? current : null));
+    setCachedSnapshot(cached.snapshots, threadId, merged, undefined, cached.selectedThreadId);
     if (cached.selectedThreadId === threadId) cached.threadSnapshot = merged;
     bumpCacheVersion();
     if (selectedHostIdRef.current === hostId && selectedThreadRef.current === threadId) {
@@ -677,7 +705,7 @@ export default function App() {
             if (event.method === "agent/draft") {
               if (!evThreadId) return;
               const entry = ensureHostCache(hostId);
-              const existingSnap = entry.snapshots.get(evThreadId) ?? (snapshotRef.current?.id === evThreadId ? snapshotRef.current : null);
+              const existingSnap = getCachedSnapshot(entry.snapshots, evThreadId) ?? (snapshotRef.current?.id === evThreadId ? snapshotRef.current : null);
               if (existingSnap) {
                 const p = event.params as Fields;
                 const nextSnap = applyStreamingDraftToSnapshot(existingSnap, {
@@ -688,7 +716,7 @@ export default function App() {
                   clear: p.clear === true,
                 });
                 if (nextSnap !== existingSnap) {
-                  entry.snapshots.set(evThreadId, nextSnap);
+                  setCachedSnapshot(entry.snapshots, evThreadId, nextSnap, undefined, entry.selectedThreadId);
                   if (entry.selectedThreadId === evThreadId) entry.threadSnapshot = nextSnap;
                   bumpCacheVersion();
                   if (selectedHostIdRef.current === hostId && selectedThreadRef.current === evThreadId) {
@@ -800,11 +828,9 @@ export default function App() {
     };
     refresh();
     const unsubscribe = session.subscribeTransportStats(refresh);
-    const timer = setInterval(refresh, 1000);
     return () => {
       active = false;
       unsubscribe();
-      clearInterval(timer);
     };
   }, [accountEmail, session, selectedHostId, api]);
 
@@ -846,7 +872,7 @@ export default function App() {
     setLockedConflict(null);
     const hostId = selectedHostIdRef.current;
     const cached = hostId ? ensureHostCache(hostId) : undefined;
-    const cachedSnap = cached?.snapshots.get(summary.id) ?? null;
+    const cachedSnap = cached ? (getCachedSnapshot(cached.snapshots, summary.id) ?? null) : null;
     if (cached) {
       cached.selectedThreadId = summary.id;
       cached.threadSnapshot = cachedSnap;
@@ -866,7 +892,7 @@ export default function App() {
       const snap = await client.readThread(summary.id, { slim: true, tailTurns: 15, harnessId: summary.harnessId });
       if (snap.unchanged) return;
       if (cached) {
-        cached.snapshots.set(summary.id, snap);
+        setCachedSnapshot(cached.snapshots, summary.id, snap, undefined, cached.selectedThreadId);
         if (cached.selectedThreadId === summary.id) cached.threadSnapshot = snap;
         bumpCacheVersion();
       }
@@ -904,7 +930,7 @@ export default function App() {
         const merged = prependOlderTurns(current, older);
         if (hostId) {
           const cached = ensureHostCache(hostId);
-          cached.snapshots.set(current.id, merged);
+          setCachedSnapshot(cached.snapshots, current.id, merged, undefined, cached.selectedThreadId);
           if (cached.selectedThreadId === current.id) cached.threadSnapshot = merged;
           bumpCacheVersion();
         }
@@ -936,7 +962,7 @@ export default function App() {
         };
         if (hostId) {
           const cached = ensureHostCache(hostId);
-          cached.snapshots.set(current.id, next);
+          setCachedSnapshot(cached.snapshots, current.id, next, undefined, cached.selectedThreadId);
           if (cached.selectedThreadId === current.id) cached.threadSnapshot = next;
         }
         return next;
@@ -979,8 +1005,9 @@ export default function App() {
     setHostError(null);
     try {
       await client.setArchived(item.id, nextArchived, item.harnessId);
+      const cached = ensureHostCache(hostId);
+      cached.snapshots.delete(item.id);
       if (selectedThreadRef.current === item.id) {
-        const cached = ensureHostCache(hostId);
         cached.selectedThreadId = null;
         cached.threadSnapshot = null;
         setSelectedThreadId(null);
@@ -1121,10 +1148,10 @@ export default function App() {
       cached.recentThreads = patchList(cached.recentThreads);
       cached.archivedThreads = patchList(cached.archivedThreads);
       setThreads(prev => patchList(prev));
-      const snap = cached.snapshots.get(item.id);
+      const snap = getCachedSnapshot(cached.snapshots, item.id);
       if (snap) {
         const updatedSnap = { ...snap, name: nextName };
-        cached.snapshots.set(item.id, updatedSnap);
+        setCachedSnapshot(cached.snapshots, item.id, updatedSnap, undefined, cached.selectedThreadId);
         if (cached.selectedThreadId === item.id) {
           cached.threadSnapshot = updatedSnap;
           setThreadSnapshot(updatedSnap);
@@ -1191,7 +1218,7 @@ export default function App() {
         await refreshDirectoryAndRequests(client, hostId, showArchivedRef.current, [bumpedKey]);
         const snap = await client.readThread(forked.threadId, { slim: true, tailTurns: 15, harnessId: current.harnessId });
         if (!snap.unchanged) {
-          cached.snapshots.set(forked.threadId, snap);
+          setCachedSnapshot(cached.snapshots, forked.threadId, snap, undefined, forked.threadId);
           cached.threadSnapshot = snap;
           bumpCacheVersion();
           setThreadSnapshot(snap);
@@ -1227,7 +1254,7 @@ export default function App() {
         await refreshDirectoryAndRequests(client, hostId, showArchivedRef.current, [bumpedKey]);
         const snap = await client.readThread(created.threadId, { slim: true, tailTurns: 15, harnessId: targetHarnessId });
         if (!snap.unchanged) {
-          cached.snapshots.set(created.threadId, snap);
+          setCachedSnapshot(cached.snapshots, created.threadId, snap, undefined, created.threadId);
           cached.threadSnapshot = snap;
           bumpCacheVersion();
           setThreadSnapshot(snap);
@@ -1296,7 +1323,7 @@ export default function App() {
       await refreshDirectoryAndRequests(client, hostId, showArchivedRef.current, [bumpedKey]);
       const snap = await client.readThread(receipt.threadId, { slim: true, tailTurns: 15, harnessId: "antigravity-cli" });
       if (!snap.unchanged) {
-        cached.snapshots.set(receipt.threadId, snap);
+        setCachedSnapshot(cached.snapshots, receipt.threadId, snap, undefined, receipt.threadId);
         cached.threadSnapshot = snap;
         setThreadSnapshot(snap);
       }
@@ -1503,7 +1530,7 @@ export default function App() {
     }
     const cached = ensureHostCache(hostId);
     cached.selectedThreadId = thread.id;
-    cached.threadSnapshot = cached.snapshots.get(thread.id) ?? null;
+    cached.threadSnapshot = getCachedSnapshot(cached.snapshots, thread.id) ?? null;
     cached.recentOrder = markThreadOrderRead(cached.recentOrder, thread.id);
     bumpCacheVersion();
     setSelectedHostId(hostId);

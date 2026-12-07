@@ -629,3 +629,32 @@ test("isWriterLockConflictError and canForkLockedThread detect Codex writer-lock
   assert.equal(canForkLockedThread({ harnessId: "claude", readOnly: false }, ["forkThread"]), false);
   assert.equal(canForkLockedThread({ harnessId: "codex", readOnly: true }, ["forkThread"]), false);
 });
+
+test("setCachedSnapshot and getCachedSnapshot enforce LRU cap while keeping pinned thread", async () => {
+  const { getCachedSnapshot, setCachedSnapshot } = await import("../src/ui-helpers.ts");
+  const snapshots = new Map<string, import("../src/protocol/index.ts").ThreadSnapshot>();
+  const mkSnap = (id: string): import("../src/protocol/index.ts").ThreadSnapshot => ({
+    id,
+    harnessId: "codex",
+    harnessKind: "codex",
+    harnessName: "Codex",
+    readOnly: false,
+    name: id,
+    preview: id,
+    cwd: "/work",
+    updatedAt: 1,
+    archived: false,
+    turns: [],
+    hasOlderTurns: false,
+  });
+
+  setCachedSnapshot(snapshots, "pinned", mkSnap("pinned"), 3, "pinned");
+  setCachedSnapshot(snapshots, "t2", mkSnap("t2"), 3, "pinned");
+  setCachedSnapshot(snapshots, "t3", mkSnap("t3"), 3, "pinned");
+  assert.ok(getCachedSnapshot(snapshots, "t2"));
+  setCachedSnapshot(snapshots, "t4", mkSnap("t4"), 3, "pinned");
+  assert.equal(snapshots.has("pinned"), true);
+  assert.equal(snapshots.has("t2"), true);
+  assert.equal(snapshots.has("t3"), false);
+  assert.equal(snapshots.has("t4"), true);
+});
