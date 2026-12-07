@@ -13,11 +13,11 @@ struct PairingSheet: View {
                     VStack(alignment: .leading, spacing: 10) {
                         if model.pushBindSuccessMessage != nil {
                             Text("推送通知已绑定").font(.title.bold())
-                            Text("该服务已关联本台手机的加密推送接收通道。")
+                            Text("该服务已关联本台手机的安全推送接收通道。")
                                 .font(.body).foregroundStyle(LinkTheme.muted).fixedSize(horizontal: false, vertical: true)
                         } else if model.pushBindCandidate != nil {
                             Text("确认绑定推送通知").font(.title.bold())
-                            Text("请确认你要将当前手机绑定为以下服务的端到端加密告警通知接收设备。")
+                            Text("请确认你要将当前手机绑定为以下服务的安全告警通知接收设备。")
                                 .font(.body).foregroundStyle(LinkTheme.muted).fixedSize(horizontal: false, vertical: true)
                         } else {
                             Text(model.pairingCandidate == nil ? "扫码连接电脑" : "确认这台电脑").font(.title.bold())
@@ -28,7 +28,7 @@ struct PairingSheet: View {
                     if let success = model.pushBindSuccessMessage {
                         VStack(alignment: .leading, spacing: 12) {
                             Label(success, systemImage: "checkmark.seal.fill").font(.headline).foregroundStyle(.green)
-                            Text("后续该服务出现异常或恢复时，将通过端到端加密通道推送到这台手机。")
+                            Text("后续该服务出现异常或恢复时，将通过安全通道推送到这台手机。")
                                 .font(.subheadline).foregroundStyle(LinkTheme.muted)
                         }.padding(20).frame(maxWidth: .infinity, alignment: .leading).background(LinkTheme.surface, in: RoundedRectangle(cornerRadius: 18))
                         Button {
@@ -42,7 +42,7 @@ struct PairingSheet: View {
                             Label(pushBind.label, systemImage: "bell.badge.fill").font(.headline)
                             Text(pushBind.endpointURL.host ?? pushBind.endpointURL.absoluteString)
                                 .font(.system(.subheadline, design: .monospaced)).textSelection(.enabled)
-                            Text("仅授权该服务向本机推送端到端加密通知，不会授权其访问或控制你的电脑。")
+                            Text("仅授权该服务向本机推送安全通知，不会授权其访问或控制你的电脑。")
                                 .font(.subheadline).foregroundStyle(LinkTheme.muted)
                         }.padding(20).frame(maxWidth: .infinity, alignment: .leading).background(LinkTheme.surface, in: RoundedRectangle(cornerRadius: 18))
                         Button { Task { await model.confirmPushBind() } } label: {
