@@ -1,8 +1,8 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/opl-link-logo-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="assets/branding/opl-link-logo.png" />
-    <img src="assets/branding/opl-link-logo.png" alt="OPL Link logo" width="120" />
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/opl-link-logo-dark.webp" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/branding/opl-link-logo.webp" />
+    <img src="assets/branding/opl-link-logo.webp" alt="OPL Link logo" width="120" decoding="async" />
   </picture>
 </p>
 
@@ -35,9 +35,9 @@ OPL Link 让你的 iPhone 和 iPad 随时接管自己电脑上的 AI 工作流�
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/opl-link-overview-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="assets/branding/opl-link-overview.png" />
-    <img src="assets/branding/opl-link-overview.png" alt="OPL Link 端到端远控总览" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/opl-link-overview-dark.webp" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/branding/opl-link-overview.webp" />
+    <img src="assets/branding/opl-link-overview.webp" alt="OPL Link 端到端远控总览" width="100%" decoding="async" loading="lazy" />
   </picture>
 </p>
 
