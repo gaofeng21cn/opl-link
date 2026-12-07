@@ -169,3 +169,137 @@ public struct Attachment: Identifiable, Sendable, Equatable {
     }
     public var sha256: String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
 }
+
+public struct PushBindLink: Equatable, Sendable {
+    public let endpointURL: URL
+    public let token: String
+    public let label: String
+
+    public init(_ raw: String, allowLoopbackHTTP: Bool = false) throws {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.utf8.count <= 4096,
+              let parts = URLComponents(string: trimmed),
+              parts.scheme?.lowercased() == "opllink", parts.host == "push-bind",
+              parts.user == nil, parts.password == nil, parts.fragment == nil,
+              let fields = parts.queryItems else { throw LinkError.invalidPairingLink }
+        let names = fields.map(\.name)
+        guard Set(names).count == names.count,
+              Set(names).isSubset(of: ["endpoint", "token", "label"]) else { throw LinkError.invalidPairingLink }
+        func field(_ name: String) -> String? { fields.first(where: { $0.name == name })?.value }
+
+        guard let rawEndpoint = field("endpoint")?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawEndpoint.isEmpty,
+              var endpointParts = URLComponents(string: rawEndpoint),
+              let host = endpointParts.host, !host.isEmpty,
+              endpointParts.user == nil, endpointParts.password == nil,
+              endpointParts.query == nil, endpointParts.fragment == nil,
+              endpointParts.port != 0,
+              !endpointParts.path.split(separator: "/").contains("..") else { throw LinkError.invalidEndpoint }
+
+        let scheme = endpointParts.scheme?.lowercased() ?? ""
+        let loopback = ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host.lowercased())
+        guard scheme == "https" || (allowLoopbackHTTP && loopback && scheme == "http") else {
+            throw LinkError.insecureEndpoint
+        }
+        endpointParts.scheme = scheme
+        guard let url = endpointParts.url else { throw LinkError.invalidEndpoint }
+
+        guard let token = field("token")?.trimmingCharacters(in: .whitespacesAndNewlines),
+              (16...512).contains(token.utf8.count),
+              !token.contains(where: { $0.isWhitespace || $0.isNewline }) else { throw LinkError.invalidPairingLink }
+
+        let rawLabel = field("label")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let cleanLabel = rawLabel.isEmpty ? (url.host ?? "OPL Status") : String(rawLabel.prefix(80))
+
+        self.endpointURL = url
+        self.token = token
+        self.label = cleanLabel
+    }
+}
+
+public struct PushBindResult: Equatable, Sendable {
+    public let id: String
+    public let deviceName: String
+    public let label: String
+
+    public init(id: String, deviceName: String, label: String) {
+        self.id = id
+        self.deviceName = deviceName
+        self.label = label
+    }
+}
+
+public final class PushBindClient: Sendable {
+    private let session: URLSession
+    private let delegate: NoRedirectDelegate?
+    private let ownsSession: Bool
+
+    public init() {
+        let delegate = NoRedirectDelegate()
+        self.delegate = delegate
+        self.session = LinkAPI.makeSession(delegate)
+        self.ownsSession = true
+    }
+
+    init(session: URLSession) {
+        self.delegate = nil
+        self.session = session
+        self.ownsSession = false
+    }
+
+    public func complete(
+        link: PushBindLink,
+        deviceID: String,
+        deviceName: String,
+        apnsToken: String,
+        publicKeyBase64: String,
+        sandbox: Bool
+    ) async throws -> PushBindResult {
+        defer {
+            if ownsSession {
+                session.invalidateAndCancel()
+            }
+        }
+        var request = URLRequest(url: link.endpointURL)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 12
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let payload: JSONValue = .object([
+            "token": .string(link.token),
+            "deviceId": .string(deviceID),
+            "name": .string(deviceName),
+            "apnsToken": .string(apnsToken.lowercased()),
+            "publicKey": .string(publicKeyBase64),
+            "sandbox": .bool(sandbox)
+        ])
+        request.httpBody = try JSONEncoder().encode(payload)
+
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            throw LinkError.normalizeTransportError(error)
+        }
+        guard let http = response as? HTTPURLResponse else { throw LinkError.invalidResponse }
+        guard (200...299).contains(http.statusCode) else {
+            let value = try? RemoteWire.decode(data, maximum: 64 * 1024)
+            let code = value?["error"].string ?? "push_bind_failed"
+            if http.statusCode == 401 || http.statusCode == 409 ||
+                ["bind_token_expired_or_invalid", "bind_token_already_consumed", "invalid_bind_token"].contains(code) {
+                throw LinkError.server(http.statusCode, code, "扫码绑定二维码已过期或已使用，请在服务管理页面重新生成。")
+            }
+            if http.statusCode == 400 {
+                throw LinkError.server(http.statusCode, code, "手机推送凭证校验失败，请确认已开启通知权限后重试。")
+            }
+            throw LinkError.server(http.statusCode, code, "绑定服务返回异常（HTTP \(http.statusCode)），请稍后再试。")
+        }
+        let body = try RemoteWire.decode(data, maximum: 64 * 1024)
+        return PushBindResult(
+            id: body["id"].string ?? "qr-bound",
+            deviceName: body["deviceName"].string ?? deviceName,
+            label: body["label"].string ?? link.label
+        )
+    }
+}

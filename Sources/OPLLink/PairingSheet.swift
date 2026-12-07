@@ -11,11 +11,47 @@ struct PairingSheet: View {
                 VStack(alignment: .leading, spacing: 24) {
                     Image(systemName: "qrcode.viewfinder").font(.system(size: 46, weight: .light)).padding(.top, 12)
                     VStack(alignment: .leading, spacing: 10) {
-                        Text(model.pairingCandidate == nil ? "扫码连接电脑" : "确认这台电脑").font(.title.bold())
-                        Text(model.pairingCandidate == nil ? "在电脑 OPL App 或 OPL Link Host (`opl-link-host pair`) 中生成配对二维码。" : "请确认这正是你刚在电脑上生成的二维码。两端显示的电脑身份应一致。")
-                            .font(.body).foregroundStyle(LinkTheme.muted).fixedSize(horizontal: false, vertical: true)
+                        if model.pushBindSuccessMessage != nil {
+                            Text("推送通知已绑定").font(.title.bold())
+                            Text("该服务已关联本台手机的加密推送接收通道。")
+                                .font(.body).foregroundStyle(LinkTheme.muted).fixedSize(horizontal: false, vertical: true)
+                        } else if model.pushBindCandidate != nil {
+                            Text("确认绑定推送通知").font(.title.bold())
+                            Text("请确认你要将当前手机绑定为以下服务的端到端加密告警通知接收设备。")
+                                .font(.body).foregroundStyle(LinkTheme.muted).fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            Text(model.pairingCandidate == nil ? "扫码连接电脑" : "确认这台电脑").font(.title.bold())
+                            Text(model.pairingCandidate == nil ? "在电脑 OPL App、OPL Link Host 或服务状态页生成二维码。" : "请确认这正是你刚在电脑上生成的二维码。两端显示的电脑身份应一致。")
+                                .font(.body).foregroundStyle(LinkTheme.muted).fixedSize(horizontal: false, vertical: true)
+                        }
                     }
-                    if let peer = model.pairingCandidate?.remote {
+                    if let success = model.pushBindSuccessMessage {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Label(success, systemImage: "checkmark.seal.fill").font(.headline).foregroundStyle(.green)
+                            Text("后续该服务出现异常或恢复时，将通过端到端加密通道推送到这台手机。")
+                                .font(.subheadline).foregroundStyle(LinkTheme.muted)
+                        }.padding(20).frame(maxWidth: .infinity, alignment: .leading).background(LinkTheme.surface, in: RoundedRectangle(cornerRadius: 18))
+                        Button {
+                            model.pushBindSuccessMessage = nil
+                            dismiss()
+                        } label: {
+                            Text("完成").frame(maxWidth: .infinity).padding(.vertical, 7)
+                        }.buttonStyle(.borderedProminent).foregroundStyle(LinkTheme.onAccent).controlSize(.large)
+                    } else if let pushBind = model.pushBindCandidate {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Label(pushBind.label, systemImage: "bell.badge.fill").font(.headline)
+                            Text(pushBind.endpointURL.host ?? pushBind.endpointURL.absoluteString)
+                                .font(.system(.subheadline, design: .monospaced)).textSelection(.enabled)
+                            Text("仅授权该服务向本机推送端到端加密通知，不会授权其访问或控制你的电脑。")
+                                .font(.subheadline).foregroundStyle(LinkTheme.muted)
+                        }.padding(20).frame(maxWidth: .infinity, alignment: .leading).background(LinkTheme.surface, in: RoundedRectangle(cornerRadius: 18))
+                        Button { Task { await model.confirmPushBind() } } label: {
+                            HStack { if model.pushBinding { ProgressView() }; Text("确认并绑定推送").frame(maxWidth: .infinity) }.padding(.vertical, 7)
+                        }.buttonStyle(.borderedProminent).foregroundStyle(LinkTheme.onAccent).controlSize(.large).disabled(model.pushBinding)
+                        Button("重新扫描") {
+                            model.pushBindCandidate = nil; model.pairingInput = ""; model.error = nil; camera = true
+                        }.disabled(model.pushBinding)
+                    } else if let peer = model.pairingCandidate?.remote {
                         VStack(alignment: .leading, spacing: 12) {
                             Label("电脑身份", systemImage: "desktopcomputer").font(.headline)
                             Text(peer.fingerprint).font(.system(.title3, design: .monospaced).weight(.medium)).textSelection(.enabled).accessibilityIdentifier("hostFingerprint")
@@ -43,8 +79,18 @@ struct PairingSheet: View {
             }
             .background(LinkTheme.canvas)
             .navigationTitle("连接电脑").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { model.pairingCandidate = nil; model.pairingInput = ""; dismiss() }.disabled(model.pairing) } }
-            .interactiveDismissDisabled(model.pairing)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") {
+                        model.pairingCandidate = nil
+                        model.pushBindCandidate = nil
+                        model.pushBindSuccessMessage = nil
+                        model.pairingInput = ""
+                        dismiss()
+                    }.disabled(model.pairing || model.pushBinding)
+                }
+            }
+            .interactiveDismissDisabled(model.pairing || model.pushBinding)
             .sheet(isPresented: $camera) {
                 NavigationStack {
                     QRScanner { value in camera = false; Task { await model.pair(value) } }
@@ -110,7 +156,9 @@ final class ScannerController: UIViewController, AVCaptureMetadataOutputObjectsD
     }
     override func viewDidDisappear(_ animated: Bool) { super.viewDidDisappear(animated); DispatchQueue.global(qos: .userInitiated).async { [session] in session.stopRunning() } }
     func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput metadataObjects: [AVMetadataObject], from connection: AVCaptureConnection) {
-        guard !scanned, let value = (metadataObjects.first as? AVMetadataMachineReadableCodeObject)?.stringValue, value.hasPrefix("opllink://pair?") else { return }
+        guard !scanned,
+              let value = (metadataObjects.first as? AVMetadataMachineReadableCodeObject)?.stringValue,
+              value.hasPrefix("opllink://pair?") || value.hasPrefix("opllink://push-bind?") else { return }
         scanned = true; onValue(value)
     }
 }

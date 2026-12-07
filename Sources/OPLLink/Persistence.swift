@@ -60,6 +60,16 @@ struct LocalPreferences: Codable {
     var gatewayLogoutPending: Bool?
     var pausedComputers: Set<String>?
     var hiddenGatewayHostKeys: Set<String>?
+    var pushDeviceID: String?
+    mutating func resolvedPushDeviceID() -> String {
+        if let existing = pushDeviceID?.trimmingCharacters(in: .whitespacesAndNewlines), !existing.isEmpty {
+            return existing
+        }
+        let fresh = UUID().uuidString.lowercased()
+        pushDeviceID = fresh
+        save()
+        return fresh
+    }
     static var fileURL: URL {
         let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         return root.appendingPathComponent("LinkPreferences.json")

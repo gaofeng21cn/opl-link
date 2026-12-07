@@ -32,9 +32,13 @@ final class AppModel {
 
     var error: String?
     var pairing = false
+    var pushBinding = false
     var connectionSheet = false
     var pairingInput = ""
     var pairingCandidate: PairingLink?
+    var pushBindCandidate: PushBindLink?
+    var pushBindSuccessMessage: String?
+    private var lastAPNsToken: String?
     var search = ""
     private(set) var showArchived = false
     private(set) var computerFilter: String?
@@ -363,6 +367,7 @@ final class AppModel {
         }
         if gatewayProfile != nil {
             await refreshGatewayHosts()
+            await syncAccountPushDevice()
         } else if pairedSession == nil, let existing = availablePairings.first {
             await selectDevice(existing.id)
         }
@@ -404,6 +409,7 @@ final class AppModel {
             gatewayDirectoryError = nil
             await previous?.stop()
             await refreshGatewayHosts()
+            await syncAccountPushDevice()
         } catch {
             guard epoch == gatewayEpoch else { return }
             gatewayError = error.localizedDescription
@@ -411,7 +417,33 @@ final class AppModel {
     }
 
     func pair(_ raw: String, confirmed: Bool = false) async {
-        guard !pairing, !gatewaySigningOut else { return }
+        guard !pairing, !pushBinding, !gatewaySigningOut else { return }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("opllink://push-bind?") {
+            error = nil
+            pushBindSuccessMessage = nil
+            do {
+                #if DEBUG
+                let allowLoopback = ProcessInfo.processInfo.environment["OPL_LINK_ALLOW_LOOPBACK_HTTP"] == "1"
+                #else
+                let allowLoopback = false
+                #endif
+                let link = try PushBindLink(trimmed, allowLoopbackHTTP: allowLoopback)
+                pairingCandidate = nil
+                pushBindCandidate = link
+                pairingInput = trimmed
+                if !confirmed {
+                    connectionSheet = true
+                    return
+                }
+                await confirmPushBind()
+            } catch {
+                self.error = error.localizedDescription
+            }
+            return
+        }
+        pushBindCandidate = nil
+        pushBindSuccessMessage = nil
         pairing = true; error = nil
         defer { pairing = false }
         let accountEpoch = gatewayEpoch
@@ -630,6 +662,8 @@ final class AppModel {
         retiringSessions.removeAll()
         for session in current { await session.stop() }
         let managed = connections.filter { $0.gatewayAccountID == profile.id }
+        let deviceID = storage.value.resolvedPushDeviceID()
+        await gateway.unregisterAccountPushDevice(deviceID: deviceID)
         do {
             try await gateway.signOut(connections: managed, store: vault)
             gatewayProfile = nil
@@ -726,8 +760,67 @@ final class AppModel {
         }
     }
     func registerPushToken(_ apnsToken: String) async {
+        lastAPNsToken = apnsToken
+        await syncAccountPushDevice()
         for session in activeSessions {
             await session.registerPushIfSupported(apnsToken)
+        }
+    }
+
+    func syncAccountPushDevice() async {
+        guard gatewayProfile != nil else { return }
+        guard let apnsToken = lastAPNsToken ?? PushTokenRelay.shared.tokenHex, !apnsToken.isEmpty,
+              let privateKey = try? PushKeyStore.shared.loadOrCreate() else { return }
+        let deviceID = storage.value.resolvedPushDeviceID()
+        let publicKey = privateKey.publicKey.rawRepresentation.base64EncodedString()
+        #if DEBUG
+        let sandbox = true
+        #else
+        let sandbox = false
+        #endif
+        try? await gateway.registerAccountPushDevice(
+            deviceID: deviceID,
+            name: UIDevice.current.name,
+            apnsToken: apnsToken,
+            publicKeyBase64: publicKey,
+            sandbox: sandbox
+        )
+    }
+
+    func confirmPushBind() async {
+        guard !pushBinding, let candidate = pushBindCandidate else { return }
+        pushBinding = true
+        error = nil
+        defer { pushBinding = false }
+        guard let apnsToken = lastAPNsToken ?? PushTokenRelay.shared.tokenHex, !apnsToken.isEmpty else {
+            error = "手机推送凭证尚未就绪，请在系统设置中允许 OPL Link 接收通知后重试。"
+            return
+        }
+        guard let privateKey = try? PushKeyStore.shared.loadOrCreate() else {
+            error = "无法生成本机推送加密密钥，请稍后重试。"
+            return
+        }
+        let deviceID = storage.value.resolvedPushDeviceID()
+        let publicKey = privateKey.publicKey.rawRepresentation.base64EncodedString()
+        #if DEBUG
+        let sandbox = true
+        #else
+        let sandbox = false
+        #endif
+        do {
+            let result = try await PushBindClient().complete(
+                link: candidate,
+                deviceID: deviceID,
+                deviceName: UIDevice.current.name,
+                apnsToken: apnsToken,
+                publicKeyBase64: publicKey,
+                sandbox: sandbox
+            )
+            pushBindCandidate = nil
+            pairingInput = ""
+            pushBindSuccessMessage = "已绑定「\(result.label)」推送接收"
+        } catch {
+            self.error = error.localizedDescription
         }
     }
     func loadDemo() {

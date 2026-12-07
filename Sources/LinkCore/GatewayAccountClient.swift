@@ -47,9 +47,11 @@ public struct GatewayHost: Identifiable, Equatable, Sendable {
 public actor GatewayAccountClient {
     static let gateway = URL(string: "https://gateway.medopl.com/")!
     private static let cloudGrantURL = URL(string: "https://cloud.medopl.com/api/v2/client/service-grant")!
+    private static let cloudPushDevicesURL = URL(string: "https://cloud.medopl.com/api/v2/client/push-devices")!
     private let origin: RemoteServiceOrigin
     private let store: any GatewaySessionStore
     private let session: URLSession
+    private let pushDevicesURL: URL
     private var current: GatewaySession?
     private var pendingVerification: String?
     private var generation = UUID()
@@ -62,9 +64,10 @@ public actor GatewayAccountClient {
         self.init(store: store, session: LinkAPI.makeSession(NoRedirectDelegate()))
     }
 
-    init(store: any GatewaySessionStore, session: URLSession) {
+    init(store: any GatewaySessionStore, session: URLSession, pushDevicesURL: URL = GatewayAccountClient.cloudPushDevicesURL) {
         self.store = store
         self.session = session
+        self.pushDevicesURL = pushDevicesURL
         origin = try! RemoteServiceOrigin(RemoteServiceOrigin.production)
     }
 
@@ -343,7 +346,43 @@ public actor GatewayAccountClient {
             let message = code == "DEVICE_REVOKED" ? "这台手机的授权已在电脑上撤销。" : "连接服务暂时无法完成请求，请稍后再试。"
             throw LinkError.server(http.statusCode, code, message)
         }
+        if http.statusCode == 204 && data.isEmpty {
+            return .object([:])
+        }
         return try RemoteWire.decode(data, maximum: 256 * 1024)
+    }
+
+    public func registerAccountPushDevice(
+        deviceID: String,
+        name: String,
+        apnsToken: String,
+        publicKeyBase64: String,
+        sandbox: Bool
+    ) async throws {
+        guard !signingOut, var sessionState = current else { return }
+        let attempt = generation
+        sessionState = try await validSession(sessionState, attempt: attempt)
+        let body: JSONValue = .object([
+            "device_id": .string(deviceID),
+            "name": .string(name),
+            "apns_token": .string(apnsToken.lowercased()),
+            "public_key": .string(publicKeyBase64),
+            "sandbox": .bool(sandbox)
+        ])
+        do {
+            _ = try await request(pushDevicesURL, method: "PUT", body: body, token: sessionState.accessToken)
+        } catch LinkError.server(401, _, _) {
+            let renewed = try await refresh(sessionState, attempt: attempt)
+            _ = try await request(pushDevicesURL, method: "PUT", body: body, token: renewed.accessToken)
+        }
+    }
+
+    public func unregisterAccountPushDevice(deviceID: String) async {
+        guard let sessionState = current else { return }
+        let cleanID = deviceID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanID.isEmpty else { return }
+        let targetURL = pushDevicesURL.appendingPathComponent(cleanID)
+        _ = try? await request(targetURL, method: "DELETE", token: sessionState.accessToken)
     }
 
     private static func credentials(_ value: JSONValue, profile: GatewayAccountProfile) throws -> GatewaySession {
