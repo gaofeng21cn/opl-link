@@ -31,7 +31,7 @@
   <a href="#for-developers--self-hosting">For Developers</a>
 </p>
 
-OPL Link brings your computers' local AI coding and research sessions to your iPhone and iPad. Whether your desktop runs **[One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app)** or the lightweight computer-side **[OPL Fleet Link](https://github.com/gaofeng21cn/opl-fleet-link)** companion (`host/` & macOS menu bar), you can pick up work anywhere over fast domestic or cross-network Noise-encrypted connections — watching live progress, sending follow-ups or mid-run steering, answering approvals, attaching files, and downloading workspace results while every file, key, and runtime stays on your own computer.
+OPL Link brings your computers' local AI coding and research sessions to your iPhone and iPad. Whether your desktop runs **[One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app)** or the lightweight computer-side **[OPL Fleet Bridge](https://github.com/gaofeng21cn/opl-fleet-bridge)** companion (`modules/fleet-link/` & macOS menu bar), you can pick up work anywhere over fast domestic or cross-network Noise-encrypted connections — watching live progress, sending follow-ups or mid-run steering, answering approvals, attaching files, and downloading workspace results while every file, key, and runtime stays on your own computer.
 
 <table>
   <tr>
@@ -69,7 +69,7 @@ OPL Link brings your computers' local AI coding and research sessions to your iP
 
 ## Supported Harnesses
 
-When paired with the computer-side **[`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)** daemon (`opl-link-host`), each computer exposes only the capabilities each local Harness genuinely supports:
+When paired with the computer-side **`fleet-link`** host module inside **[`OPL Fleet Bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge)** (`opl-link-host`), each computer exposes only the capabilities each local Harness genuinely supports:
 
 | Harness | Mode | Local Backing | Mobile Capabilities |
 | --- | --- | --- | --- |
@@ -82,49 +82,43 @@ When paired with the computer-side **[`opl-fleet-link`](https://github.com/gaofe
 
 ## How It Works
 
-### Option 1: macOS Menu Bar Companion ([`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link), Zero-Terminal Recommended)
+### Option 1: macOS Menu Bar Companion ([`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge), Zero-Terminal Recommended)
 
-Starting in `v0.3.0`, the computer-side remote host and macOS menu bar companion live in **[`gaofeng21cn/opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)** (**OPL Fleet Link**, integrating into `OPLFleetBridgeKit` single-icon election). Install the signed and notarized universal app (`macOS 13.5+`, Apple Silicon & Intel, embedded Node.js runtime) via Homebrew or fixed direct DMG:
-
-Install the signed macOS menu bar assistant through either route. Both install the same universal app for Apple Silicon and Intel, require macOS 13.5+, and include a bundled Node runtime for the local Host:
+The computer-side remote host (`modules/fleet-link/`) and macOS menu bar companion are unified in **[`gaofeng21cn/opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge)** (**OPL Fleet Bridge**). Install the signed and notarized Apple Silicon app (`macOS 14+`, bundled `fleet-link` host) via Homebrew or direct DMG:
 
 1. **Option A (Homebrew, recommended)**: install the cask and launch the app:
 
    ```sh
-   brew tap gaofeng21cn/one-person-lab && brew install --cask opl-fleet-link && open -a "OPL Fleet Link"
+   brew tap gaofeng21cn/one-person-lab && brew install --cask opl-fleet-bridge && open -a "OPL Fleet Bridge"
    ```
 
-2. **Option B (fixed direct DMG)**: download [OPL-Fleet-Link.dmg](https://github.com/gaofeng21cn/opl-fleet-link/releases/latest/download/OPL-Fleet-Link.dmg) and [OPL-Fleet-Link.dmg.sha256](https://github.com/gaofeng21cn/opl-fleet-link/releases/latest/download/OPL-Fleet-Link.dmg.sha256). The universal build supports Apple Silicon and Intel, requires macOS 13.5+, and ships with Apple signing and notarization plus Sparkle 2 automatic updates. Put both files in the same folder and verify the download:
+2. **Option B (direct DMG)**: download [OPL-Fleet-Bridge.dmg](https://github.com/gaofeng21cn/opl-fleet-bridge/releases/latest/download/OPL-Fleet-Bridge.dmg) and [OPL-Fleet-Bridge.dmg.sha256](https://github.com/gaofeng21cn/opl-fleet-bridge/releases/latest/download/OPL-Fleet-Bridge.dmg.sha256). Put both files in the same folder and verify the download:
 
    ```sh
-   shasum -a 256 -c OPL-Fleet-Link.dmg.sha256
+   shasum -a 256 -c OPL-Fleet-Bridge.dmg.sha256
    ```
 
-   After the checksum reports `OK`, open the DMG and drag **`OPL Fleet Link.app`** into `/Applications`.
+   After the checksum reports `OK`, open the DMG and drag **`OPL Fleet Bridge.app`** into `/Applications`.
 
-After installation, launch **`OPL Fleet Link.app`** for a lightweight menu bar icon that manages `opl-link-host` automatically:
+After installation, launch **`OPL Fleet Bridge.app`** for a single menu bar assistant that manages `opl-link-host` alongside Fuel, Gateway, and Fleet plugins:
 
 - **One-click account & QR setup**: Reuse an existing local OPL session, sign in with your OPL account (with 2FA support), or pop open a 120-second QR code and fingerprint directly inside the menu bar card.
 - **Per-Harness toggles & Launch at Login**: Enable or pause remote access and toggle Codex, Claude Code, Antigravity CLI, or Antigravity Desktop (read-only) individually.
-- **Sparkle 2 updates**: The signed universal macOS app checks for Ed25519-verified updates through the GitHub Releases feed.
-- **Four-state single-icon cooperation with OPL App**:
-  - When **only OPL App** is used (without background Link), OPL App keeps its standard Electron tray and quits cleanly with zero background processes.
-  - When **only OPL Link** is active, the menu bar renders the clean interlocking Link rings (`connecting`, `paused`, and `attention` cues).
-  - When **both OPL App and OPL Link** run together, OPL App automatically yields its duplicate tray icon into a single unified icon (centering the OPL workbench core inside the Link rings), adds an inline One Person Lab quick bar to the popover, and keeps remote access online after you quit OPL App.
+- **Sparkle 2 updates**: The signed macOS app checks for Ed25519-verified updates through the GitHub Releases feed.
 
-### Option 2: Headless Linux / Server CLI ([`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link))
+### Option 2: Headless Linux / Server CLI ([`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge))
 
-For Linux workstations, GPU servers, or automated setups without a desktop GUI, clone **[`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)** and run the Node.js 24+ `host/` CLI:
+For Linux workstations, GPU servers, or automated setups without a desktop GUI, clone **[`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge)** and run the Node.js 24+ `modules/fleet-link/host/` CLI (see `linux/` and `modules/fleet-link/host/` in that repository):
 
 ```sh
-git clone https://github.com/gaofeng21cn/opl-fleet-link.git
-cd opl-fleet-link
-npm ci --prefix host --ignore-scripts
-npm run build --prefix host
-node host/dist/cli.js status --json
-node host/dist/cli.js start
-node host/dist/cli.js service install
-node host/dist/cli.js pair
+git clone https://github.com/gaofeng21cn/opl-fleet-bridge.git
+cd opl-fleet-bridge
+npm ci --prefix modules/fleet-link/host --ignore-scripts
+npm run build --prefix modules/fleet-link/host
+node modules/fleet-link/host/dist/cli.js status --json
+node modules/fleet-link/host/dist/cli.js start
+node modules/fleet-link/host/dist/cli.js service install
+node modules/fleet-link/host/dist/cli.js pair
 ```
 
 ### Option 3: Built Into One Person Lab App
@@ -150,10 +144,10 @@ node host/dist/cli.js pair
 
 | Component | Status | Notes |
 | --- | --- | --- |
-| **macOS Menu Bar Companion ([`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link), macOS 13.5+)** | Signed Universal DMG & Homebrew Cask | Extracted to [`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link) in `v0.3.0+`; Homebrew Cask `opl-fleet-link` or fixed direct `OPL-Fleet-Link.dmg` |
-| **iPhone & iPad (iOS 17+)** | Maintainer TestFlight Invite / Source Build | Available through a maintainer TestFlight invitation or a local Xcode 16+ build; see [iOS Distribution](docs/ios-distribution.md). Computer-side DMG releases are published in [`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link). |
+| **macOS Menu Bar Companion ([`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge), macOS 14+)** | Signed DMG & Homebrew Cask | Consolidated into [`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge); Homebrew Cask `opl-fleet-bridge` or direct `OPL-Fleet-Bridge.dmg` |
+| **iPhone & iPad (iOS 17+)** | Maintainer TestFlight Invite / Source Build | Maintained in this repository (`OPLLink`); see [iOS Distribution](docs/ios-distribution.md). Computer-side DMG releases are published in [`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge). |
 | **Cloud Web Workbench (`web/`)** | Browser / Stateless Container | Stateless Auth BFF (`remote.medopl.com`) + browser-side Noise IK E2EE direct to Relay (`wss://`) |
-| **Standalone Computer Host ([`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link) `host/`)** | Node.js 24+ (`macOS` / `Linux`) | Maintained in [`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link) for Codex, Claude Code, and Antigravity CLI/Desktop |
+| **Standalone Computer Host ([`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge) `modules/fleet-link/host/`)** | Node.js 24+ (`macOS` / `Linux`) | Maintained in [`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge) for Codex, Claude Code, and Antigravity CLI/Desktop |
 | **Relay Service (`service/`)** | Containerized | Single container bundling the Node Relay + coturn for hosted or self-hosted deployments |
 | **Android** | Early Development | Tracked separately in [`opl-link-android`](https://github.com/gaofeng21cn/opl-link-android) |
 
@@ -185,7 +179,7 @@ xcodebuild -project OPLLink.xcodeproj -scheme OPLLink \
 
 ```
 
-Computer-side standalone Host (`host/`) and macOS menu bar companion (`Sources/OPLFleetLinkMenuBar/`) builds now live in **[`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)**.
+Computer-side standalone Host (`modules/fleet-link/host/`) and macOS menu bar companion (`OPL Fleet Bridge.app`) builds now live in **[`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge)**.
 
 See [Development & Testing](docs/development.md) and [iOS Distribution](docs/ios-distribution.md) for live integration lanes and TestFlight archiving (`OPL_APPLE_TEAM_ID`).
 
