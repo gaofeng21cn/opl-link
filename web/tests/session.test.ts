@@ -273,3 +273,43 @@ test("RelayTransport emits onStatsChange on state change and BrowserSession scop
   off();
   assert.equal(unsubscribeCalled, false);
 });
+
+test("RelayTransport emits coalesced stats updates on relay traffic and flushes on close", async () => {
+  const { RelayTransport } = await import("../src/protocol/relay-transport.ts");
+  const { generateKeyPairSync } = await import("node:crypto");
+  const hostPair = generateKeyPairSync("x25519");
+  const hostRaw = hostPair.publicKey.export({ format: "der", type: "spki" }).subarray(-32);
+  const hostPub = Buffer.from(hostRaw).toString("base64url");
+  const relayUpdates: number[] = [];
+  const transport = new RelayTransport({
+    httpBaseUrl: relayOrigin,
+    peer: { relayOrigin, accountScope, hostDeviceId: hosts[0].deviceId, hostIdentityKey: hostPub },
+    identity: {
+      deviceId: "client-relay-stats",
+      privateKey: new Uint8Array(32).fill(7),
+      accessToken: "token",
+      accessTokenExpiresAt: Date.now() + 60_000,
+    },
+    allowWebRTC: false,
+    onStatsChange: next => relayUpdates.push(next.sessionRelayBytes),
+    socketFactory: () => {
+      throw new Error("socket unused");
+    },
+  });
+  (transport as unknown as { send(c: unknown, t: string, p: unknown): void }).send(
+    {
+      socket: { readyState: 1, bufferedAmount: 0, send() {} },
+      relayMax: 65536,
+      controlMax: 65536,
+      lastSent: 0,
+      sentBytes: 0,
+      relaySentBytes: 0,
+      connectionId: "c1",
+    },
+    "relay",
+    { data: "abc" },
+  );
+  assert.ok(transport.stats().sessionRelayBytes > 0);
+  transport.close();
+  assert.ok(relayUpdates.some(bytes => bytes > 0));
+});
