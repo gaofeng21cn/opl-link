@@ -44,6 +44,7 @@ targets:
         NSLocationWhenInUseUsageDescription: 仅在你单次选择「位置与地图」手机能力时获取当前坐标、地址或搜索地点，并通过端到端加密仅发送给你授权的电脑，不进行后台定位。
         NSAppleMusicUsageDescription: 仅在你单次选择「音乐」手机能力时读取当前播放信息或曲库摘要，并通过端到端加密仅发送给你授权的电脑。
         NSHealthShareUsageDescription: 仅在你单次手动选择「健康摘要」时，读取最近 24 小时的步数、步行或跑步距离与平均心率，并通过端到端加密仅发送给你授权的电脑；不会后台采集、不写入健康数据，也不用于广告或第三方共享。
+        NSHealthUpdateUsageDescription: OPL Link 仅支持只读获取你单次选择的健康摘要，不向 Apple 健康写入任何数据。
         NSAlarmKitUsageDescription: 仅在你单次选择「一次性闹钟」时创建一个由 OPL Link 管理的一次性提醒闹钟。
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
