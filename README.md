@@ -33,6 +33,14 @@
 
 OPL Link brings your computers' local AI coding and research sessions to your iPhone and iPad. Whether your desktop runs **[One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app)** or the lightweight computer-side **[OPL Fleet Bridge](https://github.com/gaofeng21cn/opl-fleet-bridge)** companion (`modules/fleet-link/` & macOS menu bar), you can pick up work anywhere over fast domestic or cross-network Noise-encrypted connections — watching live progress, sending follow-ups or mid-run steering, answering approvals, attaching files, and downloading workspace results while every file, key, and runtime stays on your own computer.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/opl-link-overview-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/branding/opl-link-overview.png" />
+    <img src="assets/branding/opl-link-overview.png" alt="OPL Link architecture overview" width="100%" />
+  </picture>
+</p>
+
 <table>
   <tr>
     <td width="33%" valign="top">

@@ -33,6 +33,14 @@
 
 OPL Link 让你的 iPhone 和 iPad 随时接管自己电脑上的 AI 工作流。无论电脑端运行的是 **[One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app)**，还是电脑端统一伴侣 **[OPL Fleet Bridge](https://github.com/gaofeng21cn/opl-fleet-bridge)**（`modules/fleet-link/` 与 macOS 菜单栏），都能免翻墙高速连回本地或远端主机——实时查看任务进度、续发消息或运行中插话、回应关键审批与提问、上传附件，并下载或分享产出文件；而对话历史、模型凭据与执行权限始终保留在你自己的电脑上。
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/opl-link-overview-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/branding/opl-link-overview.png" />
+    <img src="assets/branding/opl-link-overview.png" alt="OPL Link 端到端远控总览" width="100%" />
+  </picture>
+</p>
+
 <table>
   <tr>
     <td width="33%" valign="top">
