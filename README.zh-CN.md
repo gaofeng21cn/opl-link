@@ -31,7 +31,7 @@
   <a href="#开发者与自托管">开发者与自托管</a>
 </p>
 
-OPL Link 让你的 iPhone 和 iPad 随时接管自己电脑上的 AI 工作流。无论电脑端运行的是 **[One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app)**，还是电脑端独立伴侣 **[OPL Fleet Link](https://github.com/gaofeng21cn/opl-fleet-link)**（`host/` 与 macOS 菜单栏），都能免翻墙高速连回本地或远端主机——实时查看任务进度、续发消息或运行中插话、回应关键审批与提问、上传附件，并下载或分享产出文件；而对话历史、模型凭据与执行权限始终保留在你自己的电脑上。
+OPL Link 让你的 iPhone 和 iPad 随时接管自己电脑上的 AI 工作流。无论电脑端运行的是 **[One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app)**，还是电脑端统一伴侣 **[OPL Fleet Bridge](https://github.com/gaofeng21cn/opl-fleet-bridge)**（`modules/fleet-link/` 与 macOS 菜单栏），都能免翻墙高速连回本地或远端主机——实时查看任务进度、续发消息或运行中插话、回应关键审批与提问、上传附件，并下载或分享产出文件；而对话历史、模型凭据与执行权限始终保留在你自己的电脑上。
 
 <table>
   <tr>
@@ -68,7 +68,7 @@ OPL Link 让你的 iPhone 和 iPad 随时接管自己电脑上的 AI 工作流�
 
 ## 支持的多 Harness 范围与真实边界
 
-配合电脑端 **[`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)**（`opl-link-host`）使用时，界面会根据各引擎实际公开能力动态适配，不提供无法执行的假按钮：
+配合电脑端 **[`OPL Fleet Bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge)** 内置的 `fleet-link` 宿主模块（`opl-link-host`）使用时，界面会根据各引擎实际公开能力动态适配，不提供无法执行的假按钮：
 
 | Harness | 权限模式 | 本地对接机制 | 手机端能力说明 |
 | --- | --- | --- | --- |
@@ -81,54 +81,48 @@ OPL Link 让你的 iPhone 和 iPad 随时接管自己电脑上的 AI 工作流�
 
 ## 快速开始
 
-### 方式一：macOS 菜单栏伴侣（[`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)，推荐，零命令行）
+### 方式一：macOS 菜单栏伴侣（[`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge)，推荐，零命令行）
 
-自 `v0.3.0` 起，电脑端远程宿主与 macOS 菜单栏伴侣已独立拆仓至 **[`gaofeng21cn/opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)**（**OPL Fleet Link**，接入 `OPLFleetBridgeKit` 单图标自动合体）。可通过 Homebrew 或固定直链安装已签名公证的通用架构伴侣应用（`macOS 13.5+`，支持 Apple Silicon 与 Intel，内置 Node.js 运行时）：
-
-可通过以下任一方式安装已签名的 macOS 菜单栏助手。两者安装同一个通用架构应用，适用于 Apple Silicon 与 Intel，要求 macOS 13.5+，并内置本地 Host 所需的 Node 运行时：
+电脑端远程宿主（`modules/fleet-link/`）与 macOS 菜单栏伴侣现已统一整合至 **[`gaofeng21cn/opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge)**（**OPL Fleet Bridge**）。可通过 Homebrew 或固定直链安装已签名公证的 Apple Silicon 伴侣应用（`macOS 14+`，内置 `fleet-link` 宿主）：
 
 1. **方式 A（Homebrew，推荐）**：安装 Cask 并启动应用：
 
    ```sh
-   brew tap gaofeng21cn/one-person-lab && brew install --cask opl-fleet-link && open -a "OPL Fleet Link"
+   brew tap gaofeng21cn/one-person-lab && brew install --cask opl-fleet-bridge && open -a "OPL Fleet Bridge"
    ```
 
-2. **方式 B（固定直链 DMG）**：下载 [OPL-Fleet-Link.dmg](https://github.com/gaofeng21cn/opl-fleet-link/releases/latest/download/OPL-Fleet-Link.dmg) 与 [OPL-Fleet-Link.dmg.sha256](https://github.com/gaofeng21cn/opl-fleet-link/releases/latest/download/OPL-Fleet-Link.dmg.sha256)。该通用架构安装包支持 Apple Silicon 与 Intel，要求 macOS 13.5+，并提供 Apple 签名公证与 Sparkle 2 自动更新。将两个文件放在同一目录并校验下载：
+2. **方式 B（固定直链 DMG）**：下载 [OPL-Fleet-Bridge.dmg](https://github.com/gaofeng21cn/opl-fleet-bridge/releases/latest/download/OPL-Fleet-Bridge.dmg) 与 [OPL-Fleet-Bridge.dmg.sha256](https://github.com/gaofeng21cn/opl-fleet-bridge/releases/latest/download/OPL-Fleet-Bridge.dmg.sha256)。将两个文件放在同一目录并校验下载：
 
    ```sh
-   shasum -a 256 -c OPL-Fleet-Link.dmg.sha256
+   shasum -a 256 -c OPL-Fleet-Bridge.dmg.sha256
    ```
 
-   校验结果显示 `OK` 后，打开 DMG，将 **`OPL Fleet Link.app`** 拖入 `/Applications`。
+   校验结果显示 `OK` 后，打开 DMG，将 **`OPL Fleet Bridge.app`** 拖入 `/Applications`。
 
-安装完成后启动 **`OPL Fleet Link.app`**，即可使用轻量菜单栏图标自动拉起并托管唯一的 `opl-link-host` 后台：
+安装完成后启动 **`OPL Fleet Bridge.app`**，即可使用统一菜单栏图标自动拉起并托管 `opl-link-host` 与其他伴侣插件：
 
 - **点击即连**：一键复用本机 OPL 登录态、支持邮箱密码/2FA 直接登录 OPL 账号，或在弹窗内直接展示 120 秒配对二维码与安全指纹，管理已配对手机与开机自启。
 - **按引擎单独开关**：Codex、Claude Code、Antigravity CLI 与 Antigravity 桌面（只读）状态一目了然、随时单独启停。
-- **与 OPL App 的“四态单图标协同”**：
-  - **只用 OPL App（不开常驻远程）**：保留 OPL App 原生托盘图标，退出即彻底退出、零残留后台；
-  - **只用 OPL Link（未开 OPL App）**：右上角只显示简洁双相接几何环（带连接中/已暂停/需登录徽标），弹窗无任何冗余内容；
-  - **两者都用（单图标智能合并）**：OPL App 自动让出重复托盘，右上角合成「环内实心核心」单一图标，点开顶部自带 OPL App 快捷操控条；退出 OPL App 后主程序立刻释放内存，同一图标原地切回远程图标继续保持手机在线。
 
-### 方式二：Linux 无界面工作站 / 服务器命令行（[`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)）
+### 方式二：Linux 无界面工作站 / 服务器命令行（[`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge)）
 
-适合 GPU 工作站或无图形界面的服务器环境，克隆 **[`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)** 并运行 Node.js 24+ `host/` 命令行：
+适合 GPU 工作站或无图形界面的服务器环境，克隆 **[`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge)** 并运行 Node.js 24+ `modules/fleet-link/host/` 命令行：
 
 ```sh
-git clone https://github.com/gaofeng21cn/opl-fleet-link.git
-cd opl-fleet-link
-npm ci --prefix host --ignore-scripts
-npm run build --prefix host
+git clone https://github.com/gaofeng21cn/opl-fleet-bridge.git
+cd opl-fleet-bridge
+npm ci --prefix modules/fleet-link/host --ignore-scripts
+npm run build --prefix modules/fleet-link/host
 
 # 查看本机检测到的 Codex / Claude Code / Antigravity 状态
-node host/dist/cli.js status --json
+node modules/fleet-link/host/dist/cli.js status --json
 
 # 前台启动，或安装为系统开机后台服务（macOS LaunchAgent / Linux systemd --user）
-node host/dist/cli.js start
-node host/dist/cli.js service install
+node modules/fleet-link/host/dist/cli.js start
+node modules/fleet-link/host/dist/cli.js service install
 
 # 生成一次性 120 秒配对二维码与指纹
-node host/dist/cli.js pair
+node modules/fleet-link/host/dist/cli.js pair
 ```
 
 ### 方式三：从 One Person Lab App 设置页一键开启
@@ -154,10 +148,10 @@ node host/dist/cli.js pair
 
 | 平台 / 组件 | 当前状态 | 说明 |
 | --- | --- | --- |
-| **macOS 菜单栏伴侣（[`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)，macOS 13.5+）** | Signed Universal DMG & Homebrew Cask（正式签名分发） | `v0.3.0+` 归属 [`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)；Homebrew Cask `opl-fleet-link` 或固定直链 `OPL-Fleet-Link.dmg` |
-| **iPhone & iPad (iOS 17+)** | 维护者 TestFlight 邀请 / 源码构建 | 当前通过维护者 TestFlight 邀请或本地 Xcode 16+ 构建；参阅 [iOS 安装与分发说明](docs/ios-distribution.md)。电脑端 DMG 安装包统一由 [`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link) 发布。 |
+| **macOS 菜单栏伴侣（[`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge)，macOS 14+）** | Signed DMG & Homebrew Cask（正式签名分发） | 已整合至 [`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge)；Homebrew Cask `opl-fleet-bridge` 或固定直链 `OPL-Fleet-Bridge.dmg` |
+| **iPhone & iPad (iOS 17+)** | 维护者 TestFlight 邀请 / 源码构建 | 由本仓库（`OPLLink`）持续维护；参阅 [iOS 安装与分发说明](docs/ios-distribution.md)。电脑端 DMG 安装包统一由 [`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge) 发布。 |
 | **浏览器云端工作台 (`web/`)** | 浏览器 / 无状态容器 | 无状态 Auth BFF（`remote.medopl.com`）+ 浏览器内存 Noise IK 端到端加密直连中继 |
-| **电脑端独立后台宿主（[`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link) `host/`）** | Node.js 24+ (`macOS` / `Linux`) | 由 [`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link) 维护，统一接入 Codex、Claude Code 与 Antigravity |
+| **电脑端独立后台宿主（[`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge) `modules/fleet-link/host/`）** | Node.js 24+ (`macOS` / `Linux`) | 由 [`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge) 维护，统一接入 Codex、Claude Code 与 Antigravity |
 | **Relay 中继服务 (`service/`)** | 单容器镜像 | 集成 Node Relay 与官方 coturn，用于托管服务或自行部署 |
 | **Android** | 早期开发中 | 蓝图与跨端协议规划见独立仓库 [`opl-link-android`](https://github.com/gaofeng21cn/opl-link-android) |
 
@@ -171,7 +165,7 @@ node host/dist/cli.js pair
 ### 环境要求
 
 - **iOS / Swift 开发**：macOS、Xcode 16+（Swift 6，最低部署 iOS 17.0）、[XcodeGen](https://github.com/yonaskolb/XcodeGen)
-- **Cloud Web 与 Relay 服务**：Node.js 22+（电脑端独立宿主见 [`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)）
+- **Cloud Web 与 Relay 服务**：Node.js 22+（电脑端独立宿主见 [`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge)）
 
 ### 快速本地验证
 
@@ -188,7 +182,7 @@ xcodebuild -project OPLLink.xcodeproj -scheme OPLLink \
   -derivedDataPath /tmp/opl-link-derived CODE_SIGNING_ALLOWED=NO build
 ```
 
-电脑端独立宿主（`host/`）与 macOS 菜单栏伴侣（`Sources/OPLFleetLinkMenuBar/`）源码构建现已迁移至 **[`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)**。
+电脑端独立宿主（`modules/fleet-link/host/`）与 macOS 菜单栏伴侣（`OPL Fleet Bridge.app`）现已统一整合至 **[`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge)**。
 
 真实主机联调、跨语言 Noise 互操作验证以及传入 `OPL_APPLE_TEAM_ID` 打包 TestFlight 的流程，请参阅 [开发与测试指南](docs/development.md) 与 [iOS 安装与分发说明](docs/ios-distribution.md)。
 
