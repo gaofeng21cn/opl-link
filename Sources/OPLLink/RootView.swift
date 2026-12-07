@@ -1108,7 +1108,11 @@ struct SettingsSheet: View {
                     if model.pairedSession?.demo == true { Button("退出演示") { model.exitDemo(); dismiss() } }
                     else if model.gatewayProfile == nil { Button("查看演示") { model.loadDemo(); dismiss() } }
                 }
-                Section { LabeledContent("OPL Link", value: "2.0 · 通用原生伴侣") }
+                Section {
+                    Link("隐私政策", destination: URL(string: "https://github.com/gaofeng21cn/opl-link/blob/main/docs/privacy-policy.md")!)
+                    Link("技术支持与反馈", destination: URL(string: "https://github.com/gaofeng21cn/opl-link/blob/main/docs/ios-support.md")!)
+                    LabeledContent("OPL Link", value: "2.0 · 通用原生伴侣")
+                }
             }
             .navigationTitle("设置").navigationBarTitleDisplayMode(.inline)
             .task { await model.sampleTransport() }

@@ -25,6 +25,7 @@ for (const file of files) {
 }
 for (const file of [
   'project.yml', 'Sources/OPLLink/Info.plist', 'Resources/Assets.xcassets/AppIcon.appiconset/Contents.json',
+  'Resources/PrivacyInfo.xcprivacy', 'docs/privacy-policy.md', 'docs/ios-support.md', 'docs/app-store-submission.md',
   'service/package.json', 'service/package-lock.json', 'service/src/main.ts', 'service/Dockerfile',
   'service/vendor/dsh-remote/source.json', '.github/workflows/link-service.yml',
   '.github/workflows/ci.yml',

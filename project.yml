@@ -15,7 +15,7 @@ settings:
     SWIFT_VERSION: "5.0"
     CODE_SIGN_STYLE: Automatic
     MARKETING_VERSION: "2.0.0"
-    CURRENT_PROJECT_VERSION: "22"
+    CURRENT_PROJECT_VERSION: "23"
 targets:
   OPLLink:
     type: application
@@ -37,15 +37,14 @@ targets:
         # Standard third-party crypto (Noise/WebRTC/HPKE), non-France distribution declared exempt in App Store Connect.
         ITSAppUsesNonExemptEncryption: false
         OPLLinkPushKeychainAccessGroup: "$(AppIdentifierPrefix)com.onepersonlab.link.shared"
-        NSCameraUsageDescription: 用于扫描电脑 OPL App 生成的一次性配对二维码。
-        NSLocalNetworkUsageDescription: 在你明确连接电脑时访问本地 OPL App。
-        NSCalendarsFullAccessUsageDescription: 仅在你明确选择手机能力时读取或创建日历日程。
-        NSRemindersFullAccessUsageDescription: 仅在你明确选择手机能力时读取或创建提醒事项。
-        NSLocationWhenInUseUsageDescription: 仅在你明确选择手机能力时读取当前位置或搜索地图。
-        NSAppleMusicUsageDescription: 仅在你明确选择手机能力时读取音乐曲库和播放状态。
-        NSHealthShareUsageDescription: 仅在你明确选择手机能力时读取最近的健康摘要。
-        NSHealthUpdateUsageDescription: OPL Link 不写入健康数据。
-        NSAlarmKitUsageDescription: 仅在你明确选择手机能力时创建 OPL Link 闹钟。
+        NSCameraUsageDescription: 仅在你点击「扫码连接电脑」时调用相机扫描配对二维码，不会保存或上传拍摄画面。
+        NSLocalNetworkUsageDescription: 仅在你连接局域网内电脑上的 OPL App 时通过本地网络直连通信，不会扫描无关设备。
+        NSCalendarsFullAccessUsageDescription: 仅在你单次选择「日历」手机能力时读取未来 7 天日程或创建一个新日程，并通过端到端加密仅发送给你授权的电脑。
+        NSRemindersFullAccessUsageDescription: 仅在你单次选择「提醒事项」手机能力时读取未完成事项或创建一条提醒，并通过端到端加密仅发送给你授权的电脑。
+        NSLocationWhenInUseUsageDescription: 仅在你单次选择「位置与地图」手机能力时获取当前坐标、地址或搜索地点，并通过端到端加密仅发送给你授权的电脑，不进行后台定位。
+        NSAppleMusicUsageDescription: 仅在你单次选择「音乐」手机能力时读取当前播放信息或曲库摘要，并通过端到端加密仅发送给你授权的电脑。
+        NSHealthShareUsageDescription: 仅在你单次手动选择「健康摘要」时，读取最近 24 小时的步数、步行或跑步距离与平均心率，并通过端到端加密仅发送给你授权的电脑；不会后台采集、不写入健康数据，也不用于广告或第三方共享。
+        NSAlarmKitUsageDescription: 仅在你单次选择「一次性闹钟」时创建一个由 OPL Link 管理的一次性提醒闹钟。
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleURLTypes:
@@ -97,6 +96,7 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - Sources/OPLLinkNotificationExtension
+      - path: Resources/PrivacyInfo.xcprivacy
     dependencies:
       - package: LinkCore
         product: LinkCore

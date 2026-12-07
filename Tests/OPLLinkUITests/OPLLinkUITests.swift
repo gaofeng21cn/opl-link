@@ -21,20 +21,21 @@ final class OPLLinkUITests: XCTestCase {
         let filter = app.buttons["computerFilter"]
         XCTAssertTrue(filter.waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["2 台已连接"].exists)
-        XCTAssertTrue(app.staticTexts["研究对话"].exists)
+        XCTAssertTrue(app.staticTexts["研究对话"].firstMatch.exists)
         capture(app, "all-computers")
-        reveal(app.staticTexts["旅行对话"], in: app)
-        XCTAssertTrue(app.staticTexts["旅行对话"].exists)
+        let travelRow = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "thread-same-thread-id", "旅行对话")).firstMatch
+        reveal(travelRow, in: app)
+        XCTAssertTrue(travelRow.exists)
         for _ in 0..<4 where !filter.isHittable { app.swipeDown() }
 
         filter.tap()
         let travel = app.buttons["filter-computer-f8db4175-eb02-4a97-9fea-000000000002"]
         XCTAssertTrue(travel.waitForExistence(timeout: 5))
         travel.tap()
-        XCTAssertTrue(app.staticTexts["旅行对话"].waitForExistence(timeout: 5))
+        XCTAssertTrue(travelRow.waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["研究对话"].exists)
         capture(app, "one-computer")
-        app.staticTexts["旅行对话"].tap()
+        travelRow.tap()
         XCTAssertTrue(app.textFields["messageComposer"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.navigationBars.descendants(matching: .staticText).matching(NSPredicate(format: "label CONTAINS %@", "旅行对话")).firstMatch.exists)
         capture(app, "conversation-on-selected-computer")
@@ -84,7 +85,7 @@ final class OPLLinkUITests: XCTestCase {
     func testDemoShowsProjectsAndCanonicalStyleConversation() {
         let app = XCUIApplication(); app.launchArguments = ["--demo"]; app.launch()
         XCTAssertTrue(app.staticTexts["演示 MacBook Pro"].waitForExistence(timeout: 10))
-        let research = app.staticTexts["结直肠癌多组学研究汇报"]
+        let research = app.buttons["thread-demo-research"].firstMatch
         XCTAssertTrue(research.waitForExistence(timeout: 5)); capture(app, "conversation-directory"); research.tap()
         XCTAssertTrue(app.textFields["messageComposer"].waitForExistence(timeout: 5))
         capture(app, "conversation-files")
@@ -165,7 +166,7 @@ final class OPLLinkUITests: XCTestCase {
     }
     func testFirstRunAndNativeApprovalSheet() {
         let app = XCUIApplication(); app.launchArguments = ["--demo"]; app.launch()
-        let approval = app.staticTexts["整理项目参考材料"]
+        let approval = app.buttons["thread-demo-approval"].firstMatch
         reveal(approval, in: app)
         XCTAssertTrue(approval.isHittable); approval.tap()
         let request = app.buttons["pendingRequest"]
@@ -191,9 +192,9 @@ final class OPLLinkUITests: XCTestCase {
     }
     func testDirectorySeparatesTemporaryChatsAndExposesFiles() {
         let app = XCUIApplication(); app.launchArguments = ["--demo"]; app.launch()
-        let research = app.staticTexts["结直肠癌多组学研究汇报"]
+        let research = app.buttons["thread-demo-research"].firstMatch
         XCTAssertTrue(research.waitForExistence(timeout: 10))
-        XCTAssertEqual(app.staticTexts.matching(identifier: "结直肠癌多组学研究汇报").count, 1)
+        XCTAssertEqual(app.buttons.matching(identifier: "thread-demo-research").count, 1)
         XCTAssertFalse(app.staticTexts["过时研究标题"].exists)
         for _ in 0..<3 { if app.staticTexts["临时旅行查询"].isHittable { break }; app.swipeUp() }
         XCTAssertTrue(app.staticTexts["临时对话 · Codex"].exists)
@@ -212,7 +213,7 @@ final class OPLLinkUITests: XCTestCase {
     }
     func testDraftSurvivesNativeOrientationChange() {
         let app = XCUIApplication(); app.launchArguments = ["--demo"]; app.launch()
-        let research = app.staticTexts["结直肠癌多组学研究汇报"]
+        let research = app.buttons["thread-demo-research"].firstMatch
         XCTAssertTrue(research.waitForExistence(timeout: 10)); research.tap()
         let composer = app.textFields["messageComposer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 5)); composer.tap()
@@ -239,8 +240,8 @@ final class OPLLinkUITests: XCTestCase {
     }
     func testStructuredQuestionKeepsAnswersWithKeyboard() {
         let app = XCUIApplication(); app.launchArguments = ["--demo"]; app.launch()
-        let conversation = app.staticTexts["讲课幻灯片：术后随访"]
-        if !conversation.isHittable { app.swipeUp() }
+        let conversation = app.buttons["thread-demo-review"].firstMatch
+        reveal(conversation, in: app)
         XCTAssertTrue(conversation.waitForExistence(timeout: 10)); conversation.tap()
         let request = app.buttons["pendingRequest"]
         XCTAssertTrue(request.waitForExistence(timeout: 5)); request.tap()
