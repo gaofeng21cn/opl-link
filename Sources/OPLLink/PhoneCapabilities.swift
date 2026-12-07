@@ -217,17 +217,29 @@ final class PhoneCapabilityBroker: NSObject, CLLocationManagerDelegate {
     private func health() async throws -> String {
         guard HKHealthStore.isHealthDataAvailable() else { throw PhoneCapabilityError.unavailable("当前设备不支持 HealthKit。") }
         let store = HKHealthStore()
-        let identifiers: [(HKQuantityTypeIdentifier, String, HKUnit)] = [(.stepCount, "steps", .count()), (.distanceWalkingRunning, "walkingMeters", .meter()), (.heartRate, "heartRate", HKUnit.count().unitDivided(by: .minute()))]
+        let identifiers: [(HKQuantityTypeIdentifier, String, HKUnit, HKStatisticsOptions)] = [
+            (.stepCount, "steps", .count(), .cumulativeSum),
+            (.distanceWalkingRunning, "walkingMeters", .meter(), .cumulativeSum),
+            (.heartRate, "heartRate", HKUnit.count().unitDivided(by: .minute()), .discreteAverage)
+        ]
         let types = Set(identifiers.compactMap { HKObjectType.quantityType(forIdentifier: $0.0) })
         try await store.requestAuthorization(toShare: [], read: types)
         let start = Calendar.current.date(byAdding: .day, value: -1, to: Date()) ?? Date().addingTimeInterval(-86400)
         var values: [String: Any] = ["windowHours": 24]
-        for (identifier, key, unit) in identifiers {
+        for (identifier, key, unit, option) in identifiers {
             guard let type = HKObjectType.quantityType(forIdentifier: identifier) else { continue }
             let value: Double? = try await withCheckedThrowingContinuation { continuation in
-                let query = HKStatisticsQuery(quantityType: type, quantitySamplePredicate: HKQuery.predicateForSamples(withStart: start, end: Date(), options: .strictStartDate), options: .cumulativeSum) { _, statistics, error in
-                    if let error { continuation.resume(throwing: error); return }
-                    continuation.resume(returning: statistics?.sumQuantity()?.doubleValue(for: unit))
+                let query = HKStatisticsQuery(quantityType: type, quantitySamplePredicate: HKQuery.predicateForSamples(withStart: start, end: Date(), options: .strictStartDate), options: option) { _, statistics, error in
+                    if let error {
+                        if (error as? HKError)?.code == .errorNoData {
+                            continuation.resume(returning: nil)
+                        } else {
+                            continuation.resume(throwing: error)
+                        }
+                        return
+                    }
+                    let quantity = option == .discreteAverage ? statistics?.averageQuantity() : statistics?.sumQuantity()
+                    continuation.resume(returning: quantity?.doubleValue(for: unit))
                 }
                 store.execute(query)
             }
