@@ -98,6 +98,41 @@ test('real scoped WebSockets relay a pinned Noise round trip and reject another 
   assert.ok(!stored.includes('OPL_LINK_RELAY_REQUEST')); assert.ok(!stored.includes('OPL_LINK_RELAY_RESPONSE'));
 });
 
+test('usage telemetry is memory-only and a failed report does not interrupt an encrypted Relay session', async () => {
+  const telemetryToken = 'relay-usage-report-test-token';
+  let now = Date.UTC(2026, 11, 7, 4, 0, 0);
+  const reports: unknown[] = [];
+  await app.close();
+  await start({
+    telemetry: {
+      url: 'https://cloud.example/api/v2/companion/usage-reports', token: telemetryToken,
+      serviceId: 'link_relay', reporterId: 'relay-node-01', flushIntervalMs: 15 * 60_000, now: () => now,
+      fetch: async (_url, init) => {
+        reports.push(JSON.parse(String(init?.body)));
+        return new Response(null, { status: 500 });
+      },
+    },
+  });
+  const host = await onlineHost();
+  const hostWire = wires.at(-1)!;
+  const client = await enroll(base, host);
+  const clientWire = await connectDevice(base, client); wires.push(clientWire);
+  await encryptedRoundTrip(host, client, hostWire, clientWire);
+  const disk = diskContents(temporary);
+  assert.ok(!disk.includes(telemetryToken));
+  assert.ok(!disk.includes('"actor_id"'));
+  now += 120_000;
+  await assert.doesNotReject(() => app.close());
+  assert.equal(reports.length, 1);
+  assert.deepEqual(reports[0], {
+    service_id: 'link_relay', reporter_id: 'relay-node-01',
+    window_start: '2026-12-07T04:00:00.000Z', window_end: '2026-12-07T04:02:00.000Z',
+    records: [{ actor_id: '101', session_count: 1, client_active_seconds: 120, host_online_seconds: 120, last_used_at: '2026-12-07T04:02:00.000Z' }],
+  });
+  await hostWire.closed();
+  await clientWire.closed();
+});
+
 test('public qualification uses the explicit readiness path and rejects invalid paths before sending requests', async () => {
   const requests: string[] = [];
   app.server.on('request', req => { requests.push(req.url!); });
