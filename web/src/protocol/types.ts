@@ -155,7 +155,7 @@ export interface UploadReceipt {
   id: string;
   size: number;
   receivedBytes: number;
-  status: "uploading" | "complete" | "failed";
+  status: "uploading" | "complete" | "ready" | "failed";
   expiresAt: string;
 }
 export interface UploadedAttachment {

@@ -169,6 +169,10 @@ public actor LinkAPI {
     public func inspectUpload(_ id: String) async throws -> JSONValue { try await json("uploads/" + id) }
     public func removeUpload(_ id: String) async throws { _ = try await json("uploads/" + id, method: "DELETE") }
 
+    static func isCompletedUploadStatus(_ status: String?) -> Bool {
+        status == "complete" || status == "ready"
+    }
+
     static func uploadPart(_ data: Data, offset: Int, managed: Bool) -> (end: Int, body: JSONValue) {
         // Managed HTTP wraps this base64 JSON in another base64 RPC body. Keep
         // one append within the existing RPC deadline on a TURN connection.
@@ -191,9 +195,9 @@ public actor LinkAPI {
                 let receipt = try await json("uploads/" + id, method: "PUT", body: part)
                 guard receipt["id"].string == id, try RemoteWire.integer(receipt["receivedBytes"], maximum: attachment.data.count) == end, try RemoteWire.integer(receipt["size"], maximum: 10485760) == attachment.data.count else { throw LinkError.invalidResponse }
                 offset = end
-                if end == attachment.data.count { guard receipt["status"].string == "ready" else { throw LinkError.invalidResponse } }
+                if end == attachment.data.count { guard Self.isCompletedUploadStatus(receipt["status"].string) else { throw LinkError.invalidResponse } }
             }
-            if attachment.data.isEmpty { guard created["status"].string == "ready" else { throw LinkError.invalidResponse } }
+            if attachment.data.isEmpty { guard Self.isCompletedUploadStatus(created["status"].string) else { throw LinkError.invalidResponse } }
             return .object(["uploadId": .string(id)])
         } catch {
             // Cleanup is not a replay of the turn. Unknown append never advances

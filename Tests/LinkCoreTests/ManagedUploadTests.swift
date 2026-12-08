@@ -59,4 +59,13 @@ final class ManagedUploadTests: XCTestCase {
         XCTAssertEqual(try RemoteWire.unbase64(XCTUnwrap(last.body["base64"].string)), source.suffix(117))
         XCTAssertEqual(last.end, source.count)
     }
+
+    func testCompletedUploadStatusAcceptsCompleteAndLegacyReady() {
+        XCTAssertTrue(LinkAPI.isCompletedUploadStatus("complete"))
+        XCTAssertTrue(LinkAPI.isCompletedUploadStatus("ready"))
+        XCTAssertFalse(LinkAPI.isCompletedUploadStatus("uploading"))
+        XCTAssertFalse(LinkAPI.isCompletedUploadStatus("failed"))
+        XCTAssertFalse(LinkAPI.isCompletedUploadStatus(""))
+        XCTAssertFalse(LinkAPI.isCompletedUploadStatus(nil))
+    }
 }
