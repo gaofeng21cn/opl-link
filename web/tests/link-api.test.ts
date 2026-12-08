@@ -397,3 +397,49 @@ test("LinkAPI supports releaseThread, forkThread, and maps 409 link_thread_locke
     payload: { threadId: "locked-1", harnessId: "codex" },
   });
 });
+
+test("LinkAPI reads desktop connection metadata over Noise invoke", async () => {
+  const invoked: Array<{ method: string; payload: Record<string, unknown> }> = [];
+  const api = new LinkAPI({
+    transportMode: "relay",
+    epoch: 1,
+    connect: async () => 1,
+    httpOpen: async req => {
+      const body = JSON.parse(decodeUTF8(req.body!));
+      invoked.push({ method: body.method, payload: body.payload });
+      return { status: 200, headers: {} };
+    },
+    httpRead: async () => {
+      const last = invoked.at(-1)!;
+      const includeSecret = last.payload.includeSecret === true;
+      return {
+        data: utf8(JSON.stringify({
+          result: {
+            available: true,
+            protocol: "rustdesk",
+            deviceId: "123456789",
+            hostname: "studio",
+            platform: "darwin",
+            serverHost: "desk.medopl.com",
+            deskUrl: "https://desk.medopl.com",
+            hasManagedPassword: true,
+            ...(includeSecret ? { password: "secret-pass" } : {}),
+          },
+        })),
+        done: true,
+      };
+    },
+    httpClose: async () => {},
+    close() {},
+  });
+
+  const redacted = await api.readDesktopInfo();
+  assert.deepEqual(invoked[0], { method: "readDesktopInfo", payload: {} });
+  assert.equal(redacted.available, true);
+  assert.equal(redacted.deviceId, "123456789");
+  assert.equal(redacted.password, undefined);
+
+  const revealed = await api.readDesktopInfo({ includeSecret: true });
+  assert.deepEqual(invoked[1], { method: "readDesktopInfo", payload: { includeSecret: true } });
+  assert.equal(revealed.password, "secret-pass");
+});

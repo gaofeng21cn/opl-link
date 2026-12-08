@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  BrowserSession, LinkAPI, type AccountHostSummary, type BootstrapResponse, type Fields,
+  BrowserSession, LinkAPI, type AccountHostSummary, type BootstrapResponse, type DesktopInfo, type Fields,
   type HarnessDescriptor, type OwnerEvent, type PendingServerRequest, type ThreadItem, type ThreadSnapshot,
   type ThreadSummary, type ThreadTurn, type TransportStats,
 } from "./protocol/index.ts";
@@ -8,6 +8,7 @@ import { ApprovalDialog } from "./components/ApprovalDialog.tsx";
 import { ConfirmActionDialog } from "./components/ConfirmActionDialog.tsx";
 import { Composer, type ProjectDirectoryOption } from "./components/Composer.tsx";
 import { ConnectionStatusPopover } from "./components/ConnectionStatusPopover.tsx";
+import { DesktopConnectDialog } from "./components/DesktopConnectDialog.tsx";
 import {
   IconArchive, IconArrowDown, IconBrandMark, IconCheck, IconChevronDown, IconChevronRight, IconEye, IconFile, IconFolder,
   IconFolderOpen, IconInbox, IconLayoutGrid, IconLogOut, IconMenu, IconMonitor, IconPanelRight, IconPencil, IconPlus,
@@ -304,6 +305,11 @@ export default function App() {
     | { kind: "reset-relay-usage" }
     | null
   >(null);
+  const [desktopDialogOpen, setDesktopDialogOpen] = useState(false);
+  const [desktopLoading, setDesktopLoading] = useState(false);
+  const [desktopError, setDesktopError] = useState<string | null>(null);
+  const [desktopInfo, setDesktopInfo] = useState<DesktopInfo | null>(null);
+  const desktopRequestIdRef = useRef(0);
 
   const selectedThreadRef = useRef<string | null>(null);
   const snapshotRef = useRef<ThreadSnapshot | null>(null);
@@ -572,6 +578,11 @@ export default function App() {
   useEffect(() => {
     frozenHoverLayoutRef.current = null;
     setSidebarHovered(false);
+    desktopRequestIdRef.current++;
+    setDesktopDialogOpen(false);
+    setDesktopLoading(false);
+    setDesktopError(null);
+    setDesktopInfo(null);
     if (!accountEmail || !selectedHostId) {
       setBootstrap(null);
       setThreads([]);
@@ -598,6 +609,45 @@ export default function App() {
   const activeHost = hosts.find(h => h.deviceId === selectedHostId) ?? null;
   const activeHostOnline = activeHost?.online ?? false;
   const activeHostName = activeHost?.name ?? "";
+  const desktopBridgeSupported = Boolean(bootstrap?.capabilities?.includes("desktopBridge"));
+
+  const loadDesktopInfo = useCallback(async () => {
+    const client = apiRef.current;
+    const hostId = selectedHostIdRef.current;
+    const supported = Boolean(bootstrapRef.current?.capabilities?.includes("desktopBridge"));
+    if (!client || !hostId || connectionStateRef.current !== "connected" || !supported) {
+      setDesktopLoading(false);
+      setDesktopError(null);
+      setDesktopInfo(null);
+      return;
+    }
+    const reqId = ++desktopRequestIdRef.current;
+    setDesktopLoading(true);
+    setDesktopError(null);
+    try {
+      const result = await client.readDesktopInfo({ includeSecret: true });
+      if (desktopRequestIdRef.current !== reqId || selectedHostIdRef.current !== hostId) return;
+      setDesktopInfo(result);
+    } catch (error) {
+      if (desktopRequestIdRef.current !== reqId || selectedHostIdRef.current !== hostId) return;
+      setDesktopError(error instanceof Error ? error.message : "读取远程桌面信息失败");
+    } finally {
+      if (desktopRequestIdRef.current === reqId) setDesktopLoading(false);
+    }
+  }, []);
+
+  const handleOpenDesktopDialog = useCallback(() => {
+    setDesktopDialogOpen(true);
+    void loadDesktopInfo();
+  }, [loadDesktopInfo]);
+
+  const handleCloseDesktopDialog = useCallback(() => {
+    desktopRequestIdRef.current++;
+    setDesktopDialogOpen(false);
+    setDesktopLoading(false);
+    setDesktopError(null);
+    setDesktopInfo(null);
+  }, []);
 
   // Connect selected online host over direct browser WSS + Noise IK without wiping cached UI
   useEffect(() => {
@@ -2238,6 +2288,18 @@ export default function App() {
               onReconnect={handleReconnect}
               onResetRelayUsage={handleResetCumulativeRelay}
             />
+            {activeHost && (
+              <button
+                type="button"
+                className="btn btn-sm btn-subtle"
+                aria-label="远程桌面"
+                title="远程桌面"
+                onClick={handleOpenDesktopDialog}
+              >
+                <IconMonitor />
+                <span className="inspector-btn-label">远程桌面</span>
+              </button>
+            )}
             {threadSnapshot && api && selectedHostId && canRenameThread(threadSnapshot, harnesses) && (
               <button
                 type="button"
@@ -2566,6 +2628,17 @@ export default function App() {
         confirmStyle={pendingConfirmation?.kind === "reset-relay-usage" ? "danger" : "primary"}
         onCancel={() => setPendingConfirmation(null)}
         onConfirm={confirmPendingAction}
+      />
+      <DesktopConnectDialog
+        open={desktopDialogOpen}
+        hostLabel={activeHostLabel}
+        loading={desktopLoading}
+        error={desktopError}
+        desktopSupported={desktopBridgeSupported}
+        hostConnected={Boolean(api && activeHostOnline && connectionState === "connected")}
+        info={desktopInfo}
+        onClose={handleCloseDesktopDialog}
+        onRetry={() => void loadDesktopInfo()}
       />
     </div>
   );

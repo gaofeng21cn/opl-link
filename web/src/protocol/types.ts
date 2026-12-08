@@ -50,6 +50,21 @@ export interface HarnessDescriptor {
   capabilities: string[];
 }
 export interface HostDescriptor { id: string; name: string; platform: string }
+export interface DesktopInfo {
+  available: boolean;
+  protocol: "rustdesk";
+  deviceId?: string;
+  hostname: string;
+  platform: string;
+  serverHost?: string;
+  relayHost?: string;
+  apiServer?: string;
+  deskUrl: string;
+  configString?: string;
+  hasManagedPassword: boolean;
+  password?: string;
+  reason?: string;
+}
 export interface CompanionDevice {
   id: string;
   name: string;
