@@ -157,7 +157,12 @@ dialog::backdrop {
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
+  text-decoration: none;
   transition: background-color 150ms var(--ease-out), border-color 150ms var(--ease-out), color 150ms var(--ease-out), opacity 150ms var(--ease-out);
+}
+.btn:hover,
+.btn:hover:not(:disabled) {
+  text-decoration: none;
 }
 .btn:hover:not(:disabled) {
   background: var(--hover-bg);
@@ -2944,4 +2949,60 @@ dialog::backdrop {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* Remote desktop quick-connect dialog */
+.desktop-kv-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.desktop-kv-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+}
+.desktop-kv-label {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.desktop-kv-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.desktop-mono {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  color: var(--ink);
+  word-break: break-all;
+}
+.desktop-mono-clamp {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  word-break: normal;
+}
+.desktop-kv-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  flex-shrink: 0;
+}
+.desktop-cta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+.desktop-note {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--muted);
 }
