@@ -10,13 +10,13 @@
   <a href="./README.md"><strong>English</strong></a> | <a href="./README.zh-CN.md">中文</a>
 </p>
 
-<h1 align="center">OPL Link</h1>
+<h1 align="center">OPL Link (iOS)</h1>
 
 <p align="center"><strong>Universal mobile companion for Codex, Claude Code, Antigravity, and One Person Lab App</strong></p>
 <p align="center">Continue live desktop &amp; CLI sessions · Instant mobile cache &amp; pagination · Approvals &amp; file delivery · End-to-end encrypted</p>
 
 <p align="center">
-  <a href="https://github.com/gaofeng21cn/opl-link/releases/latest"><img src="https://img.shields.io/github/v/release/gaofeng21cn/opl-link?label=Latest%20release" alt="Latest release" /></a>
+  <a href="https://github.com/gaofeng21cn/opl-link-ios/releases/latest"><img src="https://img.shields.io/github/v/release/gaofeng21cn/opl-link-ios?label=Latest%20release" alt="Latest release" /></a>
   <img src="https://img.shields.io/badge/iOS%20%2F%20iPadOS-17%2B-blue.svg" alt="iOS and iPadOS 17+" />
   <img src="https://img.shields.io/badge/Node.js-24%2B%20Standalone%20Host-339933.svg" alt="Node.js 24+ Standalone Host" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="Apache-2.0 License" /></a>

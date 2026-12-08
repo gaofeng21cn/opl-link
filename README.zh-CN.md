@@ -10,13 +10,13 @@
   <a href="./README.md">English</a> | <a href="./README.zh-CN.md"><strong>中文</strong></a>
 </p>
 
-<h1 align="center">OPL Link</h1>
+<h1 align="center">OPL Link (iOS)</h1>
 
 <p align="center"><strong>面向 Codex、Claude Code、Antigravity 与 One Person Lab App 的通用手机端远程伴侣</strong></p>
 <p align="center">随时查看电脑端多引擎进展 · 加密本地缓存秒开与分页加载 · 回复审批与预览成果 · 全程端到端加密</p>
 
 <p align="center">
-  <a href="https://github.com/gaofeng21cn/opl-link/releases/latest"><img src="https://img.shields.io/github/v/release/gaofeng21cn/opl-link?label=Latest%20release" alt="最新发布版本" /></a>
+  <a href="https://github.com/gaofeng21cn/opl-link-ios/releases/latest"><img src="https://img.shields.io/github/v/release/gaofeng21cn/opl-link-ios?label=Latest%20release" alt="最新发布版本" /></a>
   <img src="https://img.shields.io/badge/iOS%20%2F%20iPadOS-17%2B-blue.svg" alt="iOS 与 iPadOS 17+" />
   <img src="https://img.shields.io/badge/Node.js-24%2B%20Standalone%20Host-339933.svg" alt="Node.js 24+ 独立后台宿主" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="Apache-2.0 许可证" /></a>
