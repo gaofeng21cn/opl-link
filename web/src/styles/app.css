@@ -1838,8 +1838,13 @@ html[data-theme="dark"] .opl-brand-icon--dark {
   min-width: 0;
   flex: 1;
 }
+.stage-header-left > button,
+.stage-header-left > .opl-brand-anchor {
+  flex-shrink: 0;
+}
 .conv-title-wrap {
   min-width: 0;
+  flex: 1;
 }
 .conv-title {
   margin: 0;
@@ -3640,7 +3645,6 @@ html.opl-native-shell .auth-shell {
 html.opl-native-shell .composer-kbd {
   display: none;
 }
-.demo-exit-btn {
-  border: 0;
-  cursor: pointer;
+.demo-mode-strip .btn {
+  flex-shrink: 0;
 }

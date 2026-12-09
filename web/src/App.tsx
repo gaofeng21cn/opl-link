@@ -2524,16 +2524,6 @@ export default function App() {
           </div>
 
           <div className="stage-header-right">
-            {demoMode && (
-              <button
-                type="button"
-                className="badge badge-amber demo-exit-btn"
-                title="点击退出演示模式"
-                onClick={() => void handleLogout()}
-              >
-                演示模式 · 退出
-              </button>
-            )}
             <ConnectionStatusPopover
               connectionState={connectionState}
               hasActiveHost={Boolean(activeHost)}
@@ -2680,6 +2670,23 @@ export default function App() {
             <OplThemeToggle />
           </div>
         </header>
+
+        {demoMode && (
+          <div className="global-approval-strip demo-mode-strip" role="region" aria-label="离线演示模式">
+            <div className="global-approval-text">
+              <span className="badge badge-amber">离线演示模式</span>
+              <span className="global-approval-title">免登录体验预设研究对话、审批与工作区文件</span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-sm btn-subtle"
+              data-testid="exit-demo-btn"
+              onClick={() => void handleLogout()}
+            >
+              演示模式 · 退出
+            </button>
+          </div>
+        )}
 
         {threadSnapshot && otherPendingItems.length > 0 && (
           <div className="global-approval-strip" role="region" aria-label="其他待处理审批">
