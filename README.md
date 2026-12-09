@@ -13,7 +13,7 @@
 <h1 align="center">OPL Link</h1>
 
 <p align="center"><strong>Unified Web, iOS, and Android Remote Companion for Codex, Claude Code, Antigravity &amp; One Person Lab App</strong></p>
-<p align="center">One isomorphic `web/` SPA core · Thin native iOS &amp; Android shells · End-to-end encrypted via `link.medopl.com`</p>
+<p align="center">One isomorphic <code>web/</code> SPA core · Thin native iOS &amp; Android shells · End-to-end encrypted via <code>link.medopl.com</code></p>
 
 <p align="center">
   <a href="https://link.medopl.com"><img src="https://img.shields.io/badge/Web-link.medopl.com-0969da.svg" alt="Web App" /></a>
@@ -32,7 +32,7 @@
   <a href="#for-developers--self-hosting">For Developers</a>
 </p>
 
-OPL Link brings your computers' local AI coding and research sessions to your iPhone and iPad. Whether your desktop runs **[One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app)** or the lightweight computer-side **[OPL Fleet Bridge](https://github.com/gaofeng21cn/opl-fleet-bridge)** companion (`modules/fleet-link/` & macOS menu bar), you can pick up work anywhere over fast domestic or cross-network Noise-encrypted connections — watching live progress, sending follow-ups or mid-run steering, answering approvals, attaching files, and downloading workspace results while every file, key, and runtime stays on your own computer.
+OPL Link brings your computers' local AI coding and research sessions to the Web (`link.medopl.com`), iPhone, iPad, and Android. Whether your desktop runs **[One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app)** or the lightweight computer-side **[OPL Fleet Bridge](https://github.com/gaofeng21cn/opl-fleet-bridge)** companion (`modules/fleet-link/` & macOS menu bar), you can pick up work anywhere over fast domestic or cross-network Noise-encrypted connections — watching live progress, sending follow-ups or mid-run steering, answering approvals, attaching files, and downloading workspace results while every file, key, and runtime stays on your own computer.
 
 <p align="center">
   <picture>
@@ -50,11 +50,11 @@ OPL Link brings your computers' local AI coding and research sessions to your iP
     </td>
     <td width="33%" valign="top">
       <strong>Built for Mobile Bandwidth</strong><br/>
-      Slim process projection, `gzip` JSON compression, tail-window turn pagination with on-demand `readThreadItem`, and an encrypted read-through disk cache keep even multi-megabyte threads fast.
+      Slim process projection, <code>gzip</code> JSON compression, tail-window turn pagination with on-demand <code>readThreadItem</code>, and an encrypted read-through disk cache keep even multi-megabyte threads fast.
     </td>
     <td width="33%" valign="top">
       <strong>End-to-End Encrypted</strong><br/>
-      Connects automatically via LAN/P2P, TURN, or WSS Relay with pinned `Noise_IK` encryption. Relay servers forward ciphertext only and never read conversation plaintext.
+      Connects automatically via LAN/P2P, TURN, or WSS Relay with pinned <code>Noise_IK</code> encryption. Relay servers forward ciphertext only and never read conversation plaintext.
     </td>
   </tr>
 </table>
@@ -134,7 +134,7 @@ node modules/fleet-link/host/dist/cli.js pair
 
 1. **Open [One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app)** and sign in with your OPL Gateway account (Settings → **OPL Link**).
 2. Enable **"Keep phone online after closing OPL App"** anytime to hand off smoothly to the unified standalone daemon & menu bar icon, or stay in lightweight embedded mode while the app window is open.
-3. **Open OPL Link on iPhone or iPad** with the **same OPL Gateway account** — or scan the 120-second one-time QR code.
+3. **Open OPL Link on the Web (`link.medopl.com`), iPhone, iPad, or Android** with the **same OPL account** — or scan the 120-second one-time QR code.
 
 > **Zero network setup**: OPL Link tries local-network or direct P2P (`WebRTC DataChannel`) first, falls back through TURN when needed, and drops seamlessly to encrypted WebSocket Relay — no VPN or router port forwarding required.
 
@@ -144,7 +144,7 @@ node modules/fleet-link/host/dist/cli.js pair
 
 - **Your computer remains the source of truth**: Execution, history databases, model credentials, and workspace boundaries stay on your computer. The mobile disk cache is strictly non-authoritative read acceleration.
 - **Encrypted end to end**: Every session establishes a per-connection `Noise_IK_25519_ChaChaPoly_SHA256` encrypted channel pinned to your computer's public key before any business request or file transfer occurs.
-- **Isolated per-computer credentials**: Transport identities are stored per computer inside iOS Keychain (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`).
+- **Isolated per-computer credentials**: Transport identities are stored per computer inside iOS Keychain (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`) or Android Keystore.
 - **No silent offline replays**: Drafts remain safe locally when offline, and ambiguous mutations require online readback rather than silently re-sending turns or approvals.
 
 ---

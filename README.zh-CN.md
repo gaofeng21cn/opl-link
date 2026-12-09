@@ -13,7 +13,7 @@
 <h1 align="center">OPL Link</h1>
 
 <p align="center"><strong>Web · iOS · Android 三端同构通用远程伴侣（Codex / Claude Code / Antigravity / One Person Lab App）</strong></p>
-<p align="center">三端共享同一套 `web/` 核心体验 · 原生超薄安全壳（Keychain / Keystore / OIDC / OTA）· `link.medopl.com` 全程端到端加密</p>
+<p align="center">三端共享同一套 <code>web/</code> 核心体验 · 原生超薄安全壳（Keychain / Keystore / OIDC / OTA）· <code>link.medopl.com</code> 全程端到端加密</p>
 
 <p align="center">
   <a href="https://link.medopl.com"><img src="https://img.shields.io/badge/Web-link.medopl.com-0969da.svg" alt="Web 在线工作台" /></a>
@@ -32,7 +32,7 @@
   <a href="#开发者与自托管">开发者与自托管</a>
 </p>
 
-OPL Link 让你的 iPhone 和 iPad 随时接管自己电脑上的 AI 工作流。无论电脑端运行的是 **[One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app)**，还是电脑端统一伴侣 **[OPL Fleet Bridge](https://github.com/gaofeng21cn/opl-fleet-bridge)**（`modules/fleet-link/` 与 macOS 菜单栏），都能免翻墙高速连回本地或远端主机——实时查看任务进度、续发消息或运行中插话、回应关键审批与提问、上传附件，并下载或分享产出文件；而对话历史、模型凭据与执行权限始终保留在你自己的电脑上。
+OPL Link 让你的浏览器（`link.medopl.com`）、iPhone、iPad 与 Android 设备随时接管自己电脑上的 AI 工作流。无论电脑端运行的是 **[One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app)**，还是电脑端统一伴侣 **[OPL Fleet Bridge](https://github.com/gaofeng21cn/opl-fleet-bridge)**（`modules/fleet-link/` 与 macOS 菜单栏），都能免翻墙高速连回本地或远端主机——实时查看任务进度、续发消息或运行中插话、回应关键审批与提问、上传附件，并下载或分享产出文件；而对话历史、模型凭据与执行权限始终保留在你自己的电脑上。
 
 <p align="center">
   <picture>
@@ -138,7 +138,7 @@ node modules/fleet-link/host/dist/cli.js pair
 
 1. **在电脑打开 [One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app)** 并进入「设置 → **OPL Link**」。
 2. **随时无缝切换常驻**：可保持传统“随 App 启停”，或一键打开 **「退出 OPL App 后保持手机在线（状态栏常驻）」**，由同一个独立后台接管，手机不会看到两台重复电脑。
-3. **手机端登录同一账号**：在 iPhone 或 iPad 打开 OPL Link 登录同一 OPL 账号即可自动发现电脑，也可随时扫描 120 秒一次性配对二维码。
+3. **任意终端登录同一账号**：在浏览器（`link.medopl.com`）、iPhone、iPad 或 Android 打开 OPL Link 登录同一 OPL 账号即可自动发现电脑，也可随时扫描 120 秒一次性配对二维码。
 
 > **免配置自动选路**：自动优先局域网或 P2P 直连（`WebRTC DataChannel`），必要时切至 TURN，再兜底加密 WSS Relay——无需配置 VPN、路由器端口映射或公网域名。
 
@@ -148,7 +148,7 @@ node modules/fleet-link/host/dist/cli.js pair
 
 - **电脑端保留全部数据与执行权威**：执行器、原始历史数据库、模型凭据与工作区权限边界始终留在电脑本地；手机本地加密缓存仅为非权威只读加速层。
 - **全程端到端加密**：每次会话基于固定电脑公钥完成 `Noise_IK_25519_ChaChaPoly_SHA256` 握手，业务消息与文件片段全在密文内收发。
-- **每台电脑独立设备凭据**：凭据按设备隔离保存在 iOS Keychain（`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`），撤销单台电脑互不影响。
+- **每台电脑独立设备凭据**：凭据按设备隔离保存在 iOS Keychain（`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`）或 Android Keystore，撤销单台电脑互不影响。
 - **断网绝不静默重放敏感操作**：离线期间草稿保留本地；发送、停止与审批等写入发生未知结果时，要求在线核对电脑实际状态，绝不离线排队自动重放。
 
 ---
