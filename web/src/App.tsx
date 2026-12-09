@@ -1889,8 +1889,8 @@ export default function App() {
       <aside ref={sidebarRef} className={`sidebar${sidebarOpen ? " open" : ""}`} aria-label="项目与对话目录">
         <div className="sidebar-brand-bar">
           <div className="opl-brand-anchor">
-            <OplAppSwitcher current="remote" />
-            <OplBrandLockup product="Remote" onClick={handleOpenCockpit} />
+            <OplAppSwitcher current="link" />
+            <OplBrandLockup product="Link" compact onClick={handleOpenCockpit} />
           </div>
         </div>
 
@@ -2418,11 +2418,11 @@ export default function App() {
               <IconMenu />
             </button>
             <div className="mobile-only opl-brand-anchor">
-              <OplAppSwitcher current="remote" />
+              <OplAppSwitcher current="link" />
             </div>
             <div className="conv-title-wrap">
               <h1 className="conv-title">
-                {threadSnapshot ? displayConvTitle : activeHost ? "远程工作台" : "One Person Lab / Remote"}
+                {threadSnapshot ? displayConvTitle : activeHost ? "跨设备工作台" : "One Person Lab / Link"}
               </h1>
               <p className="conv-subtitle" title={threadSnapshot ? undefined : effectiveNewCwd || undefined}>
                 {threadSnapshot

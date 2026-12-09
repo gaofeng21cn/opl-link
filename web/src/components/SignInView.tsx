@@ -70,8 +70,8 @@ export function SignInView({ session }: SignInViewProps) {
       <header className="public-nav-wrap">
         <nav aria-label="One Person Lab 导航" className="public-nav">
           <div className="opl-brand-anchor">
-            <OplAppSwitcher current="remote" />
-            <OplBrandLockup product="Remote" />
+            <OplAppSwitcher current="link" />
+            <OplBrandLockup product="Link" />
           </div>
           <div className="public-nav-actions">
             <OplThemeToggle />
@@ -83,7 +83,7 @@ export function SignInView({ session }: SignInViewProps) {
           <div className="auth-brand">
             <OplLiquidGlassIcon size={36} className="auth-logo-img" />
             <div>
-              <h1 id="auth-heading" className="auth-title">One Person Lab / Remote</h1>
+              <h1 id="auth-heading" className="auth-title">One Person Lab / Link</h1>
               <p className="auth-subtitle">使用你的 OPL Cloud 账号登录（支持邮箱密码与通行密钥），跨设备继续你在 Mac、Linux、Windows、云端与 Android 平板上的工作</p>
             </div>
           </div>
