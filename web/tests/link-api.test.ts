@@ -423,6 +423,19 @@ test("LinkAPI reads desktop connection metadata over Noise invoke", async () => 
             serverHost: "desk.medopl.com",
             deskUrl: "https://desk.medopl.com",
             hasManagedPassword: true,
+            crossdesk: {
+              installed: true,
+              selfHosted: true,
+              managed: true,
+              running: true,
+              connected: true,
+              deviceId: "801122334",
+              serverHost: "desk.medopl.com",
+              serverPort: 443,
+              hasManagedPassword: true,
+              permissions: { screenRecording: true, accessibility: true },
+              ...(includeSecret ? { password: "Cd99Ab" } : {}),
+            },
             ...(includeSecret ? { password: "secret-pass" } : {}),
           },
         })),
@@ -438,10 +451,13 @@ test("LinkAPI reads desktop connection metadata over Noise invoke", async () => 
   assert.equal(redacted.available, true);
   assert.equal(redacted.deviceId, "123456789");
   assert.equal(redacted.password, undefined);
+  assert.equal(redacted.crossdesk?.deviceId, "801122334");
+  assert.equal(redacted.crossdesk?.password, undefined);
 
   const revealed = await api.readDesktopInfo({ includeSecret: true });
   assert.deepEqual(invoked[1], { method: "readDesktopInfo", payload: { includeSecret: true } });
   assert.equal(revealed.password, "secret-pass");
+  assert.equal(revealed.crossdesk?.password, "Cd99Ab");
 });
 
 test("LinkAPI triggers configureDesktop mutation with requestId and returns updated DesktopInfo", async () => {

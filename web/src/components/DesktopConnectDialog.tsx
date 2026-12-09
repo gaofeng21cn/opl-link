@@ -47,6 +47,7 @@ export function DesktopConnectDialog({
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const titleId = useId();
   const [showPassword, setShowPassword] = useState(false);
+  const [showCrossdeskPassword, setShowCrossdeskPassword] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [liveStatus, setLiveStatus] = useState("");
 
@@ -61,6 +62,7 @@ export function DesktopConnectDialog({
   useEffect(() => {
     if (!open) {
       setShowPassword(false);
+      setShowCrossdeskPassword(false);
       setCopiedKey(null);
       setLiveStatus("");
     }
@@ -166,6 +168,10 @@ export function DesktopConnectDialog({
     syncOnly: false,
   });
   const canLaunchRustDesk = Boolean(desktopSupported && info?.available && info.deviceId);
+  const hasCrossDeskDetails = Boolean(
+    info?.crossdesk?.installed || info?.crossdesk?.deviceId || info?.crossdesk?.managed,
+  );
+  const hasDesktopSurface = Boolean(hasCrossDeskDetails || canLaunchRustDesk);
   const hasMobileRustDeskSetup = Boolean(qrSvg || serverFields.host || serverFields.key || info?.configString);
   const needsAutoConfigure = Boolean(
     desktopSupported
@@ -176,6 +182,22 @@ export function DesktopConnectDialog({
   );
   const canResync = Boolean(canLaunchRustDesk && hostConnected && autoConfigureSupported && onAutoConfigure);
   const subtitle = hostLabel ? `${hostLabel} · CrossDesk 主引擎 + RustDesk` : "CrossDesk 主引擎 + RustDesk";
+  const crossdeskBadgeText = info?.crossdesk?.legacyPreserved
+    ? "已保留旧版 CrossDesk（未覆盖旧 ID）"
+    : info?.crossdesk?.managed
+      ? info.crossdesk.connected
+        ? "内置桌面宿主运行中"
+        : info.crossdesk.running
+          ? "内置桌面宿主连接中"
+          : "内置桌面宿主待启动"
+      : info?.crossdesk?.installed
+        ? (info.crossdesk.selfHosted ? "CrossDesk 已就绪" : "CrossDesk 待绑定")
+        : "CrossDesk 未安装";
+  const missingCrossdeskPermissions = Boolean(
+    info?.crossdesk?.managed
+    && info.crossdesk.permissions
+    && (info.crossdesk.permissions.screenRecording === false || info.crossdesk.permissions.accessibility === false),
+  );
 
   const handleOpenDeskBrowser = (syncOnly = false) => {
     if (onOpenDeskLaunch) {
@@ -318,7 +340,7 @@ export function DesktopConnectDialog({
               </button>
             </div>
           </>
-        ) : canLaunchRustDesk && info?.deviceId ? (
+        ) : hasDesktopSurface && info ? (
           <>
             {configureNotice && (
               <p className="desktop-note" role="status">{configureNotice}</p>
@@ -331,32 +353,65 @@ export function DesktopConnectDialog({
                     <code className="desktop-mono">
                       {info.crossdesk.serverHost || "desk.medopl.com"}
                     </code>
-                    <span className="badge">
-                      {info.crossdesk.installed ? (info.crossdesk.selfHosted ? "CrossDesk 已就绪" : "CrossDesk 待绑定") : "CrossDesk 未安装"}
-                    </span>
+                    <span className="badge">{crossdeskBadgeText}</span>
                   </div>
                 </div>
               )}
 
-              <div className="desktop-kv-row">
-                <span className="desktop-kv-label">RustDesk ID</span>
-                <div className="desktop-kv-main">
-                  <code className="desktop-mono">{info.deviceId}</code>
-                  <div className="desktop-kv-actions">
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-subtle"
-                      aria-label="复制 RustDesk ID"
-                      onClick={() => void copyField("id", info.deviceId!, "RustDesk ID")}
-                    >
-                      {copiedKey === "id" ? <IconCheck /> : <IconCopy />}
-                      <span>{copiedKey === "id" ? "已复制" : "复制"}</span>
-                    </button>
+              {info.crossdesk?.deviceId && renderCopyableRow("cd-id", "CrossDesk 设备 ID", info.crossdesk.deviceId)}
+
+              {info.crossdesk?.password && (
+                <div className="desktop-kv-row">
+                  <span className="desktop-kv-label">CrossDesk 连接码</span>
+                  <div className="desktop-kv-main">
+                    <code className="desktop-mono">
+                      {showCrossdeskPassword ? info.crossdesk.password : "•".repeat(Math.max(6, info.crossdesk.password.length))}
+                    </code>
+                    <div className="desktop-kv-actions">
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        aria-label={showCrossdeskPassword ? "隐藏 CrossDesk 连接码" : "显示 CrossDesk 连接码"}
+                        title={showCrossdeskPassword ? "隐藏 CrossDesk 连接码" : "显示 CrossDesk 连接码"}
+                        onClick={() => setShowCrossdeskPassword(v => !v)}
+                      >
+                        {showCrossdeskPassword ? <IconEyeOff /> : <IconEye />}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-subtle"
+                        aria-label="复制 CrossDesk 连接码"
+                        onClick={() => void copyField("cd-password", info.crossdesk!.password!, "CrossDesk 连接码")}
+                      >
+                        {copiedKey === "cd-password" ? <IconCheck /> : <IconCopy />}
+                        <span>{copiedKey === "cd-password" ? "已复制" : "复制"}</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
 
-              {info.password && (
+              {canLaunchRustDesk && info.deviceId && (
+                <div className="desktop-kv-row">
+                  <span className="desktop-kv-label">RustDesk ID</span>
+                  <div className="desktop-kv-main">
+                    <code className="desktop-mono">{info.deviceId}</code>
+                    <div className="desktop-kv-actions">
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-subtle"
+                        aria-label="复制 RustDesk ID"
+                        onClick={() => void copyField("id", info.deviceId!, "RustDesk ID")}
+                      >
+                        {copiedKey === "id" ? <IconCheck /> : <IconCopy />}
+                        <span>{copiedKey === "id" ? "已复制" : "复制"}</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {canLaunchRustDesk && info.password && (
                 <div className="desktop-kv-row">
                   <span className="desktop-kv-label">RustDesk 连接码</span>
                   <div className="desktop-kv-main">
@@ -400,6 +455,12 @@ export function DesktopConnectDialog({
               )}
             </div>
 
+            {missingCrossdeskPermissions && (
+              <p className="desktop-note" role="status">
+                提示：请在设备端系统设置「隐私与安全性」为 OPL Fleet Bridge 开启「屏幕录制」与「辅助功能」权限，以允许远端查看并控制画面。
+              </p>
+            )}
+
             {rustdeskSetupSection}
 
             {info.hasManagedPassword && info.passwordApplied === false && (
@@ -429,23 +490,25 @@ export function DesktopConnectDialog({
                 </button>
               ) : (
                 <>
-                  {info.password ? (
-                    <button
-                      type="button"
-                      className="btn btn-subtle"
-                      onClick={() => void handleLaunchRustDesk()}
-                    >
-                      <IconMonitor />
-                      <span>复制连接码并打开 RustDesk</span>
-                    </button>
-                  ) : (
-                    <a
-                      className="btn btn-subtle"
-                      href={`rustdesk://connection/new/${encodeURIComponent(info.deviceId)}`}
-                    >
-                      <IconMonitor />
-                      <span>打开 RustDesk</span>
-                    </a>
+                  {canLaunchRustDesk && info.deviceId && (
+                    info.password ? (
+                      <button
+                        type="button"
+                        className="btn btn-subtle"
+                        onClick={() => void handleLaunchRustDesk()}
+                      >
+                        <IconMonitor />
+                        <span>复制连接码并打开 RustDesk</span>
+                      </button>
+                    ) : (
+                      <a
+                        className="btn btn-subtle"
+                        href={`rustdesk://connection/new/${encodeURIComponent(info.deviceId)}`}
+                      >
+                        <IconMonitor />
+                        <span>打开 RustDesk</span>
+                      </a>
+                    )
                   )}
                   <button
                     type="button"
