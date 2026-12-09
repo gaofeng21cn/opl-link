@@ -33,6 +33,9 @@ export interface BrowserSessionOptions {
   directNegotiateTimeoutMs?: number;
   peerFactory?: BrowserRtcClientOptions["peerFactory"];
   deviceName?: string;
+  platform?: ClientDevice["platform"];
+  clientVersion?: string;
+  skipPagehideRevocation?: boolean;
 }
 
 export class BrowserSession {
@@ -264,6 +267,7 @@ export class BrowserSession {
 
   /** Register once for a page. A persisted page is suspended in the back/forward cache. */
   installPagehideRevocation(): () => void {
+    if (this.options.skipPagehideRevocation) return () => {};
     const listener = (event: PageTransitionEvent) => {
       if (event.persisted) return;
       for (const { credentials, api } of this.connections.values()) {
@@ -308,7 +312,10 @@ export class BrowserSession {
     const device: ClientDevice = {
       deviceId,
       name: this.deviceName,
-      role: "client", platform: "web", identityKey: base64url(x25519.getPublicKey(this.privateKey)), clientVersion: "0.1.0",
+      role: "client",
+      platform: this.options.platform ?? "web",
+      identityKey: base64url(x25519.getPublicKey(this.privateKey)),
+      clientVersion: this.options.clientVersion?.trim() || "0.1.0",
     };
     const credentials = await this.request<EnrollmentCredentials>("/api/enroll", { hostDeviceId, device });
     if (credentials.deviceId !== device.deviceId || credentials.hostDeviceId !== hostDeviceId ||

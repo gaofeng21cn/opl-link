@@ -66,6 +66,14 @@ public struct Endpoint: Codable, Equatable, Sendable {
     public func route(_ component: String) -> URL {
         url.appendingPathComponent("api/link").appendingPathComponent(component)
     }
+    public func validated(allowLoopbackHTTP: Bool? = nil) throws -> Endpoint {
+        #if DEBUG
+        let loopback = allowLoopbackHTTP ?? (ProcessInfo.processInfo.environment["OPL_LINK_ALLOW_LOOPBACK_HTTP"] == "1")
+        #else
+        let loopback = false
+        #endif
+        return try Endpoint(url.absoluteString, allowLoopbackHTTP: loopback)
+    }
     public var display: String { url.host ?? "设备" }
 }
 
@@ -234,6 +242,28 @@ public struct PushBindResult: Equatable, Sendable {
     }
 }
 
+public final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    public func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
+public extension Connection {
+    static func makeNoRedirectSession(_ delegate: URLSessionDelegate, timeout: TimeInterval = 30) -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.httpCookieAcceptPolicy = .never
+        config.timeoutIntervalForRequest = timeout
+        return URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+    }
+}
+
 public final class PushBindClient: Sendable {
     private let session: URLSession
     private let delegate: NoRedirectDelegate?
@@ -242,7 +272,7 @@ public final class PushBindClient: Sendable {
     public init() {
         let delegate = NoRedirectDelegate()
         self.delegate = delegate
-        self.session = LinkAPI.makeSession(delegate)
+        self.session = Connection.makeNoRedirectSession(delegate)
         self.ownsSession = true
     }
 

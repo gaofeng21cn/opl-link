@@ -127,13 +127,6 @@ actor RemoteAccountSession {
         }
         account = nil
     }
-    func iceServers(connectionID: String) async throws -> [RTCIceServer] {
-        let current = try await authorizedIdentity()
-        guard let token = current.credentials?.accessToken else { throw LinkError.disconnected }
-        let value = try await request("api/v1/turn/credentials", method: "GET", bearer: token, query: [URLQueryItem(name: "connection_id", value: connectionID)], timeout: 10)
-        guard case .array(let entries) = value["iceServers"], entries.count <= 32 else { throw LinkError.invalidResponse }
-        return try entries.map(RTCIceServer.init)
-    }
     private func request(_ path: String, method: String = "POST", body: JSONValue? = nil, bearer: String? = nil, query: [URLQueryItem] = [], timeout: Double = 30) async throws -> JSONValue {
         guard !closed else { throw LinkError.disconnected }
         try Task.checkCancellation()

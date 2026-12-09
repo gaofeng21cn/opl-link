@@ -1,0 +1,17 @@
+{
+  "schema": "opl.link.protocol_vectors.v1",
+  "noiseSuite": "Noise_IK_25519_ChaChaPoly_SHA256",
+  "prologueTemplate": "DSH-REMOTE\u0000v=1\u0000connection=<connectionId>\u0000host=<hostDeviceId>\u0000client=<clientDeviceId>",
+  "prologueVector": {
+    "connectionId": "conn-1234",
+    "hostDeviceId": "host-abcd",
+    "clientDeviceId": "client-efgh",
+    "expectedUtf8Hex": "4453482d52454d4f544500763d3100636f6e6e656374696f6e3d636f6e6e2d3132333400686f73743d686f73742d6162636400636c69656e743d636c69656e742d65666768"
+  },
+  "framing": {
+    "magic": "DSHF",
+    "rtcDataChannelLabel": "dsh-rpc",
+    "rtcMagic": "RTCH",
+    "noiseMaxFrameBytes": 65535
+  }
+}

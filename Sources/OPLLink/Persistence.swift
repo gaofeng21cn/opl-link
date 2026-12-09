@@ -56,7 +56,6 @@ struct LocalPreferences: Codable {
     var pins: Set<String> = []
     var drafts: [String: String] = [:]
     var uncertainOperations: Set<String>?
-    var transportUsage: TransportUsage?
     var gatewayLogoutPending: Bool?
     var pausedComputers: Set<String>?
     var hiddenGatewayHostKeys: Set<String>?

@@ -19,6 +19,7 @@ import {
   buildOplProductUrl, HostPlatformIcon, OplAppSwitcher, OplBrandLockup, OplLiquidGlassIcon, OplThemeToggle,
 } from "./components/OplBrandChrome.tsx";
 import { MarkdownView } from "./components/MarkdownView.tsx";
+import { createNativeSessionOptions, initNativeShell, isNativeShell, registerPush, subscribeNativeEvent } from "./native/bridge.ts";
 import { RemoteCockpit } from "./components/RemoteCockpit.tsx";
 import { RenameThreadDialog } from "./components/RenameThreadDialog.tsx";
 import { SignInView } from "./components/SignInView.tsx";
@@ -270,7 +271,9 @@ function pathBasename(raw: string | undefined): string {
 
 export default function App() {
   const sessionRef = useRef<BrowserSession | null>(null);
-  if (!sessionRef.current) sessionRef.current = new BrowserSession();
+  if (!sessionRef.current) {
+    sessionRef.current = new BrowserSession(isNativeShell() ? createNativeSessionOptions() : {});
+  }
   const session = sessionRef.current;
 
   const hostPopId = useId();
@@ -452,6 +455,17 @@ export default function App() {
   }, []);
 
   useEffect(() => session.installPagehideRevocation(), [session]);
+  useEffect(() => initNativeShell(), []);
+  useEffect(() => subscribeNativeEvent("composer:insert", payload => {
+    const text = typeof payload.text === "string" ? payload.text.trim() : "";
+    if (!text) return;
+    setDraftsByKey(prev => {
+      const current = prev[activeDraftKey] ?? "";
+      const separator = current && !current.endsWith("\n") ? "\n\n" : "";
+      return { ...prev, [activeDraftKey]: `${current}${separator}${text}` };
+    });
+    requestAnimationFrame(() => composerTextareaRef.current?.focus());
+  }), [activeDraftKey]);
 
   useEffect(() => {
     let active = true;
@@ -510,27 +524,31 @@ export default function App() {
     void session.fetchAccountSummary().then(sum => {
       if (active && sum) setAccountSummary(sum);
     });
+    void registerPush();
     void refreshHosts();
     const timer = setInterval(() => {
       if (typeof document === "undefined" || !document.hidden) {
         void refreshHosts();
       }
     }, 15_000);
-    const onVisibilityChange = () => {
-      if (
-        typeof document !== "undefined"
-        && !document.hidden
-        && Date.now() - lastHostRefreshAtRef.current >= 5_000
-      ) {
+    const onForegroundRefresh = () => {
+      if (Date.now() - lastHostRefreshAtRef.current >= 5_000) {
         void refreshHosts();
+      }
+    };
+    const onVisibilityChange = () => {
+      if (typeof document !== "undefined" && !document.hidden) {
+        onForegroundRefresh();
       }
     };
     if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", onVisibilityChange);
     }
+    const unsubForeground = subscribeNativeEvent("app:foreground", onForegroundRefresh);
     return () => {
       active = false;
       clearInterval(timer);
+      unsubForeground();
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", onVisibilityChange);
       }
@@ -1814,7 +1832,7 @@ export default function App() {
   }
 
   if (!accountEmail) {
-    return <SignInView session={session} />;
+    return <SignInView session={session} onSignedIn={email => setAccountEmail(email)} />;
   }
 
   const cockpitComposer = (

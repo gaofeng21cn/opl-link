@@ -133,22 +133,6 @@ final class RemoteAccountTests: XCTestCase {
         XCTAssertTrue(timeoutHosts.isEmpty)
     }
 
-    func testClosedRelayCannotCreateAWebSocketOnInvalidatedSession() async throws {
-        var initial = RemoteAccount()
-        initial.credentials = try RemoteCredentials(pair())
-        let target = try peer, store = CredentialMemory(initial)
-        let session = session()
-        let accounts = RemoteAccountSession(peer: target, store: store, session: session)
-        let relay = RelayTransport(peer: target, accounts: accounts, session: session)
-        await relay.close()
-        session.invalidateAndCancel()
-        do {
-            _ = try await relay.sessionEpoch()
-            XCTFail("A permanently closed transport must reject late work")
-        } catch {
-            XCTAssertEqual(error as? LinkError, .disconnected)
-        }
-    }
     func testIdentityMustPersistBeforeEnrollmentCanReachNetwork() async throws {
         let store = CredentialMemory(rejectSave: true)
         AccountURLProtocol.handler = { _ in XCTFail("A locked Keychain must prevent enrollment"); throw LinkError.invalidResponse }
@@ -208,22 +192,6 @@ final class RemoteAccountTests: XCTestCase {
         let accounts = RemoteAccountSession(peer: target, store: store, session: session())
         await accounts.removeGrantAfterLocalConfirmation()
         XCTAssertNil(store.snapshot)
-    }
-    func testIceUsesAuthorizedScopedUpstreamConnectionQuery() async throws {
-        var initial = RemoteAccount(); initial.credentials = try RemoteCredentials(pair())
-        let target = try peer, store = CredentialMemory(initial)
-        AccountURLProtocol.handler = { request in
-            XCTAssertEqual(request.httpMethod, "GET")
-            XCTAssertEqual(request.url?.path, "/api/v1/turn/credentials")
-            XCTAssertEqual(URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems, [URLQueryItem(name: "connection_id", value: "exact-connection-id")])
-            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer access-token-public-test-value")
-            XCTAssertEqual(request.value(forHTTPHeaderField: "X-OPL-Account"), target.accountScope)
-            XCTAssertEqual(request.timeoutInterval, 10)
-            return (200, .object(["iceServers": .array([.object(["urls": .string("stun:stun.cloudflare.com:3478")])])]))
-        }
-        let accounts = RemoteAccountSession(peer: target, store: store, session: session())
-        let servers = try await accounts.iceServers(connectionID: "exact-connection-id")
-        XCTAssertEqual(servers.first?.urls, ["stun:stun.cloudflare.com:3478"])
     }
 
     func testOidcPkceSignInAndFailOpenAccountSummary() async throws {

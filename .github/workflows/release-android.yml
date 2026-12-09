@@ -1,0 +1,118 @@
+name: OPL Link Android Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version without v prefix (e.g. 0.5.0-beta.1)
+        required: true
+        type: string
+      prerelease:
+        description: Publish as GitHub Pre-release
+        required: false
+        default: true
+        type: boolean
+      publish_release:
+        description: Create or update GitHub Release and upload APK assets
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: opl-link-android-release
+  cancel-in-progress: false
+
+jobs:
+  build-and-verify:
+    name: Build & Verify Base Release APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: node scripts/validate.mjs
+      - name: Build and sync web bundle
+        run: |
+          npm ci --prefix web --ignore-scripts
+          npm run check --prefix web
+          npm test --prefix web
+          npm run build --prefix web
+          node scripts/sync-web-bundle.mjs
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Set up Android SDK
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -d "$SDK_ROOT/platforms/android-35" ] || [ ! -d "$SDK_ROOT/build-tools/35.0.0" ]; then
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platforms;android-35" "build-tools;35.0.0"
+          fi
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+      - name: Run unit tests and build APKs
+        env:
+          KEYSTORE_B64: ${{ secrets.OPL_ANDROID_RELEASE_KEYSTORE_BASE64 }}
+          OPL_ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.OPL_ANDROID_RELEASE_KEY_ALIAS }}
+          OPL_ANDROID_RELEASE_STORE_PASSWORD: ${{ secrets.OPL_ANDROID_RELEASE_STORE_PASSWORD }}
+          OPL_ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.OPL_ANDROID_RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          (cd android && ./gradlew :app:testBaseDebugUnitTest :app:assembleBaseDebug)
+          python3 android/scripts/check-apk.py android/app/build/outputs/apk/base/debug/app-base-debug.apk
+          if [ -n "${KEYSTORE_B64:-}" ] && [ -n "${OPL_ANDROID_RELEASE_STORE_PASSWORD:-}" ]; then
+            keystore_path="$RUNNER_TEMP/opl-link-release.jks"
+            printf '%s' "$KEYSTORE_B64" | base64 --decode > "$keystore_path"
+            export OPL_ANDROID_RELEASE_KEYSTORE="$keystore_path"
+            export OPL_ANDROID_RELEASE_KEY_ALIAS="${OPL_ANDROID_RELEASE_KEY_ALIAS:-opl-link-android}"
+            (cd android && ./gradlew :app:assembleBaseRelease)
+            apk="android/app/build/outputs/apk/base/release/app-base-release.apk"
+            python3 android/scripts/check-apk.py --release-certificate 06656ff9f6f32d4e42670b3128391a8f6d5d350057ad816e049114b41923e814 "$apk"
+            (cd android/app/build/outputs/apk/base/release && sha256sum app-base-release.apk > ../../SHA256SUMS.txt)
+          else
+            echo "Release signing secrets not configured; skipping signed Release APK step."
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OPL-Link-Android-${{ inputs.version }}
+          path: |
+            android/app/build/outputs/apk/base/debug/app-base-debug.apk
+            android/app/build/outputs/apk/base/release/app-base-release.apk
+            android/app/build/outputs/apk/SHA256SUMS.txt
+          if-no-files-found: warn
+      - name: Publish GitHub Release (optional)
+        if: ${{ inputs.publish_release }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ inputs.version }}
+          IS_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          TAG="v${TAG#v}"
+          apk="android/app/build/outputs/apk/base/release/app-base-release.apk"
+          sums="android/app/build/outputs/apk/SHA256SUMS.txt"
+          [ -f "$apk" ] || { echo "Signed Release APK missing; configure signing secrets first." >&2; exit 1; }
+          flags=()
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            flags+=(--prerelease)
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$apk" "$sums" --clobber
+          else
+            gh release create "$TAG" "$apk" "$sums" \
+              --target "$GITHUB_SHA" \
+              --title "OPL Link ${TAG} (Unified Android)" \
+              --generate-notes \
+              "${flags[@]}"
+          fi

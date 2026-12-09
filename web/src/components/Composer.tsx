@@ -1,4 +1,5 @@
 import { useId, useRef, useState, type RefObject } from "react";
+import { getNativeCapabilities, openPhoneCapabilities } from "../native/bridge.ts";
 import type { HarnessDescriptor } from "../protocol/index.ts";
 import {
   describeHarnessModelBehavior, formatByteSize, formatEffortLabel, formatHarnessExecutionName, getDefaultModelChoice,
@@ -6,7 +7,7 @@ import {
 } from "../ui-helpers.ts";
 import {
   IconArrowUp, IconCheck, IconChevronDown, IconCpu, IconEye, IconFolder, IconPaperclip, IconRefresh,
-  IconSliders, IconStop, IconTerminal, IconX,
+  IconSliders, IconSparkles, IconStop, IconTerminal, IconX,
 } from "./Icons.tsx";
 
 export interface ProjectDirectoryOption {
@@ -482,6 +483,19 @@ export function Composer({
                 {attachments.length > 0 && <span className="tabular">({attachments.length})</span>}
               </button>
             </>
+          )}
+          {getNativeCapabilities().phoneCapabilities && (
+            <button
+              type="button"
+              className="tool-btn"
+              aria-label="手机能力"
+              title="读取日历、提醒、位置、照片或健康摘要作为本次上下文"
+              disabled={submitting || disabled}
+              onClick={() => void openPhoneCapabilities()}
+            >
+              <IconSparkles />
+              <span className="tool-attach-label">手机能力</span>
+            </button>
           )}
         </div>
 

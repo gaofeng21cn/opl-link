@@ -3606,3 +3606,34 @@ html[data-theme="dark"] .opl-brand-icon--dark {
   color: var(--ink);
   box-shadow: var(--shadow-sm);
 }
+
+/* Native shell safe areas (iOS WKWebView & Android edge-to-edge WebView) */
+html.opl-native-shell,
+html.opl-native-shell body,
+html.opl-native-shell #root {
+  height: 100dvh;
+  max-height: 100dvh;
+}
+html.opl-native-shell .app-shell {
+  height: 100dvh;
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+html.opl-native-shell .stage-header,
+html.opl-native-shell .public-nav-wrap {
+  padding-top: max(env(safe-area-inset-top, 0px), 6px);
+}
+html.opl-native-shell .sidebar-head {
+  padding-top: max(env(safe-area-inset-top, 0px), 10px);
+}
+html.opl-native-shell .composer-dock,
+html.opl-native-shell .sidebar-footer {
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), 10px);
+}
+html.opl-native-shell .auth-shell {
+  min-height: 100dvh;
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), 20px);
+}
+html.opl-native-shell .composer-kbd {
+  display: none;
+}

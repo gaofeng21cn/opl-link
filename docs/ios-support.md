@@ -4,7 +4,7 @@ OPL Link 是 OPL App / OPL Link Host 的原生 iOS 与 iPadOS 伴侣客户端。
 
 For installation, pairing, connectivity, file preview, or privacy questions, please open an issue at:
 
-https://github.com/gaofeng21cn/opl-link-ios/issues
+https://github.com/gaofeng21cn/opl-link/issues
 
 ## 常见问题排查（Troubleshooting）
 

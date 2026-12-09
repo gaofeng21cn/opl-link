@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { isNativeShell, startNativeOidcLogin } from "../native/bridge.ts";
 import type { BrowserSession } from "../protocol/index.ts";
 import { IconShieldLock } from "./Icons.tsx";
 import {
@@ -7,6 +8,7 @@ import {
 
 interface SignInViewProps {
   session: BrowserSession;
+  onSignedIn?: (email: string) => void;
 }
 
 export function formatOidcAuthError(code: string | null | undefined): string | null {
@@ -33,7 +35,7 @@ export function formatOidcAuthError(code: string | null | undefined): string | n
   return `登录失败（${normalized}）。`;
 }
 
-export function SignInView({ session }: SignInViewProps) {
+export function SignInView({ session, onSignedIn }: SignInViewProps) {
   const [redirecting, setRedirecting] = useState(false);
   const [errorCode, setErrorCode] = useState<string | null>(() => {
     if (typeof window === "undefined") return null;
@@ -55,10 +57,27 @@ export function SignInView({ session }: SignInViewProps) {
     }
   }, []);
 
-  const handleOidcSignIn = () => {
+  const handleOidcSignIn = async () => {
     setErrorCode(null);
     setError(null);
     setRedirecting(true);
+    if (isNativeShell()) {
+      try {
+        const result = await startNativeOidcLogin();
+        if (result.status === "signed_in") {
+          onSignedIn?.(result.email);
+          return;
+        }
+        setErrorCode(result.code);
+        setError(formatOidcAuthError(result.code));
+      } catch (err) {
+        const message = err instanceof Error && err.message ? err.message : "OPL Cloud 登录失败，请重试。";
+        setError(message);
+      } finally {
+        setRedirecting(false);
+      }
+      return;
+    }
     const returnTo = typeof window !== "undefined"
       ? window.location.pathname + window.location.hash
       : "/";
@@ -100,7 +119,7 @@ export function SignInView({ session }: SignInViewProps) {
               type="button"
               className="btn btn-primary"
               disabled={redirecting}
-              onClick={handleOidcSignIn}
+              onClick={() => void handleOidcSignIn()}
             >
               {redirecting ? "正在跳转 OPL Cloud…" : "使用 OPL Cloud 登录"}
             </button>

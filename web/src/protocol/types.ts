@@ -18,7 +18,7 @@ export interface ClientDevice {
   identityKey: string;
   name: string;
   role: "client";
-  platform: "web";
+  platform: "web" | "ios" | "android";
   clientVersion: string;
 }
 export interface EnrollmentCredentials {

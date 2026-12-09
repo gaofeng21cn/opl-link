@@ -7,9 +7,6 @@ options:
 packages:
   LinkCore:
     path: .
-  MarkdownUI:
-    url: https://github.com/gonzalezreal/swift-markdown-ui.git
-    exactVersion: 2.4.1
 settings:
   base:
     SWIFT_VERSION: "5.0"
@@ -22,14 +19,17 @@ targets:
     platform: iOS
     sources:
       - Sources/OPLLink
-      - Resources
+      - Resources/Assets.xcassets
+      - Resources/PrivacyInfo.xcprivacy
+      - path: Resources/ThirdPartyLicenses
+        type: folder
+      - path: Resources/WebApp
+        type: folder
     dependencies:
       - target: OPLLinkNotificationExtension
         embed: true
       - package: LinkCore
         product: LinkCore
-      - package: MarkdownUI
-        product: MarkdownUI
     info:
       path: Sources/OPLLink/Info.plist
       properties:
@@ -80,7 +80,9 @@ targets:
     type: bundle.unit-test
     platform: iOS
     sources:
-      - path: Tests/LinkCoreTests/RemoteLiveTests.swift
+      - path: Tests/LinkCoreTests
+        excludes:
+          - Fixtures
     dependencies:
       - package: LinkCore
         product: LinkCore

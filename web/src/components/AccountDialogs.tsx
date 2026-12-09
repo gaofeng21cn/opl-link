@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { checkAppUpdate, getNativeCapabilities, getNativeInfo } from "../native/bridge.ts";
 import type { AccountSummary } from "../protocol/index.ts";
 import { formatByteSize } from "../ui-helpers.ts";
-import { IconCheck, IconCopy, IconGlobe, IconKey, IconLogOut, IconShieldLock, IconSliders, IconX } from "./Icons.tsx";
+import { IconCheck, IconCopy, IconGlobe, IconKey, IconLogOut, IconRefresh, IconShieldLock, IconSliders, IconX } from "./Icons.tsx";
 import {
   buildOplProductUrl, readOplThemePreference, setOplThemePreference, type OplThemePreference,
 } from "./OplBrandChrome.tsx";
@@ -180,6 +181,10 @@ export function LinkSettingsDialog({
   const titleId = useId();
   const [themePref, setThemePref] = useState<OplThemePreference>(() => readOplThemePreference());
   const [copied, setCopied] = useState(false);
+  const [updateChecking, setUpdateChecking] = useState(false);
+  const [updateMessage, setUpdateMessage] = useState<string | null>(null);
+  const nativeInfo = getNativeInfo();
+  const nativeCaps = getNativeCapabilities();
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -188,6 +193,7 @@ export function LinkSettingsDialog({
     if (open && !dialog.open) {
       setThemePref(readOplThemePreference());
       setCopied(false);
+      setUpdateMessage(null);
       dialog.showModal();
     } else if (!open && dialog.open) {
       dialog.close();
@@ -199,10 +205,23 @@ export function LinkSettingsDialog({
     setThemePref(next);
   };
 
+  const handleCheckUpdate = async () => {
+    setUpdateChecking(true);
+    setUpdateMessage(null);
+    try {
+      const res = await checkAppUpdate();
+      setUpdateMessage(res.message || "当前已是最新版本。");
+    } catch (err) {
+      setUpdateMessage(err instanceof Error && err.message ? err.message : "检查更新失败，请稍后重试。");
+    } finally {
+      setUpdateChecking(false);
+    }
+  };
+
   const copyDiagnostics = async () => {
     const payload = JSON.stringify({
-      client: "OPL Link Web",
-      version: "0.1.0",
+      client: nativeInfo ? `OPL Link (${nativeInfo.platform.toUpperCase()})` : "OPL Link Web",
+      version: nativeInfo?.version || "0.1.0",
       account: email,
       relayOrigin: relayOrigin || buildOplProductUrl("link"),
       activeHost: activeHostLabel || null,
@@ -231,7 +250,9 @@ export function LinkSettingsDialog({
       <div className="dialog-head">
         <div>
           <h1 id={titleId} className="dialog-title">设置与诊断</h1>
-          <div className="dialog-subtitle">OPL Link Web 偏好与连接信息</div>
+          <div className="dialog-subtitle">
+            {nativeInfo ? `OPL Link (${nativeInfo.platform.toUpperCase()}) ${nativeInfo.version} 偏好与连接信息` : "OPL Link Web 偏好与连接信息"}
+          </div>
         </div>
         <form method="dialog">
           <button type="submit" className="icon-btn" aria-label="关闭">
@@ -287,7 +308,19 @@ export function LinkSettingsDialog({
           <button type="button" className="btn btn-sm btn-ghost" onClick={onResetRelayUsage}>
             清零中转流量统计
           </button>
+          {nativeCaps.appUpdate && (
+            <button
+              type="button"
+              className="btn btn-sm btn-subtle"
+              disabled={updateChecking}
+              onClick={() => void handleCheckUpdate()}
+            >
+              <IconRefresh />
+              <span>{updateChecking ? "正在检查更新…" : "检查应用更新"}</span>
+            </button>
+          )}
         </div>
+        {updateMessage && <p className="desktop-note" role="status">{updateMessage}</p>}
       </div>
 
       <form method="dialog" className="dialog-foot">

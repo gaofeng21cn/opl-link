@@ -50,4 +50,4 @@ OPL Link **does not** track you across apps or websites, **does not** display ad
 
 For privacy questions, security reports, or support requests, please open an issue at:
 
-https://github.com/gaofeng21cn/opl-link-ios/issues
+https://github.com/gaofeng21cn/opl-link/issues

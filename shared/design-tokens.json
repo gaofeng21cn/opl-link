@@ -1,0 +1,21 @@
+{
+  "schema": "opl.link.design_tokens.v1",
+  "brand": {
+    "accentLight": "#0369A1",
+    "accentDark": "#38BDF8",
+    "logoRotationDeg": -42,
+    "appIconLight": "/opl-app-icon.webp",
+    "appIconDark": "/opl-app-icon-dark.webp"
+  },
+  "surfaces": {
+    "lightBg": "#F6F7F9",
+    "darkBg": "#0C0D10"
+  },
+  "ecosystemOrigins": {
+    "cloud": "https://cloud.medopl.com",
+    "gateway": "https://gateway.medopl.com",
+    "link": "https://link.medopl.com",
+    "status": "https://status.medopl.com",
+    "desk": "https://desk.medopl.com"
+  }
+}
