@@ -1109,8 +1109,8 @@ struct SettingsSheet: View {
                     else if model.gatewayProfile == nil { Button("查看演示") { model.loadDemo(); dismiss() } }
                 }
                 Section {
-                    Link("隐私政策", destination: URL(string: "https://github.com/gaofeng21cn/opl-link/blob/main/docs/privacy-policy.md")!)
-                    Link("技术支持与反馈", destination: URL(string: "https://github.com/gaofeng21cn/opl-link/blob/main/docs/ios-support.md")!)
+                    Link("隐私政策", destination: URL(string: "https://github.com/gaofeng21cn/opl-link-ios/blob/main/docs/privacy-policy.md")!)
+                    Link("技术支持与反馈", destination: URL(string: "https://github.com/gaofeng21cn/opl-link-ios/blob/main/docs/ios-support.md")!)
                     LabeledContent("OPL Link", value: "2.0 · 通用原生伴侣")
                 }
             }

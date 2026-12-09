@@ -4,7 +4,7 @@
 
 | 仓库 | 对外产品名 | 核心交付面 | 部署与分发渠道 |
 | --- | --- | --- | --- |
-| **`gaofeng21cn/opl-link`（本仓）** | **OPL Link** | 原生 iOS / iPadOS 客户端（`OPLLink` + `LinkCore`）、无状态浏览器工作台（`web/`）及单容器 Relay + coturn 中继服务（`service/`） | iOS TestFlight / Xcode 构建；香港 `opl-hub-hk` 容器化托管 `remote.medopl.com` 与 `link.medopl.com`（`ghcr.io/gaofeng21cn/opl-link-service`） |
+| **`gaofeng21cn/opl-link-ios`（本仓）** | **OPL Link** | 原生 iOS / iPadOS 客户端（`OPLLink` + `LinkCore`）、无状态浏览器工作台（`web/`）及单容器 Relay + coturn 中继服务（`service/`） | iOS TestFlight / Xcode 构建；香港 `opl-hub-hk` 容器化托管 `remote.medopl.com` 与 `link.medopl.com`（`ghcr.io/gaofeng21cn/opl-link-service`） |
 | **`gaofeng21cn/opl-fleet-link`** | **OPL Fleet Link** | 电脑端多 Harness 守护进程（`host/`，`opl-link-host`）与 macOS 原生菜单栏伴侣（`OPLFleetLinkMenuBar`，接入 `OPLFleetBridgeKit` 选主） | 签名公证通用 `OPL-Fleet-Link.dmg`、Homebrew Cask `opl-fleet-link` 及 Linux Node.js 24+ CLI |
 | **`gaofeng21cn/opl-link-android`** | **OPL Link** | 原生 Android 客户端（`base`）与可选内置本机节点（`localHost`） | 独立按需迭代，对齐跨端 Wire v2 契约 |
 
