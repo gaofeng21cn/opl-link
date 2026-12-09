@@ -2021,6 +2021,22 @@ html[data-theme="dark"] .opl-brand-icon--dark {
   justify-content: space-between;
   gap: var(--sp-3);
 }
+.global-update-strip {
+  flex-shrink: 0;
+  padding: 6px var(--sp-5);
+  border-bottom: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
+.global-update-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
 .global-approval-text {
   display: flex;
   align-items: center;
@@ -3474,7 +3490,8 @@ html[data-theme="dark"] .opl-brand-icon--dark {
   .stage-header-right {
     gap: 4px;
   }
-  .global-approval-strip {
+  .global-approval-strip,
+  .global-update-strip {
     padding: 6px var(--sp-3);
   }
   .sidebar {

@@ -132,4 +132,8 @@ test("maps BrowserSession fetchImplementation, relayFetchImplementation and WebS
 
   ws.close(1000, "done");
   assert.equal(ws.readyState, 3);
+
+  await checkAppUpdate({ install: false });
+  const silentUpdateCall = calls.find(c => c.method === "checkAppUpdate");
+  assert.deepEqual(silentUpdateCall?.params, { install: false });
 });

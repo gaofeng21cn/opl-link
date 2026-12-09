@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { checkAppUpdate, getNativeCapabilities, getNativeInfo } from "../native/bridge.ts";
 import type { AccountSummary } from "../protocol/index.ts";
 import { formatByteSize } from "../ui-helpers.ts";
+import { getWebBuildId, OPL_LINK_VERSION } from "../version.ts";
 import { IconCheck, IconCopy, IconGlobe, IconKey, IconLogOut, IconRefresh, IconShieldLock, IconSliders, IconX } from "./Icons.tsx";
 import {
   buildOplProductUrl, readOplThemePreference, setOplThemePreference, type OplThemePreference,
@@ -221,7 +222,8 @@ export function LinkSettingsDialog({
   const copyDiagnostics = async () => {
     const payload = JSON.stringify({
       client: nativeInfo ? `OPL Link (${nativeInfo.platform.toUpperCase()})` : "OPL Link Web",
-      version: nativeInfo?.version || "0.1.0",
+      version: nativeInfo?.version || OPL_LINK_VERSION,
+      buildId: nativeInfo ? undefined : getWebBuildId(),
       account: email,
       relayOrigin: relayOrigin || buildOplProductUrl("link"),
       activeHost: activeHostLabel || null,
@@ -251,7 +253,7 @@ export function LinkSettingsDialog({
         <div>
           <h1 id={titleId} className="dialog-title">设置与诊断</h1>
           <div className="dialog-subtitle">
-            {nativeInfo ? `OPL Link (${nativeInfo.platform.toUpperCase()}) ${nativeInfo.version} 偏好与连接信息` : "OPL Link Web 偏好与连接信息"}
+            {nativeInfo ? `OPL Link (${nativeInfo.platform.toUpperCase()}) ${nativeInfo.version} 偏好与连接信息` : `OPL Link Web ${OPL_LINK_VERSION} 偏好与连接信息`}
           </div>
         </div>
         <form method="dialog">

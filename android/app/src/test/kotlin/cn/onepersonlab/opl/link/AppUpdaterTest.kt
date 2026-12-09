@@ -25,11 +25,16 @@ class AppUpdaterTest {
 
     @Test
     fun semVerComparesStableAndBetaTagsCorrectly() {
+        val legacyBeta = SemVer.parse("v0.4.0-beta.5")!!
         val beta1 = SemVer.parse("v0.5.0-beta.1")!!
         val beta2 = SemVer.parse("v0.5.0-beta.2")!!
         val stable = SemVer.parse("v0.5.0")!!
+        val unified210 = SemVer.parse("v2.1.0")!!
+        assertTrue(beta1 > legacyBeta)
         assertTrue(beta2 > beta1)
         assertTrue(stable > beta2)
+        assertTrue(unified210 > stable)
+        assertTrue(unified210 > beta2)
     }
 
     @Test

@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Release version without v prefix (e.g. 0.5.0-beta.1)
+        description: Release version without v prefix (e.g. 2.1.0)
         required: true
         type: string
       prerelease:
         description: Publish as GitHub Pre-release
         required: false
-        default: true
+        default: false
         type: boolean
       publish_release:
         description: Create or update GitHub Release and upload APK assets
@@ -40,6 +40,16 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: node scripts/validate.mjs
+      - name: Verify input version matches unified repository version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          repo_ver="$(node -p "require('./package.json').version")"
+          clean_in="${INPUT_VERSION#v}"
+          if [ "$clean_in" != "$repo_ver" ]; then
+            echo "Input version ($clean_in) does not match unified package.json version ($repo_ver)." >&2
+            exit 1
+          fi
       - name: Build and sync web bundle
         run: |
           npm ci --prefix web --ignore-scripts
@@ -123,17 +133,22 @@ jobs:
             --dmg-name app-base-release.apk \
             --output "$notes" \
             --receipt-output "$receipt"
-          flags=()
+          create_flags=()
+          edit_flags=()
           if [ "$IS_PRERELEASE" = "true" ]; then
-            flags+=(--prerelease)
+            create_flags+=(--prerelease)
+            edit_flags+=(--prerelease)
+          else
+            create_flags+=(--latest)
+            edit_flags+=(--prerelease=false --latest)
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$apk" "$sums" --clobber
-            gh release edit "$TAG" --title "OPL Link ${TAG}" --notes-file "$notes"
+            gh release edit "$TAG" --title "OPL Link ${TAG}" --notes-file "$notes" "${edit_flags[@]}"
           else
             gh release create "$TAG" "$apk" "$sums" \
               --target "$GITHUB_SHA" \
               --title "OPL Link ${TAG}" \
               --notes-file "$notes" \
-              "${flags[@]}"
+              "${create_flags[@]}"
           fi

@@ -1,4 +1,5 @@
 import { x25519 } from "@noble/curves/ed25519";
+import { OPL_LINK_VERSION } from "../version.ts";
 import { base64url, randomBytes, unbase64url, utf8 } from "./encoding.ts";
 import { LinkAPI } from "./link-api.ts";
 import { RelayTransport, type RelayTransportOptions, type TransportStats } from "./relay-transport.ts";
@@ -315,7 +316,7 @@ export class BrowserSession {
       role: "client",
       platform: this.options.platform ?? "web",
       identityKey: base64url(x25519.getPublicKey(this.privateKey)),
-      clientVersion: this.options.clientVersion?.trim() || "0.1.0",
+      clientVersion: this.options.clientVersion?.trim() || OPL_LINK_VERSION,
     };
     const credentials = await this.request<EnrollmentCredentials>("/api/enroll", { hostDeviceId, device });
     if (credentials.deviceId !== device.deviceId || credentials.hostDeviceId !== hostDeviceId ||

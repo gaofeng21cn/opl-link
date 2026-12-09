@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { isNativeShell, startNativeOidcLogin } from "../native/bridge.ts";
 import type { BrowserSession } from "../protocol/index.ts";
 import { IconShieldLock } from "./Icons.tsx";
@@ -8,6 +8,7 @@ import {
 
 interface SignInViewProps {
   session: BrowserSession;
+  updateNoticeSlot?: ReactNode;
   onSignedIn?: (email: string) => void;
   onEnterDemo?: () => void;
 }
@@ -36,7 +37,7 @@ export function formatOidcAuthError(code: string | null | undefined): string | n
   return `登录失败（${normalized}）。`;
 }
 
-export function SignInView({ session, onSignedIn, onEnterDemo }: SignInViewProps) {
+export function SignInView({ session, updateNoticeSlot, onSignedIn, onEnterDemo }: SignInViewProps) {
   const [redirecting, setRedirecting] = useState(false);
   const [errorCode, setErrorCode] = useState<string | null>(() => {
     if (typeof window === "undefined") return null;
@@ -98,6 +99,7 @@ export function SignInView({ session, onSignedIn, onEnterDemo }: SignInViewProps
           </div>
         </nav>
       </header>
+      {updateNoticeSlot}
       <main className="auth-shell">
         <section className="auth-card" aria-labelledby="auth-heading">
           <div className="auth-brand">

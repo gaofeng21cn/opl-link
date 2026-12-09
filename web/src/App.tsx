@@ -25,7 +25,9 @@ import { createDemoLinkAPI, DEMO_ACCOUNT_EMAIL, DEMO_ACCOUNT_HOSTS, DEMO_ACCOUNT
 import { RemoteCockpit } from "./components/RemoteCockpit.tsx";
 import { RenameThreadDialog } from "./components/RenameThreadDialog.tsx";
 import { SignInView } from "./components/SignInView.tsx";
+import { UpdateNoticeStrip } from "./components/UpdateNoticeStrip.tsx";
 import { WorkspaceInspector, type InspectorTabKey } from "./components/WorkspaceInspector.tsx";
+import { useAutoUpdateNotice } from "./update-monitor.ts";
 import {
   applyStreamingDraftToSnapshot, buildCockpitSummary, canArchiveThread, canForkLockedThread, canRenameThread,
   captureGroupLayoutSnapshot, createThreadOrderState, dedupeThreads, describePendingRequest, describeProcessItem,
@@ -326,6 +328,7 @@ export default function App() {
 
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [demoMode, setDemoMode] = useState(false);
+  const updateMonitor = useAutoUpdateNotice({ disabled: demoMode });
   const [accountEmail, setAccountEmail] = useState<string | null>(null);
   const [accountSummary, setAccountSummary] = useState<AccountSummary | null>(null);
   const [accountDialogOpen, setAccountDialogOpen] = useState(false);
@@ -2055,10 +2058,21 @@ export default function App() {
     );
   }
 
+  const updateNoticeNode = (
+    <UpdateNoticeStrip
+      notice={updateMonitor.notice}
+      applying={updateMonitor.applying}
+      feedback={updateMonitor.feedback}
+      onApply={() => void updateMonitor.apply()}
+      onDismiss={updateMonitor.dismiss}
+    />
+  );
+
   if (!accountEmail) {
     return (
       <SignInView
         session={session}
+        updateNoticeSlot={updateNoticeNode}
         onSignedIn={email => setAccountEmail(email)}
         onEnterDemo={() => {
           setDemoMode(true);
@@ -2854,6 +2868,8 @@ export default function App() {
             <OplThemeToggle className="stage-header-theme-toggle" />
           </div>
         </header>
+
+        {updateNoticeNode}
 
         {demoMode && (
           <div className="global-approval-strip demo-mode-strip" role="region" aria-label="离线演示模式">

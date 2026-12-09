@@ -1,0 +1,119 @@
+name: Deploy OPL Link Web
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - package.json
+      - 'web/**'
+      - 'shared/**'
+      - .github/workflows/deploy-web.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: node scripts/validate.mjs
+      - run: npm ci --prefix web --ignore-scripts
+      - run: npm run check --prefix web
+      - run: npm test --prefix web
+      - run: npm run build --prefix web
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    concurrency:
+      group: opl-link-web-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: docker/setup-buildx-action@v3
+      - name: Build production image
+        shell: bash
+        run: |
+          APP_VERSION="$(node -p 'require("./package.json").version')"
+          OPL_BUILD_ID="${APP_VERSION}+${GITHUB_SHA::12}"
+          TRANSFER_IMAGE="opl-link-web:deploy-${GITHUB_SHA::12}"
+          docker buildx build --platform linux/amd64 --load \
+            --build-arg "OPL_BUILD_ID=$OPL_BUILD_ID" \
+            --tag opl-link-web:prod --tag "$TRANSFER_IMAGE" web
+          printf '%s\n' "APP_VERSION=$APP_VERSION" "OPL_BUILD_ID=$OPL_BUILD_ID" \
+            "TRANSFER_IMAGE=$TRANSFER_IMAGE" >> "$GITHUB_ENV"
+      - name: Deploy on opl-hub-hk and roll back on local check failure
+        shell: bash
+        env:
+          OPL_HUB_HK_HOST: ${{ secrets.OPL_HUB_HK_HOST }}
+          OPL_HUB_HK_SSH_KEY: ${{ secrets.OPL_HUB_HK_SSH_KEY }}
+          OPL_HUB_HK_KNOWN_HOSTS: ${{ secrets.OPL_HUB_HK_KNOWN_HOSTS }}
+        run: |
+          git fetch --no-tags --depth=1 origin main
+          if ! git diff --quiet HEAD FETCH_HEAD -- package.json web/ shared/ .github/workflows/deploy-web.yml; then
+            echo "::error::A newer main revision changed deployment inputs."
+            exit 1
+          fi
+
+          : "${OPL_HUB_HK_HOST:?Missing deployment host}"
+          : "${OPL_HUB_HK_SSH_KEY:?Missing deployment key}"
+          : "${OPL_HUB_HK_KNOWN_HOSTS:?Missing deployment host public key}"
+          umask 077
+          ssh_dir="$(mktemp -d "$RUNNER_TEMP/opl-link-ssh.XXXXXX")"
+          trap 'rm -rf -- "$ssh_dir"' EXIT
+          printf '%s\n' "$OPL_HUB_HK_SSH_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$OPL_HUB_HK_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+
+          # The host's restricted key invokes /opt/opl-hub/deploy-opl-link-web.
+          # It saves the running image as :rollback before recreating the Compose service.
+          docker image save "$TRANSFER_IMAGE" | gzip -1 | \
+            ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+              -o "UserKnownHostsFile=$ssh_dir/known_hosts" -o GlobalKnownHostsFile=/dev/null \
+              -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 \
+              -i "$ssh_dir/key" "ubuntu@$OPL_HUB_HK_HOST" "deploy $APP_VERSION $OPL_BUILD_ID"
+      - name: Verify public readiness and build version
+        run: |
+          node --input-type=module <<'JS'
+          import { setTimeout as delay } from 'node:timers/promises';
+
+          const origin = 'https://link.medopl.com';
+          async function read(path) {
+            const response = await fetch(origin + path, {
+              cache: 'no-store',
+              redirect: 'error',
+              signal: AbortSignal.timeout(5000),
+            });
+            if (!response.ok) throw new Error(`${path} returned HTTP ${response.status}`);
+            return response.json();
+          }
+
+          for (let attempt = 1; ; attempt++) {
+            try {
+              const [ready, release] = await Promise.all([read('/readyz'), read('/api/version')]);
+              if (ready.status !== 'ok') throw new Error('Public readiness check failed');
+              if (release.version !== process.env.APP_VERSION || release.buildId !== process.env.OPL_BUILD_ID) {
+                throw new Error('Public version or build ID does not match the deployed image');
+              }
+              console.log(`Verified public version ${release.version} and build ${release.buildId}`);
+              break;
+            } catch (error) {
+              if (attempt === 12) throw error;
+              await delay(5000);
+            }
+          }
+          JS

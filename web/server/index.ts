@@ -11,6 +11,14 @@ import { SessionCookies, sessionSecret } from "./session-cookie.js";
 
 const BODY_LIMIT = 16 * 1024;
 const STATIC_ROOT = fileURLToPath(new URL("../client/", import.meta.url));
+const WEB_PACKAGE_VERSION = (() => {
+  try {
+    const raw = JSON.parse(readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8")) as { version?: unknown };
+    return typeof raw.version === "string" && raw.version.trim() ? raw.version.trim() : "2.1.0";
+  } catch {
+    return "2.1.0";
+  }
+})();
 const DEVICE_ID = /^[0-9A-Za-z-]{1,36}$/;
 const { privateKey: x25519CheckKey } = generateKeyPairSync("x25519");
 const X25519_SPKI = Buffer.from("302a300506032b656e032100", "hex");
@@ -52,6 +60,8 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
     : publicOrigin
       ? publicOrigin + "/api/auth/oidc/callback"
       : undefined;
+  const version = env.OPL_APP_VERSION?.trim() || WEB_PACKAGE_VERSION;
+  const buildId = env.OPL_BUILD_ID?.trim() || version;
   return {
     port,
     production,
@@ -62,6 +72,8 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
     oidcClientId,
     oidcClientSecret: rawOidcSecret || "test-oidc-client-secret",
     oidcRedirectUri,
+    version,
+    buildId,
     secret: sessionSecret(env.OPL_WEB_SESSION_SECRET, production),
   };
 }
@@ -124,6 +136,10 @@ export function createWebServer(config = readConfig(), options: { staticRoot?: s
 
   async function handleAPI(req: IncomingMessage, res: ServerResponse, path: string, url: URL, secure: boolean) {
     switch (req.method + " " + path) {
+      case "GET /api/version": {
+        res.setHeader("Cache-Control", "no-store");
+        return json(res, 200, { version: config.version, buildId: config.buildId });
+      }
       case "GET /api/auth/oidc/login": {
         const redirectUri = config.oidcRedirectUri ?? resolveCallbackUri(req, config.publicOrigin, secure);
         const { authorizeUrl, tx } = gateway.startOidcLogin(redirectUri, url.searchParams.get("return_to"));

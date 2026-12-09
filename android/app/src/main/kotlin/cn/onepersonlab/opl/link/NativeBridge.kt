@@ -158,8 +158,27 @@ internal class NativeBridge(
                 JSONObject().put("ok", true)
             }
             "checkAppUpdate" -> {
-                val (status, message) = appUpdater.checkAndInstallLatest()
-                JSONObject().put("supported", true).put("status", status).put("message", message)
+                val install = params.optBoolean("install", true)
+                if (!install) {
+                    val candidate = appUpdater.peekLatestUpdate()
+                    if (candidate != null) {
+                        JSONObject()
+                            .put("supported", true)
+                            .put("status", "update_available")
+                            .put("latestVersion", candidate.version)
+                            .put("tag", candidate.tag)
+                            .put("message", "发现新版本 v${candidate.version}（${candidate.sourceLabel}）")
+                    } else {
+                        JSONObject()
+                            .put("supported", true)
+                            .put("status", "up_to_date")
+                            .put("latestVersion", BuildConfig.VERSION_NAME)
+                            .put("message", "当前已是最新版本（${BuildConfig.VERSION_NAME}）。")
+                    }
+                } else {
+                    val (status, message) = appUpdater.checkAndInstallLatest()
+                    JSONObject().put("supported", true).put("status", status).put("message", message)
+                }
             }
             "shareFile" -> {
                 val base64 = params.optString("base64", "")

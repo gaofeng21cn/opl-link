@@ -338,8 +338,20 @@ test("BFF serves /api/account/summary, fails open when Cloud summary is unavaila
     OPL_CLOUD_ORIGIN: "https://cloud.medopl.com",
     OPL_OIDC_CLIENT_SECRET: "prod-secret-fixture",
     OPL_WEB_SESSION_SECRET: randomBytes(32).toString("hex"),
+    OPL_APP_VERSION: "2.1.0",
+    OPL_BUILD_ID: "2.1.0+testsha12345",
   });
   assert.equal(unifiedConfig.publicOrigin, "https://link.medopl.com");
   assert.equal(unifiedConfig.relayOrigin, "https://link.medopl.com");
   assert.equal(unifiedConfig.oidcRedirectUri, "https://link.medopl.com/api/auth/oidc/callback");
+  assert.equal(unifiedConfig.version, "2.1.0");
+  assert.equal(unifiedConfig.buildId, "2.1.0+testsha12345");
+
+  const versionRes = await full.request("/api/version");
+  assert.equal(versionRes.status, 200);
+  assert.equal(versionRes.headers.get("cache-control"), "no-store");
+  const versionBody = await versionRes.json();
+  assert.equal(versionBody.version, "2.1.0");
+  assert.equal(typeof versionBody.buildId, "string");
+  assert.ok(versionBody.buildId.length > 0);
 });

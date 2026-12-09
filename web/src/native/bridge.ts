@@ -1,6 +1,7 @@
 import type { RelayTransportOptions } from "../protocol/relay-transport.ts";
 import type { BrowserSessionOptions } from "../protocol/session.ts";
 import type { ClientDevice } from "../protocol/types.ts";
+import { OPL_LINK_VERSION } from "../version.ts";
 
 export interface NativeCapabilities {
   phoneCapabilities?: boolean;
@@ -60,7 +61,7 @@ export function getNativeInfo(): NativeShellInfo | null {
   if (platform !== "ios" && platform !== "android") return null;
   return {
     platform,
-    version: typeof version === "string" && version.trim() ? version.trim() : "0.1.0",
+    version: typeof version === "string" && version.trim() ? version.trim() : OPL_LINK_VERSION,
     deviceName: typeof deviceName === "string" && deviceName.trim()
       ? deviceName.trim()
       : platform === "ios" ? "OPL Link iOS" : "OPL Link Android",
@@ -348,9 +349,17 @@ export async function triggerHaptic(kind: "light" | "medium" | "success" | "warn
   await invokeNative("haptic", { kind }).catch(() => {});
 }
 
-export async function checkAppUpdate(): Promise<{ supported: boolean; status: string; message: string }> {
+export interface AppUpdateCheckResult {
+  supported: boolean;
+  status: string;
+  message: string;
+  latestVersion?: string;
+  tag?: string;
+}
+
+export async function checkAppUpdate(options?: { install?: boolean }): Promise<AppUpdateCheckResult> {
   if (!isNativeShell()) return { supported: false, status: "unsupported", message: "" };
-  return invokeNative("checkAppUpdate");
+  return invokeNative("checkAppUpdate", options);
 }
 
 export async function openPhoneCapabilities(): Promise<void> {

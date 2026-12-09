@@ -66,7 +66,7 @@ final class NativeBridge: NSObject, WKScriptMessageHandler, ASWebAuthenticationP
     }
 
     var shellInfo: [String: Any] {
-        let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.5.0"
+        let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "2.1.0"
         return [
             "platform": "ios",
             "version": version,

@@ -84,6 +84,10 @@ internal class AppUpdater(
         }
         .build()
 
+    fun peekLatestUpdate(includePrereleases: Boolean = true): AppReleaseCandidate? {
+        return findLatestCandidate(includePrereleases)
+    }
+
     fun checkAndInstallLatest(includePrereleases: Boolean = true): Pair<String, String> {
         val candidate = findLatestCandidate(includePrereleases)
             ?: return "up_to_date" to "当前已是最新版本（$currentVersionName）。"
