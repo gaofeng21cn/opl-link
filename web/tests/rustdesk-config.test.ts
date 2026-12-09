@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { encode } from "uqr";
 import {
+  buildDeskLaunchUrl,
   buildQrSvgPath,
   buildRustDeskQrPayload,
   decodeRustDeskConfigString,
+  isTrustedOriginWithFallback,
   resolveRustDeskServerFields,
 } from "../src/protocol/rustdesk-config.ts";
 
@@ -48,7 +50,7 @@ test("resolveRustDeskServerFields extracts serverKey from configString when serv
   assert.equal(explicit.key, "EXPLICIT_KEY");
 });
 
-test("buildRustDeskQrPayload and buildQrSvgPath generate valid Ferry QR matrix", () => {
+test("buildRustDeskQrPayload and buildQrSvgPath generate valid RustDesk QR matrix", () => {
   const payload = buildRustDeskQrPayload({
     host: "desk.medopl.com",
     relay: "desk.medopl.com",
@@ -70,4 +72,30 @@ test("buildRustDeskQrPayload and buildQrSvgPath generate valid Ferry QR matrix",
   const path = buildQrSvgPath(matrix.data);
   assert.ok(path.startsWith("M"));
   assert.ok(path.includes("h"));
+});
+
+test("buildDeskLaunchUrl encodes host metadata without secrets and isTrustedOriginWithFallback enforces exact origin", () => {
+  const url = new URL(buildDeskLaunchUrl({
+    deskUrl: "https://desk.medopl.com/ignored-path?x=1",
+    linkHostId: "host-uuid-1",
+    alias: "M5 Pro Mac mini",
+    hostname: "Gaofeng-Mini",
+    platform: "darwin",
+    crossdeskDeviceId: "504739572",
+    rustdeskDeviceId: "113359853",
+    syncOnly: true,
+  }));
+  assert.equal(url.origin, "https://desk.medopl.com");
+  assert.equal(url.pathname, "/launch");
+  assert.equal(url.searchParams.get("host_id"), "host-uuid-1");
+  assert.equal(url.searchParams.get("crossdesk_id"), "504739572");
+  assert.equal(url.searchParams.get("rustdesk_id"), "113359853");
+  assert.equal(url.searchParams.get("sync_only"), "1");
+  assert.equal(url.searchParams.has("password"), false);
+
+  assert.equal(isTrustedOriginWithFallback("https://desk.medopl.com", "https://desk.medopl.com"), true);
+  assert.equal(isTrustedOriginWithFallback("https://desk.medopl.com:443/launch", "https://desk.medopl.com"), true);
+  assert.equal(isTrustedOriginWithFallback("https://desk.medopl.com.evil.com", "https://desk.medopl.com"), false);
+  assert.equal(isTrustedOriginWithFallback("http://desk.medopl.com", "https://desk.medopl.com"), false);
+  assert.equal(isTrustedOriginWithFallback("null", "https://desk.medopl.com"), false);
 });
