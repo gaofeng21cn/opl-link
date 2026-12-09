@@ -7,7 +7,15 @@ android_root="$(cd "$script_dir/.." && pwd)"
 repo_root="$(cd "$android_root/.." && pwd)"
 
 : "${ANDROID_HOME:?ANDROID_HOME must point to the Android SDK}"
-OPL_ANDROID_RELEASE_KEYSTORE=${OPL_ANDROID_RELEASE_KEYSTORE:-"$HOME/Library/Application Support/OPL Link Android/signing/opl-link-android-release.jks"}
+DEFAULT_OPL_SIGNING_KEYSTORE="$HOME/Library/Application Support/OPL/signing/opl-link-android-release.jks"
+LEGACY_OPL_SIGNING_KEYSTORE="$HOME/Library/Application Support/OPL Link Android/signing/opl-link-android-release.jks"
+if [[ -z "${OPL_ANDROID_RELEASE_KEYSTORE:-}" ]]; then
+  if [[ -f "$DEFAULT_OPL_SIGNING_KEYSTORE" ]]; then
+    OPL_ANDROID_RELEASE_KEYSTORE="$DEFAULT_OPL_SIGNING_KEYSTORE"
+  else
+    OPL_ANDROID_RELEASE_KEYSTORE="$LEGACY_OPL_SIGNING_KEYSTORE"
+  fi
+fi
 OPL_ANDROID_RELEASE_KEY_ALIAS=${OPL_ANDROID_RELEASE_KEY_ALIAS:-opl-link-android}
 export OPL_ANDROID_RELEASE_KEYSTORE OPL_ANDROID_RELEASE_KEY_ALIAS
 readonly release_certificate_sha256=06656ff9f6f32d4e42670b3128391a8f6d5d350057ad816e049114b41923e814
