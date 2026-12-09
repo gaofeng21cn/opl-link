@@ -1572,13 +1572,15 @@ html[data-theme="dark"] .opl-brand-icon--dark {
   flex-shrink: 0;
   transition: background-color 120ms var(--ease-out), color 120ms var(--ease-out);
 }
-.group-header-row:hover .group-new-btn,
-.group-header-row:focus-within .group-new-btn {
-  display: inline-flex;
-}
-.group-header-row.can-create:hover .group-count,
-.group-header-row.can-create:focus-within .group-count {
-  display: none;
+@media (hover: hover) and (pointer: fine) {
+  .group-header-row:hover .group-new-btn,
+  .group-header-row:focus-within .group-new-btn {
+    display: inline-flex;
+  }
+  .group-header-row.can-create:hover .group-count,
+  .group-header-row.can-create:focus-within .group-count {
+    display: none;
+  }
 }
 .group-new-btn:hover:not(:disabled) {
   background: var(--inset);
@@ -1717,15 +1719,17 @@ html[data-theme="dark"] .opl-brand-icon--dark {
   flex-shrink: 0;
   padding-right: 4px;
 }
-.thread-row:hover .thread-row-actions,
-.thread-row:focus-within .thread-row-actions {
-  display: inline-flex;
-}
-.thread-row.has-actions:hover .thread-item-time,
-.thread-row.has-actions:focus-within .thread-item-time,
-.thread-row.has-actions:hover .thread-source-badge,
-.thread-row.has-actions:focus-within .thread-source-badge {
-  display: none;
+@media (hover: hover) and (pointer: fine) {
+  .thread-row:hover .thread-row-actions,
+  .thread-row:focus-within .thread-row-actions {
+    display: inline-flex;
+  }
+  .thread-row.has-actions:hover .thread-item-time,
+  .thread-row.has-actions:focus-within .thread-item-time,
+  .thread-row.has-actions:hover .thread-source-badge,
+  .thread-row.has-actions:focus-within .thread-source-badge {
+    display: none;
+  }
 }
 
 .thread-action-btn,
@@ -1776,8 +1780,8 @@ html[data-theme="dark"] .opl-brand-icon--dark {
   .thread-row.selected .thread-row-actions {
     display: inline-flex;
   }
-  .thread-row.selected .thread-item-time,
-  .thread-row.selected .thread-source-badge {
+  .thread-row.has-actions.selected .thread-item-time,
+  .thread-row.has-actions.selected .thread-source-badge {
     display: none;
   }
   .thread-action-btn,
@@ -3332,12 +3336,17 @@ html[data-theme="dark"] .opl-brand-icon--dark {
     height: 100%;
     z-index: 30;
     width: min(340px, 90vw);
+    visibility: hidden;
+    pointer-events: none;
     transform: translateX(105%);
-    transition: transform 180ms var(--ease-out);
+    transition: transform 180ms var(--ease-out), visibility 0s linear 180ms;
     box-shadow: var(--shadow-popover);
   }
   .inspector.open {
+    visibility: visible;
+    pointer-events: auto;
     transform: translateX(0);
+    transition: transform 180ms var(--ease-out), visibility 0s linear 0s;
   }
   .drawer-scrim.open {
     display: block;
@@ -3374,12 +3383,17 @@ html[data-theme="dark"] .opl-brand-icon--dark {
     height: 100%;
     z-index: 30;
     width: min(296px, 86vw);
+    visibility: hidden;
+    pointer-events: none;
     transform: translateX(-105%);
-    transition: transform 180ms var(--ease-out);
+    transition: transform 180ms var(--ease-out), visibility 0s linear 180ms;
     box-shadow: var(--shadow-popover);
   }
   .sidebar.open {
+    visibility: visible;
+    pointer-events: auto;
     transform: translateX(0);
+    transition: transform 180ms var(--ease-out), visibility 0s linear 0s;
   }
   .messages-scroll {
     padding: var(--sp-4) var(--sp-3) var(--sp-5);
