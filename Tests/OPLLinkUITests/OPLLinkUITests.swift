@@ -26,7 +26,7 @@ final class OPLLinkUITests: XCTestCase {
         attachScreenshot("ios-signin", from: app)
         demoBtn.tap()
 
-        let exitBtn = webView.buttons.matching(NSPredicate(format: "label CONTAINS '演示模式'")).firstMatch
+        let exitBtn = webView.buttons.matching(NSPredicate(format: "label CONTAINS '退出演示'")).firstMatch
         XCTAssertTrue(exitBtn.waitForExistence(timeout: 10))
         attachScreenshot("ios-demo-overview", from: app)
 

@@ -12,11 +12,11 @@ import { ConnectionStatusPopover } from "./components/ConnectionStatusPopover.ts
 import { DesktopConnectDialog } from "./components/DesktopConnectDialog.tsx";
 import {
   IconArchive, IconArrowDown, IconCheck, IconChevronDown, IconChevronRight, IconCopy, IconEye, IconFile, IconFolder,
-  IconFolderOpen, IconInbox, IconLayoutGrid, IconLogOut, IconMenu, IconMonitor, IconMoreHorizontal, IconPanelRight, IconPaperclip,
-  IconPencil, IconPlus, IconRefresh, IconSearch, IconShieldLock, IconSparkles, IconSquarePen, IconTerminal, IconX,
+  IconFolderOpen, IconInbox, IconLayoutGrid, IconLogOut, IconMenu, IconMonitor, IconMoon, IconMoreHorizontal, IconPanelRight, IconPaperclip,
+  IconPencil, IconPlus, IconRefresh, IconSearch, IconShieldLock, IconSparkles, IconSquarePen, IconSun, IconTerminal, IconX,
 } from "./components/Icons.tsx";
 import {
-  buildOplProductUrl, HostPlatformIcon, OplAppSwitcher, OplBrandLockup, OplLiquidGlassIcon, OplThemeToggle,
+  buildOplProductUrl, HostPlatformIcon, OplAppSwitcher, OplBrandLockup, OplLiquidGlassIcon, OplThemeToggle, useOplTheme,
 } from "./components/OplBrandChrome.tsx";
 import { MarkdownView } from "./components/MarkdownView.tsx";
 import { createNativeSessionOptions, initNativeShell, isNativeShell, registerPush, subscribeNativeEvent } from "./native/bridge.ts";
@@ -280,6 +280,7 @@ export default function App() {
   const hostPopId = useId();
   const agentFilterPopId = useId();
   const mobileMorePopId = useId();
+  const { theme: activeTheme, toggle: toggleTheme } = useOplTheme();
   const hostPopRef = useRef<HTMLDivElement | null>(null);
   const agentFilterPopRef = useRef<HTMLDivElement | null>(null);
   const mobileMorePopRef = useRef<HTMLDivElement | null>(null);
@@ -2488,7 +2489,7 @@ export default function App() {
       </aside>
 
       <main ref={mainPaneRef} id="main-stage" tabIndex={-1} className="main-pane">
-        <header className="stage-header">
+        <header className={`stage-header${threadSnapshot ? " is-thread-view" : ""}`}>
           <div className="stage-header-left">
             <button
               ref={menuTriggerRef}
@@ -2646,6 +2647,19 @@ export default function App() {
                       </span>
                     </button>
                   )}
+                  <button
+                    type="button"
+                    className="popover-item"
+                    onClick={() => {
+                      hidePopoverSafe(mobileMorePopRef.current);
+                      toggleTheme();
+                    }}
+                  >
+                    <span className="popover-item-check">{activeTheme === "dark" ? <IconSun /> : <IconMoon />}</span>
+                    <span className="popover-item-body">
+                      <span className="popover-item-title">{activeTheme === "dark" ? "切换浅色外观" : "切换深色外观"}</span>
+                    </span>
+                  </button>
                 </div>
               </>
             )}
@@ -2667,23 +2681,24 @@ export default function App() {
                 )}
               </button>
             )}
-            <OplThemeToggle />
+            <OplThemeToggle className="stage-header-theme-toggle" />
           </div>
         </header>
 
         {demoMode && (
           <div className="global-approval-strip demo-mode-strip" role="region" aria-label="离线演示模式">
             <div className="global-approval-text">
-              <span className="badge badge-amber">离线演示模式</span>
-              <span className="global-approval-title">免登录体验预设研究对话、审批与工作区文件</span>
+              <span className="badge badge-amber">演示模式</span>
+              <span className="global-approval-title">免登录体验预设对话、审批与文件</span>
             </div>
             <button
               type="button"
               className="btn btn-sm btn-subtle"
+              aria-label="退出演示模式"
               data-testid="exit-demo-btn"
               onClick={() => void handleLogout()}
             >
-              演示模式 · 退出
+              退出演示
             </button>
           </div>
         )}
