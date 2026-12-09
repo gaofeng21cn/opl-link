@@ -16,7 +16,7 @@ const LEGACY_THEME_KEYS = ["color-scheme", "opl-netfleet-cloud-theme"] as const;
 const OPL_THEME_SYNC_EVENT = "opl-theme-change";
 
 interface OplSuiteProduct {
-  id: "cloud" | "gateway" | "remote" | "mailx" | "desk" | "netfleet";
+  id: "cloud" | "gateway" | "link" | "mailx" | "desk" | "netfleet";
   name: string;
   desc: string;
   subdomain: string;
@@ -26,7 +26,7 @@ interface OplSuiteProduct {
 const OPL_SUITE_PRODUCTS: ReadonlyArray<OplSuiteProduct> = [
   { id: "cloud", name: "Cloud", desc: "云端空间", subdomain: "cloud", Icon: IconCloud },
   { id: "gateway", name: "Gateway", desc: "模型网关", subdomain: "gateway", Icon: IconKey },
-  { id: "remote", name: "Remote", desc: "远程驾驶舱", subdomain: "remote", Icon: IconServer },
+  { id: "link", name: "Link", desc: "跨设备工作台", subdomain: "link", Icon: IconServer },
   { id: "mailx", name: "MailX", desc: "智能邮箱", subdomain: "mailx", Icon: IconMail },
   { id: "desk", name: "Desk", desc: "远程桌面", subdomain: "desk", Icon: IconMonitor },
   { id: "netfleet", name: "NetFleet", desc: "智能网络", subdomain: "netfleet", Icon: IconGlobe },
@@ -161,7 +161,7 @@ export function OplLiquidGlassIcon({
 }
 
 export function OplBrandLockup({
-  product = "Remote",
+  product = "Link",
   compact = false,
   onClick,
 }: {
@@ -190,10 +190,11 @@ export function OplBrandLockup({
 }
 
 export function OplAppSwitcher({
-  current = "remote",
+  current = "link",
 }: {
-  current?: OplSuiteProduct["id"];
+  current?: OplSuiteProduct["id"] | "remote";
 }) {
+  const normalizedCurrent = current === "remote" ? "link" : current;
   const [open, setOpen] = useState(false);
   const panelId = useId();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -310,7 +311,7 @@ export function OplAppSwitcher({
           <div className="opl-switcher__caption">One Person Lab 产品矩阵</div>
           <div className="opl-switcher__grid">
             {OPL_SUITE_PRODUCTS.map(item => {
-              const isCurrent = item.id === current;
+              const isCurrent = item.id === normalizedCurrent;
               const href = `https://${item.subdomain}.${rootDomain}`;
               const Glyph = item.Icon;
               return (
