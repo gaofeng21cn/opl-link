@@ -11,7 +11,7 @@ import { Composer, type ProjectDirectoryOption } from "./components/Composer.tsx
 import { ConnectionStatusPopover } from "./components/ConnectionStatusPopover.tsx";
 import { DesktopConnectDialog } from "./components/DesktopConnectDialog.tsx";
 import {
-  IconArchive, IconArrowDown, IconBrandMark, IconCheck, IconChevronDown, IconChevronRight, IconCopy, IconEye, IconFile, IconFolder,
+  IconArchive, IconArrowDown, IconCheck, IconChevronDown, IconChevronRight, IconCopy, IconEye, IconFile, IconFolder,
   IconFolderOpen, IconInbox, IconLayoutGrid, IconLogOut, IconMenu, IconMonitor, IconMoreHorizontal, IconPanelRight, IconPaperclip,
   IconPencil, IconPlus, IconRefresh, IconSearch, IconShieldLock, IconSparkles, IconSquarePen, IconTerminal, IconX,
 } from "./components/Icons.tsx";
