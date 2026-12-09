@@ -143,8 +143,8 @@ export function SignInView({ session, updateNoticeSlot, onSignedIn, onEnterDemo 
             <IconShieldLock className="privacy-note-icon" />
             <span>
               {isNativeShell()
-                ? "会话内容与工程文件始终保留在你的设备上，通信全程端到端加密。凭据由系统安全密钥库保护，退出登录时自动撤销本机授权。"
-                : "会话内容与工程文件始终保留在你的设备上，通信全程端到端加密。云端仅透传加密密文，关闭标签页或退出登录时自动撤销本次浏览器授权。"}
+                ? "会话内容与工程文件始终保留在你的设备上，通信全程安全加密传输。凭据由系统安全密钥库保护，退出登录时自动撤销本机授权。"
+                : "会话内容与工程文件始终保留在你的设备上，通信全程安全加密传输。云端仅中转加密数据，关闭标签页或退出登录时自动撤销本次浏览器授权。"}
             </span>
           </div>
 

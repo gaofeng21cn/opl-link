@@ -12,7 +12,7 @@ This document owns the editable App Store listing copy, review guidance, and App
 - Secondary category: `Developer Tools` (`DEVELOPER_TOOLS`)
 - Age rating: `4+`
 - Copyright: `2026 Feng Gao`
-- Availability: Global excluding France (`FRA`), matching `ITSAppUsesNonExemptEncryption: false` in [project.yml](../project.yml) and [ios-distribution.md](ios-distribution.md).
+- Availability: Global (all territories enabled, including France `FRA`), matching `ITSAppUsesNonExemptEncryption: false` in [project.yml](../project.yml) and [ios-distribution.md](ios-distribution.md).
 
 ## Store Copy (`zh-Hans`)
 
@@ -51,7 +51,7 @@ Keywords (`<= 100` chars):
 
 ## App Review Notes
 
-> OPL Link 2.0.0 is the native iOS/iPadOS remote companion client for a user's own desktop computers running OPL App / OPL Link Host. It is strictly a single-user remote workspace continuity and approval tool—not a public messaging, social, or content-hosting platform. There is no in-app purchase, no third-party advertising, and no in-app account registration.
+> OPL Link 2.1.0 is the native iOS/iPadOS remote companion client for a user's own desktop computers running OPL App / OPL Link Host. It is strictly a single-user remote workspace continuity and approval tool—not a public messaging, social, or content-hosting platform. There is no in-app purchase, no third-party advertising, and no in-app account registration.
 >
 > **Offline Demo Mode (No account, computer, or permissions required for review):**
 > 1. Launch OPL Link and tap **"先看看演示"** (Try Demo) at the bottom of the welcome screen.

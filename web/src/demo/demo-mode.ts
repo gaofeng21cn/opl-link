@@ -524,7 +524,7 @@ class DemoLinkAPI extends LinkAPI {
             {
               id: `${turnId}-a`,
               type: "agentMessage",
-              text: `**离线演示回复（${harness.name}）**：已模拟受理「${promptText}」。\n\n> 当前处于免账号演示模式，登录后即可通过端到端加密通道真正执行电脑/平板上的 AI 任务。`,
+              text: `**离线演示回复（${harness.name}）**：已模拟受理「${promptText}」。\n\n> 当前处于免账号演示模式，登录后即可通过安全通道真正执行电脑/平板上的工作区任务。`,
             },
           ],
         },

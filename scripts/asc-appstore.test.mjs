@@ -44,7 +44,7 @@ test('loadSubmissionMetadata parses docs/app-store-submission.md within ASC limi
   assert.ok(meta.reviewNotes.includes('HealthKit'));
 });
 
-test('syncAppStoreMetadata sets categories, non-France availability, version 2.0.0, and copies review contact', async () => {
+test('syncAppStoreMetadata sets categories, global availability including France, version 2.0.0, and copies review contact', async () => {
   const calls = [];
   const client = makeMockClient([
     {
@@ -170,7 +170,7 @@ test('syncAppStoreMetadata sets categories, non-France availability, version 2.0
     metadata: loadSubmissionMetadata(),
   });
   assert.equal(result.versionString, '2.0.0');
-  assert.deepEqual(calls.find((c) => c[0] === 'avail'), ['avail', true, false]);
+  assert.deepEqual(calls.find((c) => c[0] === 'avail'), ['avail', true, true]);
   assert.deepEqual(calls.find((c) => c[0] === 'categories'), ['categories', 'PRODUCTIVITY', 'DEVELOPER_TOOLS']);
   assert.deepEqual(calls.find((c) => c[0] === 'review'), ['review', false, 'a@b.c']);
 });

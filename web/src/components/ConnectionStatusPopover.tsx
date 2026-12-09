@@ -36,7 +36,7 @@ function capsuleAppearance(
         case "lan":
           return { label: "局域网直连", tone: "direct", pathDetail: "同局域网直连，响应最快且不经云端中转", techDetail: "WebRTC DataChannel (LAN) · Noise_IK" };
         case "p2p":
-          return { label: "点对点直连", tone: "direct", pathDetail: "直接建立加密端到端通道", techDetail: "WebRTC DataChannel (P2P) · Noise_IK" };
+          return { label: "点对点直连", tone: "direct", pathDetail: "直接建立安全直连通道", techDetail: "WebRTC DataChannel (P2P) · Noise_IK" };
         case "turn":
           return { label: "云端安全中转", tone: "relay", pathDetail: "通过 OPL Cloud 安全节点中转转发", techDetail: "WebRTC TURN 中继 · Noise_IK" };
         default:
@@ -106,7 +106,7 @@ export function ConnectionStatusPopover({
             <dt>安全保护</dt>
             <dd className="conn-dl-inline">
               <IconShieldLock className="conn-lock-icon" />
-              <span>端到端加密已启用</span>
+              <span>安全加密传输已启用</span>
             </dd>
           </div>
           <div className="conn-dl-row">
