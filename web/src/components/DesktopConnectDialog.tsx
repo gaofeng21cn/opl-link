@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { encode } from "uqr";
 import type { DesktopInfo } from "../protocol/index.ts";
-import { IconCheck, IconCopy, IconEye, IconEyeOff, IconMonitor, IconRefresh, IconSparkles, IconX } from "./Icons.tsx";
+import { buildQrSvgPath, buildRustDeskQrPayload, resolveRustDeskServerFields } from "../protocol/rustdesk-config.ts";
+import { IconCheck, IconCopy, IconDownload, IconEye, IconEyeOff, IconMonitor, IconRefresh, IconSparkles, IconX } from "./Icons.tsx";
 
 const DEFAULT_DESK_URL = "https://desk.medopl.com";
 
@@ -87,8 +89,78 @@ export function DesktopConnectDialog({
     }
   }, []);
 
+  const serverFields = useMemo(() => resolveRustDeskServerFields(info), [info]);
+  const qrPayload = useMemo(() => buildRustDeskQrPayload(serverFields), [serverFields]);
+  const qrSvg = useMemo(() => {
+    if (!qrPayload) return null;
+    const matrix = encode(qrPayload, { ecc: "M", border: 2 });
+    return {
+      size: matrix.size,
+      data: matrix.data,
+      path: buildQrSvgPath(matrix.data),
+    };
+  }, [qrPayload]);
+
+  const handleDownloadQr = useCallback(() => {
+    if (!qrSvg) return;
+    try {
+      const scale = Math.max(6, Math.floor(360 / qrSvg.size));
+      const canvasSize = qrSvg.size * scale;
+      const canvas = document.createElement("canvas");
+      canvas.width = canvasSize;
+      canvas.height = canvasSize;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("Canvas unavailable");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvasSize, canvasSize);
+      ctx.fillStyle = "#0f172a";
+      for (let y = 0; y < qrSvg.data.length; y++) {
+        const row = qrSvg.data[y];
+        for (let x = 0; x < row.length; x++) {
+          if (row[x]) ctx.fillRect(x * scale, y * scale, scale, scale);
+        }
+      }
+      canvas.toBlob(blob => {
+        if (!blob) {
+          setLiveStatus("二维码导出失败，请稍后重试");
+          return;
+        }
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = "opl-rustdesk-ferry-qr.png";
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        setLiveStatus("配网二维码已保存为 PNG");
+      }, "image/png");
+    } catch {
+      setLiveStatus("二维码导出失败，请稍后重试");
+    }
+  }, [qrSvg]);
+
+  const handleLaunchRustDesk = useCallback(async () => {
+    if (!info?.deviceId) return;
+    if (info.password) {
+      try {
+        await navigator.clipboard.writeText(info.password);
+        setCopiedKey("password");
+        setLiveStatus("连接码已复制到剪贴板，正在打开 RustDesk");
+        if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = setTimeout(() => {
+          setCopiedKey(current => (current === "password" ? null : current));
+        }, 2000);
+      } catch {
+        setLiveStatus("未能自动复制连接码，正在打开 RustDesk");
+      }
+    }
+    window.location.assign(`rustdesk://connection/new/${encodeURIComponent(info.deviceId)}`);
+  }, [info]);
+
   const deskUrl = safeDeskUrl(info?.deskUrl);
   const canLaunchRustDesk = Boolean(desktopSupported && info?.available && info.deviceId);
+  const hasFerrySetup = Boolean(qrSvg || serverFields.host || serverFields.key || info?.configString);
   const needsAutoConfigure = Boolean(
     desktopSupported
     && hostConnected
@@ -98,6 +170,71 @@ export function DesktopConnectDialog({
   );
   const canResync = Boolean(canLaunchRustDesk && hostConnected && autoConfigureSupported && onAutoConfigure);
   const subtitle = hostLabel ? `${hostLabel} · 远程桌面入口` : "远程桌面入口";
+
+  const renderCopyableRow = (key: string, label: string, value: string, clamp = false) => (
+    <div className="desktop-kv-row" key={key}>
+      <span className="desktop-kv-label">{label}</span>
+      <div className="desktop-kv-main">
+        <code className={clamp ? "desktop-mono desktop-mono-clamp" : "desktop-mono"} title={value}>
+          {value}
+        </code>
+        <div className="desktop-kv-actions">
+          <button
+            type="button"
+            className="btn btn-sm btn-subtle"
+            aria-label={`复制${label}`}
+            onClick={() => void copyField(key, value, label)}
+          >
+            {copiedKey === key ? <IconCheck /> : <IconCopy />}
+            <span>{copiedKey === key ? "已复制" : "复制"}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  const ferrySetupSection = hasFerrySetup ? (
+    <details className="desktop-ferry-panel">
+      <summary className="desktop-ferry-summary">
+        <span>Ferry / 移动端首次配网（仅需 1 次）</span>
+        <span className="badge">扫码 / 三项配置</span>
+      </summary>
+      <div className="desktop-ferry-body">
+        {qrSvg && (
+          <div className="desktop-qr-card">
+            <div className="desktop-qr-frame">
+              <svg
+                viewBox={`0 0 ${qrSvg.size} ${qrSvg.size}`}
+                width={120}
+                height={120}
+                role="img"
+                aria-label="Ferry / RustDesk 服务器配网二维码"
+                shapeRendering="crispEdges"
+              >
+                <rect width={qrSvg.size} height={qrSvg.size} fill="#ffffff" />
+                <path d={qrSvg.path} fill="#0f172a" />
+              </svg>
+            </div>
+            <div className="desktop-qr-meta">
+              <p className="desktop-note">
+                打开 iOS Ferry 或 RustDesk，选择「扫描二维码」即可一次填入 ID、中继与 Key。
+              </p>
+              <button type="button" className="btn btn-sm btn-subtle" onClick={handleDownloadQr}>
+                <IconDownload />
+                <span>保存二维码</span>
+              </button>
+            </div>
+          </div>
+        )}
+        <div className="desktop-kv-list">
+          {serverFields.host && renderCopyableRow("ferry-host", "ID 服务器", serverFields.host)}
+          {serverFields.relay && renderCopyableRow("ferry-relay", "中继服务器", serverFields.relay)}
+          {serverFields.key && renderCopyableRow("ferry-key", "公钥 Key", serverFields.key)}
+          {info?.configString && renderCopyableRow("config", "RustDesk 配置串", info.configString, true)}
+        </div>
+      </div>
+    </details>
+  ) : null;
 
   return (
     <dialog
@@ -210,44 +347,24 @@ export function DesktopConnectDialog({
                 </div>
               )}
 
-              {info.serverHost && (
+              {(info.serverHost || serverFields.host) && (
                 <div className="desktop-kv-row">
                   <span className="desktop-kv-label">自建中继节点</span>
                   <div className="desktop-kv-main">
-                    <code className="desktop-mono">{info.serverHost}</code>
+                    <code className="desktop-mono">{info.serverHost || serverFields.host}</code>
                     {info.configApplied !== false && (
-                      <span className="badge">{info.serverHost} 已配置</span>
+                      <span className="badge">{info.serverHost || serverFields.host} 已配置</span>
                     )}
-                  </div>
-                </div>
-              )}
-
-              {info.configString && (
-                <div className="desktop-kv-row">
-                  <span className="desktop-kv-label">服务器配置</span>
-                  <div className="desktop-kv-main">
-                    <code className="desktop-mono desktop-mono-clamp" title={info.configString}>
-                      {info.configString}
-                    </code>
-                    <div className="desktop-kv-actions">
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-subtle"
-                        aria-label="复制服务器配置串"
-                        onClick={() => void copyField("config", info.configString!, "服务器配置串")}
-                      >
-                        {copiedKey === "config" ? <IconCheck /> : <IconCopy />}
-                        <span>{copiedKey === "config" ? "已复制" : "复制"}</span>
-                      </button>
-                    </div>
                   </div>
                 </div>
               )}
             </div>
 
+            {ferrySetupSection}
+
             {info.hasManagedPassword && info.passwordApplied === false && (
               <p className="desktop-note">
-                服务器配置已通过 RustDesk2.toml 自动写入本机；受系统权限限制，固定访问密码请在设备端 RustDesk 安全设置中确认或直接通过 OPL Cloud 登录同步。
+                服务器配置已通过 RustDesk2.toml 自动写入本机；macOS 固定访问密码可在宿主机菜单栏点「写入密码」一次性授权同步，或在设备端 RustDesk 安全设置确认。
               </p>
             )}
 
@@ -261,6 +378,15 @@ export function DesktopConnectDialog({
                 >
                   <IconSparkles />
                   <span>一键安装并全自动配置 RustDesk</span>
+                </button>
+              ) : info.password ? (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => void handleLaunchRustDesk()}
+                >
+                  <IconMonitor />
+                  <span>复制连接码并打开 RustDesk</span>
                 </button>
               ) : (
                 <a

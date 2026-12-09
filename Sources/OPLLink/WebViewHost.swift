@@ -48,6 +48,7 @@ struct WebViewHost: UIViewRepresentable {
 
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+        private static let allowedExternalSchemes: Set<String> = ["http", "https", "rustdesk"]
         let bridge: NativeBridge
         var loadedBootURL: URL?
 
@@ -68,8 +69,8 @@ struct WebViewHost: UIViewRepresentable {
                 decisionHandler(.allow)
                 return
             }
-            if let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" {
-                if navigationAction.targetFrame?.isMainFrame != false || navigationAction.navigationType == .linkActivated {
+            if let scheme = url.scheme?.lowercased(), Self.allowedExternalSchemes.contains(scheme) {
+                if navigationAction.targetFrame?.isMainFrame != false || navigationAction.navigationType == .linkActivated || scheme == "rustdesk" {
                     UIApplication.shared.open(url)
                     decisionHandler(.cancel)
                     return
@@ -86,7 +87,7 @@ struct WebViewHost: UIViewRepresentable {
         ) -> WKWebView? {
             if let url = navigationAction.request.url,
                let scheme = url.scheme?.lowercased(),
-               scheme == "https" || scheme == "http" {
+               Self.allowedExternalSchemes.contains(scheme) {
                 UIApplication.shared.open(url)
             }
             return nil
