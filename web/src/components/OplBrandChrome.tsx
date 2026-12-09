@@ -348,7 +348,7 @@ export function OplAppSwitcher({
   );
 }
 
-export function OplThemeToggle() {
+export function useOplTheme(): { theme: OplExplicitTheme; toggle: () => void } {
   const [theme, setTheme] = useState<OplExplicitTheme>(() => resolveEffectiveTheme(readStoredOplTheme()));
 
   useEffect(() => {
@@ -371,17 +371,23 @@ export function OplThemeToggle() {
     };
   }, []);
 
-  const toggle = () => {
+  const toggle = useCallback(() => {
     const next: OplExplicitTheme = theme === "dark" ? "light" : "dark";
     const system: OplExplicitTheme = window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
     setTheme(setOplThemePreference(next === system ? "system" : next));
-  };
+  }, [theme]);
+
+  return { theme, toggle };
+}
+
+export function OplThemeToggle({ className }: { className?: string } = {}) {
+  const { theme, toggle } = useOplTheme();
 
   const label = theme === "dark" ? "当前深色外观，点击切换为浅色" : "当前浅色外观，点击切换为深色";
   return (
     <button
       type="button"
-      className="icon-btn opl-theme-btn"
+      className={className ? `icon-btn opl-theme-btn ${className}` : "icon-btn opl-theme-btn"}
       aria-label={label}
       title={label}
       onClick={toggle}

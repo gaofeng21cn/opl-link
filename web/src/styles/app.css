@@ -3411,6 +3411,17 @@ html[data-theme="dark"] .opl-brand-icon--dark {
 }
 
 @media (max-width: 640px) {
+  .stage-header {
+    padding: 0 10px;
+    gap: 6px;
+  }
+  .stage-header-left {
+    gap: 6px;
+  }
+  .stage-header.is-thread-view .opl-brand-anchor,
+  .stage-header.is-thread-view .stage-header-theme-toggle {
+    display: none;
+  }
   .header-secondary-action,
   .inspector-btn-label,
   .inspector-btn-sep {
@@ -3422,6 +3433,28 @@ html[data-theme="dark"] .opl-brand-icon--dark {
   .conn-capsule {
     padding: 0 8px;
     gap: 5px;
+  }
+  .conn-capsule.is-direct,
+  .conn-capsule.is-relay {
+    padding: 0;
+    min-inline-size: max(34px, var(--target-size));
+    justify-content: center;
+  }
+  .conn-capsule.is-direct .conn-capsule-label,
+  .conn-capsule.is-relay .conn-capsule-label {
+    display: none;
+  }
+  .conn-capsule.is-direct .conn-capsule-dot,
+  .conn-capsule.is-relay .conn-capsule-dot {
+    width: 8px;
+    height: 8px;
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  .demo-mode-strip {
+    gap: 8px;
+  }
+  .demo-mode-strip .global-approval-title {
+    font-size: var(--text-xs);
   }
 }
 
