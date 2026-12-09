@@ -53,7 +53,7 @@ public struct RemoteAccount: Codable, Equatable, Sendable {
     }
     public var publicKey: String { get throws { RemoteWire.base64URL(try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: privateKey).publicKey.rawRepresentation) } }
     public func descriptor(name: String) throws -> JSONValue {
-        .object(["deviceId": .string(deviceID), "name": .string(String(name.prefix(80))), "role": .string("client"), "platform": .string("ios"), "identityKey": .string(try publicKey), "clientVersion": .string("2.0.0")])
+        .object(["deviceId": .string(deviceID), "name": .string(String(name.prefix(80))), "role": .string("client"), "platform": .string("ios"), "identityKey": .string(try publicKey), "clientVersion": .string("2.1.0")])
     }
 }
 public struct RemoteCredentials: Codable, Equatable, Sendable {

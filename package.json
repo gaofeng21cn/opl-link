@@ -1,6 +1,6 @@
 {
   "name": "opl-link",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
   "description": "Unified Web, iOS, and Android companion plus Relay service for One Person Lab",
   "scripts": {
