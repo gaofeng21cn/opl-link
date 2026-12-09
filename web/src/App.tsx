@@ -410,7 +410,9 @@ export default function App() {
   >(null);
   const [desktopDialogOpen, setDesktopDialogOpen] = useState(false);
   const [desktopLoading, setDesktopLoading] = useState(false);
+  const [desktopConfiguring, setDesktopConfiguring] = useState(false);
   const [desktopError, setDesktopError] = useState<string | null>(null);
+  const [desktopNotice, setDesktopNotice] = useState<string | null>(null);
   const [desktopInfo, setDesktopInfo] = useState<DesktopInfo | null>(null);
   const desktopRequestIdRef = useRef(0);
 
@@ -766,7 +768,9 @@ export default function App() {
     desktopRequestIdRef.current++;
     setDesktopDialogOpen(false);
     setDesktopLoading(false);
+    setDesktopConfiguring(false);
     setDesktopError(null);
+    setDesktopNotice(null);
     setDesktopInfo(null);
     if (!accountEmail || !selectedHostId) {
       setBootstrap(null);
@@ -797,6 +801,7 @@ export default function App() {
   const activeHostOnline = activeHost?.online ?? false;
   const activeHostName = activeHost?.name ?? "";
   const desktopBridgeSupported = Boolean(bootstrap?.capabilities?.includes("desktopBridge"));
+  const desktopAutoConfigureSupported = Boolean(bootstrap?.capabilities?.includes("desktopAutoConfigure"));
 
   const loadDesktopInfo = useCallback(async () => {
     const client = apiRef.current;
@@ -823,7 +828,49 @@ export default function App() {
     }
   }, []);
 
+  const handleAutoConfigureDesktop = useCallback(async (options: { installIfMissing?: boolean; rotatePassword?: boolean } = {}) => {
+    const client = apiRef.current;
+    const hostId = selectedHostIdRef.current;
+    const supported = Boolean(bootstrapRef.current?.capabilities?.includes("desktopAutoConfigure"));
+    if (!client || !hostId || connectionStateRef.current !== "connected" || !supported) {
+      return;
+    }
+    const reqId = ++desktopRequestIdRef.current;
+    setDesktopConfiguring(true);
+    setDesktopError(null);
+    setDesktopNotice(null);
+    try {
+      const result = await client.configureDesktop({
+        installIfMissing: options.installIfMissing !== false,
+        ...(options.rotatePassword !== undefined ? { rotatePassword: options.rotatePassword } : {}),
+      });
+      if (desktopRequestIdRef.current !== reqId || selectedHostIdRef.current !== hostId) return;
+      if (result.info) {
+        setDesktopInfo(result.info);
+      } else {
+        const refreshed = await client.readDesktopInfo({ includeSecret: true });
+        if (desktopRequestIdRef.current !== reqId || selectedHostIdRef.current !== hostId) return;
+        setDesktopInfo(refreshed);
+      }
+      setDesktopNotice(
+        result.alreadyConfigured
+          ? "当前设备的 RustDesk 已是最新自建配置，无需重复写入。"
+          : result.installed
+            ? "已完成 RustDesk 自动安装与自建服务器同步。"
+            : result.configApplied
+              ? "已完成 RustDesk 自建服务器配置同步。"
+              : (result.warnings?.[0] || "已保存配置，请检查设备端 RustDesk 安装状态。"),
+      );
+    } catch (error) {
+      if (desktopRequestIdRef.current !== reqId || selectedHostIdRef.current !== hostId) return;
+      setDesktopError(formatLinkError(error, "全自动配置 RustDesk 失败"));
+    } finally {
+      if (desktopRequestIdRef.current === reqId) setDesktopConfiguring(false);
+    }
+  }, []);
+
   const handleOpenDesktopDialog = useCallback(() => {
+    setDesktopNotice(null);
     setDesktopDialogOpen(true);
     void loadDesktopInfo();
   }, [loadDesktopInfo]);
@@ -832,7 +879,9 @@ export default function App() {
     desktopRequestIdRef.current++;
     setDesktopDialogOpen(false);
     setDesktopLoading(false);
+    setDesktopConfiguring(false);
     setDesktopError(null);
+    setDesktopNotice(null);
     setDesktopInfo(null);
   }, []);
 
@@ -3147,12 +3196,16 @@ export default function App() {
         open={desktopDialogOpen}
         hostLabel={activeHostLabel}
         loading={desktopLoading}
+        configuring={desktopConfiguring}
         error={desktopError}
+        configureNotice={desktopNotice}
         desktopSupported={desktopBridgeSupported}
+        autoConfigureSupported={desktopAutoConfigureSupported}
         hostConnected={Boolean(api && activeHostOnline && connectionState === "connected")}
         info={desktopInfo}
         onClose={handleCloseDesktopDialog}
         onRetry={() => void loadDesktopInfo()}
+        onAutoConfigure={opts => void handleAutoConfigureDesktop(opts)}
       />
       <AccountSummaryDialog
         open={accountDialogOpen}

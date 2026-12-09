@@ -443,3 +443,53 @@ test("LinkAPI reads desktop connection metadata over Noise invoke", async () => 
   assert.deepEqual(invoked[1], { method: "readDesktopInfo", payload: { includeSecret: true } });
   assert.equal(revealed.password, "secret-pass");
 });
+
+test("LinkAPI triggers configureDesktop mutation with requestId and returns updated DesktopInfo", async () => {
+  const requests: Array<{ method: string; requestId?: string; payload: Record<string, unknown> }> = [];
+  const api = new LinkAPI({
+    transportMode: "relay",
+    epoch: 1,
+    connect: async () => 1,
+    httpOpen: async req => {
+      const body = JSON.parse(decodeUTF8(req.body!));
+      requests.push({ method: body.method, requestId: body.requestId, payload: body.payload });
+      return { status: 200, headers: {} };
+    },
+    httpRead: async () => ({
+      data: utf8(JSON.stringify({
+        result: {
+          configured: true,
+          installed: false,
+          protocol: "rustdesk",
+          tomlApplied: true,
+          configApplied: true,
+          deviceId: "113359853",
+          info: {
+            available: true,
+            protocol: "rustdesk",
+            deviceId: "113359853",
+            hostname: "Gaofeng-Mini",
+            platform: "darwin",
+            serverHost: "desk.medopl.com",
+            deskUrl: "https://desk.medopl.com",
+            hasManagedPassword: true,
+            configApplied: true,
+            tomlApplied: true,
+            passwordApplied: false,
+          },
+        },
+      })),
+      done: true,
+    }),
+    httpClose: async () => {},
+    close() {},
+  });
+
+  const configured = await api.configureDesktop({ installIfMissing: true });
+  assert.equal(requests[0].method, "configureDesktop");
+  assert.ok(requests[0].requestId && requests[0].requestId.length >= 16);
+  assert.deepEqual(requests[0].payload, { installIfMissing: true });
+  assert.equal(configured.configured, true);
+  assert.equal(configured.tomlApplied, true);
+  assert.equal(configured.info?.deviceId, "113359853");
+});

@@ -1,7 +1,7 @@
 import { base64, concatBytes, utf8 } from "./encoding.ts";
 import { RelayError, type LoopbackRequest, type RelayTransport, type TransportEpoch, type TransportStats } from "./relay-transport.ts";
 import type {
-  BootstrapResponse, DesktopInfo, DownloadedWorkspaceFile, Fields, GitSummary, HandoffReceipt, OwnerEvent, PendingServerRequest,
+  BootstrapResponse, DesktopConfigureResult, DesktopInfo, DownloadedWorkspaceFile, Fields, GitSummary, HandoffReceipt, OwnerEvent, PendingServerRequest,
   ReadThreadOptions, ReleaseThreadReceipt, SteerParams, ThreadItemResult, ThreadQuery, ThreadSnapshot, ThreadSummary,
   TurnParams, TurnReceipt, UnchangedThread, UploadReceipt, UploadedAttachment, WorkspaceFile, WorkspaceListing,
 } from "./types.ts";
@@ -208,6 +208,12 @@ export class LinkAPI {
   listModels(harnessId?: string) { return this.invoke("readCodexModels", { harnessId }); }
   readDesktopInfo(options: { includeSecret?: boolean } = {}): Promise<DesktopInfo> {
     return this.invoke<DesktopInfo>("readDesktopInfo", options.includeSecret ? { includeSecret: true } : {});
+  }
+  configureDesktop(options: { installIfMissing?: boolean; rotatePassword?: boolean } = {}): Promise<DesktopConfigureResult> {
+    return this.invoke<DesktopConfigureResult>("configureDesktop", {
+      ...(options.installIfMissing !== undefined ? { installIfMissing: options.installIfMissing } : {}),
+      ...(options.rotatePassword !== undefined ? { rotatePassword: options.rotatePassword } : {}),
+    });
   }
   listWorkspace(threadId: string, relativePath?: string, harnessId?: string) {
     return this.invoke<WorkspaceListing>("listThreadWorkspace", { threadId, relativePath, harnessId });

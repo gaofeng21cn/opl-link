@@ -109,7 +109,33 @@ export interface DesktopInfo {
   configString?: string;
   hasManagedPassword: boolean;
   password?: string;
+  configApplied?: boolean;
+  tomlApplied?: boolean;
+  passwordApplied?: boolean;
+  autoConfigured?: boolean;
+  rustdeskConfigPath?: string;
   reason?: string;
+}
+export interface DesktopConfigureResult {
+  configured: boolean;
+  alreadyConfigured?: boolean;
+  installed?: boolean;
+  protocol: "rustdesk";
+  binaryFound?: boolean;
+  tomlApplied?: boolean;
+  cliApplied?: boolean;
+  passwordApplied?: boolean;
+  configApplied?: boolean;
+  hasManagedPassword?: boolean;
+  deviceId?: string;
+  serverHost?: string;
+  relayHost?: string;
+  apiServer?: string;
+  deskUrl?: string;
+  configString?: string;
+  rustdeskConfigPath?: string;
+  warnings?: string[];
+  info?: DesktopInfo;
 }
 export interface CompanionDevice {
   id: string;
