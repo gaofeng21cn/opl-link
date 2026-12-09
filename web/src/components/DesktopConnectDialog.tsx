@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { DesktopInfo } from "../protocol/index.ts";
-import { IconCheck, IconCopy, IconEye, IconEyeOff, IconMonitor, IconRefresh, IconX } from "./Icons.tsx";
+import { IconCheck, IconCopy, IconEye, IconEyeOff, IconMonitor, IconRefresh, IconSparkles, IconX } from "./Icons.tsx";
 
 const DEFAULT_DESK_URL = "https://desk.medopl.com";
 
@@ -8,12 +8,16 @@ interface DesktopConnectDialogProps {
   open: boolean;
   hostLabel: string;
   loading: boolean;
+  configuring?: boolean;
   error: string | null;
+  configureNotice?: string | null;
   desktopSupported: boolean;
+  autoConfigureSupported?: boolean;
   hostConnected: boolean;
   info: DesktopInfo | null;
   onClose: () => void;
   onRetry: () => void;
+  onAutoConfigure?: (options?: { installIfMissing?: boolean; rotatePassword?: boolean }) => void;
 }
 
 function safeDeskUrl(raw: string | undefined): string {
@@ -30,12 +34,16 @@ export function DesktopConnectDialog({
   open,
   hostLabel,
   loading,
+  configuring = false,
   error,
+  configureNotice = null,
   desktopSupported,
+  autoConfigureSupported = false,
   hostConnected,
   info,
   onClose,
   onRetry,
+  onAutoConfigure,
 }: DesktopConnectDialogProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -81,6 +89,14 @@ export function DesktopConnectDialog({
 
   const deskUrl = safeDeskUrl(info?.deskUrl);
   const canLaunchRustDesk = Boolean(desktopSupported && info?.available && info.deviceId);
+  const needsAutoConfigure = Boolean(
+    desktopSupported
+    && hostConnected
+    && autoConfigureSupported
+    && onAutoConfigure
+    && (!info?.available || !info?.deviceId || info?.configApplied === false),
+  );
+  const canResync = Boolean(canLaunchRustDesk && hostConnected && autoConfigureSupported && onAutoConfigure);
   const subtitle = hostLabel ? `${hostLabel} · 远程桌面入口` : "远程桌面入口";
 
   return (
@@ -106,17 +122,31 @@ export function DesktopConnectDialog({
       </div>
 
       <div className="dialog-body scroller">
-        {loading ? (
+        {configuring ? (
+          <p className="dialog-summary">
+            正在自动拉取服务器配置并配置远端电脑的 RustDesk（如需安装可能需要 10–30 秒）…
+          </p>
+        ) : loading ? (
           <p className="dialog-summary">正在安全读取远程桌面连接信息…</p>
         ) : error ? (
           <>
             <div className="error-banner" role="alert">{error}</div>
-            <p className="desktop-note">你仍可直接前往 OPL Desk 网页端连接，或确认宿主机联网后重试读取。</p>
+            <p className="desktop-note">你仍可直接前往 OPL Desk 网页端连接，或确认宿主机联网后重试。</p>
             <div className="desktop-cta-row">
               {desktopSupported && hostConnected && (
                 <button type="button" className="btn btn-subtle" onClick={onRetry}>
                   <IconRefresh />
                   <span>重试读取</span>
+                </button>
+              )}
+              {desktopSupported && hostConnected && autoConfigureSupported && onAutoConfigure && (
+                <button
+                  type="button"
+                  className="btn btn-subtle"
+                  onClick={() => onAutoConfigure({ installIfMissing: true })}
+                >
+                  <IconSparkles />
+                  <span>重试全自动配置</span>
                 </button>
               )}
               <a className="btn btn-primary" href={deskUrl} target="_blank" rel="noopener noreferrer">
@@ -127,6 +157,9 @@ export function DesktopConnectDialog({
           </>
         ) : canLaunchRustDesk && info?.deviceId ? (
           <>
+            {configureNotice && (
+              <p className="desktop-note" role="status">{configureNotice}</p>
+            )}
             <div className="desktop-kv-list">
               <div className="desktop-kv-row">
                 <span className="desktop-kv-label">RustDesk ID</span>
@@ -182,6 +215,9 @@ export function DesktopConnectDialog({
                   <span className="desktop-kv-label">自建中继节点</span>
                   <div className="desktop-kv-main">
                     <code className="desktop-mono">{info.serverHost}</code>
+                    {info.configApplied !== false && (
+                      <span className="badge">{info.serverHost} 已配置</span>
+                    )}
                   </div>
                 </div>
               )}
@@ -209,17 +245,46 @@ export function DesktopConnectDialog({
               )}
             </div>
 
+            {info.hasManagedPassword && info.passwordApplied === false && (
+              <p className="desktop-note">
+                服务器配置已通过 RustDesk2.toml 自动写入本机；受系统权限限制，固定访问密码请在设备端 RustDesk 安全设置中确认或直接通过 OPL Cloud 登录同步。
+              </p>
+            )}
+
             <div className="desktop-cta-row">
-              <a
-                className="btn btn-primary"
-                href={`rustdesk://connection/new/${encodeURIComponent(info.deviceId)}`}
-              >
-                <IconMonitor />
-                <span>打开 RustDesk</span>
-              </a>
+              {needsAutoConfigure && onAutoConfigure ? (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={configuring}
+                  onClick={() => onAutoConfigure({ installIfMissing: true })}
+                >
+                  <IconSparkles />
+                  <span>一键安装并全自动配置 RustDesk</span>
+                </button>
+              ) : (
+                <a
+                  className="btn btn-primary"
+                  href={`rustdesk://connection/new/${encodeURIComponent(info.deviceId)}`}
+                >
+                  <IconMonitor />
+                  <span>打开 RustDesk</span>
+                </a>
+              )}
               <a className="btn btn-subtle" href={deskUrl} target="_blank" rel="noopener noreferrer">
                 <span>打开 OPL Desk 网页端</span>
               </a>
+              {canResync && !needsAutoConfigure && onAutoConfigure && (
+                <button
+                  type="button"
+                  className="btn btn-subtle"
+                  disabled={configuring}
+                  onClick={() => onAutoConfigure({ installIfMissing: false })}
+                >
+                  <IconRefresh />
+                  <span>重新同步配置</span>
+                </button>
+              )}
             </div>
             <p className="desktop-note">
               支持在其他设备上导入该配置，并使用 OPL Cloud 登录实现快速直连。
@@ -227,21 +292,42 @@ export function DesktopConnectDialog({
           </>
         ) : (
           <>
+            {configureNotice && (
+              <p className="desktop-note" role="status">{configureNotice}</p>
+            )}
             <p className="dialog-summary">
               {!hostConnected
                 ? `${hostLabel || "当前设备"} 尚未建立实时连接，暂无法读取远程桌面访问凭证。`
                 : !desktopSupported
                   ? "当前设备未启用桌面画面桥接能力，暂时无法读取远程桌面 ID。"
-                  : info?.reason || "当前设备尚未配置 RustDesk，可先通过 OPL Desk 网页端连接。"}
+                  : needsAutoConfigure
+                    ? "当前设备尚未完成 RustDesk 安装或自建服务器配置，点击下方按钮即可全自动完成部署。"
+                    : info?.reason || "当前设备尚未配置 RustDesk，可先通过 OPL Desk 网页端连接。"}
             </p>
             <div className="desktop-cta-row">
+              {needsAutoConfigure && onAutoConfigure && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={configuring}
+                  onClick={() => onAutoConfigure({ installIfMissing: true })}
+                >
+                  <IconSparkles />
+                  <span>一键安装并全自动配置 RustDesk</span>
+                </button>
+              )}
               {desktopSupported && hostConnected && (
                 <button type="button" className="btn btn-subtle" onClick={onRetry}>
                   <IconRefresh />
                   <span>重新检测</span>
                 </button>
               )}
-              <a className="btn btn-primary" href={deskUrl} target="_blank" rel="noopener noreferrer">
+              <a
+                className={needsAutoConfigure ? "btn btn-subtle" : "btn btn-primary"}
+                href={deskUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
                 <IconMonitor />
                 <span>前往 OPL Desk 远程桌面</span>
               </a>
