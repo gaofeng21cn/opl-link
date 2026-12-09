@@ -79,9 +79,9 @@
 		5F1138F3A3C822BD001BE73F /* Persistence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Persistence.swift; sourceTree = "<group>"; };
 		62B03316C4D7921931DB76D5 /* NativeBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeBridge.swift; sourceTree = "<group>"; };
 		6C88F57B93262F9D690635C9 /* ThirdPartyLicenses */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ThirdPartyLicenses; path = Resources/ThirdPartyLicenses; sourceTree = SOURCE_ROOT; };
+		7589922F4AF4078CDEBAC926 /* opl-link */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "opl-link"; path = .; sourceTree = SOURCE_ROOT; };
 		759EF6F81EA0A6331F7B433C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		7AA7AFF968D061EC32C7D06D /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
-		7CC8B0BDAA6EE2A22A7E8D65 /* wt-opl-link-phone-ctx-agy-models */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "wt-opl-link-phone-ctx-agy-models"; path = .; sourceTree = SOURCE_ROOT; };
 		826BFAF823AB68B939400167 /* WebApp */ = {isa = PBXFileReference; lastKnownFileType = folder; name = WebApp; path = Resources/WebApp; sourceTree = SOURCE_ROOT; };
 		86EBECDA8E3FF8C0DF576666 /* PhoneCapabilityFormattingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneCapabilityFormattingTests.swift; sourceTree = "<group>"; };
 		8957A567E7105BE0409F1A0B /* PushCryptoTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushCryptoTests.swift; sourceTree = "<group>"; };
@@ -150,7 +150,7 @@
 		40942A646DA2DEB2A8E00CE7 /* Packages */ = {
 			isa = PBXGroup;
 			children = (
-				7CC8B0BDAA6EE2A22A7E8D65 /* wt-opl-link-phone-ctx-agy-models */,
+				7589922F4AF4078CDEBAC926 /* opl-link */,
 			);
 			name = Packages;
 			sourceTree = "<group>";
@@ -535,7 +535,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 25;
+				CURRENT_PROJECT_VERSION = 26;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -610,7 +610,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 25;
+				CURRENT_PROJECT_VERSION = 26;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
