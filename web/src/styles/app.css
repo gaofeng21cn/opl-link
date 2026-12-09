@@ -2341,6 +2341,98 @@ html[data-theme="dark"] .opl-brand-icon--dark {
   gap: 6px;
   margin-bottom: 6px;
 }
+.msg-user-phone-contexts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 6px;
+  white-space: normal;
+}
+.msg-user-phone-contexts:last-child,
+.msg-user-attachments:last-child {
+  margin-bottom: 0;
+}
+.msg-user-body {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.phone-context-card {
+  border-radius: var(--r-md);
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+}
+.phone-context-summary {
+  list-style: none;
+  padding: 7px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  color: var(--ink);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+}
+.phone-context-summary.is-static {
+  cursor: default;
+}
+.phone-context-summary::-webkit-details-marker {
+  display: none;
+}
+.phone-context-summary:not(.is-static):hover {
+  background: var(--hover-bg);
+}
+.phone-context-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+}
+.phone-context-icon {
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.phone-context-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.phone-context-title {
+  font-weight: 600;
+  color: var(--ink);
+}
+.phone-context-desc {
+  color: var(--ink-secondary);
+  overflow-wrap: anywhere;
+}
+.phone-context-chevron {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+  flex-shrink: 0;
+  transition: transform 140ms var(--ease-out);
+}
+.phone-context-details[open] > .phone-context-summary .phone-context-chevron {
+  transform: rotate(90deg);
+}
+.phone-context-list {
+  margin: 0;
+  padding: 7px 12px 9px 26px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--text-xs);
+  line-height: 1.48;
+  color: var(--ink-secondary);
+}
 /* Unboxed clean reading surface on canvas */
 .msg-assistant {
   padding: 0;
@@ -2850,6 +2942,16 @@ html[data-theme="dark"] .opl-brand-icon--dark {
   color: var(--muted);
   font-size: var(--text-xs);
   flex-shrink: 0;
+}
+.attachment-chip.phone-context-chip {
+  max-width: min(100%, 340px);
+}
+.phone-context-chip-summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 1;
+  min-width: 0;
 }
 .attachment-chip-remove {
   position: relative;

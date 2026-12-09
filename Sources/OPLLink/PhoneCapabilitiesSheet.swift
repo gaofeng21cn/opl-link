@@ -1,8 +1,9 @@
+import LinkCore
 import SwiftUI
 import UIKit
 
 struct PhoneCapabilitiesSheet: View {
-    let onInsertContext: (String) -> Void
+    let onInsertContext: (FormattedPhoneCapability) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var module: PhoneCapabilityModule = .calendar
     @State private var action: Action = .read
@@ -104,8 +105,7 @@ struct PhoneCapabilitiesSheet: View {
             defer { running = false }
             do {
                 let context = try await broker.perform(module, action: selected)
-                let wrapped = "[手机能力：\(module.title)]\n\(context.text)\n"
-                onInsertContext(wrapped)
+                onInsertContext(context.formatted)
                 dismiss()
             } catch {
                 errorMessage = error.localizedDescription

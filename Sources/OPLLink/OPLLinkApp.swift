@@ -83,8 +83,8 @@ struct OPLLinkApp: App {
                 }
             }
             .sheet(isPresented: $showPhoneCapabilities) {
-                PhoneCapabilitiesSheet { text in
-                    bridge.insertComposerContext(text)
+                PhoneCapabilitiesSheet { context in
+                    bridge.insertComposerContext(context)
                 }
             }
             .alert("系统状态通知绑定", isPresented: Binding(

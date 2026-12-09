@@ -128,6 +128,18 @@ final class NativeBridge: NSObject, WKScriptMessageHandler, ASWebAuthenticationP
         syncPushRegistrationIfPossible()
     }
 
+    func insertComposerContext(_ context: FormattedPhoneCapability) {
+        emitEvent("composer:insert", payload: [
+            "text": context.blockText,
+            "phoneContext": [
+                "module": context.module,
+                "title": context.title,
+                "summary": context.summary,
+                "lines": context.lines
+            ]
+        ])
+    }
+
     func insertComposerContext(_ text: String) {
         emitEvent("composer:insert", payload: ["text": text])
     }
