@@ -105,6 +105,7 @@ export interface DesktopInfo {
   serverHost?: string;
   relayHost?: string;
   apiServer?: string;
+  serverKey?: string;
   deskUrl: string;
   configString?: string;
   hasManagedPassword: boolean;
@@ -131,6 +132,7 @@ export interface DesktopConfigureResult {
   serverHost?: string;
   relayHost?: string;
   apiServer?: string;
+  serverKey?: string;
   deskUrl?: string;
   configString?: string;
   rustdeskConfigPath?: string;

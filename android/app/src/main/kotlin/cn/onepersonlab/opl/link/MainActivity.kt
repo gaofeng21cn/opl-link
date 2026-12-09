@@ -253,6 +253,12 @@ class MainActivity : ComponentActivity(), NativeBridgeHostActions {
                 openExternalBrowser(url.toString())
                 return true
             }
+            if (scheme == "rustdesk") {
+                runCatching {
+                    startActivity(Intent(Intent.ACTION_VIEW, url))
+                }
+                return true
+            }
             return true
         }
     }
