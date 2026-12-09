@@ -99,6 +99,16 @@ export interface HostDescriptor { id: string; name: string; platform: string }
 export interface CrossDeskStatus {
   installed: boolean;
   selfHosted: boolean;
+  managed?: boolean;
+  running?: boolean;
+  connected?: boolean;
+  legacyPreserved?: boolean;
+  hasManagedPassword?: boolean;
+  password?: string;
+  permissions?: {
+    screenRecording?: boolean;
+    accessibility?: boolean;
+  };
   serverHost?: string;
   serverPort?: number;
   configPath?: string;

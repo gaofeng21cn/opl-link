@@ -950,6 +950,7 @@ export default function App() {
           hostname: info?.hostname || host?.name || "",
           platform: info?.platform || host?.platform || "",
           crossdeskDeviceId: info?.crossdesk?.deviceId || "",
+          crossdeskPassword: info?.crossdesk?.password || "",
           rustdeskDeviceId: info?.deviceId || "",
           rustdeskPassword: info?.password || "",
         },
