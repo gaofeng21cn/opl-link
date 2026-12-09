@@ -72,4 +72,16 @@ if (/link-protocol|link-transport|companion-ui|WebRTC|libproot/i.test(androidApp
   throw new Error('Unified Android thin shell must not reintroduce duplicated core modules or WebRTC.');
 }
 
+for (const file of files) {
+  if (file.endsWith('scripts/validate.mjs')) continue;
+  if (!/\.(md|yml|yaml|json|mjs|js|ts|tsx|swift|kt|kts|sh)$/.test(file) && path.basename(file) !== 'Dockerfile') continue;
+  const text = await readFile(file, 'utf8');
+  if (/github\.com\/gaofeng21cn\/opl-link-ios\b/i.test(text)) {
+    throw new Error(`Stale opl-link-ios GitHub URL found in ${path.relative(root, file)}`);
+  }
+  if (/github\.com\/gaofeng21cn\/opl-fleet-link\b/i.test(text)) {
+    throw new Error(`Retired opl-fleet-link GitHub URL found in ${path.relative(root, file)}; use opl-fleet-bridge.`);
+  }
+}
+
 console.log('JSON, local document links, shared SSOT contracts, and tri-platform resources are valid.');

@@ -23,5 +23,5 @@
 | 托管 Relay 服务 | `npm run check --prefix service && npm test --prefix service && npm run build --prefix service` 校验账户隔离、`account/*` / `invitations` / `enroll` / `devices` API 与 Host-grant 控制 |
 | 一体化服务镜像 | `.github/workflows/link-service.yml` 构建发布 `ghcr.io/gaofeng21cn/opl-link-service` 不可变摘要镜像与 SLSA provenance |
 | 公网基础设施 | 生产运维实例运行 `service/scripts/qualify-public.mjs` 验证 `https://link.medopl.com`（及过渡域名 `remote.medopl.com`）真实公网 WSS、Noise、双账号隔离、撤销与 TURN |
-| 原生模拟器 / 真机 | Xcode 未签名模拟器构建及 iPhone / iPhone Duo / iPad UI 测试覆盖自适应排版、键盘、横竖屏与折叠连续性；真机权限与 TestFlight 独立回读 |
-| 电脑端独立宿主与菜单栏 | 在 [`gaofeng21cn/opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link) 运行 `npm test --prefix host` 与 `swift test` 验证多 Harness 路由与舰桥槽位协同 |
+| 原生薄壳（iOS & Android） | Xcode 未签名模拟器构建验证 `OPLLink` 薄壳，Gradle `:app:testBaseDebugUnitTest :app:assembleBaseDebug` 与 `check-apk.py` 验证 Android 16KB 对齐、OTA 自更新及旧数据无损收编清理；真机权限与 TestFlight 独立回读 |
+| 电脑端独立宿主与菜单栏 | 在 [`gaofeng21cn/opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge) 运行 `npm test --prefix modules/fleet-link/host` 与 `swift test` 验证多 Harness 路由与舰桥状态栏协同 |

@@ -7,7 +7,7 @@ This document owns the editable App Store listing copy, review guidance, and App
 - App name: `OPL Link`
 - App Store Connect ID: `6802337539`
 - Bundle IDs: `com.onepersonlab.link` (`OPLLink`), `com.onepersonlab.link.notification-service` (`OPLLinkNotificationExtension`)
-- SKU: `opl-link-ios`
+- SKU: `opl-link-ios` (immutable App Store Connect SKU created at initial app registration; unified source repository is `gaofeng21cn/opl-link`)
 - Primary category: `Productivity` (`PRODUCTIVITY`)
 - Secondary category: `Developer Tools` (`DEVELOPER_TOOLS`)
 - Age rating: `4+`

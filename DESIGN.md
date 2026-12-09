@@ -22,11 +22,11 @@ OPL Link 采用 **One Person Lab Swiss Precision（极简瑞士风）** 全平�
 
 App 图标与品牌徽标为「`One Person Lab / Link`」双相接几何环（`scripts/render-app-icon.swift`）。
 
-## 桌面端状态栏与舰桥协同（归属 `opl-fleet-link`）
+## 桌面端状态栏与舰桥协同（归属 `opl-fleet-bridge`）
 
-自桌面端拆仓起，macOS 菜单栏伴侣归属独立仓库 [`gaofeng21cn/opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)（`OPLFleetLinkMenuBar`，选主权重 `60`），接入 `OPLFleetBridgeKit` 自适应单图标合体协议并与 OPL App 协同：
-- **同机存在高权重舰桥（`OPL Fleet Host [100]` 或 `OPL Fleet Agent [80]`）**：`OPL Fleet Link` 自动隐藏独立状态栏图标，将远程开关、120s 配对二维码、已授权设备与工具状态注入统一舰桥面板的「跨设备远控」标签页。
-- **单机独立运行**：使用 18×18pt 单色模板矢量图形（`isTemplate = true`）呈现双相接几何环状态，避免重复托盘。
+电脑端独立宿主（`modules/fleet-link/host/`）与 macOS 菜单栏伴侣统一整合于 [`gaofeng21cn/opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge)（`OPL Fleet Bridge.app`，基于全家族统一底座 `OPLMenuBarKit`）：
+- **统一舰桥状态栏**：`OPL Fleet Bridge` 将远程伴侣开关、120s 配对二维码、已授权设备与多引擎状态整合于统一舰桥面板的「跨设备远控」视图，并与 OPL App（`opl-app-bridge.sock`）自动协同避让。
+- **单图标极简呈现**：使用 18×18pt 单色模板矢量图形（`isTemplate = true`），避免电脑状态栏出现重复托盘图标。
 
 ## 原生导航与可用空间
 

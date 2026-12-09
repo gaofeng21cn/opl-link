@@ -56,6 +56,10 @@ class MainActivity : ComponentActivity(), NativeBridgeHostActions {
         )
 
         val vault = LinkVault(this)
+        LegacyStorageMigrator.migrateVaultAndPreferences(this, vault)
+        Thread {
+            LegacyStorageMigrator.sweepLegacyDiskCaches(cacheDir, BuildConfig.VERSION_NAME)
+        }.start()
         val authClient = GatewayAuthClient(vault)
         val appUpdater = AppUpdater(this, BuildConfig.VERSION_NAME)
         bridge = NativeBridge(authClient, appUpdater, this)

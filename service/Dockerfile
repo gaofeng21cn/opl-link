@@ -10,7 +10,7 @@ RUN npm run check && npm run build && npm prune --omit=dev --ignore-scripts
 
 FROM coturn/coturn@sha256:0a3c026baaab092c79c9005823a72747bd09bf211071d537bb0865d95eae4638
 ARG SOURCE_SHA
-ARG SOURCE_REPOSITORY=https://github.com/gaofeng21cn/opl-link-ios
+ARG SOURCE_REPOSITORY=https://github.com/gaofeng21cn/opl-link
 LABEL org.opencontainers.image.source=$SOURCE_REPOSITORY \
       org.opencontainers.image.revision=$SOURCE_SHA \
       io.opl.link.runtime-layout=relay_coturn_v1

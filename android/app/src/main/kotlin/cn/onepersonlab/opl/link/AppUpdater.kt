@@ -222,7 +222,7 @@ internal class AppUpdater(
             part.delete()
             val ok = runCatching {
                 requireAllowlistedHttpsUrl(url)
-                val req = Request.Builder().url(url).header("User-Agent", "opl-link-android/$currentVersionName").build()
+                val req = Request.Builder().url(url).header("User-Agent", "opl-link/$currentVersionName (android)").build()
                 http.newCall(req).execute().use { res ->
                     if (!res.isSuccessful) throw IOException("下载更新包失败（HTTP ${res.code}）。")
                     val body = res.body ?: throw IOException("更新包响应为空。")
@@ -287,7 +287,7 @@ internal class AppUpdater(
         val req = Request.Builder()
             .url(url)
             .header("Accept", accept)
-            .header("User-Agent", "opl-link-android/$currentVersionName")
+            .header("User-Agent", "opl-link/$currentVersionName (android)")
             .build()
         http.newCall(req).execute().use { res ->
             if (!res.isSuccessful) throw IOException("检查更新失败（HTTP ${res.code}）。")

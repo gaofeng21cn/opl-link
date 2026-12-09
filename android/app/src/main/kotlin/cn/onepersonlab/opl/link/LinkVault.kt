@@ -16,6 +16,8 @@ internal class LinkVault(context: Context) {
     private val prefs = context.getSharedPreferences("opl.link.vault", Context.MODE_PRIVATE)
     private val key by lazy { loadKey() }
 
+    fun keys(): Set<String> = prefs.all.keys.toSet()
+
     fun getJson(entryKey: String): JSONObject? {
         val encoded = prefs.getString(entryKey, null) ?: return null
         return runCatching {

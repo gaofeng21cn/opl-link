@@ -160,4 +160,44 @@ final class LinkCoreTests: XCTestCase {
         XCTAssertEqual(HostPlatformInfo.resolve(platform: "android", fallbackName: "Pad").label, "Android 平板")
         XCTAssertEqual(HostPlatformInfo.resolve(platform: "cloud", fallbackName: "Workspace").label, "云端工作空间")
     }
+
+    func testLegacyStorageHygieneRemovesRetiredCachesAndStaleShareFiles() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("OPLLinkHygieneTest-\(UUID().uuidString)", isDirectory: true)
+        let caches = root.appendingPathComponent("Caches", isDirectory: true)
+        let temp = root.appendingPathComponent("tmp", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let legacyCache = caches.appendingPathComponent("OPLLinkThreadCache/hostA", isDirectory: true)
+        let activeCache = caches.appendingPathComponent("WebKit", isDirectory: true)
+        try fm.createDirectory(at: legacyCache, withIntermediateDirectories: true)
+        try fm.createDirectory(at: activeCache, withIntermediateDirectories: true)
+        try Data("cached".utf8).write(to: legacyCache.appendingPathComponent("thread.json"))
+
+        try fm.createDirectory(at: temp, withIntermediateDirectories: true)
+        let legacyPart = temp.appendingPathComponent("LinkDownload-123.part")
+        let legacyPreview = temp.appendingPathComponent("LinkPreview-456", isDirectory: true)
+        try Data("part".utf8).write(to: legacyPart)
+        try fm.createDirectory(at: legacyPreview, withIntermediateDirectories: true)
+
+        let shareDir = temp.appendingPathComponent("opl-share", isDirectory: true)
+        try fm.createDirectory(at: shareDir, withIntermediateDirectories: true)
+        let staleShare = shareDir.appendingPathComponent("old-report.pdf")
+        let freshShare = shareDir.appendingPathComponent("new-report.pdf")
+        try Data("old".utf8).write(to: staleShare)
+        try Data("new".utf8).write(to: freshShare)
+
+        let now = Date()
+        try fm.setAttributes([.modificationDate: now.addingTimeInterval(-7200)], ofItemAtPath: staleShare.path)
+        try fm.setAttributes([.modificationDate: now.addingTimeInterval(-60)], ofItemAtPath: freshShare.path)
+
+        LegacyStorageHygiene.sweep(cachesDirectory: caches, temporaryDirectory: temp, now: now, maxTempAge: 3600)
+
+        XCTAssertFalse(fm.fileExists(atPath: caches.appendingPathComponent("OPLLinkThreadCache").path))
+        XCTAssertTrue(fm.fileExists(atPath: activeCache.path))
+        XCTAssertFalse(fm.fileExists(atPath: legacyPart.path))
+        XCTAssertFalse(fm.fileExists(atPath: legacyPreview.path))
+        XCTAssertFalse(fm.fileExists(atPath: staleShare.path))
+        XCTAssertTrue(fm.fileExists(atPath: freshShare.path))
+    }
 }

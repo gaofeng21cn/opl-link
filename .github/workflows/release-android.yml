@@ -91,10 +91,19 @@ jobs:
             android/app/build/outputs/apk/base/release/app-base-release.apk
             android/app/build/outputs/apk/SHA256SUMS.txt
           if-no-files-found: warn
+      - name: Checkout unified release note generator
+        if: ${{ inputs.publish_release }}
+        uses: actions/checkout@v4
+        with:
+          repository: gaofeng21cn/opl-release
+          ref: v1
+          path: .opl-release
       - name: Publish GitHub Release (optional)
         if: ${{ inputs.publish_release }}
         env:
           GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          OPL_RELEASE_NOTES_CODEX_API_KEY: ${{ secrets.OPL_RELEASE_NOTES_CODEX_API_KEY }}
           TAG: v${{ inputs.version }}
           IS_PRERELEASE: ${{ inputs.prerelease }}
         run: |
@@ -102,17 +111,29 @@ jobs:
           TAG="v${TAG#v}"
           apk="android/app/build/outputs/apk/base/release/app-base-release.apk"
           sums="android/app/build/outputs/apk/SHA256SUMS.txt"
+          notes="$RUNNER_TEMP/release-notes.md"
+          receipt="$RUNNER_TEMP/release-notes-receipt.json"
           [ -f "$apk" ] || { echo "Signed Release APK missing; configure signing secrets first." >&2; exit 1; }
+          node .opl-release/scripts/release-note-writer/generate-product-notes.mjs \
+            --repo-dir . \
+            --repo "${GITHUB_REPOSITORY}" \
+            --tag "${TAG}" \
+            --product-name "OPL Link" \
+            --distribution-profile android-apk \
+            --dmg-name app-base-release.apk \
+            --output "$notes" \
+            --receipt-output "$receipt"
           flags=()
           if [ "$IS_PRERELEASE" = "true" ]; then
             flags+=(--prerelease)
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$apk" "$sums" --clobber
+            gh release edit "$TAG" --title "OPL Link ${TAG}" --notes-file "$notes"
           else
             gh release create "$TAG" "$apk" "$sums" \
               --target "$GITHUB_SHA" \
-              --title "OPL Link ${TAG} (Unified Android)" \
-              --generate-notes \
+              --title "OPL Link ${TAG}" \
+              --notes-file "$notes" \
               "${flags[@]}"
           fi

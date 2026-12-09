@@ -50,6 +50,9 @@ struct OPLLinkApp: App {
                 }
             }
             .task {
+                Task.detached(priority: .utility) {
+                    LegacyStorageHygiene.sweepDefaultLocations()
+                }
                 PushTokenRelay.shared.onToken = { hex in
                     bridge.handleAPNsToken(hex)
                 }

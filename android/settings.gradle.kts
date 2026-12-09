@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "opl-link-android"
+rootProject.name = "opl-link"
 include(":app")

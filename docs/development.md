@@ -1,16 +1,31 @@
 # OPL Link Development & Testing
 
-Native iOS/iPadOS development requires macOS, Xcode 16+ (Swift 6; minimum deployment target iOS 17.0), and [XcodeGen](https://github.com/yonaskolb/XcodeGen). Repository validation, Cloud Web (`web/`), and the Relay service (`service/`) require Node.js 22+.
+`gaofeng21cn/opl-link` is the unified tri-platform repository for the isomorphic Web workbench (`web/` + `shared/`), thin native iOS/iPadOS shell (`Sources/OPLLink` + `Sources/LinkCore`), thin native Android shell (`android/`, `cn.onepersonlab.opl.link`), and single-container Relay + coturn service (`service/`).
 
-> **Repository Boundary**: Starting in `v0.3.0`, the computer-side standalone multi-harness daemon (`host/`) and macOS menu bar companion (`OPLFleetLinkMenuBar` / `OPL Fleet Link.app`) live in **[`gaofeng21cn/opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link)**. This repository covers the native iOS/iPadOS client (`OPLLink` + `LinkCore`), Cloud Web workbench (`web/`), and containerized Relay + coturn service (`service/`).
+- **iOS / Swift**: macOS, Xcode 16+ (Swift 6; minimum deployment target iOS 17.0), and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
+- **Android**: JDK 21 and Android SDK API 35 (`android/`).
+- **Cloud Web, Bundle Sync & Relay Service**: Node.js 24+ (minimum 22+).
+
+> **Repository Boundary**: The computer-side standalone multi-harness daemon (`modules/fleet-link/host/`) and macOS menu bar companion (`OPL Fleet Bridge.app`) live in **[`gaofeng21cn/opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge)**.
 
 ## Standard Verification
 
 ```sh
+# 1. Build shared Web core and sync bundle into iOS & Android thin shells
+npm ci --prefix web --ignore-scripts
+npm run check --prefix web && npm test --prefix web && npm run build --prefix web
+node scripts/sync-web-bundle.mjs
+
+# 2. Validate contracts, links, release helpers, and LinkCore Swift tests
 npm test
+
+# 3. iOS Simulator build & UI tests
 xcodegen generate
 xcodebuild -project OPLLink.xcodeproj -scheme OPLLink -destination 'generic/platform=iOS Simulator' -derivedDataPath /tmp/opl-link-derived CODE_SIGNING_ALLOWED=NO build
-xcodebuild -project OPLLink.xcodeproj -scheme OPLLink -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -derivedDataPath /tmp/opl-link-derived CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM='' test
+
+# 4. Android unit tests, Debug APK build & 16KB page-alignment check
+(cd android && ./gradlew :app:testBaseDebugUnitTest :app:assembleBaseDebug)
+python3 android/scripts/check-apk.py android/app/build/outputs/apk/base/debug/app-base-debug.apk
 ```
 
 - `npm test` validates repository JSON files, `Package.resolved` lockfiles, required native and Relay files, every local relative Markdown link, App Store Connect TestFlight helper scripts, and `LinkCore` state and security-boundary tests (`swift test`).
@@ -68,4 +83,4 @@ npm test --prefix web
 npm run build --prefix web
 ```
 
-See [the Relay service guide](../service/README.md) for single-container packaging, environment variables, API endpoints, and public qualification, and [iOS Distribution](ios-distribution.md) for TestFlight archiving (`OPL_APPLE_TEAM_ID`). For computer-side `host/` and `OPL Fleet Link.app` builds, see [`gaofeng21cn/opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link).
+See [the Relay service guide](../service/README.md) for single-container packaging, environment variables, API endpoints, and public qualification, and [iOS Distribution](ios-distribution.md) for TestFlight archiving (`OPL_APPLE_TEAM_ID`). For computer-side `modules/fleet-link/host/` and `OPL Fleet Bridge.app` builds, see [`gaofeng21cn/opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge).

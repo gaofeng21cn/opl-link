@@ -1,6 +1,6 @@
 # OPL Link 架构
 
-OPL Link 是 SwiftUI 客户端。`LinkCore` 负责受限 wire、WebRTC/Relay/Noise 适配、文件分段和 canonical 投影；App 层负责 Keychain、本机偏好和原生界面。手机经已有 `loopback.call` 桥访问 Studio 的 `/api/link/`，继续同一个 `opl-codex-native` / Codex App Server 的 thread、turn、item 和 pending request，不启动第二个 runtime。
+OPL Link 采用 **Web · iOS · Android 三端同构架构**：`web/` + `shared/` 承载统一的 React + TypeScript 业务界面、`Noise_IK` 端到端加密与 WebRTC/Relay 协议核心；iOS（`Sources/OPLLink` + `LinkCore`）与 Android（`android/`，`cn.onepersonlab.opl.link`）为原生超薄安全壳，仅提供 `window.__OPL_LINK_NATIVE__` 注入、Keychain / Keystore 硬件加密凭据、系统级 OIDC PKCE 登录、iOS HPKE 推送与单次手机能力扩展、Android OTA 自更新，以及老版本升级时的无损会话收编与历史缓存自清洁。各端经 `loopback.call` 桥访问电脑端 `/api/link/`，继续同一个宿主 Harness 的 thread、turn、item 和 pending request，不启动第二个 runtime。
 
 跨端 authority 由 App 的[产品合同](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json)、[业务 wire](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-wire.json)和[互联网接入合同](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-internet.json)持有。Studio 持有本机配对 claim、设备 bearer、方法白名单和 workspace 边界；Link 服务只持有账户隔离的传输身份与授权关系，不读取对话明文。
 
@@ -49,7 +49,7 @@ Keychain 使用 `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`。每 host transp
 1. **瘦身投影与按需展开**：`readThread` 支持 `slim: true`，裁剪已完成历史轮次中冗长的命令输出、工作区工具明细与大段推理内容（保留用户/助手对话正文、全部 turns 归纳生成的 `artifactsSummary` 以及活跃轮待审批且 `<= 65536` 字节的完整 `fileChange` diff）；点开某条截断过程步骤时调用 `readThreadItem` 按需读取全文。审批面板在检测到 `fileChange` diff 超过 65536 字节或尚未完整取回时会展示提示并继续渲染可用预览，同时仍允许用户单次放行或回电脑审阅。
 2. **轮次窗口与活跃尾轮同步**：首屏拉取尾部 `tailTurns` 轮次，向上翻历史按 `beforeTurnId` 分页前插且保持阅读锚点；流式增量期间 `SessionProjection` 区分活跃轮刷新（`needsActiveTurnRefresh`）与目录刷新（`needsDirectoryRefresh`），仅带 `afterTurnId` / `ifRevision` 拉取活跃尾轮并在命中 `unchanged: true` 时跳过下载。
 3. **加密只读磁盘缓存**：`ThreadCache` 使用 `.completeFileProtection` 在 `Caches/OPLLinkThreadCache/` 按 `ownerKey` 哈希分区保存最近读取的瘦身快照（上限 50 MiB / 100 条对话、按修改时间 LRU 淘汰），供点击对话 0 ms 渲染并用 `ifRevision` 与电脑核对，撤销设备或退出账号即清除。该缓存是非权威只读加速层，不替代电脑权威状态。
-4. **电脑端独立后台与多 Harness 适配（归属 [`opl-fleet-link`](https://github.com/gaofeng21cn/opl-fleet-link) `host/` 与 `Sources/OPLFleetLinkMenuBar/`）**：除内置于 OPL Studio 外，电脑端独立跨平台 Node.js 常驻后台 `opl-link-host`（复刻固定字节校验的 `ds-harness-remote` carrier，配置与状态独立存于 `0700`/`0600` 私密目录 `~/.opl-link-host`）及 macOS 原生菜单栏伴侣 `OPLFleetLinkMenuBar` 统一在 `gaofeng21cn/opl-fleet-link` 仓维护，接入 `OPLFleetBridgeKit` 自适应单图标合体协议并与 OPL App（`opl-app-bridge.sock`）协同避让。通过统一 `MultiHarnessRouter` 同时接入：
+4. **电脑端独立后台与多 Harness 适配（归属 [`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge) `modules/fleet-link/`）**：除内置于 OPL Studio 外，电脑端独立跨平台 Node.js 常驻后台 `opl-link-host`（复刻固定字节校验的 `ds-harness-remote` carrier，配置与状态统一受 OPL 目录契约管理并兼容收编历史 `~/.opl-link-host`）及 macOS 原生菜单栏伴侣 `OPL Fleet Bridge.app` 统一在 `gaofeng21cn/opl-fleet-bridge` 仓维护，基于 `OPLMenuBarKit` 实现单图标常驻并与 OPL App（`opl-app-bridge.sock`）协同避让。通过统一 `MultiHarnessRouter` 同时接入：
    - **Codex** (`readwrite`)：优先连接共享 `codex app-server daemon`（`proxy --sock`），缺失时平滑回退独立 `codex app-server --stdio`；
    - **Claude Code** (`readwrite` / `readonly`)：扫描 `~/.claude/projects` 原生会话，通过 `claude -p --output-format stream-json` 执行与续聊；
    - **Antigravity CLI** (`readwrite`)：对接官方 `agy acp --stdio`（`session/list` / `load` / `new` / `prompt` / `cancel`），并支持把只读桌面会话一键接力到新的 ACP 会话；
