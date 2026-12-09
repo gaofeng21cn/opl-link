@@ -2288,7 +2288,7 @@ export default function App() {
                           <span className="popover-item-body">
                             <span className="popover-item-title">{disambiguateHostLabel(h, hosts)}</span>
                             <span className="popover-item-desc">
-                              {hPlat.label} · {h.online ? "在线 · 端到端加密" : "当前离线"}
+                              {hPlat.label} · {h.online ? "在线 · 安全连接" : "当前离线"}
                             </span>
                           </span>
                         </button>
@@ -2332,7 +2332,7 @@ export default function App() {
                           <span className="popover-item-body">
                             <span className="popover-item-title">{disambiguateHostLabel(h, hosts)}</span>
                             <span className="popover-item-desc">
-                              {hPlat.label} · {h.online ? "在线 · 端到端加密" : "当前离线"}
+                              {hPlat.label} · {h.online ? "在线 · 安全连接" : "当前离线"}
                             </span>
                           </span>
                         </button>

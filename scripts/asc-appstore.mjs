@@ -12,7 +12,7 @@ import {
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_SUBMISSION_DOC = path.join(ROOT_DIR, 'docs', 'app-store-submission.md');
-const DEFAULT_EXCLUDED_TERRITORIES = ['FRA'];
+const DEFAULT_EXCLUDED_TERRITORIES = [];
 const EDITABLE_VERSION_STATES = new Set([
   'PREPARE_FOR_SUBMISSION',
   'DEVELOPER_REJECTED',
