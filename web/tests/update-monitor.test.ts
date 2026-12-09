@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { evaluateNativeUpdateProbe, evaluateWebVersionUpdate } from "../src/update-monitor.ts";
+import { getWebBuildId, OPL_LINK_VERSION } from "../src/version.ts";
 
 test("evaluateWebVersionUpdate detects live buildId or version changes and ignores identical builds", () => {
   assert.equal(
@@ -48,4 +49,22 @@ test("evaluateNativeUpdateProbe surfaces banner only when Android reports update
   assert.equal(available?.key, "android:2.1.0");
   assert.equal(available?.version, "2.1.0");
   assert.equal(available?.actionLabel, "立即更新");
+});
+
+test("getWebBuildId falls back to OPL_LINK_VERSION and reads global build ID injection", () => {
+  const globalObj = globalThis as { __OPL_LINK_BUILD_ID__?: unknown };
+  const prev = globalObj.__OPL_LINK_BUILD_ID__;
+  try {
+    delete globalObj.__OPL_LINK_BUILD_ID__;
+    assert.equal(getWebBuildId(), OPL_LINK_VERSION);
+
+    globalObj.__OPL_LINK_BUILD_ID__ = "  2.1.0+deadbeef1234  ";
+    assert.equal(getWebBuildId(), "2.1.0+deadbeef1234");
+  } finally {
+    if (prev === undefined) {
+      delete globalObj.__OPL_LINK_BUILD_ID__;
+    } else {
+      globalObj.__OPL_LINK_BUILD_ID__ = prev;
+    }
+  }
 });
