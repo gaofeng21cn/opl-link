@@ -1,5 +1,6 @@
 import { useId, useRef, useState, type RefObject } from "react";
 import { getNativeCapabilities, openPhoneCapabilities } from "../native/bridge.ts";
+import type { PhoneContextItem } from "../phone-context.ts";
 import type { HarnessDescriptor } from "../protocol/index.ts";
 import {
   describeHarnessModelBehavior, formatByteSize, formatEffortLabel, formatHarnessExecutionName, getDefaultModelChoice,
@@ -26,12 +27,15 @@ interface ComposerProps {
   newHarnessId: string;
   onSelectNewHarness: (id: string) => void;
   models: ModelChoice[];
+  modelsLoading?: boolean;
   selectedModel: string;
   onSelectModel: (id: string) => void;
   selectedEffort: string;
   onSelectEffort: (effort: string) => void;
   draft: string;
   onDraftChange: (value: string) => void;
+  phoneContexts?: PhoneContextItem[];
+  onRemovePhoneContext?: (index: number) => void;
   activeTurnRunning: boolean;
   submitting: boolean;
   sendingHint?: boolean;
@@ -67,12 +71,15 @@ export function Composer({
   newHarnessId,
   onSelectNewHarness,
   models,
+  modelsLoading = false,
   selectedModel,
   onSelectModel,
   selectedEffort,
   onSelectEffort,
   draft,
   onDraftChange,
+  phoneContexts = [],
+  onRemovePhoneContext,
   activeTurnRunning,
   submitting,
   sendingHint = submitting,
@@ -101,7 +108,9 @@ export function Composer({
   const popDirClass = mode === "centered" ? "popover-down" : "popover-up";
   const isApplePlatform = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
   const sendShortcutLabel = isApplePlatform ? "⌘↵ 发送" : "Ctrl+↵ 发送";
-  const canSendPayload = activeTurnRunning ? Boolean(draft.trim()) : (Boolean(draft.trim()) || attachments.length > 0);
+  const canSendPayload = activeTurnRunning
+    ? Boolean(draft.trim())
+    : (Boolean(draft.trim()) || attachments.length > 0 || phoneContexts.length > 0);
 
   if (isReadOnlyThread) {
     const canHandoffAgy = agyCliOnline && activeHarness?.id === "antigravity-desktop";
@@ -181,9 +190,28 @@ export function Composer({
           )}
         </div>
       )}
-      {attachments.length > 0 && (
+      {(attachments.length > 0 || phoneContexts.length > 0) && (
         <div className="composer-attachments-wrap">
-          <div className="composer-attachments" aria-label="待发送附件">
+          <div className="composer-attachments" aria-label="待发送附件与手机上下文">
+            {phoneContexts.map((ctx, index) => (
+              <span key={`phone-${ctx.module}-${ctx.title}-${index}`} className="attachment-chip phone-context-chip">
+                <IconSparkles className="attachment-chip-icon" />
+                <span className="attachment-chip-name" title={`${ctx.title} · ${ctx.summary}`}>{ctx.title}</span>
+                <span className="attachment-chip-size phone-context-chip-summary" title={ctx.summary}>{ctx.summary}</span>
+                {onRemovePhoneContext && (
+                  <button
+                    type="button"
+                    className="attachment-chip-remove"
+                    aria-label={`移除手机能力 ${ctx.title}`}
+                    title={`移除手机能力 ${ctx.title}`}
+                    disabled={submitting}
+                    onClick={() => onRemovePhoneContext(index)}
+                  >
+                    <IconX />
+                  </button>
+                )}
+              </span>
+            ))}
             {attachments.map((file, index) => (
               <span key={`${file.name}-${file.size}-${index}`} className="attachment-chip">
                 <IconPaperclip className="attachment-chip-icon" />
@@ -348,7 +376,7 @@ export function Composer({
           )}
 
           {canPickModels ? (
-            (models.length > 0 || effortInfo.efforts.length > 0) && (
+            (models.length > 0 || effortInfo.efforts.length > 0) ? (
               <>
                 <button
                   type="button"
@@ -444,6 +472,14 @@ export function Composer({
                   )}
                 </div>
               </>
+            ) : (
+              <span
+                className="tool-hint"
+                title={describeHarnessModelBehavior(activeHarness)}
+              >
+                <IconCpu />
+                <span>{modelsLoading ? "正在加载模型…" : "沿用设备默认"}</span>
+              </span>
             )
           ) : (
             <span

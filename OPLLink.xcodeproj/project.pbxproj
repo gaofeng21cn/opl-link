@@ -16,6 +16,7 @@
 		6348716A81EB0DF82BFB024C /* RemoteAccountTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00112326C6F9DDD9DFE86099 /* RemoteAccountTests.swift */; };
 		64D0F1F266E35AF6FE180E10 /* PushCryptoTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8957A567E7105BE0409F1A0B /* PushCryptoTests.swift */; };
 		6643616FCBD860F002FED757 /* WebApp in Resources */ = {isa = PBXBuildFile; fileRef = 826BFAF823AB68B939400167 /* WebApp */; };
+		9AF46DAE7CCDE363FF83AB10 /* PhoneCapabilityFormattingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86EBECDA8E3FF8C0DF576666 /* PhoneCapabilityFormattingTests.swift */; };
 		A86813D05A0006F1806AA99C /* NativeBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62B03316C4D7921931DB76D5 /* NativeBridge.swift */; };
 		A8C797D040C51D7835E93669 /* LinkCore in Frameworks */ = {isa = PBXBuildFile; productRef = 11B59B67CFEAF77E65887746 /* LinkCore */; };
 		AC20A8FB2D53E0CBE1437AB7 /* LinkCore in Frameworks */ = {isa = PBXBuildFile; productRef = 313D96EB729BC60079D567B3 /* LinkCore */; };
@@ -78,10 +79,11 @@
 		5F1138F3A3C822BD001BE73F /* Persistence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Persistence.swift; sourceTree = "<group>"; };
 		62B03316C4D7921931DB76D5 /* NativeBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeBridge.swift; sourceTree = "<group>"; };
 		6C88F57B93262F9D690635C9 /* ThirdPartyLicenses */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ThirdPartyLicenses; path = Resources/ThirdPartyLicenses; sourceTree = SOURCE_ROOT; };
-		7589922F4AF4078CDEBAC926 /* opl-link */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "opl-link"; path = .; sourceTree = SOURCE_ROOT; };
 		759EF6F81EA0A6331F7B433C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		7AA7AFF968D061EC32C7D06D /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
+		7CC8B0BDAA6EE2A22A7E8D65 /* wt-opl-link-phone-ctx-agy-models */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "wt-opl-link-phone-ctx-agy-models"; path = .; sourceTree = SOURCE_ROOT; };
 		826BFAF823AB68B939400167 /* WebApp */ = {isa = PBXFileReference; lastKnownFileType = folder; name = WebApp; path = Resources/WebApp; sourceTree = SOURCE_ROOT; };
+		86EBECDA8E3FF8C0DF576666 /* PhoneCapabilityFormattingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneCapabilityFormattingTests.swift; sourceTree = "<group>"; };
 		8957A567E7105BE0409F1A0B /* PushCryptoTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushCryptoTests.swift; sourceTree = "<group>"; };
 		92787B56B9FC35149C4730E3 /* OPLLink.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = OPLLink.entitlements; sourceTree = "<group>"; };
 		C524B3AE75DA0F0B3197236A /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
@@ -148,7 +150,7 @@
 		40942A646DA2DEB2A8E00CE7 /* Packages */ = {
 			isa = PBXGroup;
 			children = (
-				7589922F4AF4078CDEBAC926 /* opl-link */,
+				7CC8B0BDAA6EE2A22A7E8D65 /* wt-opl-link-phone-ctx-agy-models */,
 			);
 			name = Packages;
 			sourceTree = "<group>";
@@ -157,6 +159,7 @@
 			isa = PBXGroup;
 			children = (
 				ECA2A7BD41CD1BCF403913F4 /* LinkCoreTests.swift */,
+				86EBECDA8E3FF8C0DF576666 /* PhoneCapabilityFormattingTests.swift */,
 				119A06FBF3687082A7C4C40B /* PushBindTests.swift */,
 				8957A567E7105BE0409F1A0B /* PushCryptoTests.swift */,
 				00112326C6F9DDD9DFE86099 /* RemoteAccountTests.swift */,
@@ -382,6 +385,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				2498C237F52D435BCB9CF9EF /* LinkCoreTests.swift in Sources */,
+				9AF46DAE7CCDE363FF83AB10 /* PhoneCapabilityFormattingTests.swift in Sources */,
 				C3AE312B064F69E25928AD79 /* PushBindTests.swift in Sources */,
 				64D0F1F266E35AF6FE180E10 /* PushCryptoTests.swift in Sources */,
 				6348716A81EB0DF82BFB024C /* RemoteAccountTests.swift in Sources */,

@@ -1,3 +1,4 @@
+import { extractPhoneCapabilityBlocks } from "./phone-context.ts";
 import type {
   AccountHostSummary, Fields, HarnessDescriptor, PendingServerRequest, ThreadItem, ThreadSnapshot, ThreadSummary,
   ThreadTurn,
@@ -658,6 +659,14 @@ export function sanitizeDisplayText(raw: string | undefined): string {
     .replace(/^.*(?:The current local time is:|The user changed setting\b|Time sampled while preparing turn\b|Browser time zone for this request:|Elapsed since the preceding model-visible message:)[^\n]*$/gim, "")
     .replace(/^(?:(?:user|用户)\s*[:：]\s*)?\[model changed:[^\]]*\]\s*$/gim, "")
     .replace(/^(?:以下是先前会话记录.*|The following information describes your current session:.*|Current working directory:.*|Current DSH .*|Current DeepSeek Harness .*|Approval prompts are disabled.*|You are the root agent.*|To message other agents.*|Use list_agents.*|Instructions from:.*|A skill is a reusable set of.*)$/gim, "");
+  if (/\[手机能力[：:]/.test(text)) {
+    const extracted = extractPhoneCapabilityBlocks(text);
+    if (extracted.bodyText) {
+      text = extracted.bodyText;
+    } else if (extracted.contexts.length > 0) {
+      return `${extracted.contexts[0].title} · ${extracted.contexts[0].summary}`;
+    }
+  }
   for (const rawLine of text.split("\n")) {
     const cleaned = rawLine.replace(/^(?:user|assistant|用户)\s*[:：]\s*/i, "").replace(/^#+\s*/, "").replace(/\s+/g, " ").trim();
     if (!cleaned || WRAPPER_LINE_RE.test(cleaned) || /^["'“”‘’.,:;!?-]+$/.test(cleaned)) continue;

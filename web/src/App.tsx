@@ -20,6 +20,7 @@ import {
 } from "./components/OplBrandChrome.tsx";
 import { MarkdownView } from "./components/MarkdownView.tsx";
 import { createNativeSessionOptions, initNativeShell, isNativeShell, registerPush, subscribeNativeEvent } from "./native/bridge.ts";
+import { composePromptWithPhoneContexts, extractPhoneCapabilityBlocks, parseComposerInsertPayload, type PhoneContextItem } from "./phone-context.ts";
 import { createDemoLinkAPI, DEMO_ACCOUNT_EMAIL, DEMO_ACCOUNT_HOSTS, DEMO_ACCOUNT_SUMMARY, DEMO_HOSTS } from "./demo/demo-mode.ts";
 import { RemoteCockpit } from "./components/RemoteCockpit.tsx";
 import { RenameThreadDialog } from "./components/RenameThreadDialog.tsx";
@@ -160,6 +161,7 @@ function TurnRow({
         if (seg.kind === "user") {
           const text = extractText(seg.item);
           const itemAttachments = Array.isArray(seg.item.attachments) ? seg.item.attachments as Fields[] : [];
+          const { contexts: phoneBlocks, bodyText } = extractPhoneCapabilityBlocks(text);
           return (
             <div key={seg.id} className="msg-user">
               {itemAttachments.length > 0 && (
@@ -172,7 +174,44 @@ function TurnRow({
                   ))}
                 </div>
               )}
-              {text && <div>{text}</div>}
+              {phoneBlocks.length > 0 && (
+                <div className="msg-user-phone-contexts">
+                  {phoneBlocks.map((ctx, idx) => (
+                    <article key={`${ctx.module}-${ctx.title}-${idx}`} className="phone-context-card">
+                      {ctx.lines.length > 0 ? (
+                        <details className="phone-context-details">
+                          <summary className="phone-context-summary">
+                            <span className="phone-context-main">
+                              <IconSparkles className="phone-context-icon" />
+                              <span className="phone-context-copy">
+                                <span className="phone-context-title">{ctx.title}</span>
+                                <span className="phone-context-desc">{ctx.summary}</span>
+                              </span>
+                            </span>
+                            <IconChevronRight className="phone-context-chevron" />
+                          </summary>
+                          <ul className="phone-context-list">
+                            {ctx.lines.map((line, lineIdx) => (
+                              <li key={lineIdx}>{line}</li>
+                            ))}
+                          </ul>
+                        </details>
+                      ) : (
+                        <div className="phone-context-summary is-static">
+                          <span className="phone-context-main">
+                            <IconSparkles className="phone-context-icon" />
+                            <span className="phone-context-copy">
+                              <span className="phone-context-title">{ctx.title}</span>
+                              <span className="phone-context-desc">{ctx.summary}</span>
+                            </span>
+                          </span>
+                        </div>
+                      )}
+                    </article>
+                  ))}
+                </div>
+              )}
+              {bodyText && <div className="msg-user-body">{bodyText}</div>}
             </div>
           );
         }
@@ -233,7 +272,7 @@ interface HostCacheEntry {
   archivedThreads: ThreadSummary[];
   recentOrder: ThreadOrderState;
   archivedOrder: ThreadOrderState;
-  models: ModelChoice[];
+  modelsByHarness: Record<string, ModelChoice[]>;
   requests: PendingServerRequest[];
   selectedThreadId: string | null;
   threadSnapshot: ThreadSnapshot | null;
@@ -247,7 +286,7 @@ function emptyHostCache(): HostCacheEntry {
     archivedThreads: [],
     recentOrder: createThreadOrderState(),
     archivedOrder: createThreadOrderState(),
-    models: [],
+    modelsByHarness: {},
     requests: [],
     selectedThreadId: null,
     threadSnapshot: null,
@@ -302,7 +341,8 @@ export default function App() {
   const [bootstrap, setBootstrap] = useState<BootstrapResponse | null>(null);
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
   const [orderState, setOrderState] = useState<ThreadOrderState>(() => createThreadOrderState());
-  const [models, setModels] = useState<ModelChoice[]>([]);
+  const [modelsByHarness, setModelsByHarness] = useState<Record<string, ModelChoice[]>>({});
+  const [modelsLoadingByHarness, setModelsLoadingByHarness] = useState<Record<string, boolean>>({});
   const [requests, setRequests] = useState<PendingServerRequest[]>([]);
 
   const [showArchived, setShowArchived] = useState(false);
@@ -319,11 +359,11 @@ export default function App() {
 
   const [draftsByKey, setDraftsByKey] = useState<Record<string, string>>({});
   const [attachmentsByKey, setAttachmentsByKey] = useState<Record<string, File[]>>({});
+  const [phoneContextsByKey, setPhoneContextsByKey] = useState<Record<string, PhoneContextItem[]>>({});
   const [preferredHarnessId, setPreferredHarnessId] = useState("codex");
   const [newHarnessId, setNewHarnessId] = useState("codex");
   const [newThreadCwd, setNewThreadCwd] = useState("");
-  const [selectedModel, setSelectedModel] = useState("");
-  const [selectedEffort, setSelectedEffort] = useState("");
+  const [modelSelectionByHarness, setModelSelectionByHarness] = useState<Record<string, { model: string; effort: string }>>({});
   const [submitting, setSubmitting] = useState(false);
   const [showSendingHint, setShowSendingHint] = useState(false);
 
@@ -387,6 +427,8 @@ export default function App() {
   const lastHostRefreshAtRef = useRef(0);
   const hostDirectoryErrorRef = useRef<string | null>(null);
   const hostCacheRef = useRef(new Map<string, HostCacheEntry>());
+  const modelFetchInFlightRef = useRef<Set<string>>(new Set());
+  const modelFetchAttemptedRef = useRef<Set<string>>(new Set());
   const lastSessionRelayBytesRef = useRef(0);
   const messagesScrollRef = useRef<HTMLDivElement | null>(null);
   const jumpBottomBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -442,6 +484,7 @@ export default function App() {
   const activeDraftKey = draftStorageKey(selectedHostId, selectedThreadId);
   const draft = draftsByKey[activeDraftKey] ?? "";
   const attachments = attachmentsByKey[activeDraftKey] ?? [];
+  const phoneContexts = phoneContextsByKey[activeDraftKey] ?? [];
   const bumpCacheVersion = useCallback(() => setCacheVersion(v => v + 1), []);
 
   useEffect(() => {
@@ -460,13 +503,21 @@ export default function App() {
   useEffect(() => session.installPagehideRevocation(), [session]);
   useEffect(() => initNativeShell(), []);
   useEffect(() => subscribeNativeEvent("composer:insert", payload => {
-    const text = typeof payload.text === "string" ? payload.text.trim() : "";
-    if (!text) return;
-    setDraftsByKey(prev => {
-      const current = prev[activeDraftKey] ?? "";
-      const separator = current && !current.endsWith("\n") ? "\n\n" : "";
-      return { ...prev, [activeDraftKey]: `${current}${separator}${text}` };
-    });
+    const parsed = parseComposerInsertPayload(payload);
+    if (parsed.phoneContexts.length === 0 && !parsed.plainText) return;
+    if (parsed.phoneContexts.length > 0) {
+      setPhoneContextsByKey(prev => {
+        const currentList = prev[activeDraftKey] ?? [];
+        return { ...prev, [activeDraftKey]: [...currentList, ...parsed.phoneContexts] };
+      });
+    }
+    if (parsed.plainText) {
+      setDraftsByKey(prev => {
+        const current = prev[activeDraftKey] ?? "";
+        const separator = current && !current.endsWith("\n") ? "\n\n" : "";
+        return { ...prev, [activeDraftKey]: `${current}${separator}${parsed.plainText}` };
+      });
+    }
     requestAnimationFrame(() => composerTextareaRef.current?.focus());
   }), [activeDraftKey]);
 
@@ -681,6 +732,33 @@ export default function App() {
     }
   }, [ensureHostCache, bumpCacheVersion]);
 
+  const fetchModelsForHarness = useCallback(async (client: LinkAPI, hostId: string, harnessId: string, force = false) => {
+    const key = `${hostId}\0${harnessId}`;
+    if (modelFetchInFlightRef.current.has(key)) return;
+    if (!force && modelFetchAttemptedRef.current.has(key)) return;
+    modelFetchAttemptedRef.current.add(key);
+    modelFetchInFlightRef.current.add(key);
+    if (selectedHostIdRef.current === hostId) {
+      setModelsLoadingByHarness(prev => ({ ...prev, [harnessId]: true }));
+    }
+    try {
+      const raw = await client.listModels(harnessId);
+      const normalized = normalizeModels(raw);
+      const cached = ensureHostCache(hostId);
+      cached.modelsByHarness = { ...cached.modelsByHarness, [harnessId]: normalized };
+      if (selectedHostIdRef.current === hostId) {
+        setModelsByHarness(prev => ({ ...prev, [harnessId]: normalized }));
+      }
+    } catch {
+      // Fail-open when a Harness does not report models yet.
+    } finally {
+      modelFetchInFlightRef.current.delete(key);
+      if (selectedHostIdRef.current === hostId) {
+        setModelsLoadingByHarness(prev => ({ ...prev, [harnessId]: false }));
+      }
+    }
+  }, [ensureHostCache]);
+
   // Hydrate displayed state from per-host memory cache ONLY when switching host
   useEffect(() => {
     frozenHoverLayoutRef.current = null;
@@ -694,7 +772,8 @@ export default function App() {
       setBootstrap(null);
       setThreads([]);
       setOrderState(createThreadOrderState());
-      setModels([]);
+      setModelsByHarness({});
+      setModelsLoadingByHarness({});
       setRequests([]);
       setSelectedThreadId(null);
       setThreadSnapshot(null);
@@ -705,7 +784,8 @@ export default function App() {
     setBootstrap(cached.bootstrap);
     setThreads(showArchivedRef.current ? cached.archivedThreads : cached.recentThreads);
     setOrderState(showArchivedRef.current ? cached.archivedOrder : cached.recentOrder);
-    setModels(cached.models);
+    setModelsByHarness(cached.modelsByHarness);
+    setModelsLoadingByHarness({});
     setRequests(cached.requests);
     setSelectedThreadId(cached.selectedThreadId);
     setThreadSnapshot(cached.threadSnapshot);
@@ -828,12 +908,11 @@ export default function App() {
         setConnectionState("connected");
         const supportsStreamingDrafts = Array.isArray(boot.capabilities) && boot.capabilities.includes("streamingDrafts");
 
-        void client.listModels().then(raw => {
-          if (cancelled) return;
-          const normalized = normalizeModels(raw);
-          ensureHostCache(hostId).models = normalized;
-          setModels(normalized);
-        }).catch(() => {});
+        for (const h of boot.harnesses) {
+          if (supportsHarnessModels(h)) {
+            void fetchModelsForHarness(client, hostId, h.id, true);
+          }
+        }
 
         void client.openEvents(
           (event: OwnerEvent) => {
@@ -1009,7 +1088,9 @@ export default function App() {
         name: threadSnapshot.harnessName,
         mode: threadSnapshot.readOnly ? "readonly" : "readwrite",
         online: true,
-        capabilities: threadSnapshot.harnessKind === "codex" && !threadSnapshot.readOnly ? ["readCodexModels"] : [],
+        capabilities: !threadSnapshot.readOnly && (threadSnapshot.harnessKind === "codex" || threadSnapshot.harnessId === "antigravity-cli")
+          ? ["readCodexModels"]
+          : [],
       };
     }
     return harnesses.find(h => h.id === newHarnessId)
@@ -1018,26 +1099,48 @@ export default function App() {
   }, [harnesses, newHarnessId, threadSnapshot]);
 
   const canPickModels = supportsHarnessModels(activeHarness);
+  const activeHarnessKey = activeHarness?.id ?? "__default__";
+  const activeModels = useMemo(
+    () => (activeHarness ? (modelsByHarness[activeHarness.id] ?? []) : []),
+    [activeHarness, modelsByHarness],
+  );
+  const activeModelsLoading = Boolean(activeHarness && modelsLoadingByHarness[activeHarness.id]);
+  const activeModelSelection = modelSelectionByHarness[activeHarnessKey];
+  const selectedModel = activeModelSelection?.model ?? "";
+  const selectedEffort = activeModelSelection?.effort ?? "";
+
+  useEffect(() => {
+    if (!api || !selectedHostId || !activeHarness || !canPickModels) return;
+    const cached = ensureHostCache(selectedHostId);
+    if (!Object.hasOwn(cached.modelsByHarness, activeHarness.id)) {
+      void fetchModelsForHarness(api, selectedHostId, activeHarness.id);
+    }
+  }, [api, selectedHostId, activeHarness, canPickModels, ensureHostCache, fetchModelsForHarness]);
 
   const handleSelectModel = useCallback((nextModel: string) => {
-    setSelectedModel(nextModel);
-    const nextEfforts = resolveEffortChoices(models, nextModel).efforts;
-    setSelectedEffort(prev => (prev && nextEfforts.some(e => e.value === prev) ? prev : ""));
-  }, [models]);
+    const nextEfforts = resolveEffortChoices(activeModels, nextModel).efforts;
+    setModelSelectionByHarness(prev => {
+      const currentEffort = prev[activeHarnessKey]?.effort ?? "";
+      const nextEffort = currentEffort && nextEfforts.some(e => e.value === currentEffort) ? currentEffort : "";
+      return { ...prev, [activeHarnessKey]: { model: nextModel, effort: nextEffort } };
+    });
+  }, [activeHarnessKey, activeModels]);
+
+  const handleSelectEffort = useCallback((nextEffort: string) => {
+    setModelSelectionByHarness(prev => ({
+      ...prev,
+      [activeHarnessKey]: { model: prev[activeHarnessKey]?.model ?? "", effort: nextEffort },
+    }));
+  }, [activeHarnessKey]);
 
   const handleSelectComposerHarness = useCallback((id: string) => {
     setPreferredHarnessId(id);
     setNewHarnessId(id);
     const chosen = harnesses.find(h => h.id === id);
     if (supportsHarnessModels(chosen) && apiRef.current && selectedHostIdRef.current) {
-      const targetHostId = selectedHostIdRef.current;
-      void apiRef.current.listModels().then(raw => {
-        const normalized = normalizeModels(raw);
-        ensureHostCache(targetHostId).models = normalized;
-        if (selectedHostIdRef.current === targetHostId) setModels(normalized);
-      }).catch(() => {});
+      void fetchModelsForHarness(apiRef.current, selectedHostIdRef.current, id, true);
     }
-  }, [harnesses, ensureHostCache]);
+  }, [harnesses, fetchModelsForHarness]);
 
   const openThread = useCallback(async (summary: ThreadSummary) => {
     const prevId = selectedThreadRef.current;
@@ -1310,6 +1413,13 @@ export default function App() {
     });
   };
 
+  const handleRemovePhoneContext = (index: number) => {
+    setPhoneContextsByKey(prev => {
+      const currentList = prev[activeDraftKey] ?? [];
+      return { ...prev, [activeDraftKey]: currentList.filter((_, idx) => idx !== index) };
+    });
+  };
+
   const handleConfirmRename = async (nextName: string) => {
     const client = apiRef.current;
     const hostId = selectedHostIdRef.current;
@@ -1347,8 +1457,9 @@ export default function App() {
     const submitKey = activeDraftKey;
     const text = (draftsByKey[submitKey] ?? "").trim();
     const submitAttachments = attachmentsByKey[submitKey] ?? [];
+    const submitPhoneContexts = phoneContextsByKey[submitKey] ?? [];
     const hostId = selectedHostIdRef.current;
-    if (!client || (!text && submitAttachments.length === 0) || submitting || !hostId) return;
+    if (!client || (!text && submitAttachments.length === 0 && submitPhoneContexts.length === 0) || submitting || !hostId) return;
     const forkMode = options?.forkLockedThread === true;
     setSubmitting(true);
     setHostError(null);
@@ -1356,11 +1467,13 @@ export default function App() {
     const current = snapshotRef.current;
     try {
       const inProgress = !forkMode ? current?.turns.find(t => t.status === "inProgress") : undefined;
-      const activeEffortChoices = resolveEffortChoices(models, selectedModel).efforts;
+      const finalPrompt = composePromptWithPhoneContexts(submitPhoneContexts, text);
+      const effectiveModel = selectedModel && activeModels.some(m => m.id === selectedModel) ? selectedModel : "";
+      const activeEffortChoices = resolveEffortChoices(activeModels, effectiveModel).efforts;
       const validEffort = selectedEffort && activeEffortChoices.some(e => e.value === selectedEffort) ? selectedEffort : "";
       const modelOptions = canPickModels
         ? {
-          ...(selectedModel ? { model: selectedModel } : {}),
+          ...(effectiveModel ? { model: effectiveModel } : {}),
           ...(validEffort ? { reasoningEffort: validEffort } : {}),
         }
         : {};
@@ -1381,7 +1494,7 @@ export default function App() {
 
       if (current && forkMode) {
         const forked = await client.forkThread(current.id, {
-          prompt: text,
+          prompt: finalPrompt,
           harnessId: current.harnessId,
           ...modelOptions,
           ...attachmentRefs,
@@ -1400,13 +1513,13 @@ export default function App() {
           setThreadSnapshot(snap);
         }
       } else if (current && inProgress) {
-        await client.steerTurn(current.id, { prompt: text, expectedTurnId: inProgress.id, harnessId: current.harnessId });
+        await client.steerTurn(current.id, { prompt: finalPrompt, expectedTurnId: inProgress.id, harnessId: current.harnessId });
         setLockedConflict(null);
         const bumpedKey = threadOrderKey({ id: current.id, harnessId: current.harnessId });
         void refreshDirectoryAndRequests(client, hostId, showArchivedRef.current, [bumpedKey]).catch(() => {});
       } else if (current) {
         await client.startTurn(current.id, {
-          prompt: text,
+          prompt: finalPrompt,
           harnessId: current.harnessId,
           ...modelOptions,
           ...attachmentRefs,
@@ -1416,7 +1529,7 @@ export default function App() {
         void refreshDirectoryAndRequests(client, hostId, showArchivedRef.current, [bumpedKey]).catch(() => {});
       } else {
         const created = await client.startThread({
-          prompt: text,
+          prompt: finalPrompt,
           harnessId: targetHarnessId,
           cwd: targetCwd,
           ...modelOptions,
@@ -1443,6 +1556,11 @@ export default function App() {
       });
       if (!inProgress) {
         setAttachmentsByKey(prev => {
+          const next = { ...prev };
+          delete next[submitKey];
+          return next;
+        });
+        setPhoneContextsByKey(prev => {
           const next = { ...prev };
           delete next[submitKey];
           return next;
@@ -1912,13 +2030,16 @@ export default function App() {
       activeHarness={activeHarness}
       newHarnessId={newHarnessId}
       onSelectNewHarness={handleSelectComposerHarness}
-      models={models}
+      models={activeModels}
+      modelsLoading={activeModelsLoading}
       selectedModel={selectedModel}
       onSelectModel={handleSelectModel}
       selectedEffort={selectedEffort}
-      onSelectEffort={setSelectedEffort}
+      onSelectEffort={handleSelectEffort}
       draft={draft}
       onDraftChange={handleDraftChange}
+      phoneContexts={phoneContexts}
+      onRemovePhoneContext={handleRemovePhoneContext}
       activeTurnRunning={false}
       submitting={submitting}
       sendingHint={showSendingHint}
@@ -2935,13 +3056,16 @@ export default function App() {
               activeHarness={activeHarness}
               newHarnessId={newHarnessId}
               onSelectNewHarness={handleSelectComposerHarness}
-              models={models}
+              models={activeModels}
+              modelsLoading={activeModelsLoading}
               selectedModel={selectedModel}
               onSelectModel={handleSelectModel}
               selectedEffort={selectedEffort}
-              onSelectEffort={setSelectedEffort}
+              onSelectEffort={handleSelectEffort}
               draft={draft}
               onDraftChange={handleDraftChange}
+              phoneContexts={phoneContexts}
+              onRemovePhoneContext={handleRemovePhoneContext}
               activeTurnRunning={activeTurnRunning}
               submitting={submitting}
               sendingHint={showSendingHint}

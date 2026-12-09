@@ -42,4 +42,10 @@ test("demo mode provides interactive offline hosts, threads, approvals and files
   assert.ok(file.sizeBytes > 20);
   const git = await api.readWorkspaceGit("demo-thread-crc");
   assert.equal(git.status, "available");
+
+  const agyModels = await api.listModels("antigravity-cli") as { defaultModel?: string; data: Array<{ id: string }> };
+  assert.equal(agyModels.defaultModel, "gemini-4-neon");
+  assert.ok(agyModels.data.some(m => m.id === "claude-opus-5-5"));
+  const codexModels = await api.listModels("codex") as { data: Array<{ id: string }> };
+  assert.ok(codexModels.data.some(m => m.id === "gpt-5.3-codex"));
 });

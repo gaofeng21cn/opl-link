@@ -695,3 +695,50 @@ test("resolveHostPlatform and formatLinkError map platform descriptors and user-
   assert.equal(formatLinkError(new Error("raw internal trace"), "后备文案"), "后备文案");
   assert.equal(formatLinkError(new Error("工作区暂时只读，无法保存"), "后备文案"), "工作区暂时只读，无法保存");
 });
+
+test("sanitizeDisplayText hides phone capability raw JSON behind human-readable titles and supports antigravity-cli model discovery", async () => {
+  const { normalizeModels, sanitizeDisplayText, supportsHarnessModels } = await import("../src/ui-helpers.ts");
+  assert.equal(
+    sanitizeDisplayText('[手机能力：日历]\n{"module":"calendar","value":{"windowDays":7,"events":[]}}\n\n帮我安排明天上午的工作'),
+    "帮我安排明天上午的工作",
+  );
+  assert.equal(
+    sanitizeDisplayText('[手机能力：健康摘要]\n{"module":"health","value":{"windowHours":24,"steps":3200,"walkingMeters":2100,"heartRate":null}}'),
+    "健康摘要 · 近 24 小时：步数 3,200 步 · 步行/跑步 2.1 公里",
+  );
+  assert.equal(
+    supportsHarnessModels({
+      id: "antigravity-cli",
+      kind: "antigravity",
+      name: "Antigravity",
+      mode: "readwrite",
+      online: true,
+      capabilities: ["readCodexModels"],
+    }),
+    true,
+  );
+  const agyModels = normalizeModels({
+    defaultModel: "gemini-4-neon",
+    defaultReasoningEffort: "high",
+    data: [
+      {
+        id: "gemini-4-neon",
+        model: "gemini-4-neon",
+        displayName: "Gemini 4 Neon",
+        isDefault: true,
+        supportedReasoningEfforts: [{ reasoningEffort: "low" }, { reasoningEffort: "high" }, { reasoningEffort: "xhigh" }],
+      },
+      {
+        id: "gemini-pro-orchestrator-neon",
+        model: "gemini-pro-orchestrator-neon",
+        displayName: "Orchestrator (Neon)",
+        supportedReasoningEfforts: [],
+      },
+    ],
+  });
+  assert.equal(agyModels.length, 2);
+  assert.equal(agyModels[0].isDefault, true);
+  assert.equal(agyModels[0].defaultEffort, "high");
+  assert.deepEqual(agyModels[0].efforts.map(e => e.value), ["low", "high", "xhigh"]);
+  assert.deepEqual(agyModels[1].efforts, []);
+});

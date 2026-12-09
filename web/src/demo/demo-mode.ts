@@ -89,7 +89,7 @@ const DEMO_HARNESSES: Record<string, HarnessDescriptor[]> = {
       mode: "readwrite",
       online: true,
       capabilities: [
-        "listThreads", "readThread", "startTurn", "interruptTurn",
+        "listThreads", "readThread", "startTurn", "interruptTurn", "readCodexModels",
         "listPendingServerRequests", "respondToServerRequest", "listThreadWorkspace", "readThreadWorkspaceFile",
       ],
     },
@@ -623,7 +623,19 @@ class DemoLinkAPI extends LinkAPI {
     return { threadId, archived };
   }
 
-  override async listModels() {
+  override async listModels(harnessId?: string) {
+    if (harnessId === "antigravity-cli") {
+      return {
+        defaultModel: "gemini-4-neon",
+        defaultReasoningEffort: "high",
+        data: [
+          { id: "gemini-4-neon", displayName: "Gemini 4 Neon", isDefault: true, defaultReasoningEffort: "high", supportedReasoningEfforts: ["low", "medium", "high", "xhigh"] },
+          { id: "gemini-4-carbon", displayName: "Gemini 4 Carbon", defaultReasoningEffort: "high", supportedReasoningEfforts: ["low", "medium", "high"] },
+          { id: "claude-opus-5-5", displayName: "Claude Opus 5.5", defaultReasoningEffort: "high", supportedReasoningEfforts: ["low", "medium", "high"] },
+          { id: "claude-sonnet-5-5", displayName: "Claude Sonnet 5.5", defaultReasoningEffort: "high", supportedReasoningEfforts: ["low", "medium", "high"] },
+        ],
+      };
+    }
     return {
       data: [
         { id: "gpt-5.3-codex", displayName: "GPT-5.3 Codex", defaultReasoningEffort: "medium", supportedReasoningEfforts: ["low", "medium", "high"] },
