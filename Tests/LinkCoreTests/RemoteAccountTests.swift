@@ -225,4 +225,59 @@ final class RemoteAccountTests: XCTestCase {
         let servers = try await accounts.iceServers(connectionID: "exact-connection-id")
         XCTAssertEqual(servers.first?.urls, ["stun:stun.cloudflare.com:3478"])
     }
+
+    func testOidcPkceSignInAndFailOpenAccountSummary() async throws {
+        let store = GatewayCredentialFixture()
+        final class EmptyStore: GatewaySessionStore, @unchecked Sendable {
+            var saved: GatewaySession?
+            func loadGatewaySession() async throws -> GatewaySession? { saved }
+            func saveGatewaySession(_ session: GatewaySession) async throws { saved = session }
+            func removeGatewaySession() async throws { saved = nil }
+        }
+        let oidcStore = EmptyStore()
+        let authReq = try GatewayAccountClient.beginOidcAuthorization()
+        XCTAssertEqual(authReq.callbackScheme, "opllink")
+        XCTAssertTrue(authReq.authorizeURL.absoluteString.contains("code_challenge_method=S256"))
+        AccountURLProtocol.handler = { request in
+            switch request.url?.absoluteString {
+            case "https://cloud.medopl.com/oauth2/token":
+                return (200, .object([
+                    "access_token": .string("oidc-access-token-fixture-value"),
+                    "refresh_token": .string("oidc-refresh-token-fixture-value"),
+                    "expires_in": .number(900)
+                ]))
+            case "https://cloud.medopl.com/oauth2/userinfo":
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer oidc-access-token-fixture-value")
+                return (200, .object(["sub": .string("99"), "email": .string("oidc@example.test")]))
+            case "https://cloud.medopl.com/api/v2/client/account-summary":
+                return (200, .object([
+                    "account": .object(["actorId": .string("99"), "email": .string("oidc@example.test"), "name": .string("Owner"), "role": .string("owner")]),
+                    "origins": .object(["cloud": .string("https://cloud.medopl.com"), "gateway": .string("https://gateway.medopl.com"), "link": .string("https://link.medopl.com"), "status": .string("https://status.medopl.com")]),
+                    "entitlements": .object([
+                        "linkRemote": .object(["available": .bool(true), "enabled": .bool(true)]),
+                        "linkRelay": .object(["available": .bool(true), "enabled": .bool(true), "turnEnabled": .bool(true)])
+                    ])
+                ]))
+            default:
+                XCTFail("Unexpected URL \(String(describing: request.url))")
+                throw LinkError.invalidResponse
+            }
+        }
+        let client = GatewayAccountClient(store: oidcStore, session: session())
+        let callbackURL = URL(string: "opllink://oauth/callback?code=sample-code&state=\(authReq.state)")!
+        let profile = try await client.completeOidcSignIn(callbackURL: callbackURL, request: authReq)
+        XCTAssertEqual(profile, GatewayAccountProfile(id: "99", email: "oidc@example.test"))
+        let summary = await client.accountSummary()
+        XCTAssertEqual(summary?.email, "oidc@example.test")
+        XCTAssertEqual(summary?.displayName, "Owner")
+        XCTAssertEqual(summary?.origins.link, URL(string: "https://link.medopl.com")!)
+        XCTAssertEqual(summary?.relayDataEnabled, true)
+
+        let failOpenClient = GatewayAccountClient(store: store, session: session())
+        _ = try await failOpenClient.restore()
+        AccountURLProtocol.handler = { _ in (503, .object(["error": .string("down")])) }
+        let degraded = await failOpenClient.accountSummary()
+        XCTAssertEqual(degraded?.email, "iphone@example.test")
+        XCTAssertEqual(degraded?.origins.cloud, URL(string: "https://cloud.medopl.com")!)
+    }
 }

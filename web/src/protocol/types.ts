@@ -41,6 +41,51 @@ export type LoginResult =
   | { status: "verification_required"; tempToken: string };
 export interface SignedInSession { signedIn: true; email: string; relayOrigin: string }
 
+export interface AccountSummaryOrigins {
+  cloud: string;
+  gateway: string;
+  link: string;
+  status: string;
+}
+
+export interface AccountSummaryEntitlements {
+  linkRemote: { available: boolean; enabled?: boolean; role?: string; origin?: string };
+  linkRelay: { available: boolean; enabled?: boolean; turnEnabled?: boolean };
+}
+
+export interface AccountSummaryCloudWorkspaceItem {
+  id?: string;
+  name?: string;
+  status?: string;
+  url?: string;
+}
+
+export interface AccountSummary {
+  account: {
+    actorId: string;
+    email: string;
+    emailVerified?: boolean;
+    name?: string;
+    preferredUsername?: string;
+    role?: string;
+    notificationEmail?: string;
+    notificationEmailVerified?: boolean;
+  };
+  oplLimits: Fields;
+  origins: AccountSummaryOrigins;
+  entitlements: AccountSummaryEntitlements;
+  gateway: {
+    available: boolean;
+    reasonCode?: string;
+  };
+  cloudWorkspaces: {
+    available: boolean;
+    reasonCode?: string;
+    items: AccountSummaryCloudWorkspaceItem[];
+  };
+  relayOrigin: string;
+}
+
 export interface HarnessDescriptor {
   id: string;
   kind: "codex" | "antigravity" | "dsh" | "claude" | "acp";

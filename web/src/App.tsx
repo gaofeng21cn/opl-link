@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  BrowserSession, LinkAPI, type AccountHostSummary, type BootstrapResponse, type DesktopInfo, type Fields,
+  BrowserSession, LinkAPI, type AccountHostSummary, type AccountSummary, type BootstrapResponse, type DesktopInfo, type Fields,
   type HarnessDescriptor, type OwnerEvent, type PendingServerRequest, type ThreadItem, type ThreadSnapshot,
   type ThreadSummary, type ThreadTurn, type TransportStats,
 } from "./protocol/index.ts";
+import { AccountSummaryDialog, LinkSettingsDialog } from "./components/AccountDialogs.tsx";
 import { ApprovalDialog } from "./components/ApprovalDialog.tsx";
 import { ConfirmActionDialog } from "./components/ConfirmActionDialog.tsx";
 import { Composer, type ProjectDirectoryOption } from "./components/Composer.tsx";
@@ -14,7 +15,9 @@ import {
   IconFolderOpen, IconInbox, IconLayoutGrid, IconLogOut, IconMenu, IconMonitor, IconMoreHorizontal, IconPanelRight, IconPaperclip,
   IconPencil, IconPlus, IconRefresh, IconSearch, IconShieldLock, IconSparkles, IconSquarePen, IconTerminal, IconX,
 } from "./components/Icons.tsx";
-import { HostPlatformIcon, OplAppSwitcher, OplBrandLockup, OplThemeToggle } from "./components/OplBrandChrome.tsx";
+import {
+  buildOplProductUrl, HostPlatformIcon, OplAppSwitcher, OplBrandLockup, OplThemeToggle,
+} from "./components/OplBrandChrome.tsx";
 import { MarkdownView } from "./components/MarkdownView.tsx";
 import { RemoteCockpit } from "./components/RemoteCockpit.tsx";
 import { RenameThreadDialog } from "./components/RenameThreadDialog.tsx";
@@ -279,6 +282,9 @@ export default function App() {
 
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [accountEmail, setAccountEmail] = useState<string | null>(null);
+  const [accountSummary, setAccountSummary] = useState<AccountSummary | null>(null);
+  const [accountDialogOpen, setAccountDialogOpen] = useState(false);
+  const [settingsDialogOpen, setSettingsDialogOpen] = useState(false);
   const [hosts, setHosts] = useState<AccountHostSummary[]>([]);
   const [selectedHostId, setSelectedHostId] = useState<string | null>(null);
 
@@ -490,6 +496,9 @@ export default function App() {
 
   useEffect(() => {
     if (!accountEmail) {
+      setAccountSummary(null);
+      setAccountDialogOpen(false);
+      setSettingsDialogOpen(false);
       hostCacheRef.current.clear();
       setHosts([]);
       setSelectedHostId(null);
@@ -497,6 +506,10 @@ export default function App() {
       setConnectionState("idle");
       return;
     }
+    let active = true;
+    void session.fetchAccountSummary().then(sum => {
+      if (active && sum) setAccountSummary(sum);
+    });
     void refreshHosts();
     const timer = setInterval(() => {
       if (typeof document === "undefined" || !document.hidden) {
@@ -516,12 +529,13 @@ export default function App() {
       document.addEventListener("visibilitychange", onVisibilityChange);
     }
     return () => {
+      active = false;
       clearInterval(timer);
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", onVisibilityChange);
       }
     };
-  }, [accountEmail, refreshHosts]);
+  }, [accountEmail, refreshHosts, session]);
 
   const captureSidebarAnchor = useCallback((hostId: string, archived: boolean) => {
     const el = threadListRef.current;
@@ -1841,6 +1855,28 @@ export default function App() {
 
   const overviewPendingTotal = cockpitSummary.pendingRequests.length;
   const overviewRunningTotal = cockpitSummary.runningThreads.length;
+  const cloudPortalUrl = accountSummary?.origins.cloud || buildOplProductUrl("cloud");
+  const cloudHosts = hosts.filter(h => resolveHostPlatform(h.platform, h.name).kind === "cloud");
+  const localHosts = hosts.filter(h => resolveHostPlatform(h.platform, h.name).kind !== "cloud");
+  const stoppedCloudWorkspaces = (accountSummary?.cloudWorkspaces?.items ?? []).filter(
+    ws => !cloudHosts.some(h => (ws.id && h.deviceId === ws.id) || (ws.name && h.name === ws.name)),
+  );
+  const showEntitlementBannerCta = Boolean(
+    hostError && (hostError.includes("未开通") || hostError.includes("未启用")),
+  );
+  const connectionSummaryLabel = connectionState === "connected"
+    ? (transportStats?.mode === "lan"
+        ? "局域网直连"
+        : transportStats?.mode === "p2p"
+          ? "点对点直连"
+          : "云端安全中转")
+    : connectionState === "connecting"
+      ? "连接中"
+      : connectionState === "reconnecting"
+        ? "重连中"
+        : connectionState === "offline"
+          ? "设备离线"
+          : "未连接";
 
   return (
     <div className="workbench">
@@ -1853,7 +1889,7 @@ export default function App() {
       <aside ref={sidebarRef} className={`sidebar${sidebarOpen ? " open" : ""}`} aria-label="项目与对话目录">
         <div className="sidebar-brand-bar">
           <div className="opl-brand-anchor">
-            <OplAppSwitcher current="remote" />
+            <OplAppSwitcher current="link" />
             <OplBrandLockup product="Link" compact onClick={handleOpenCockpit} />
           </div>
 
@@ -1881,32 +1917,83 @@ export default function App() {
             className="popover-panel popover-down popover-end"
           >
             <div className="popover-heading">切换在线设备</div>
-            {hosts.length === 0 ? (
+            {hosts.length === 0 && stoppedCloudWorkspaces.length === 0 ? (
               <div className="popover-empty">暂无已登记设备</div>
             ) : (
-              hosts.map(h => {
-                const chosen = h.deviceId === selectedHostId;
-                const hPlat = resolveHostPlatform(h.platform, h.name);
-                return (
-                  <button
-                    key={h.deviceId}
-                    type="button"
-                    className={`popover-item${chosen ? " selected" : ""}`}
-                    onClick={() => {
-                      setSelectedHostId(h.deviceId);
-                      hidePopoverSafe(hostPopRef.current);
-                    }}
-                  >
-                    <span className="popover-item-check">{chosen ? <IconCheck /> : null}</span>
-                    <span className="popover-item-body">
-                      <span className="popover-item-title">{disambiguateHostLabel(h, hosts)}</span>
-                      <span className="popover-item-desc">
-                        {hPlat.label} · {h.online ? "在线 · 端到端加密" : "当前离线"}
-                      </span>
-                    </span>
-                  </button>
-                );
-              })
+              <>
+                {(cloudHosts.length > 0 || stoppedCloudWorkspaces.length > 0) && (
+                  <>
+                    <div className="host-group-label">OPL Cloud 云端工作空间</div>
+                    {cloudHosts.map(h => {
+                      const chosen = h.deviceId === selectedHostId;
+                      const hPlat = resolveHostPlatform(h.platform, h.name);
+                      return (
+                        <button
+                          key={h.deviceId}
+                          type="button"
+                          className={`popover-item${chosen ? " selected" : ""}`}
+                          onClick={() => {
+                            setSelectedHostId(h.deviceId);
+                            hidePopoverSafe(hostPopRef.current);
+                          }}
+                        >
+                          <span className="popover-item-check">{chosen ? <IconCheck /> : null}</span>
+                          <span className="popover-item-body">
+                            <span className="popover-item-title">{disambiguateHostLabel(h, hosts)}</span>
+                            <span className="popover-item-desc">
+                              {hPlat.label} · {h.online ? "在线 · 端到端加密" : "当前离线"}
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                    {stoppedCloudWorkspaces.map((ws, idx) => (
+                      <a
+                        key={ws.id || ws.name || `ws-${idx}`}
+                        className="popover-item"
+                        href={ws.url || cloudPortalUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => hidePopoverSafe(hostPopRef.current)}
+                      >
+                        <span className="popover-item-check" />
+                        <span className="popover-item-body">
+                          <span className="popover-item-title">{ws.name || "云端工作空间"}</span>
+                          <span className="popover-item-desc">已停止 · 前往 OPL Cloud 启动</span>
+                        </span>
+                      </a>
+                    ))}
+                  </>
+                )}
+                {localHosts.length > 0 && (
+                  <>
+                    <div className="host-group-label">我的本地设备</div>
+                    {localHosts.map(h => {
+                      const chosen = h.deviceId === selectedHostId;
+                      const hPlat = resolveHostPlatform(h.platform, h.name);
+                      return (
+                        <button
+                          key={h.deviceId}
+                          type="button"
+                          className={`popover-item${chosen ? " selected" : ""}`}
+                          onClick={() => {
+                            setSelectedHostId(h.deviceId);
+                            hidePopoverSafe(hostPopRef.current);
+                          }}
+                        >
+                          <span className="popover-item-check">{chosen ? <IconCheck /> : null}</span>
+                          <span className="popover-item-body">
+                            <span className="popover-item-title">{disambiguateHostLabel(h, hosts)}</span>
+                            <span className="popover-item-desc">
+                              {hPlat.label} · {h.online ? "在线 · 端到端加密" : "当前离线"}
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </>
+                )}
+              </>
             )}
             <hr className="popover-sep" />
             <button
@@ -2291,10 +2378,19 @@ export default function App() {
         </div>
 
         <div className="sidebar-footer">
-          <div className="sidebar-user" title={`${accountEmail} · OPL Cloud 端到端加密`}>
+          <button
+            type="button"
+            className="sidebar-user-btn"
+            title={`${accountEmail} · 点击查看 OPL Cloud 账号、权益与设置`}
+            onClick={() => setAccountDialogOpen(true)}
+          >
             <IconShieldLock className="muted-icon" />
-            <span className="sidebar-user-email">{accountEmail}</span>
-          </div>
+            <span className="sidebar-user-meta">
+              <span className="sidebar-user-email">{accountEmail}</span>
+              <span className="sidebar-user-sub">OPL Cloud · Gateway 共用账号</span>
+            </span>
+            <IconChevronRight className="muted-icon" />
+          </button>
           <button
             type="button"
             className="icon-btn"
@@ -2334,7 +2430,7 @@ export default function App() {
                         + (isReadOnlyThread ? "（只读）" : ""),
                     ].filter(Boolean).join(" · ")
                   : activeHost
-                    ? ([activeHostLabel, effectiveWorkspaceName].filter(Boolean).join(" · ") || "跨设备指挥舱")
+                    ? ([activeHostLabel, effectiveWorkspaceName].filter(Boolean).join(" · ") || "工作台总览")
                     : "等待设备端 OPL Link 上线"}
               </p>
             </div>
@@ -2529,7 +2625,16 @@ export default function App() {
                     ? `正在与 ${activeHost.name} 建立安全加密连接…`
                     : `${activeHost.name} 暂未连接`}
                 </h2>
-                {hostError && <div className="error-banner" role="alert">{hostError}</div>}
+                {hostError && (
+                  <div className={showEntitlementBannerCta ? "error-banner error-banner-with-action" : "error-banner"} role="alert">
+                    <span>{hostError}</span>
+                    {showEntitlementBannerCta && (
+                      <a className="btn btn-sm btn-subtle" href={cloudPortalUrl} target="_blank" rel="noopener noreferrer">
+                        前往 OPL Cloud 开通服务
+                      </a>
+                    )}
+                  </div>
+                )}
                 {connectionState !== "connecting" && (
                   <button type="button" className="btn btn-primary" onClick={handleReconnect}>
                     <IconRefresh />
@@ -2556,7 +2661,16 @@ export default function App() {
               />
             ) : !threadSnapshot ? (
               <div className="empty-center">
-                {hostError && <div className="error-banner" role="alert">{hostError}</div>}
+                {hostError && (
+                  <div className={showEntitlementBannerCta ? "error-banner error-banner-with-action" : "error-banner"} role="alert">
+                    <span>{hostError}</span>
+                    {showEntitlementBannerCta && (
+                      <a className="btn btn-sm btn-subtle" href={cloudPortalUrl} target="_blank" rel="noopener noreferrer">
+                        前往 OPL Cloud 开通服务
+                      </a>
+                    )}
+                  </div>
+                )}
                 <h2>{loadingThread ? "正在同步对话内容…" : selectedThreadId && !api ? "此对话正文暂未缓存" : "从左侧项目选择对话"}</h2>
                 <p>
                   {selectedThreadId && !api
@@ -2572,7 +2686,16 @@ export default function App() {
               </div>
             ) : (
               <div className="messages-column">
-                {hostError && <div className="error-banner" role="alert">{hostError}</div>}
+                {hostError && (
+                  <div className={showEntitlementBannerCta ? "error-banner error-banner-with-action" : "error-banner"} role="alert">
+                    <span>{hostError}</span>
+                    {showEntitlementBannerCta && (
+                      <a className="btn btn-sm btn-subtle" href={cloudPortalUrl} target="_blank" rel="noopener noreferrer">
+                        前往 OPL Cloud 开通服务
+                      </a>
+                    )}
+                  </div>
+                )}
                 {lockedConflict && lockedConflict.hostId === selectedHostId && lockedConflict.threadId === threadSnapshot.id && (
                   <div className="lock-conflict-banner" role="alert">
                     <div className="lock-conflict-head">
@@ -2787,6 +2910,26 @@ export default function App() {
         info={desktopInfo}
         onClose={handleCloseDesktopDialog}
         onRetry={() => void loadDesktopInfo()}
+      />
+      <AccountSummaryDialog
+        open={accountDialogOpen}
+        email={accountEmail}
+        accountSummary={accountSummary}
+        activeHostLabel={activeHostLabel}
+        connectionSummary={connectionSummaryLabel}
+        onClose={() => setAccountDialogOpen(false)}
+        onOpenSettings={() => setSettingsDialogOpen(true)}
+        onLogout={() => void handleLogout()}
+      />
+      <LinkSettingsDialog
+        open={settingsDialogOpen}
+        email={accountEmail}
+        relayOrigin={accountSummary?.relayOrigin || accountSummary?.origins.link || buildOplProductUrl("link")}
+        activeHostLabel={activeHostLabel}
+        connectionSummary={connectionSummaryLabel}
+        cumulativeRelayBytes={cumulativeRelayBytes}
+        onResetRelayUsage={handleResetCumulativeRelay}
+        onClose={() => setSettingsDialogOpen(false)}
       />
     </div>
   );

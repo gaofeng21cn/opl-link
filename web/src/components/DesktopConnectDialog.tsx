@@ -148,7 +148,7 @@ export function DesktopConnectDialog({
 
               {info.password && (
                 <div className="desktop-kv-row">
-                  <span className="desktop-kv-label">托管访问密码</span>
+                  <span className="desktop-kv-label">远程桌面连接码</span>
                   <div className="desktop-kv-main">
                     <code className="desktop-mono">
                       {showPassword ? info.password : "•".repeat(Math.min(14, Math.max(8, info.password.length)))}
@@ -157,8 +157,8 @@ export function DesktopConnectDialog({
                       <button
                         type="button"
                         className="icon-btn"
-                        aria-label={showPassword ? "隐藏托管密码" : "显示托管密码"}
-                        title={showPassword ? "隐藏密码" : "显示密码"}
+                        aria-label={showPassword ? "隐藏连接码" : "显示连接码"}
+                        title={showPassword ? "隐藏连接码" : "显示连接码"}
                         onClick={() => setShowPassword(v => !v)}
                       >
                         {showPassword ? <IconEyeOff /> : <IconEye />}
@@ -166,8 +166,8 @@ export function DesktopConnectDialog({
                       <button
                         type="button"
                         className="btn btn-sm btn-subtle"
-                        aria-label="复制托管密码"
-                        onClick={() => void copyField("password", info.password!, "托管访问密码")}
+                        aria-label="复制远程桌面连接码"
+                        onClick={() => void copyField("password", info.password!, "远程桌面连接码")}
                       >
                         {copiedKey === "password" ? <IconCheck /> : <IconCopy />}
                         <span>{copiedKey === "password" ? "已复制" : "复制"}</span>
@@ -188,7 +188,7 @@ export function DesktopConnectDialog({
 
               {info.configString && (
                 <div className="desktop-kv-row">
-                  <span className="desktop-kv-label">OPL Desk / RustDesk 服务器配置串</span>
+                  <span className="desktop-kv-label">服务器配置</span>
                   <div className="desktop-kv-main">
                     <code className="desktop-mono desktop-mono-clamp" title={info.configString}>
                       {info.configString}

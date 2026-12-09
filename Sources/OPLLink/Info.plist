@@ -36,21 +36,21 @@
 	<key>NSAlarmKitUsageDescription</key>
 	<string>仅在你单次选择「一次性闹钟」时创建一个由 OPL Link 管理的一次性提醒闹钟。</string>
 	<key>NSAppleMusicUsageDescription</key>
-	<string>仅在你单次选择「音乐」手机能力时读取当前播放信息或曲库摘要，仅安全发送给你本人授权的电脑。</string>
+	<string>仅在你单次选择「音乐」手机能力时读取当前播放信息或曲库摘要，仅安全发送给你本人授权的设备。</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>仅在你单次选择「日历」手机能力时读取未来 7 天日程或创建一个新日程，仅安全发送给你本人授权的电脑。</string>
+	<string>仅在你单次选择「日历」手机能力时读取未来 7 天日程或创建一个新日程，仅安全发送给你本人授权的设备。</string>
 	<key>NSCameraUsageDescription</key>
-	<string>仅在你点击「扫码连接电脑」时调用相机扫描配对二维码，不会保存或上传拍摄画面。</string>
+	<string>仅在你点击「扫码连接设备」时调用相机扫描配对二维码，不会保存或上传拍摄画面。</string>
 	<key>NSHealthShareUsageDescription</key>
-	<string>仅在你单次手动选择「健康摘要」时，读取最近 24 小时的步数、步行或跑步距离与平均心率，仅安全发送给你本人授权的电脑；不会后台采集、不写入健康数据，也不用于广告或第三方共享。</string>
+	<string>仅在你单次手动选择「健康摘要」时，读取最近 24 小时的步数、步行或跑步距离与平均心率，仅安全发送给你本人授权的设备；不会后台采集、不写入健康数据，也不用于广告或第三方共享。</string>
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>OPL Link 仅支持只读获取你单次选择的健康摘要，不向 Apple 健康写入任何数据。</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>仅在你连接局域网内电脑上的 OPL App 时通过本地网络直连通信，不会扫描无关设备。</string>
+	<string>仅在你连接局域网内设备上的 OPL App 时通过本地网络直连通信，不会扫描无关设备。</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>仅在你单次选择「位置与地图」手机能力时获取当前坐标、地址或搜索地点，仅安全发送给你本人授权的电脑，不进行后台定位。</string>
+	<string>仅在你单次选择「位置与地图」手机能力时获取当前坐标、地址或搜索地点，仅安全发送给你本人授权的设备，不进行后台定位。</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
-	<string>仅在你单次选择「提醒事项」手机能力时读取未完成事项或创建一条提醒，仅安全发送给你本人授权的电脑。</string>
+	<string>仅在你单次选择「提醒事项」手机能力时读取未完成事项或创建一条提醒，仅安全发送给你本人授权的设备。</string>
 	<key>OPLLinkPushKeychainAccessGroup</key>
 	<string>$(AppIdentifierPrefix)com.onepersonlab.link.shared</string>
 	<key>UILaunchScreen</key>

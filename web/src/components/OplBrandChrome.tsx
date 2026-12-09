@@ -10,12 +10,13 @@ import {
 } from "./Icons.tsx";
 
 export type OplExplicitTheme = "light" | "dark";
+export type OplThemePreference = "system" | OplExplicitTheme;
 
 const OPL_THEME_STORAGE_KEY = "opl-theme";
 const OPL_THEME_SYNC_EVENT = "opl-theme-change";
 
 interface OplSuiteProduct {
-  id: "cloud" | "gateway" | "remote" | "mailx" | "desk" | "netfleet";
+  id: "cloud" | "gateway" | "link" | "mailx" | "desk" | "netfleet";
   name: string;
   desc: string;
   subdomain: string;
@@ -25,13 +26,13 @@ interface OplSuiteProduct {
 const OPL_SUITE_PRODUCTS: ReadonlyArray<OplSuiteProduct> = [
   { id: "cloud", name: "Cloud", desc: "云端空间", subdomain: "cloud", Icon: IconCloud },
   { id: "gateway", name: "Gateway", desc: "模型网关", subdomain: "gateway", Icon: IconKey },
-  { id: "remote", name: "Link", desc: "跨设备工作台", subdomain: "remote", Icon: IconServer },
+  { id: "link", name: "Link", desc: "跨设备工作台", subdomain: "link", Icon: IconServer },
   { id: "mailx", name: "MailX", desc: "智能邮箱", subdomain: "mailx", Icon: IconMail },
   { id: "desk", name: "Desk", desc: "远程桌面", subdomain: "desk", Icon: IconMonitor },
   { id: "netfleet", name: "NetFleet", desc: "智能网络", subdomain: "netfleet", Icon: IconGlobe },
 ];
 
-function resolveOplRootDomain(): string {
+export function resolveOplRootDomain(): string {
   if (typeof window === "undefined") return "medopl.com";
   const host = window.location.hostname.trim().toLowerCase();
   if (!host || host === "localhost" || host === "127.0.0.1" || host.endsWith(".localhost")) {
@@ -42,6 +43,12 @@ function resolveOplRootDomain(): string {
     return parts.slice(-2).join(".");
   }
   return "medopl.com";
+}
+
+export function buildOplProductUrl(subdomain: string, path = ""): string {
+  const cleanSub = subdomain.trim().replace(/[^a-z0-9-]/gi, "");
+  const cleanPath = path ? (path.startsWith("/") ? path : `/${path}`) : "";
+  return `https://${cleanSub}.${resolveOplRootDomain()}${cleanPath}`;
 }
 
 function readStoredOplTheme(): OplExplicitTheme | null {
@@ -86,6 +93,28 @@ function applyDocumentTheme(stored: OplExplicitTheme | null): OplExplicitTheme {
 
 export function initOplTheme(): void {
   applyDocumentTheme(readStoredOplTheme());
+}
+
+export function readOplThemePreference(): OplThemePreference {
+  return readStoredOplTheme() ?? "system";
+}
+
+export function setOplThemePreference(preference: OplThemePreference): void {
+  const stored: OplExplicitTheme | null = preference === "system" ? null : preference;
+  try {
+    if (stored) {
+      localStorage.setItem(OPL_THEME_STORAGE_KEY, stored);
+    } else {
+      localStorage.removeItem(OPL_THEME_STORAGE_KEY);
+    }
+    localStorage.removeItem("color-scheme");
+  } catch {
+    // Ignore storage access errors.
+  }
+  applyDocumentTheme(stored);
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(OPL_THEME_SYNC_EVENT));
+  }
 }
 
 export function HostPlatformIcon({ kind, className }: { kind: HostPlatformKind; className?: string }) {
@@ -133,12 +162,13 @@ export function OplBrandLockup({
 }
 
 export function OplAppSwitcher({
-  current = "remote",
+  current = "link",
   placement = "bottom-start",
 }: {
-  current?: OplSuiteProduct["id"];
+  current?: OplSuiteProduct["id"] | "remote";
   placement?: "bottom-start" | "bottom-end";
 }) {
+  const normalizedCurrent = current === "remote" ? "link" : current;
   const [open, setOpen] = useState(false);
   const [panelStyle, setPanelStyle] = useState<CSSProperties>({});
   const panelId = useId();
@@ -261,7 +291,7 @@ export function OplAppSwitcher({
       <div className="opl-switcher__caption">One Person Lab 产品矩阵</div>
       <div className="opl-switcher__grid">
         {OPL_SUITE_PRODUCTS.map(item => {
-          const isCurrent = item.id === current;
+          const isCurrent = item.id === normalizedCurrent;
           const href = `https://${item.subdomain}.${rootDomain}`;
           const Glyph = item.Icon;
           return (

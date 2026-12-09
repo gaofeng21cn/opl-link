@@ -1,4 +1,5 @@
 import Foundation
+import Crypto
 
 public struct GatewayAccountProfile: Codable, Equatable, Sendable {
     public let id: String
@@ -7,6 +8,73 @@ public struct GatewayAccountProfile: Codable, Equatable, Sendable {
         self.id = id
         self.email = email
     }
+}
+
+public struct GatewayEcosystemOrigins: Equatable, Codable, Sendable {
+    public let cloud: URL
+    public let gateway: URL
+    public let link: URL
+    public let status: URL
+
+    public init(cloud: URL, gateway: URL, link: URL, status: URL) {
+        self.cloud = cloud
+        self.gateway = gateway
+        self.link = link
+        self.status = status
+    }
+
+    public static let production = GatewayEcosystemOrigins(
+        cloud: URL(string: "https://cloud.medopl.com")!,
+        gateway: URL(string: "https://gateway.medopl.com")!,
+        link: URL(string: "https://link.medopl.com")!,
+        status: URL(string: "https://status.medopl.com")!
+    )
+}
+
+public struct GatewayAccountSummary: Equatable, Sendable {
+    public let email: String
+    public let displayName: String?
+    public let role: String?
+    public let balanceUSD: Double?
+    public let quotaRemainingUSD: Double?
+    public let availableGroupCount: Int?
+    public let linkServiceEnabled: Bool?
+    public let relayDataEnabled: Bool?
+    public let turnEnabled: Bool?
+    public let origins: GatewayEcosystemOrigins
+
+    public init(
+        email: String,
+        displayName: String? = nil,
+        role: String? = nil,
+        balanceUSD: Double? = nil,
+        quotaRemainingUSD: Double? = nil,
+        availableGroupCount: Int? = nil,
+        linkServiceEnabled: Bool? = nil,
+        relayDataEnabled: Bool? = nil,
+        turnEnabled: Bool? = nil,
+        origins: GatewayEcosystemOrigins = .production
+    ) {
+        self.email = email
+        self.displayName = displayName
+        self.role = role
+        self.balanceUSD = balanceUSD
+        self.quotaRemainingUSD = quotaRemainingUSD
+        self.availableGroupCount = availableGroupCount
+        self.linkServiceEnabled = linkServiceEnabled
+        self.relayDataEnabled = relayDataEnabled
+        self.turnEnabled = turnEnabled
+        self.origins = origins
+    }
+}
+
+public struct GatewayOidcAuthRequest: Equatable, Sendable {
+    public let authorizeURL: URL
+    public let callbackScheme: String
+    public let redirectURI: String
+    public let state: String
+    public let codeVerifier: String
+    public let clientID: String
 }
 
 public enum GatewayLoginResult: Equatable, Sendable {
@@ -19,6 +87,15 @@ public struct GatewaySession: Codable, Sendable {
     let accessToken: String
     let refreshToken: String
     let expiresAt: Date?
+    let authKind: String?
+
+    init(profile: GatewayAccountProfile, accessToken: String, refreshToken: String, expiresAt: Date?, authKind: String? = nil) {
+        self.profile = profile
+        self.accessToken = accessToken
+        self.refreshToken = refreshToken
+        self.expiresAt = expiresAt
+        self.authKind = authKind
+    }
 }
 
 public protocol GatewaySessionStore: Sendable {
@@ -50,11 +127,19 @@ public struct GatewayHost: Identifiable, Equatable, Sendable {
 public actor GatewayAccountClient {
     static let gateway = URL(string: "https://gateway.medopl.com/")!
     private static let cloudGrantURL = URL(string: "https://cloud.medopl.com/api/v2/client/service-grant")!
+    private static let cloudSummaryURL = URL(string: "https://cloud.medopl.com/api/v2/client/account-summary")!
     private static let cloudPushDevicesURL = URL(string: "https://cloud.medopl.com/api/v2/client/push-devices")!
+    private static let oidcAuthorizeURL = URL(string: "https://cloud.medopl.com/oauth2/authorize")!
+    private static let oidcTokenURL = URL(string: "https://cloud.medopl.com/oauth2/token")!
+    private static let oidcUserInfoURL = URL(string: "https://cloud.medopl.com/oauth2/userinfo")!
+    public static let defaultOidcClientID = "opl-link-ios"
+    public static let defaultOidcRedirectURI = "opllink://oauth/callback"
     private let origin: RemoteServiceOrigin
     private let store: any GatewaySessionStore
     private let session: URLSession
     private let pushDevicesURL: URL
+    private let accountSummaryURL: URL
+    private let oidcTokenEndpoint: URL
     private var current: GatewaySession?
     private var pendingVerification: String?
     private var generation = UUID()
@@ -67,11 +152,165 @@ public actor GatewayAccountClient {
         self.init(store: store, session: LinkAPI.makeSession(NoRedirectDelegate()))
     }
 
-    init(store: any GatewaySessionStore, session: URLSession, pushDevicesURL: URL = GatewayAccountClient.cloudPushDevicesURL) {
+    init(
+        store: any GatewaySessionStore,
+        session: URLSession,
+        pushDevicesURL: URL = GatewayAccountClient.cloudPushDevicesURL,
+        accountSummaryURL: URL = GatewayAccountClient.cloudSummaryURL,
+        oidcTokenEndpoint: URL = GatewayAccountClient.oidcTokenURL
+    ) {
         self.store = store
         self.session = session
         self.pushDevicesURL = pushDevicesURL
+        self.accountSummaryURL = accountSummaryURL
+        self.oidcTokenEndpoint = oidcTokenEndpoint
         origin = try! RemoteServiceOrigin(RemoteServiceOrigin.production)
+    }
+
+    public static func beginOidcAuthorization(
+        clientID: String = defaultOidcClientID,
+        redirectURI: String = defaultOidcRedirectURI,
+        authorizeEndpoint: URL? = nil
+    ) throws -> GatewayOidcAuthRequest {
+        var stateBytes = Data(count: 24)
+        let stateStatus = stateBytes.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 24, $0.baseAddress!) }
+        var verifierBytes = Data(count: 32)
+        let verifierStatus = verifierBytes.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 32, $0.baseAddress!) }
+        guard stateStatus == errSecSuccess, verifierStatus == errSecSuccess else {
+            throw Self.signInFailure("无法生成安全登录状态，请稍后重试。")
+        }
+        let state = RemoteWire.base64URL(stateBytes)
+        let codeVerifier = RemoteWire.base64URL(verifierBytes)
+        let challenge = RemoteWire.base64URL(Data(SHA256.hash(data: Data(codeVerifier.utf8))))
+        guard var components = URLComponents(url: authorizeEndpoint ?? oidcAuthorizeURL, resolvingAgainstBaseURL: false),
+              let callbackScheme = URL(string: redirectURI)?.scheme else {
+            throw LinkError.invalidEndpoint
+        }
+        components.queryItems = [
+            URLQueryItem(name: "response_type", value: "code"),
+            URLQueryItem(name: "client_id", value: clientID),
+            URLQueryItem(name: "redirect_uri", value: redirectURI),
+            URLQueryItem(name: "scope", value: "openid profile email offline_access"),
+            URLQueryItem(name: "state", value: state),
+            URLQueryItem(name: "code_challenge", value: challenge),
+            URLQueryItem(name: "code_challenge_method", value: "S256")
+        ]
+        guard let url = components.url else { throw LinkError.invalidEndpoint }
+        return GatewayOidcAuthRequest(
+            authorizeURL: url,
+            callbackScheme: callbackScheme,
+            redirectURI: redirectURI,
+            state: state,
+            codeVerifier: codeVerifier,
+            clientID: clientID
+        )
+    }
+
+    public func completeOidcSignIn(
+        callbackURL: URL,
+        request authReq: GatewayOidcAuthRequest,
+        tokenEndpoint: URL? = nil,
+        userInfoEndpoint: URL? = nil
+    ) async throws -> GatewayAccountProfile {
+        guard !signingOut, current == nil else { throw Self.signInFailure("请先退出当前 OPL Cloud 账号。") }
+        guard let components = URLComponents(url: callbackURL, resolvingAgainstBaseURL: false) else {
+            throw Self.signInFailure("登录回调链接无效，请重试。")
+        }
+        let items = components.queryItems ?? []
+        if let errCode = items.first(where: { $0.name == "error" })?.value, !errCode.isEmpty {
+            throw Self.signInFailure("已取消 OPL Cloud 登录授权。")
+        }
+        guard let code = items.first(where: { $0.name == "code" })?.value, !code.isEmpty,
+              let state = items.first(where: { $0.name == "state" })?.value, state == authReq.state else {
+            throw Self.signInFailure("登录状态校验失败，请重新发起登录。")
+        }
+        let attempt = UUID()
+        generation = attempt
+        pendingVerification = nil
+        let tokenURL = tokenEndpoint ?? oidcTokenEndpoint
+        let tokenValue = try await postForm(tokenURL, params: [
+            ("grant_type", "authorization_code"),
+            ("code", code),
+            ("redirect_uri", authReq.redirectURI),
+            ("client_id", authReq.clientID),
+            ("code_verifier", authReq.codeVerifier)
+        ])
+        try check(attempt)
+        let access = try Self.token(tokenValue["access_token"])
+        let refreshTok = (try? Self.token(tokenValue["refresh_token"])) ?? ""
+        let expiresAt = tokenValue["expires_in"].number.flatMap { duration in
+            duration.isFinite && duration > 0 ? Date().addingTimeInterval(duration) : nil
+        }
+        let userInfo = try await request(userInfoEndpoint ?? Self.oidcUserInfoURL, method: "GET", token: access)
+        try check(attempt)
+        guard let actorID = userInfo["sub"].string?.trimmingCharacters(in: .whitespacesAndNewlines), !actorID.isEmpty,
+              let email = userInfo["email"].string?.trimmingCharacters(in: .whitespacesAndNewlines), !email.isEmpty else {
+            throw Self.signInFailure("未能获取 OPL Cloud 账号邮箱，请确认账号已激活。")
+        }
+        let profile = GatewayAccountProfile(id: actorID, email: email)
+        let next = GatewaySession(profile: profile, accessToken: access, refreshToken: refreshTok, expiresAt: expiresAt, authKind: "oidc")
+        try await store.saveGatewaySession(next)
+        try check(attempt)
+        current = next
+        return profile
+    }
+
+    public func accountSummary() async -> GatewayAccountSummary? {
+        guard let sessionState = current else { return nil }
+        let attempt = generation
+        let active = (try? await validSession(sessionState, attempt: attempt)) ?? sessionState
+
+        let cloudData = try? await request(accountSummaryURL, method: "GET", token: active.accessToken)
+        let origins = Self.parseEcosystemOrigins(cloudData?["origins"])
+        let rawAccount = cloudData?["account"]
+        let entitlements = cloudData?["entitlements"]
+        let linkServiceEnabled = entitlements?["linkRemote"]["enabled"].bool
+        let relayDataEnabled = entitlements?["linkRelay"]["enabled"].bool
+            ?? cloudData?["oplLimits"]["relay_data_enabled"].bool
+        let turnEnabled = entitlements?["linkRelay"]["turnEnabled"].bool
+            ?? cloudData?["oplLimits"]["turn_enabled"].bool
+
+        var displayName = rawAccount?["name"].string?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if displayName?.isEmpty == true { displayName = nil }
+        var role = rawAccount?["role"].string?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if role?.isEmpty == true { role = nil }
+        var balanceUSD: Double?
+        var quotaRemainingUSD: Double?
+        var availableGroupCount: Int?
+
+        if active.authKind != "oidc" {
+            if let profileResp = try? await gatewayRequest("user/profile", method: "GET", bearer: active.accessToken) {
+                if displayName == nil {
+                    let name = profileResp["name"].string?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    displayName = (name?.isEmpty == false) ? name : nil
+                }
+                balanceUSD = profileResp["balance"].number
+                quotaRemainingUSD = profileResp["quota_remaining"].number ?? profileResp["quota"].number
+            }
+            if let statsResp = try? await gatewayRequest("usage/dashboard/stats", method: "GET", bearer: active.accessToken) {
+                if balanceUSD == nil { balanceUSD = statsResp["balance"].number }
+                if quotaRemainingUSD == nil { quotaRemainingUSD = statsResp["quota_remaining"].number }
+            }
+            if let groupsResp = try? await gatewayRequest("groups/available", method: "GET", bearer: active.accessToken) {
+                let items = groupsResp["items"].array
+                if !items.isEmpty { availableGroupCount = items.count }
+                else if !groupsResp.array.isEmpty { availableGroupCount = groupsResp.array.count }
+            }
+        }
+
+        let summaryEmail = rawAccount?["email"].string?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return GatewayAccountSummary(
+            email: (summaryEmail?.isEmpty == false ? summaryEmail : nil) ?? active.profile.email,
+            displayName: displayName,
+            role: role,
+            balanceUSD: balanceUSD,
+            quotaRemainingUSD: quotaRemainingUSD,
+            availableGroupCount: availableGroupCount,
+            linkServiceEnabled: linkServiceEnabled,
+            relayDataEnabled: relayDataEnabled,
+            turnEnabled: turnEnabled,
+            origins: origins
+        )
     }
 
     deinit { session.invalidateAndCancel() }
@@ -268,7 +507,7 @@ public actor GatewayAccountClient {
             case .server(401, _, _):
                 throw error
             case .server(403, _, _):
-                throw LinkError.server(403, "service_not_entitled", "此 OPL 账号尚未开通 OPL Link 远程访问。")
+                throw LinkError.server(403, "service_not_entitled", "此 OPL Cloud 账号尚未开通 OPL Link 跨设备连接服务。")
             case .server(let status, _, _) where (400..<500).contains(status) && status != 404 && status != 408 && status != 429:
                 throw error
             default:
@@ -293,8 +532,24 @@ public actor GatewayAccountClient {
         if let current, current.accessToken != expired.accessToken { return current }
         if let renewal { return try await renewal.value }
         let task = Task {
-            let value = try await gatewayRequest("auth/refresh", method: "POST", body: .object(["refresh_token": .string(expired.refreshToken)]))
-            let next = try Self.credentials(value, profile: expired.profile)
+            let next: GatewaySession
+            if expired.authKind == "oidc" {
+                guard !expired.refreshToken.isEmpty else { throw Self.sessionExpired }
+                let tokenValue = try await postForm(oidcTokenEndpoint, params: [
+                    ("grant_type", "refresh_token"),
+                    ("refresh_token", expired.refreshToken),
+                    ("client_id", Self.defaultOidcClientID)
+                ])
+                let access = try Self.token(tokenValue["access_token"])
+                let rotatedRefresh = (try? Self.token(tokenValue["refresh_token"])) ?? expired.refreshToken
+                let expiresAt = tokenValue["expires_in"].number.flatMap { duration in
+                    duration.isFinite && duration > 0 ? Date().addingTimeInterval(duration) : nil
+                }
+                next = GatewaySession(profile: expired.profile, accessToken: access, refreshToken: rotatedRefresh, expiresAt: expiresAt, authKind: "oidc")
+            } else {
+                let value = try await gatewayRequest("auth/refresh", method: "POST", body: .object(["refresh_token": .string(expired.refreshToken)]))
+                next = try Self.credentials(value, profile: expired.profile)
+            }
             try check(attempt)
             try await store.saveGatewaySession(next)
             try check(attempt)
@@ -386,6 +641,43 @@ public actor GatewayAccountClient {
         guard !cleanID.isEmpty else { return }
         let targetURL = pushDevicesURL.appendingPathComponent(cleanID)
         _ = try? await request(targetURL, method: "DELETE", token: sessionState.accessToken)
+    }
+
+    private func postForm(_ url: URL, params: [(String, String)]) async throws -> JSONValue {
+        var components = URLComponents()
+        components.queryItems = params.map { URLQueryItem(name: $0.0, value: $0.1) }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 12
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("application/x-www-form-urlencoded; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data((components.percentEncodedQuery ?? "").utf8)
+        let data: Data
+        let response: URLResponse
+        do { (data, response) = try await session.data(for: request) }
+        catch { throw LinkError.normalizeTransportError(error) }
+        guard let http = response as? HTTPURLResponse else { throw LinkError.invalidResponse }
+        guard (200...299).contains(http.statusCode) else {
+            throw Self.signInFailure("OPL Cloud 登录授权未完成，请重试。")
+        }
+        return try RemoteWire.decode(data, maximum: 256 * 1024)
+    }
+
+    private static func parseEcosystemOrigins(_ raw: JSONValue?) -> GatewayEcosystemOrigins {
+        let fallback = GatewayEcosystemOrigins.production
+        func validHTTPS(_ candidate: String?) -> URL? {
+            guard let text = candidate?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  let parsed = URL(string: text),
+                  parsed.scheme?.lowercased() == "https",
+                  let host = parsed.host, !host.isEmpty else { return nil }
+            return parsed
+        }
+        return GatewayEcosystemOrigins(
+            cloud: validHTTPS(raw?["cloud"].string) ?? fallback.cloud,
+            gateway: validHTTPS(raw?["gateway"].string) ?? fallback.gateway,
+            link: validHTTPS(raw?["link"].string) ?? fallback.link,
+            status: validHTTPS(raw?["status"].string) ?? fallback.status
+        )
     }
 
     private static func credentials(_ value: JSONValue, profile: GatewayAccountProfile) throws -> GatewaySession {

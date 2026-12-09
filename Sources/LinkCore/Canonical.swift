@@ -28,7 +28,7 @@ public struct HostPlatformInfo: Equatable, Sendable {
             return HostPlatformInfo(kind: .linux, label: "Linux", symbolName: "server.rack", supportsDesktopBridge: true)
         case "android", "android_tablet", "tablet":
             return HostPlatformInfo(kind: .android, label: "Android 平板", symbolName: "ipad", supportsDesktopBridge: false)
-        case "cloud", "docker", "sandbox", "remote-cloud":
+        case "cloud", "docker", "container", "sandbox", "remote-cloud":
             return HostPlatformInfo(kind: .cloud, label: "云端工作空间", symbolName: "cloud", supportsDesktopBridge: false)
         default:
             break
@@ -751,6 +751,48 @@ public struct WorkspaceEntry: Identifiable, Equatable, Sendable {
         guard let name = value["name"].string, let path = value["relativePath"].string,
               ArtifactReference.safeRelativePath(path) != nil else { return nil }
         self.name = name; relativePath = path; kind = value["kind"].string ?? "file"; sizeBytes = value["sizeBytes"].number
+    }
+}
+
+public struct WorkspaceGitFile: Identifiable, Equatable, Sendable {
+    public let path: String
+    public let status: String
+    public var id: String { path }
+    public init?(_ value: JSONValue) {
+        guard let path = value["path"].string, !path.isEmpty else { return nil }
+        self.path = path
+        self.status = value["status"].string ?? "M"
+    }
+}
+
+public struct WorkspaceGitSummary: Equatable, Sendable {
+    public let branch: String?
+    public let summary: String
+    public let diff: String
+    public let files: [WorkspaceGitFile]
+    public let available: Bool
+    public let reason: String?
+
+    public init(branch: String? = nil, summary: String = "", diff: String = "", files: [WorkspaceGitFile] = [], available: Bool = true, reason: String? = nil) {
+        self.branch = branch
+        self.summary = summary
+        self.diff = diff
+        self.files = files
+        self.available = available
+        self.reason = reason
+    }
+
+    public init(_ value: JSONValue) {
+        let parsedBranch = value["branch"].string
+        let parsedSummary = value["summary"].string ?? ""
+        let parsedDiff = value["diff"].string ?? ""
+        let parsedFiles = value["files"].array.compactMap(WorkspaceGitFile.init)
+        branch = parsedBranch
+        summary = parsedSummary
+        diff = parsedDiff
+        files = parsedFiles
+        available = value["available"].bool ?? (!parsedDiff.isEmpty || !parsedFiles.isEmpty || !(parsedBranch ?? "").isEmpty)
+        reason = value["reason"].string
     }
 }
 

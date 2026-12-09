@@ -104,10 +104,10 @@ actor RemoteAccountSession {
     }
     func authorizedIdentity() async throws -> RemoteAccount {
         var current = try await identity()
-        guard let credentials = current.credentials else { throw LinkError.server(401, "reauth_required", "请重新扫码连接电脑。") }
+        guard let credentials = current.credentials else { throw LinkError.server(401, "reauth_required", "请重新扫码连接设备。") }
         let now = Date().timeIntervalSince1970 * 1000
         if credentials.accessTokenExpiresAt > now + 30_000 { return current }
-        guard credentials.refreshTokenExpiresAt > now else { throw LinkError.server(401, "reauth_required", "请重新扫码连接电脑。") }
+        guard credentials.refreshTokenExpiresAt > now else { throw LinkError.server(401, "reauth_required", "请重新扫码连接设备。") }
         let refreshed = try await request("api/v1/auth/refresh", body: .object(["deviceId": .string(current.deviceID), "refreshToken": .string(credentials.refreshToken)]))
         current.credentials = try RemoteCredentials(refreshed)
         try await store.saveAccount(current, key: peer.accountKey); account = current; return current

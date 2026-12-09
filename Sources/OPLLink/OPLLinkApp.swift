@@ -25,11 +25,20 @@ final class LinkAppDelegate: NSObject, UIApplicationDelegate {
 struct OPLLinkApp: App {
     @UIApplicationDelegateAdaptor(LinkAppDelegate.self) private var appDelegate
     @State private var model = AppModel()
+    @AppStorage("opl.link.appearance") private var appearanceMode = "system"
     @Environment(\.scenePhase) private var scenePhase
+    private var preferredScheme: ColorScheme? {
+        switch appearanceMode {
+        case "light": return .light
+        case "dark": return .dark
+        default: return nil
+        }
+    }
     var body: some Scene {
         WindowGroup {
             RootView(model: model)
                 .tint(LinkTheme.accent)
+                .preferredColorScheme(preferredScheme)
                 .task {
                     PushTokenRelay.shared.onToken = { hex in
                         Task { await model.registerPushToken(hex) }

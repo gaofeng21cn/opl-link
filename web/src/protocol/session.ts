@@ -4,7 +4,8 @@ import { LinkAPI } from "./link-api.ts";
 import { RelayTransport, type RelayTransportOptions, type TransportStats } from "./relay-transport.ts";
 import type { BrowserRtcClientOptions } from "./browser-rtc.ts";
 import type {
-  AccountHostSummary, AccountHosts, ClientDevice, EnrollmentCredentials, SessionRevocation, SignedInSession,
+  AccountHostSummary, AccountHosts, AccountSummary, ClientDevice, EnrollmentCredentials, SessionRevocation,
+  SignedInSession,
 } from "./types.ts";
 
 export class SessionError extends Error {
@@ -118,6 +119,14 @@ export class BrowserSession {
     catch (error) {
       if (error instanceof SessionError && error.status === 401) return { signedIn: false };
       throw error;
+    }
+  }
+
+  async fetchAccountSummary(): Promise<AccountSummary | null> {
+    try {
+      return await this.request<AccountSummary>("/api/account/summary");
+    } catch {
+      return null;
     }
   }
 
