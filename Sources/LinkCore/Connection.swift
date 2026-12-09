@@ -21,29 +21,29 @@ public enum LinkError: LocalizedError, Equatable {
     }
     public var errorDescription: String? {
         switch self {
-        case .invalidEndpoint: return "连接地址无效，请重新从电脑生成配对二维码。"
-        case .invalidPairingLink: return "配对内容无效，请使用电脑上新生成的二维码或配对链接。"
+        case .invalidEndpoint: return "连接地址无效，请重新生成配对二维码。"
+        case .invalidPairingLink: return "配对内容无效，请使用新生成的二维码或配对链接。"
         case .insecureEndpoint: return "连接需要使用受信任的 HTTPS 地址。"
-        case .invalidResponse: return "电脑返回了无法识别的数据，请更新两端后重试。"
+        case .invalidResponse: return "设备返回了无法识别的数据，请更新两端后重试。"
         case .oversizedFile: return "每个附件最多 10 MB，每条消息最多 5 个附件。"
         case .server(let status, let code, let message):
             if code.hasPrefix("gateway_") { return message }
-            if code == "DEVICE_REVOKED" { return "这台手机的授权已被撤销。" }
+            if code == "DEVICE_REVOKED" { return "这台手机的连接授权已被撤销。" }
             if status == 401 || (status == 403 && ["DEVICE_REVOKED", "AUTH_INVALID", "AUTH_REQUIRED"].contains(code)) { return "连接已过期或被撤销，请重新扫码连接。" }
-            if ["pairing_expired", "pairing_invalid", "pairing_used", "pairing_not_found"].contains(code.lowercased()) { return "二维码已过期或已使用，请在电脑上重新生成。" }
+            if ["pairing_expired", "pairing_invalid", "pairing_used", "pairing_not_found"].contains(code.lowercased()) { return "二维码已过期或已使用，请在原设备上重新生成。" }
             return message
         case .network(let code) where (-1299 ... -1200).contains(code):
             return "与连接服务建立 TLS 安全连接失败（错误码 \(code)）。如果启用了 VPN 或代理，请暂时关闭后重试；仍失败时请查看「设置 → 连接诊断」。"
         case .network(let code) where code == URLError.notConnectedToInternet.rawValue:
             return "当前网络不可用，草稿已保留；网络恢复后 OPL Link 会自动重试。"
         case .network(let code) where code == URLError.timedOut.rawValue:
-            return "连接服务响应超时（错误码 \(code)）。OPL Link 会自动重试，请确认电脑保持联网。"
+            return "连接服务响应超时（错误码 \(code)）。OPL Link 会自动重试，请确认目标设备保持联网。"
         case .network(let code):
             return "连接服务暂时无法访问（网络错误 \(code)）。草稿已保留，OPL Link 会自动重试。"
-        case .disconnected: return "电脑暂时无法连接。草稿已保留，连接恢复后可继续。"
-        case .unknownOutcome: return "操作结果尚未确认。请先查看桌面最新状态，避免重复提交。"
-        case .identityChanged: return "这台电脑的身份已变化，请在电脑上重新生成二维码并确认连接。"
-        case .hostOffline: return "电脑尚未在线。请确认电脑已开机、联网，并打开 OPL App。"
+        case .disconnected: return "目标设备暂时无法连接。草稿已保留，连接恢复后可继续。"
+        case .unknownOutcome: return "操作结果尚未确认。请先查看原设备最新状态，避免重复提交。"
+        case .identityChanged: return "目标设备的安全身份已变化，请重新生成二维码并确认连接。"
+        case .hostOffline: return "目标设备当前离线。请确认设备已开机、联网并运行 OPL 服务。"
         case .serviceUnavailable: return "连接服务暂时不可用。草稿已保留，稍后会重新连接。"
         }
     }
@@ -66,7 +66,7 @@ public struct Endpoint: Codable, Equatable, Sendable {
     public func route(_ component: String) -> URL {
         url.appendingPathComponent("api/link").appendingPathComponent(component)
     }
-    public var display: String { url.host ?? "电脑" }
+    public var display: String { url.host ?? "设备" }
 }
 
 public struct PairingLink: Equatable, Sendable {
@@ -125,19 +125,22 @@ public struct Connection: Codable, Identifiable, Equatable, Sendable {
     public let expiresAt: String
     public let remote: RemotePeer?
     public let gatewayAccountID: String?
-    public init(id: String, name: String, hostID: String, endpoint: Endpoint, token: String, expiresAt: String, remote: RemotePeer? = nil, gatewayAccountID: String? = nil) {
+    public let platform: String?
+    public init(id: String, name: String, hostID: String, endpoint: Endpoint, token: String, expiresAt: String, remote: RemotePeer? = nil, gatewayAccountID: String? = nil, platform: String? = nil) {
         self.id = id; self.name = name; self.hostID = hostID; self.endpoint = endpoint; self.token = token; self.expiresAt = expiresAt
         self.remote = remote
         self.gatewayAccountID = gatewayAccountID
+        self.platform = platform
     }
     public init(claim: JSONValue, endpoint: Endpoint, remote: RemotePeer? = nil, gatewayAccountID: String? = nil) throws {
         guard claim["schema"].string == "opl_link_studio_wire.v2",
               let id = claim["device"]["id"].string, let token = claim["token"].string,
               !token.isEmpty, let hostID = claim["host"]["id"].string else { throw LinkError.invalidResponse }
         self.init(id: id, name: Self.validHostName(claim["host"]["name"].string) ?? endpoint.display, hostID: hostID,
-                  endpoint: endpoint, token: token, expiresAt: claim["expiresAt"].string ?? "", remote: remote, gatewayAccountID: gatewayAccountID)
+                  endpoint: endpoint, token: token, expiresAt: claim["expiresAt"].string ?? "", remote: remote, gatewayAccountID: gatewayAccountID, platform: claim["host"]["platform"].string)
     }
     public var displayName: String { Self.displayName(for: name) }
+    public var resolvedPlatform: HostPlatformInfo { HostPlatformInfo.resolve(platform: platform, fallbackName: displayName) }
     static func displayName(for name: String) -> String {
         let suffix = ".localdomain"
         if name.count > suffix.count, name.lowercased().hasSuffix(suffix) { return String(name.dropLast(suffix.count)) }
@@ -148,8 +151,10 @@ public struct Connection: Codable, Identifiable, Equatable, Sendable {
         let verifiedID = remote?.hostDeviceID ?? hostID
         guard host["id"].string == verifiedID else { return self }
         let verifiedName = Self.validHostName(host["name"].string) ?? name
-        guard verifiedName != name || verifiedID != hostID else { return self }
-        return Connection(id: id, name: verifiedName, hostID: verifiedID, endpoint: endpoint, token: token, expiresAt: expiresAt, remote: remote, gatewayAccountID: gatewayAccountID)
+        let verifiedPlatform = host["platform"].string?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedPlatform = verifiedPlatform?.isEmpty == false ? verifiedPlatform : platform
+        guard verifiedName != name || verifiedID != hostID || resolvedPlatform != platform else { return self }
+        return Connection(id: id, name: verifiedName, hostID: verifiedID, endpoint: endpoint, token: token, expiresAt: expiresAt, remote: remote, gatewayAccountID: gatewayAccountID, platform: resolvedPlatform)
     }
     private static func validHostName(_ value: String?) -> String? {
         guard let value, value.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }

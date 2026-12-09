@@ -41,7 +41,7 @@ export function formatHarnessDisplayName(
     case "antigravity-cli":
     case "antigravity-desktop": return "Antigravity";
     case "claude": return "Claude Code";
-    case "dsh": return "DeepSeek Harness";
+    case "dsh": return "协作工作台";
     case "opencode": return "OpenCode";
     case "cursor": return "Cursor";
     case "copilot": return "Copilot CLI";
@@ -71,11 +71,99 @@ export function formatHarnessShortName(harness: Pick<HarnessDescriptor, "id" | "
   return formatHarnessDisplayName(harness);
 }
 
+export type HostPlatformKind = "darwin" | "win32" | "linux" | "android" | "cloud" | "device";
+
+export interface HostPlatformInfo {
+  kind: HostPlatformKind;
+  label: string;
+  supportsDesktopBridge: boolean;
+}
+
+export function resolveHostPlatform(
+  platform?: string | null,
+  fallbackName?: string | null,
+): HostPlatformInfo {
+  const raw = (platform ?? "").trim().toLowerCase();
+  if (raw === "darwin" || raw === "macos" || raw === "mac") {
+    return { kind: "darwin", label: "Mac", supportsDesktopBridge: true };
+  }
+  if (raw === "win32" || raw === "windows" || raw === "win") {
+    return { kind: "win32", label: "Windows", supportsDesktopBridge: true };
+  }
+  if (raw === "android") {
+    return { kind: "android", label: "Android 平板", supportsDesktopBridge: false };
+  }
+  if (raw === "cloud" || raw === "docker" || raw === "container") {
+    return { kind: "cloud", label: "云端工作空间", supportsDesktopBridge: false };
+  }
+  if (raw === "linux") {
+    return { kind: "linux", label: "Linux", supportsDesktopBridge: true };
+  }
+  const name = (fallbackName ?? "").trim().toLowerCase();
+  if (name.includes("android") || name.includes("pad") || name.includes("tablet") || name.includes("xiaomi")) {
+    return { kind: "android", label: "Android 平板", supportsDesktopBridge: false };
+  }
+  if (name.includes("cloud") || name.includes("docker")) {
+    return { kind: "cloud", label: "云端工作空间", supportsDesktopBridge: false };
+  }
+  if (name.includes("mac")) {
+    return { kind: "darwin", label: "Mac", supportsDesktopBridge: true };
+  }
+  return { kind: "device", label: "设备", supportsDesktopBridge: false };
+}
+
 export function formatHostDirectoryError(err: unknown): string {
   const raw = err instanceof Error ? err.message.trim() : "";
-  if (raw === "relay_request_failed") return "中继目录同步暂时失败，正在自动重试";
-  if (raw === "upstream_unavailable") return "中继服务暂时不可达，正在自动重试";
-  return raw || "读取电脑目录失败";
+  if (raw === "relay_request_failed") return "云端目录同步暂时失败，正在自动重试";
+  if (raw === "upstream_unavailable") return "云端连接服务暂时不可达，正在自动重试";
+  return raw ? formatLinkError(err, "读取设备目录失败") : "读取设备目录失败";
+}
+
+export function formatLinkError(err: unknown, fallback = "操作失败，请稍后重试"): string {
+  const objMessage = err && typeof err === "object" && "message" in err && typeof (err as { message?: unknown }).message === "string"
+    ? (err as { message: string }).message.trim()
+    : "";
+  const raw = (err instanceof Error ? err.message : typeof err === "string" ? err : objMessage).trim();
+  const code = err && typeof err === "object" && "code" in err && typeof (err as { code?: unknown }).code === "string"
+    ? (err as { code: string }).code.trim()
+    : "";
+  if (!raw && !code) return fallback;
+  const lower = raw.toLowerCase();
+  if (code === "relay_data_enabled" || code === "link_relay_not_entitled" || lower.includes("relay_data_enabled")) {
+    return "当前 OPL Cloud 账号未开通云端安全中转服务，请改用直连或在 OPL Cloud 开通服务";
+  }
+  if (code === "host_offline" || code === "HOST_OFFLINE" || lower.includes("host is offline") || lower.includes("offline")) {
+    return "目标设备当前离线，上线后将自动恢复连接";
+  }
+  if (lower.includes("identity") && (lower.includes("changed") || lower.includes("mismatch"))) {
+    return "目标设备安全身份已变化，请重新配对或重新授权后连接";
+  }
+  if (lower.includes("ice negotiation timed out") || lower.includes("rtc") && lower.includes("timed out")) {
+    return "直连协商超时，正在尝试云端安全中转通道";
+  }
+  if (lower.includes("relay connection closed") || lower.includes("websocket closed") || lower.includes("socket closed")) {
+    return "与设备的安全连接已断开";
+  }
+  if (lower.includes("rejected the event stream") || code === "link_event_stream_rejected") {
+    return "实时进度同步暂时中断，正在恢复";
+  }
+  if (lower.includes("invalid event stream content type")) {
+    return "实时同步响应格式异常，请稍后刷新";
+  }
+  if (lower.includes("sse stream exceeds wire limit")) {
+    return "单次进度数据超出缓冲上限，已自动切换重新读取";
+  }
+  if (lower.includes("request_failed") || lower.includes("failed to fetch") || lower.includes("network error")) {
+    return "网络请求未能送达，请检查网络连接后重试";
+  }
+  if (/[\u4e00-\u9fff]/.test(raw)) return raw;
+  if (lower.includes("unauthorized") || lower.includes("expired") || code === "AUTH_INVALID") {
+    return "登录或设备授权已失效，请重新连接";
+  }
+  if (/[\u4e00-\u9fff]/.test(raw)) {
+    return raw;
+  }
+  return fallback;
 }
 
 export function harnessFilterOptions(
@@ -159,10 +247,11 @@ export type TurnDisplaySegment =
   | { kind: "processGroup"; id: string; items: ThreadItem[] };
 
 export type MarkdownBlock =
-  | { kind: "heading"; level: 1 | 2 | 3 | 4; text: string }
+  | { kind: "heading"; level: 1 | 2 | 3 | 4 | 5 | 6; text: string }
   | { kind: "paragraph"; text: string }
   | { kind: "blockquote"; text: string }
-  | { kind: "list"; ordered: boolean; items: string[] }
+  | { kind: "hr" }
+  | { kind: "list"; ordered: boolean; items: string[]; depths?: number[] }
   | { kind: "code"; lang: string; code: string }
   | { kind: "table"; headers: string[]; rows: string[][] };
 
@@ -170,6 +259,8 @@ export type InlineToken =
   | { kind: "text"; text: string }
   | { kind: "code"; text: string }
   | { kind: "strong"; text: string }
+  | { kind: "em"; text: string }
+  | { kind: "del"; text: string }
   | { kind: "link"; label: string; href: string };
 
 const MAX_APPROVAL_DIFF_BYTES = 65_536;
@@ -208,9 +299,15 @@ export function parseMarkdownBlocks(source: string): MarkdownBlock[] {
       continue;
     }
 
-    const heading = /^(#{1,4})\s+(.+)$/.exec(line);
+    const heading = /^(#{1,6})\s+(.+)$/.exec(line);
     if (heading) {
-      blocks.push({ kind: "heading", level: heading[1].length as 1 | 2 | 3 | 4, text: heading[2].trim() });
+      blocks.push({ kind: "heading", level: heading[1].length as 1 | 2 | 3 | 4 | 5 | 6, text: heading[2].trim() });
+      i++;
+      continue;
+    }
+
+    if (/^\s*(?:---+|___+|\*\*\*+)\s*$/.test(line)) {
+      blocks.push({ kind: "hr" });
       i++;
       continue;
     }
@@ -240,21 +337,27 @@ export function parseMarkdownBlocks(source: string): MarkdownBlock[] {
 
     if (/^\s*[-*+]\s+/.test(line)) {
       const items: string[] = [];
+      const depths: number[] = [];
       while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
-        items.push(lines[i].replace(/^\s*[-*+]\s+/, ""));
+        const m = /^(\s*)[-*+]\s+(.*)$/.exec(lines[i]);
+        depths.push(Math.min(4, Math.floor((m?.[1]?.length ?? 0) / 2)));
+        items.push(m?.[2] ?? lines[i].replace(/^\s*[-*+]\s+/, ""));
         i++;
       }
-      blocks.push({ kind: "list", ordered: false, items });
+      blocks.push({ kind: "list", ordered: false, items, depths });
       continue;
     }
 
     if (/^\s*\d+\.\s+/.test(line)) {
       const items: string[] = [];
+      const depths: number[] = [];
       while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
-        items.push(lines[i].replace(/^\s*\d+\.\s+/, ""));
+        const m = /^(\s*)\d+\.\s+(.*)$/.exec(lines[i]);
+        depths.push(Math.min(4, Math.floor((m?.[1]?.length ?? 0) / 2)));
+        items.push(m?.[2] ?? lines[i].replace(/^\s*\d+\.\s+/, ""));
         i++;
       }
-      blocks.push({ kind: "list", ordered: true, items });
+      blocks.push({ kind: "list", ordered: true, items, depths });
       continue;
     }
 
@@ -263,7 +366,8 @@ export function parseMarkdownBlocks(source: string): MarkdownBlock[] {
       i < lines.length &&
       lines[i].trim() &&
       !lines[i].startsWith("```") &&
-      !/^(#{1,4})\s+/.test(lines[i]) &&
+      !/^(#{1,6})\s+/.test(lines[i]) &&
+      !/^\s*(?:---+|___+|\*\*\*+)\s*$/.test(lines[i]) &&
       !lines[i].startsWith(">") &&
       !/^\s*[-*+]\s+/.test(lines[i]) &&
       !/^\s*\d+\.\s+/.test(lines[i])
@@ -351,7 +455,7 @@ export function applyStreamingDraftToSnapshot(
 
   if (reasoning) {
     const rIdx = nextItems.findIndex(item => item.id === reasoningId);
-    const updatedReasoning: ThreadItem = { ...(rIdx >= 0 ? nextItems[rIdx] : { id: reasoningId, type: "reasoning" }), id: reasoningId, type: "reasoning", text: reasoning };
+    const updatedReasoning: ThreadItem = { ...(rIdx >= 0 ? nextItems[rIdx] : { id: reasoningId, type: "reasoning" }), id: reasoningId, type: "reasoning", status: "inProgress", text: reasoning };
     if (rIdx >= 0) nextItems[rIdx] = updatedReasoning;
     else nextItems.push(updatedReasoning);
   }
@@ -371,7 +475,7 @@ export function applyStreamingDraftToSnapshot(
 
 export function tokenizeInline(text: string): InlineToken[] {
   const tokens: InlineToken[] = [];
-  const pattern = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(([^)\s]+)\))/g;
+  const pattern = /(`[^`\n]+`|\*\*[^*\n]+\*\*|~~[^~\n]+~~|\*[^*\n]+\*|\[[^\]\n]+\]\(([^)\s]+)\))/g;
   let last = 0;
   for (const match of text.matchAll(pattern)) {
     const start = match.index ?? 0;
@@ -381,6 +485,10 @@ export function tokenizeInline(text: string): InlineToken[] {
       tokens.push({ kind: "code", text: full.slice(1, -1) });
     } else if (full.startsWith("**")) {
       tokens.push({ kind: "strong", text: full.slice(2, -2) });
+    } else if (full.startsWith("~~")) {
+      tokens.push({ kind: "del", text: full.slice(2, -2) });
+    } else if (full.startsWith("*")) {
+      tokens.push({ kind: "em", text: full.slice(1, -1) });
     } else {
       const closeBracket = full.indexOf("]");
       const label = full.slice(1, closeBracket);
@@ -1078,11 +1186,10 @@ export function resolveEffortChoices(
 }
 
 export function describeHarnessModelBehavior(harness: HarnessDescriptor | null | undefined): string {
-  if (harness?.id === "antigravity-cli") return "走本机 agy CLI（独立 API Key / 凭据），沿用 CLI 默认模型";
-  if (harness?.kind === "antigravity") return "沿用本机 Antigravity 默认模型";
-  if (harness?.id === "claude" || harness?.kind === "claude") return "沿用本机 Claude Code 默认模型";
-  if (harness?.kind === "dsh") return "沿用本机 DeepSeek Harness 默认配置";
-  return "沿用本机默认模型";
+  if (harness?.id === "antigravity-cli" || harness?.kind === "antigravity") return "沿用当前设备的 Antigravity 默认模型";
+  if (harness?.id === "claude" || harness?.kind === "claude") return "沿用当前设备的 Claude Code 默认模型";
+  if (harness?.kind === "dsh") return "沿用当前设备的协作工作台默认配置";
+  return "沿用当前设备默认模型";
 }
 
 export function syncNewHarnessWithFilter(
@@ -1231,8 +1338,8 @@ export function describePendingRequest(req: PendingServerRequest): {
   }
   return {
     kindLabel: "权限确认",
-    title: "电脑端权限请求",
-    summary: reason || "请在电脑端确认此项权限",
+    title: "设备端权限请求",
+    summary: reason || "请在原设备上确认此项权限",
   };
 }
 

@@ -1,14 +1,14 @@
 {
   "id": "/",
-  "name": "OPL Link",
+  "name": "One Person Lab / Link",
   "short_name": "OPL Link",
-  "description": "Remote companion for Codex, Claude Code, Antigravity, and One Person Lab App",
+  "description": "One Person Lab / Link — 由 OPL Cloud 提供支持，跨设备连接 Mac、Linux、Windows、云端与 Android 平板工作台",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#F3F5FA",
-  "theme_color": "#F3F5FA",
+  "background_color": "#F6F7F9",
+  "theme_color": "#0369A1",
   "icons": [
     {
       "src": "/icon-192.png",

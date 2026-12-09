@@ -172,6 +172,13 @@ final class AppModel {
             discoveredGatewayHosts.first(where: { $0.id == peer.hostDeviceID }).map(gatewayHostDisplayName)
         } ?? session.deviceName
     }
+    func sessionPlatform(_ session: HostSession) -> HostPlatformInfo {
+        if let peer = session.connection?.remote,
+           let host = discoveredGatewayHosts.first(where: { $0.id == peer.hostDeviceID }) {
+            return host.resolvedPlatform
+        }
+        return session.hostPlatformInfo
+    }
     func preferredHarnessID(on session: HostSession) -> String? {
         let writable = session.writableHarnesses
         if let harnessFilter, let matched = writable.first(where: { $0.filterID == harnessFilter }) {
@@ -230,8 +237,8 @@ final class AppModel {
     func session(for host: GatewayHost) -> HostSession? { sessions[host.id] }
     func connecting(to host: GatewayHost) -> Bool { connectionTasks[host.id] != nil || sessions[host.id]?.connecting == true }
     func computerStatus(_ host: GatewayHost) -> String {
-        if isPaused(host) { return "此手机已撤销连接" }
-        if !host.online { return "电脑离线" }
+        if isPaused(host) { return "此设备已撤销连接" }
+        if !host.online { return "设备离线" }
         if let session = sessions[host.id], session.online { return session.connectionStatus }
         if connecting(to: host) { return "正在连接…" }
         if sessions[host.id]?.reconnecting == true { return "正在重新连接…" }
@@ -377,6 +384,10 @@ final class AppModel {
         gatewayVerificationRequired = false
         gatewaySheet = true
     }
+    func cancelGatewayVerification() {
+        gatewayVerificationRequired = false
+        gatewayError = nil
+    }
     func signInGateway(email: String, password: String, code: String) async {
         guard !gatewaySigningIn, !gatewaySigningOut, !pairing, gatewayProfile == nil else { return }
         gatewaySigningIn = true
@@ -485,6 +496,10 @@ final class AppModel {
                 try? await client.disconnect()
                 throw persistenceError
             }
+            if let remote = connection.remote {
+                storage.value.pausedComputers?.remove(remote.accountKey)
+                storage.value.save()
+            }
             connections = updated
             await client.close()
             guard accountEpoch == gatewayEpoch else { return }
@@ -497,7 +512,7 @@ final class AppModel {
             if claimStarted {
                 pairingCandidate = nil; pairingInput = ""
                 if case LinkError.server(let status, _, _) = error, status < 500 { self.error = error.localizedDescription }
-                else { self.error = "电脑授权结果尚未确认，请在电脑上重新生成二维码再连接。" }
+                else { self.error = "设备授权结果尚未确认，请在原设备上重新生成二维码再连接。" }
             } else { self.error = error.localizedDescription }
             pairing = false
         }
@@ -629,7 +644,7 @@ final class AppModel {
     private func processExpiredGatewaySession(_ failure: Error) async -> Bool {
         guard case let LinkError.server(_, code, _) = failure, code == "gateway_session_expired" else { return false }
         await signOutGateway()
-        if gatewayProfile == nil { gatewayError = "登录已过期，请重新登录 OPL Gateway。" }
+        if gatewayProfile == nil { gatewayError = "登录已过期，请重新登录 OPL Cloud。" }
         return true
     }
     func signOutGateway() async {
@@ -670,6 +685,7 @@ final class AppModel {
             gatewaySheet = false
             connections.removeAll { $0.gatewayAccountID == profile.id }
             storage.value.gatewayLogoutPending = nil
+            storage.value.pausedComputers = nil
             storage.value.save()
             try vault.save(connections)
             await threadCache.clearAll()
@@ -707,7 +723,7 @@ final class AppModel {
             try vault.save(connections)
             if focusedSession == nil { focusedHostID = nil }
         } catch {
-            session.error = "未能在电脑上撤销连接。\(error.localizedDescription)"
+            session.error = "未能在设备上撤销连接。\(error.localizedDescription)"
         }
     }
 
@@ -853,17 +869,17 @@ final class AppModel {
             ])
             session.projection.replaceDirectory(.object(["data": .array([thread])]))
             session.reconcileOrder()
-            gatewayHosts.append(GatewayHost(name: name, online: true, lastSeenAt: nil, peer: peer))
+            gatewayHosts.append(GatewayHost(name: name, platform: index == 1 ? "linux" : "darwin", online: true, lastSeenAt: nil, peer: peer))
             sessions[id] = session
         }
-        gatewayHosts[0] = GatewayHost(name: "Gaofeng-Mini", online: true, lastSeenAt: nil, peer: gatewayHosts[0].peer)
-        gatewayHosts[1] = GatewayHost(name: "Gaofeng-Mini", online: true, lastSeenAt: nil, peer: gatewayHosts[1].peer)
+        gatewayHosts[0] = GatewayHost(name: "Gaofeng-Mini", platform: "darwin", online: true, lastSeenAt: nil, peer: gatewayHosts[0].peer)
+        gatewayHosts[1] = GatewayHost(name: "Gaofeng-Mini", platform: "darwin", online: true, lastSeenAt: nil, peer: gatewayHosts[1].peer)
         let failedID = "f8db4175-eb02-4a97-9fea-000000000003"
         let failedPeer = RemotePeer(
             origin: origin, accountScope: RemoteWire.base64URL(Data(repeating: 2, count: 32)),
             hostDeviceID: failedID, hostIdentityKey: RemoteWire.base64URL(Data(repeating: 3, count: 32))
         )
-        gatewayHosts.append(GatewayHost(name: "Gaofeng-Mini", online: true, lastSeenAt: nil, peer: failedPeer))
+        gatewayHosts.append(GatewayHost(name: "Gaofeng-Mini", platform: "darwin", online: true, lastSeenAt: nil, peer: failedPeer))
         hostFailures[failedID] = .hostOffline
         discoveredGatewayHosts = gatewayHosts
     }

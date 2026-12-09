@@ -1,4 +1,4 @@
-import { useId, useRef, type RefObject } from "react";
+import { useId, useRef, useState, type RefObject } from "react";
 import type { HarnessDescriptor } from "../protocol/index.ts";
 import {
   describeHarnessModelBehavior, formatByteSize, formatEffortLabel, formatHarnessExecutionName, getDefaultModelChoice,
@@ -96,23 +96,28 @@ export function Composer({
   const projectPopRef = useRef<HTMLDivElement | null>(null);
   const modelPopRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [customPathDraft, setCustomPathDraft] = useState("");
   const popDirClass = mode === "centered" ? "popover-down" : "popover-up";
+  const isApplePlatform = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+  const sendShortcutLabel = isApplePlatform ? "⌘↵ 发送" : "Ctrl+↵ 发送";
+  const canSendPayload = activeTurnRunning ? Boolean(draft.trim()) : (Boolean(draft.trim()) || attachments.length > 0);
 
   if (isReadOnlyThread) {
+    const canHandoffAgy = agyCliOnline && activeHarness?.id === "antigravity-desktop";
     return (
       <div className="readonly-card">
         <div className="readonly-copy">
           <IconEye className="muted-icon" />
           <div className="readonly-copy-text">
-            <strong>桌面端托管会话（实时只读）</strong>
+            <strong>{activeHarness?.id === "antigravity-desktop" ? "桌面端托管会话（只读监看）" : "只读监看会话"}</strong>
             <span>
-              {agyCliOnline
-                ? "可实时查看进展；如需继续发送指令，可交由 Antigravity CLI 接力延续上下文。"
-                : "可实时查看进展；如需继续回复，请在电脑端 Antigravity 桌面版完成。"}
+              {canHandoffAgy
+                ? "可实时查看进展；如需继续发送指令，可切换至 Antigravity CLI 接力延续上下文。"
+                : `可实时查看进展；如需继续回复，请在原设备的 ${formatHarnessExecutionName(activeHarness)} 中处理。`}
             </span>
           </div>
         </div>
-        {agyCliOnline && (
+        {canHandoffAgy && (
           <button
             type="button"
             className="btn btn-primary btn-sm"
@@ -134,7 +139,7 @@ export function Composer({
     ? selectedModelObj.label
     : defaultModel
       ? `默认 · ${defaultModel.label}`
-      : "沿用电脑默认";
+      : "沿用设备默认";
 
   const effortInfo = resolveEffortChoices(models, selectedModel);
   const effortValid = Boolean(selectedEffort && effortInfo.efforts.some(e => e.value === selectedEffort));
@@ -151,12 +156,16 @@ export function Composer({
       ? `默认 (${formatEffortLabel(effortInfo.defaultEffort)})`
       : "默认";
 
-  const harnessLabel = activeHarness ? formatHarnessExecutionName(activeHarness) : "选择 Agent";
+  const harnessLabel = activeHarness ? formatHarnessExecutionName(activeHarness) : "选择工具";
   const placeholder = activeTurnRunning
     ? "任务进行中，输入补充指令…"
-    : `向 ${activeHarness ? formatHarnessExecutionName(activeHarness) : "电脑 Agent"} 发送指令…`;
+    : `向 ${activeHarness ? formatHarnessExecutionName(activeHarness) : "当前设备"} 发送指令…`;
 
-  const activeProject = projectOptions.find(opt => opt.path === selectedProjectPath) ?? projectOptions[0] ?? null;
+  const matchedProject = projectOptions.find(opt => opt.path === selectedProjectPath);
+  const activeProject: ProjectDirectoryOption | null = matchedProject
+    ?? (selectedProjectPath
+      ? { path: selectedProjectPath, label: selectedProjectPath.replace(/\/+$/, "").split(/[\\/]/).filter(Boolean).pop() || selectedProjectPath }
+      : projectOptions[0] ?? null);
 
   return (
     <div className={`composer-card${mode === "centered" ? " is-centered" : ""}${disabled ? " is-disconnected" : ""}`}>
@@ -172,26 +181,33 @@ export function Composer({
         </div>
       )}
       {attachments.length > 0 && (
-        <div className="composer-attachments" aria-label="待发送附件">
-          {attachments.map((file, index) => (
-            <span key={`${file.name}-${file.size}-${index}`} className="attachment-chip">
-              <IconPaperclip className="attachment-chip-icon" />
-              <span className="attachment-chip-name" title={file.name}>{file.name}</span>
-              <span className="attachment-chip-size tabular">{formatByteSize(file.size)}</span>
-              {onRemoveAttachment && (
-                <button
-                  type="button"
-                  className="attachment-chip-remove"
-                  aria-label={`移除附件 ${file.name}`}
-                  title={`移除附件 ${file.name}`}
-                  disabled={submitting}
-                  onClick={() => onRemoveAttachment(index)}
-                >
-                  <IconX />
-                </button>
-              )}
-            </span>
-          ))}
+        <div className="composer-attachments-wrap">
+          <div className="composer-attachments" aria-label="待发送附件">
+            {attachments.map((file, index) => (
+              <span key={`${file.name}-${file.size}-${index}`} className="attachment-chip">
+                <IconPaperclip className="attachment-chip-icon" />
+                <span className="attachment-chip-name" title={file.name}>{file.name}</span>
+                <span className="attachment-chip-size tabular">{formatByteSize(file.size)}</span>
+                {onRemoveAttachment && (
+                  <button
+                    type="button"
+                    className="attachment-chip-remove"
+                    aria-label={`移除附件 ${file.name}`}
+                    title={`移除附件 ${file.name}`}
+                    disabled={submitting}
+                    onClick={() => onRemoveAttachment(index)}
+                  >
+                    <IconX />
+                  </button>
+                )}
+              </span>
+            ))}
+          </div>
+          {activeTurnRunning && (
+            <p className="composer-attachments-note" role="status">
+              任务进行中仅支持发送文字补充要求；已添加的附件将在本轮完成后发出（或可先移除）。
+            </p>
+          )}
         </div>
       )}
       <textarea
@@ -203,7 +219,7 @@ export function Composer({
         value={draft}
         onChange={e => onDraftChange(e.target.value)}
         onKeyDown={e => {
-          if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !e.nativeEvent.isComposing && !disabled && draft.trim()) {
+          if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !e.nativeEvent.isComposing && !disabled && canSendPayload) {
             e.preventDefault();
             onSend();
           }
@@ -219,7 +235,7 @@ export function Composer({
                 type="button"
                 className="tool-btn"
                 popoverTarget={harnessPopId}
-                title="选择新建对话所使用的执行 Agent"
+                title="选择新建对话所使用的执行工具"
               >
                 <IconTerminal />
                 <span className="tool-pill-label">{harnessLabel}</span>
@@ -231,7 +247,7 @@ export function Composer({
                 popover="auto"
                 className={`popover-panel ${popDirClass}`}
               >
-                <div className="popover-heading">选择执行 Agent</div>
+                <div className="popover-heading">选择执行工具</div>
                 {writableHarnesses.map(h => {
                   const chosen = h.id === newHarnessId;
                   return (
@@ -302,6 +318,30 @@ export function Composer({
                     </button>
                   );
                 })}
+                <hr className="popover-sep" />
+                <form
+                  className="popover-custom-path"
+                  onSubmit={e => {
+                    e.preventDefault();
+                    const trimmed = customPathDraft.trim();
+                    if (!trimmed) return;
+                    onSelectProjectPath(trimmed);
+                    setCustomPathDraft("");
+                    hidePopoverSafe(projectPopRef.current);
+                  }}
+                >
+                  <input
+                    type="text"
+                    className="field-input popover-path-input"
+                    aria-label="输入其他目录路径"
+                    placeholder="输入目录绝对路径，如 /Users/.../proj"
+                    value={customPathDraft}
+                    onChange={e => setCustomPathDraft(e.target.value)}
+                  />
+                  <button type="submit" className="btn btn-sm btn-subtle" disabled={!customPathDraft.trim()}>
+                    确定
+                  </button>
+                </form>
               </div>
             </>
           )}
@@ -313,7 +353,7 @@ export function Composer({
                   type="button"
                   className={`tool-btn${selectedModel || activeEffortValue ? " is-custom" : ""}`}
                   popoverTarget={modelPopId}
-                  title="选择模型与深度思考强度"
+                  title="选择模型与思考深度"
                 >
                   <IconCpu />
                   <span className="tool-pill-label">{modelButtonLabel}</span>
@@ -329,10 +369,10 @@ export function Composer({
                     <>
                       <div className="model-effort-section">
                         <div className="model-effort-head">
-                          <span>深度思考</span>
+                          <span>思考深度</span>
                           <span>{effortHeadSummary}</span>
                         </div>
-                        <div className="effort-rail" role="group" aria-label="深度思考强度">
+                        <div className="effort-rail" role="group" aria-label="思考深度">
                           <button
                             type="button"
                             className={`effort-option${!activeEffortValue ? " active" : ""}`}
@@ -375,7 +415,7 @@ export function Composer({
                       >
                         <span className="popover-item-check">{!selectedModel ? <IconCheck /> : null}</span>
                         <span className="popover-item-body">
-                          <span className="popover-item-title">沿用电脑默认</span>
+                          <span className="popover-item-title">沿用设备默认</span>
                           {defaultModel && <span className="popover-item-desc">当前默认：{defaultModel.label}</span>}
                         </span>
                       </button>
@@ -394,7 +434,7 @@ export function Composer({
                             <span className="popover-item-check">{chosen ? <IconCheck /> : null}</span>
                             <span className="popover-item-body">
                               <span className="popover-item-title">{m.label}</span>
-                              {m.isDefault && <span className="popover-item-desc">电脑端默认推荐</span>}
+                              {m.isDefault && <span className="popover-item-desc">当前设备默认推荐</span>}
                             </span>
                           </button>
                         );
@@ -410,7 +450,7 @@ export function Composer({
               title={describeHarnessModelBehavior(activeHarness)}
             >
               <IconSliders />
-              <span>沿用本机默认模型</span>
+              <span>沿用设备默认模型</span>
             </span>
           )}
 
@@ -446,7 +486,7 @@ export function Composer({
         </div>
 
         <div className="composer-actions">
-          <span className="composer-kbd" aria-hidden="true">⌘↵ 发送</span>
+          <span className="composer-kbd" aria-hidden="true">{sendShortcutLabel}</span>
           {activeTurnRunning && (
             <button
               type="button"
@@ -463,8 +503,8 @@ export function Composer({
             type="button"
             className="icon-cta primary"
             aria-label={sendingHint ? "正在发送" : activeTurnRunning ? "发送补充指令" : "发送消息"}
-            title={disabled ? "连接恢复后可发送（已保留草稿）" : activeTurnRunning ? "发送补充指令" : "发送（Cmd/Ctrl + Enter）"}
-            disabled={submitting || disabled || !draft.trim()}
+            title={disabled ? "连接恢复后可发送（已保留草稿）" : activeTurnRunning ? "发送补充指令" : `发送（${sendShortcutLabel.replace(" 发送", "")}）`}
+            disabled={submitting || disabled || !canSendPayload}
             onClick={onSend}
           >
             <IconArrowUp />

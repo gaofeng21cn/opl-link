@@ -3,6 +3,7 @@ export type Fields = Record<string, unknown>;
 export interface AccountHostSummary {
   deviceId: string;
   name: string;
+  platform?: string;
   identityKey: string;
   online: boolean;
   lastSeenAt: number | null;

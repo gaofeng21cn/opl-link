@@ -75,7 +75,7 @@ struct ConversationScreen: View {
                         }
                         if conversation.turns.isEmpty && model.threadReadError == nil {
                             if model.loadingThread { ProgressView("正在载入对话…") }
-                            else { ContentUnavailableView("还没有消息", systemImage: "bubble.left", description: Text("发送消息，让电脑继续处理。")) }
+                            else { ContentUnavailableView("还没有消息", systemImage: "bubble.left", description: Text("发送消息，让目标设备继续处理。")) }
                         }
                         ForEach(conversation.turns) { turn in
                             TurnView(
@@ -111,7 +111,7 @@ struct ConversationScreen: View {
                     }
                     if model.threadLockedConflict {
                         VStack(alignment: .leading, spacing: 10) {
-                            Label("该对话正在电脑或其他客户端打开", systemImage: "lock.circle")
+                            Label("该对话正在原设备或其他客户端打开", systemImage: "lock.circle")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(LinkTheme.ink)
                             Text("草稿与附件已安全保留。关闭另一端窗口后可直接重试，或分叉出新分支继续对话。")
@@ -131,6 +131,7 @@ struct ConversationScreen: View {
                                         Task { await model.send(forkLockedThread: true) }
                                     }
                                     .buttonStyle(.borderedProminent)
+                                    .tint(LinkTheme.accentFill)
                                     .foregroundStyle(LinkTheme.onAccent)
                                     .disabled(!model.canSend)
                                     .accessibilityIdentifier("forkLockedSend")
@@ -146,9 +147,9 @@ struct ConversationScreen: View {
                         VStack(alignment: .leading, spacing: 10) {
                             Label(error, systemImage: "exclamationmark.circle").font(.subheadline).foregroundStyle(.red)
                             if model.operationUncertain {
-                                Button("我已核对桌面，继续编辑") { model.acknowledgeUncertain() }.font(.subheadline.weight(.medium)).disabled(!model.canAcknowledgeUncertain)
+                                Button("我已核对原设备，继续编辑") { model.acknowledgeUncertain() }.font(.subheadline.weight(.medium)).disabled(!model.canAcknowledgeUncertain)
                             } else { Button("刷新状态") { Task { await model.refresh() } }.font(.subheadline) }
-                        }.padding(14).frame(maxWidth: .infinity, alignment: .leading).background(Color.red.opacity(0.05), in: RoundedRectangle(cornerRadius: 14))
+                        }.padding(14).frame(maxWidth: .infinity, alignment: .leading).background(LinkTheme.dangerSurface, in: RoundedRectangle(cornerRadius: 14))
                     }
                     Color.clear.frame(height: 1).id("bottom")
                 }.padding(.horizontal, 22).padding(.top, 18).padding(.bottom, 16).frame(maxWidth: 760).frame(maxWidth: .infinity)
@@ -228,7 +229,7 @@ struct ConversationScreen: View {
         VStack(alignment: .leading, spacing: 18) {
             Image(systemName: "sparkle").font(.system(size: 34, weight: .light)).padding(.top, 50)
             Text("接下来，做点什么？").font(.largeTitle.bold())
-            Text("沿用电脑当前的工作环境。\n你可以发送说明，也可以附上材料。").font(.body).foregroundStyle(LinkTheme.muted).lineSpacing(5)
+            Text("沿用当前设备的工作环境。\n你可以发送说明，也可以附上材料。").font(.body).foregroundStyle(LinkTheme.muted).lineSpacing(5)
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 10) {
                     if model.writableHarnesses.count > 1 {
@@ -243,7 +244,7 @@ struct ConversationScreen: View {
                             }
                         } label: {
                             HStack(spacing: 6) {
-                                Image(systemName: "desktopcomputer")
+                                Image(systemName: model.hostPlatformInfo.symbolName)
                                 Text("\(model.deviceName) · \(model.activeHarness?.executionDisplayName ?? "Codex")")
                                     .lineLimit(1)
                                 Image(systemName: "chevron.up.chevron.down").font(.caption2)
@@ -261,7 +262,7 @@ struct ConversationScreen: View {
                         } else {
                             model.deviceName
                         }
-                        Label(labelText, systemImage: "desktopcomputer")
+                        Label(labelText, systemImage: model.hostPlatformInfo.symbolName)
                             .font(.subheadline).foregroundStyle(LinkTheme.muted)
                     }
                     if let cwd = model.newConversationCwd, !cwd.isEmpty {
@@ -300,7 +301,7 @@ struct ConversationScreen: View {
             HStack(spacing: 10) {
                 Image(systemName: "eye").foregroundStyle(LinkTheme.muted)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("\(model.activeHarness?.executionDisplayName ?? conversation?.harnessExecutionName ?? "当前 Agent") 只读会话").font(.subheadline.weight(.medium))
+                    Text("\(model.activeHarness?.executionDisplayName ?? conversation?.harnessExecutionName ?? "当前工具") 只读会话").font(.subheadline.weight(.medium))
                     Text(model.canHandoffToAgyCLI ? "可实时查看进度与文件产物；如需继续发送消息，可一键接力。" : "可实时查看进度与文件产物。")
                         .font(.caption).foregroundStyle(LinkTheme.muted)
                 }
@@ -313,6 +314,7 @@ struct ConversationScreen: View {
                         else { Text("接力继续").font(.subheadline.weight(.semibold)) }
                     }
                     .buttonStyle(.borderedProminent)
+                    .tint(LinkTheme.accentFill)
                     .foregroundStyle(LinkTheme.onAccent)
                     .disabled(model.sending)
                     .accessibilityIdentifier("handoffToAgyCli")
@@ -350,7 +352,7 @@ struct ConversationScreen: View {
             HStack(alignment: .bottom, spacing: 10) {
                 Menu {
                     if conversation == nil && model.writableHarnesses.count > 1 {
-                        Menu("Agent") {
+                        Menu("工具") {
                             ForEach(model.writableHarnesses) { harness in
                                 Button {
                                     model.selectedHarnessID = harness.id
@@ -370,7 +372,7 @@ struct ConversationScreen: View {
                     Button { phoneCapabilities = true } label: { Label("手机能力", systemImage: "iphone.gen3") }
                     if model.supportsModels && !model.models.isEmpty {
                         Menu("模型") {
-                            Button(model.defaultModelDisplayName.map { "沿用电脑默认（\($0)）" } ?? "沿用电脑默认") { model.selectedModel = ""; model.reasoningEffort = "" }
+                            Button(model.defaultModelDisplayName.map { "沿用设备默认（\($0)）" } ?? "沿用设备默认") { model.selectedModel = ""; model.reasoningEffort = "" }
                             ForEach(Array(model.models.enumerated()), id: \.offset) { _, entry in
                                 let id = entry["id"].string ?? entry["model"].string ?? ""
                                 Button(entry["displayName"].string ?? entry["name"].string ?? id) { model.selectedModel = id; model.reasoningEffort = "" }
@@ -379,7 +381,7 @@ struct ConversationScreen: View {
                     }
                     if model.supportsModels && !model.supportedReasoningEfforts.isEmpty {
                         Menu("思考深度") {
-                            Button(model.effectiveDefaultReasoningEffort.map { "沿用电脑默认（\(HostSession.reasoningEffortLabel($0))）" } ?? "沿用电脑默认") { model.reasoningEffort = "" }
+                            Button(model.effectiveDefaultReasoningEffort.map { "沿用设备默认（\(HostSession.reasoningEffortLabel($0))）" } ?? "沿用设备默认") { model.reasoningEffort = "" }
                             ForEach(Array(model.supportedReasoningEfforts.enumerated()), id: \.offset) { _, effort in
                                 let value = effort["reasoningEffort"].string ?? effort["effort"].string ?? effort.string ?? ""
                                 Button(HostSession.reasoningEffortLabel(value)) { model.reasoningEffort = value }
@@ -394,11 +396,37 @@ struct ConversationScreen: View {
                     Task { await model.send(steer: isSteer) }
                 } label: {
                     if showSendingIndicator { ProgressView().frame(width: 44, height: 44) }
-                    else { Image(systemName: isSteer ? "arrow.turn.up.right" : "arrow.up").font(.body.weight(.semibold)).foregroundStyle(!sendDisabled ? LinkTheme.onAccent : Color.secondary).frame(width: 44, height: 44).background(!sendDisabled ? LinkTheme.accent : LinkTheme.inset, in: Circle()) }
+                    else { Image(systemName: isSteer ? "arrow.turn.up.right" : "arrow.up").font(.body.weight(.semibold)).foregroundStyle(!sendDisabled ? LinkTheme.onAccent : Color.secondary).frame(width: 44, height: 44).background(!sendDisabled ? LinkTheme.accentFill : LinkTheme.inset, in: Circle()) }
                 }.disabled(sendDisabled).accessibilityLabel(isSteer ? "立即补充要求" : "发送").accessibilityIdentifier("sendMessage")
             }.padding(.horizontal, 8).padding(.vertical, 6).background(LinkTheme.surface, in: RoundedRectangle(cornerRadius: 20))
-            if !model.selectedModel.isEmpty { Text("本次使用 \(model.selectedModelDisplayName ?? model.selectedModel)").font(.caption2).foregroundStyle(LinkTheme.muted) }
-            if !model.reasoningEffort.isEmpty { Text("思考深度：\(HostSession.reasoningEffortLabel(model.reasoningEffort))").font(.caption2).foregroundStyle(LinkTheme.muted) }
+            if !model.selectedModel.isEmpty || !model.reasoningEffort.isEmpty {
+                HStack(spacing: 8) {
+                    if !model.selectedModel.isEmpty {
+                        Button {
+                            model.selectedModel = ""
+                            model.reasoningEffort = ""
+                        } label: {
+                            Label("模型：\(model.selectedModelDisplayName ?? model.selectedModel)", systemImage: "xmark.circle.fill")
+                                .font(.caption2)
+                                .foregroundStyle(LinkTheme.muted)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("清除指定模型")
+                    }
+                    if !model.reasoningEffort.isEmpty {
+                        Button {
+                            model.reasoningEffort = ""
+                        } label: {
+                            Label("思考深度：\(HostSession.reasoningEffortLabel(model.reasoningEffort))", systemImage: "xmark.circle.fill")
+                                .font(.caption2)
+                                .foregroundStyle(LinkTheme.muted)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("恢复默认思考深度")
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
             if let context = model.phoneContext { Label("本次消息将附带：\(context.module.title)", systemImage: "iphone.gen3").font(.caption2).foregroundStyle(LinkTheme.accent) }
         }.padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 8).frame(maxWidth: 760).frame(maxWidth: .infinity).background(.bar)
     }
@@ -407,7 +435,7 @@ struct ConversationScreen: View {
             return "任务进行中，输入补充指令…"
         }
         let agentName = model.activeHarness?.executionDisplayName ?? "Codex"
-        return "给电脑上的 \(agentName) 发消息…"
+        return "向 \(model.deviceName) 的 \(agentName) 发消息…"
     }
     @ViewBuilder private func artifactList(for conversation: Conversation) -> some View {
         let artifacts = ArtifactReference.collect(conversation)
@@ -457,7 +485,7 @@ private struct TurnView: View {
                         ForEach(turn.process) { step in
                             VStack(alignment: .leading, spacing: 7) {
                                 HStack {
-                                    Image(systemName: step.kind == .reasoning ? "sparkle" : "terminal")
+                                    Image(systemName: step.kind == .reasoning ? "sparkle" : step.kind == .plan ? "list.bullet.clipboard" : "terminal")
                                     Text(step.title).font(.subheadline.weight(.medium))
                                     Spacer()
                                     if step.status == "inProgress" { ProgressView() }
@@ -491,7 +519,23 @@ private struct TurnView: View {
                         .font(.subheadline).foregroundStyle(LinkTheme.muted)
                 }.tint(LinkTheme.muted)
             }
-            ForEach(turn.items.filter { $0.kind == .assistant }) { item in MarkdownText(text: item.text) }
+            ForEach(turn.items.filter { $0.kind == .assistant }) { item in
+                VStack(alignment: .trailing, spacing: 6) {
+                    MarkdownText(text: item.text)
+                    if turn.status != "inProgress" && !item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Button {
+                            UIPasteboard.general.string = item.text
+                        } label: {
+                            Label("复制", systemImage: "doc.on.doc")
+                                .font(.caption)
+                                .foregroundStyle(LinkTheme.muted)
+                        }
+                        .buttonStyle(.plain)
+                        .frame(minHeight: 32)
+                        .accessibilityLabel("复制回复内容")
+                    }
+                }
+            }
             if turn.status == "failed" {
                 let rawHint = turn.failure?.hint.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 let failureMessage = rawHint.isEmpty ? "这次执行未完成，可查看过程或继续提问。" : rawHint

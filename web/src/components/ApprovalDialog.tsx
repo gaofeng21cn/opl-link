@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import type { Fields, LinkAPI, PendingServerRequest, ThreadSnapshot } from "../protocol/index.ts";
-import { describePendingRequest, hasReadableApprovalScope } from "../ui-helpers.ts";
+import { describePendingRequest, formatLinkError, hasReadableApprovalScope } from "../ui-helpers.ts";
 import { DiffView } from "./DiffView.tsx";
-import { IconX } from "./Icons.tsx";
+import { IconRefresh, IconX } from "./Icons.tsx";
 
 interface ApprovalDialogProps {
   api: LinkAPI | null;
   request: PendingServerRequest | null;
   thread: ThreadSnapshot | null;
+  syncingThread?: boolean;
   hostLabel?: string;
   threadTitle?: string;
   onExpandTruncatedItem?: (turnId: string, itemId: string) => Promise<void>;
+  onReloadChanges?: () => void;
   onClose: () => void;
   onResponded: (requestId: string | number) => void;
 }
@@ -24,6 +26,7 @@ interface QuestionSpec {
   id: string;
   question: string;
   isSecret?: boolean;
+  multiSelect?: boolean;
   options: QuestionOption[];
 }
 
@@ -41,7 +44,7 @@ function parseQuestions(raw: unknown): QuestionSpec[] {
         description: typeof opt.description === "string" ? opt.description : undefined,
       };
     }).filter(o => o.label);
-    return { id, question, isSecret: obj.isSecret === true, options };
+    return { id, question, isSecret: obj.isSecret === true, multiSelect: obj.multiSelect === true, options };
   });
 }
 
@@ -61,9 +64,11 @@ export function ApprovalDialog({
   api,
   request,
   thread,
+  syncingThread = false,
   hostLabel,
   threadTitle,
   onExpandTruncatedItem,
+  onReloadChanges,
   onClose,
   onResponded,
 }: ApprovalDialogProps) {
@@ -131,7 +136,7 @@ export function ApprovalDialog({
       onResponded(request.id);
       dialogRef.current?.close("submitted");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "提交处理失败");
+      setError(formatLinkError(err, "提交处理失败"));
     } finally {
       setBusy(false);
     }
@@ -158,7 +163,7 @@ export function ApprovalDialog({
           {contextLine && <div className="dialog-subtitle">{contextLine}</div>}
         </div>
         <form method="dialog">
-          <button type="submit" value="cancel" className="btn btn-ghost btn-sm" autoFocus>
+          <button type="submit" value="cancel" className="btn btn-ghost btn-sm">
             <IconX />
             <span>稍后</span>
           </button>
@@ -172,16 +177,27 @@ export function ApprovalDialog({
           ) : (
             questions.map(q => (
               <div key={q.id} className="field-group">
-                <span className="field-label">{q.question}</span>
+                <span className="field-label">
+                  {q.question}
+                  {q.multiSelect ? "（可多选）" : ""}
+                </span>
                 {q.options.map(opt => {
-                  const selected = (answers[q.id] ?? []).includes(opt.label);
+                  const currentList = answers[q.id] ?? [];
+                  const selected = currentList.includes(opt.label);
                   return (
                     <button
                       key={opt.label}
                       type="button"
                       className={`option-card${selected ? " selected" : ""}`}
                       onClick={() => {
-                        setAnswers(prev => ({ ...prev, [q.id]: [opt.label] }));
+                        setAnswers(prev => {
+                          if (!q.multiSelect) return { ...prev, [q.id]: [opt.label] };
+                          const existing = prev[q.id] ?? [];
+                          const next = existing.includes(opt.label)
+                            ? existing.filter(item => item !== opt.label)
+                            : [...existing, opt.label];
+                          return { ...prev, [q.id]: next };
+                        });
                         setCustom(prev => ({ ...prev, [q.id]: "" }));
                       }}
                     >
@@ -217,14 +233,22 @@ export function ApprovalDialog({
             )}
             {!canApproveMethod && (
               <div className="privacy-note">
-                此权限超出远程单次审批边界，请回到电脑端确认。
+                此权限超出远程单次审批边界，请回到原设备确认。
               </div>
             )}
             {request.method === "item/fileChange/requestApproval" && (
               <>
-                {!readableScope && (
-                  <div className="privacy-note">
-                    部分变更内容过长或尚未完整取回，你仍可直接允许本次操作或回电脑查看。
+                {syncingThread ? (
+                  <div className="privacy-note">正在同步对应会话的完整文件差异…</div>
+                ) : !readableScope && (
+                  <div className="privacy-note privacy-note-with-action">
+                    <span>部分变更内容过长或尚未完整取回，建议核对后再允许，或回原设备查看完整 diff。</span>
+                    {onReloadChanges && (
+                      <button type="button" className="btn btn-sm btn-subtle" disabled={busy} onClick={onReloadChanges}>
+                        <IconRefresh />
+                        <span>重新拉取变更</span>
+                      </button>
+                    )}
                   </div>
                 )}
                 {changes.map(ch => (

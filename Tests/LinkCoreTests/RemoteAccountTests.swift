@@ -64,14 +64,18 @@ final class RemoteAccountTests: XCTestCase {
                 ]))
             case "https://link.medopl.com/api/v1/link/account/hosts":
                 XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture.link.service-grant")
-                return (200, .object(["accountScope": .string(target.accountScope), "items": .array([])]))
+                return (200, .object(["accountScope": .string(target.accountScope), "items": .array([
+                    .object(["deviceId": .string(target.hostDeviceID), "name": .string("Studio Mac"), "platform": .string("darwin"), "identityKey": .string(target.hostIdentityKey), "online": .bool(true)])
+                ])]))
             default:
                 XCTFail("Unexpected credential destination")
                 throw LinkError.invalidResponse
             }
         }
         _ = try await client.restore()
-        _ = try await client.hosts()
+        let firstHosts = try await client.hosts()
+        XCTAssertEqual(firstHosts.first?.platform, "darwin")
+        XCTAssertEqual(firstHosts.first?.resolvedPlatform.label, "Mac")
         _ = try await client.hosts()
         XCTAssertEqual(exchanges, 1)
     }

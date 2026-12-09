@@ -26,35 +26,35 @@ function capsuleAppearance(
   state: ConnectionPhase,
   hasActiveHost: boolean,
   stats: TransportStats | null,
-): { label: string; tone: "direct" | "relay" | "amber" | "neutral"; pathDetail: string } {
+): { label: string; tone: "direct" | "relay" | "amber" | "neutral"; pathDetail: string; techDetail: string } {
   if (!hasActiveHost) {
-    return { label: "等待电脑", tone: "neutral", pathDetail: "尚未选中在线电脑" };
+    return { label: "等待设备", tone: "neutral", pathDetail: "尚未选中在线设备", techDetail: "未建立传输通道" };
   }
   if (state === "connected") {
     if (stats?.state === "connected") {
       switch (stats.mode) {
         case "lan":
-          return { label: "局域网直连", tone: "direct", pathDetail: "同局域网 WebRTC 直连，不经过云端中继" };
+          return { label: "局域网直连", tone: "direct", pathDetail: "同局域网直连，响应最快且不经云端中转", techDetail: "WebRTC DataChannel (LAN) · Noise_IK" };
         case "p2p":
-          return { label: "互联网直连", tone: "direct", pathDetail: "P2P WebRTC 直连，端到端数据通道" };
+          return { label: "点对点直连", tone: "direct", pathDetail: "直接建立加密端到端通道", techDetail: "WebRTC DataChannel (P2P) · Noise_IK" };
         case "turn":
-          return { label: "TURN 中继", tone: "relay", pathDetail: "经加密 TURN 节点中继转发" };
+          return { label: "云端安全中转", tone: "relay", pathDetail: "通过 OPL Cloud 安全节点中转转发", techDetail: "WebRTC TURN 中继 · Noise_IK" };
         default:
-          return { label: "加密中转", tone: "relay", pathDetail: "经 link.medopl.com 加密 WebSocket 中转" };
+          return { label: "云端安全中转", tone: "relay", pathDetail: "经 OPL Cloud 安全连接服务加密转发", techDetail: "WSS Relay (link.medopl.com) · Noise_IK" };
       }
     }
-    return { label: "已连接", tone: "direct", pathDetail: "与电脑端加密会话已建立" };
+    return { label: "已连接", tone: "direct", pathDetail: "与目标设备的安全会话已就绪", techDetail: "Noise_IK 安全通道" };
   }
   if (state === "connecting") {
-    return { label: "正在握手…", tone: "neutral", pathDetail: "正在协商传输路径与加密密钥" };
+    return { label: "连接中…", tone: "neutral", pathDetail: "正在协商连接路径并验证设备身份", techDetail: "正在进行安全握手" };
   }
   if (state === "reconnecting") {
-    return { label: "重连中", tone: "amber", pathDetail: "连接暂时中断，正在恢复通道" };
+    return { label: "重连中", tone: "amber", pathDetail: "网络波动，正在自动恢复连接", techDetail: "重连安全通道中" };
   }
   if (state === "offline") {
-    return { label: "电脑离线", tone: "amber", pathDetail: "电脑端未响应，等待恢复在线" };
+    return { label: "设备离线", tone: "amber", pathDetail: "目标设备暂未响应，上线后自动恢复", techDetail: "目标设备不在线" };
   }
-  return { label: "未连接", tone: "neutral", pathDetail: "尚未建立远程连接" };
+  return { label: "未连接", tone: "neutral", pathDetail: "尚未建立连接", techDetail: "空闲" };
 }
 
 export function ConnectionStatusPopover({
@@ -96,17 +96,17 @@ export function ConnectionStatusPopover({
 
         <dl className="conn-dl">
           <div className="conn-dl-row">
-            <dt>传输路径</dt>
+            <dt>连接路径</dt>
             <dd>
               <strong>{info.label}</strong>
               <span className="conn-dl-note">{info.pathDetail}</span>
             </dd>
           </div>
           <div className="conn-dl-row">
-            <dt>加密方式</dt>
+            <dt>安全保护</dt>
             <dd className="conn-dl-inline">
               <IconShieldLock className="conn-lock-icon" />
-              <span>Noise IK 端到端加密</span>
+              <span>端到端加密已启用</span>
             </dd>
           </div>
           <div className="conn-dl-row">
@@ -119,8 +119,13 @@ export function ConnectionStatusPopover({
           </div>
         </dl>
 
+        <details className="conn-tech-details">
+          <summary>技术连接详情</summary>
+          <div className="conn-tech-body">{info.techDetail}</div>
+        </details>
+
         <p className="conn-popover-hint">
-          流量为浏览器本地估算的中转加密业务字节（跨电脑累加并保存在本浏览器），不含传输层协议开销，也不代表云端账单。
+          流量为浏览器本地估算的中转业务字节（跨设备累加并保存在本浏览器），不含底层通信开销，也不代表 OPL Cloud 账单。
         </p>
 
         <div className="conn-popover-actions">

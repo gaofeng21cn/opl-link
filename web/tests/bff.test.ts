@@ -38,7 +38,7 @@ async function fixture(
   const relayOrigin = await listen(t, mockUpstream((req, res, body) => {
     calls.push({ url: req.url!, authorization: req.headers.authorization, scope: req.headers["x-opl-account"] as string });
     if (req.url === "/api/v1/link/account/hosts") {
-      return respond(res, 200, { accountScope: scope, items: [{ deviceId: hostId, name: "Fixture", identityKey: device.identityKey, online: true }] });
+      return respond(res, 200, { accountScope: scope, items: [{ deviceId: hostId, name: "Fixture", platform: "darwin", identityKey: device.identityKey, online: true }] });
     }
     if (req.url === "/api/v1/link/account/enroll") {
       assert.deepEqual(body, { hostDeviceId: hostId, device });
@@ -167,7 +167,9 @@ test("BFF signs in via OIDC PKCE, rotates OIDC tokens & Cloud grants, and shares
   assert.equal((await request("/api/auth/me", undefined, { cookie: tampered })).status, 401);
 
   const hosts = await request("/api/hosts", undefined, auth, replica);
-  assert.equal((await hosts.json()).accountScope, scope);
+  const hostsBody = await hosts.json();
+  assert.equal(hostsBody.accountScope, scope);
+  assert.equal(hostsBody.items[0].platform, "darwin");
   assert.equal(calls[0].authorization, "Bearer fixture-grant-2");
   assert.deepEqual(oidc.stats(), { grants: 2, tokenRefreshes: 1 });
 

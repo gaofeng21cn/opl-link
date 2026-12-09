@@ -1,5 +1,58 @@
 import Foundation
 
+public enum HostPlatformKind: String, Equatable, Sendable {
+    case darwin, win32, linux, android, cloud, device
+}
+
+public struct HostPlatformInfo: Equatable, Sendable {
+    public let kind: HostPlatformKind
+    public let label: String
+    public let symbolName: String
+    public let supportsDesktopBridge: Bool
+
+    public init(kind: HostPlatformKind, label: String, symbolName: String, supportsDesktopBridge: Bool) {
+        self.kind = kind
+        self.label = label
+        self.symbolName = symbolName
+        self.supportsDesktopBridge = supportsDesktopBridge
+    }
+
+    public static func resolve(platform: String?, fallbackName: String? = nil) -> HostPlatformInfo {
+        let raw = (platform ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch raw {
+        case "darwin", "macos", "mac":
+            return HostPlatformInfo(kind: .darwin, label: "Mac", symbolName: "laptopcomputer", supportsDesktopBridge: true)
+        case "win32", "windows", "win":
+            return HostPlatformInfo(kind: .win32, label: "Windows", symbolName: "desktopcomputer", supportsDesktopBridge: true)
+        case "linux":
+            return HostPlatformInfo(kind: .linux, label: "Linux", symbolName: "server.rack", supportsDesktopBridge: true)
+        case "android", "android_tablet", "tablet":
+            return HostPlatformInfo(kind: .android, label: "Android 平板", symbolName: "ipad", supportsDesktopBridge: false)
+        case "cloud", "docker", "sandbox", "remote-cloud":
+            return HostPlatformInfo(kind: .cloud, label: "云端工作空间", symbolName: "cloud", supportsDesktopBridge: false)
+        default:
+            break
+        }
+        let name = (fallbackName ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if name.contains("android") || name.contains("pad") || name.contains("tablet") || name.contains("matepad") {
+            return HostPlatformInfo(kind: .android, label: "Android 平板", symbolName: "ipad", supportsDesktopBridge: false)
+        }
+        if name.contains("windows") || name.contains("win11") || name.contains("win10") || name.contains("surface") {
+            return HostPlatformInfo(kind: .win32, label: "Windows", symbolName: "desktopcomputer", supportsDesktopBridge: true)
+        }
+        if name.contains("ubuntu") || name.contains("debian") || name.contains("linux") || name.contains("4090") {
+            return HostPlatformInfo(kind: .linux, label: "Linux", symbolName: "server.rack", supportsDesktopBridge: true)
+        }
+        if name.contains("cloud") || name.contains("docker") {
+            return HostPlatformInfo(kind: .cloud, label: "云端工作空间", symbolName: "cloud", supportsDesktopBridge: false)
+        }
+        if name.contains("mac") {
+            return HostPlatformInfo(kind: .darwin, label: "Mac", symbolName: "laptopcomputer", supportsDesktopBridge: true)
+        }
+        return HostPlatformInfo(kind: .device, label: "设备", symbolName: "desktopcomputer", supportsDesktopBridge: false)
+    }
+}
+
 public enum RunState: String, Codable, Sendable {
     case idle, running, waiting, failed, interrupted
     public var label: String {
@@ -23,15 +76,11 @@ public struct HarnessInfo: Identifiable, Equatable, Codable, Sendable {
         !isReadOnly && (capabilities.contains("readCodexModels") || capabilities.contains("readModels"))
     }
     public var modelBehaviorDescription: String {
-        let rawID = id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if rawID == "antigravity-cli" {
-            return "走本机 agy CLI（独立 API Key / 凭据），沿用 CLI 默认模型"
-        }
         switch filterID {
-        case "antigravity": return "沿用本机 Antigravity 默认模型"
-        case "claude": return "沿用本机 Claude Code 默认模型"
-        case "dsh": return "沿用本机 DeepSeek Harness 默认配置"
-        default: return "沿用本机默认模型"
+        case "antigravity": return "沿用当前设备的 Antigravity 默认模型"
+        case "claude": return "沿用当前设备的 Claude Code 默认模型"
+        case "dsh": return "沿用当前设备的协作工作台默认配置"
+        default: return "沿用当前设备默认模型"
         }
     }
 
@@ -58,7 +107,7 @@ public struct HarnessInfo: Identifiable, Equatable, Codable, Sendable {
         case "codex": return "Codex"
         case "claude": return "Claude Code"
         case "antigravity": return "Antigravity"
-        case "dsh": return "DeepSeek Harness"
+        case "dsh": return "协作工作台"
         case "opencode": return "OpenCode"
         case "cursor": return "Cursor"
         case "copilot": return "Copilot CLI"
@@ -84,16 +133,16 @@ public struct HarnessInfo: Identifiable, Equatable, Codable, Sendable {
     public static func formatHostDirectoryError(_ error: Error) -> String {
         if case let LinkError.server(_, code, message) = error {
             if code == "relay_request_failed" || message == "relay_request_failed" {
-                return "中继目录同步暂时失败，正在自动重试"
+                return "云端目录同步暂时失败，正在自动重试"
             }
             if code == "upstream_unavailable" || message == "upstream_unavailable" {
-                return "中继服务暂时不可达，正在自动重试"
+                return "云端连接服务暂时不可达，正在自动重试"
             }
         }
         let raw = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-        if raw == "relay_request_failed" { return "中继目录同步暂时失败，正在自动重试" }
-        if raw == "upstream_unavailable" { return "中继服务暂时不可达，正在自动重试" }
-        return raw.isEmpty ? "读取电脑目录失败" : raw
+        if raw == "relay_request_failed" { return "云端目录同步暂时失败，正在自动重试" }
+        if raw == "upstream_unavailable" { return "云端连接服务暂时不可达，正在自动重试" }
+        return raw.isEmpty ? "读取设备目录失败" : raw
     }
 
     public static func filterSortRank(_ filterID: String) -> Int {
@@ -680,7 +729,7 @@ public struct PendingRequest: Identifiable, Equatable, Sendable {
         let turnID = params["turnId"].string
         return conversation.turns.filter { turnID == nil || $0.id == turnID }.flatMap(\.items).first { $0.id == itemID }?.changes ?? []
     }
-    public var title: String { isQuestion ? "需要你回答" : canApprove ? "需要你确认" : "请在电脑上处理" }
+    public var title: String { isQuestion ? "需要你回答" : canApprove ? "需要你确认" : "请在原设备上处理" }
     public var detail: String { params["reason"].string ?? params["command"].string ?? method }
     public init(_ value: JSONValue, ownerEpoch: UUID? = nil) { self.ownerEpoch = ownerEpoch; wireID = value["id"]; method = value["method"].string ?? ""; params = value["params"] }
     public func decision(_ accepted: Bool) -> JSONValue {

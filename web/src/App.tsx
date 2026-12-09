@@ -10,10 +10,11 @@ import { Composer, type ProjectDirectoryOption } from "./components/Composer.tsx
 import { ConnectionStatusPopover } from "./components/ConnectionStatusPopover.tsx";
 import { DesktopConnectDialog } from "./components/DesktopConnectDialog.tsx";
 import {
-  IconArchive, IconArrowDown, IconBrandMark, IconCheck, IconChevronDown, IconChevronRight, IconEye, IconFile, IconFolder,
-  IconFolderOpen, IconInbox, IconLayoutGrid, IconLogOut, IconMenu, IconMonitor, IconPanelRight, IconPencil, IconPlus,
-  IconRefresh, IconSearch, IconShieldLock, IconSparkles, IconSquarePen, IconTerminal, IconX,
+  IconArchive, IconArrowDown, IconBrandMark, IconCheck, IconChevronDown, IconChevronRight, IconCopy, IconEye, IconFile, IconFolder,
+  IconFolderOpen, IconInbox, IconLayoutGrid, IconLogOut, IconMenu, IconMonitor, IconMoreHorizontal, IconPanelRight, IconPaperclip,
+  IconPencil, IconPlus, IconRefresh, IconSearch, IconShieldLock, IconSparkles, IconSquarePen, IconTerminal, IconX,
 } from "./components/Icons.tsx";
+import { HostPlatformIcon, OplAppSwitcher, OplBrandLockup, OplThemeToggle } from "./components/OplBrandChrome.tsx";
 import { MarkdownView } from "./components/MarkdownView.tsx";
 import { RemoteCockpit } from "./components/RemoteCockpit.tsx";
 import { RenameThreadDialog } from "./components/RenameThreadDialog.tsx";
@@ -22,12 +23,12 @@ import { WorkspaceInspector, type InspectorTabKey } from "./components/Workspace
 import {
   applyStreamingDraftToSnapshot, buildCockpitSummary, canArchiveThread, canForkLockedThread, canRenameThread,
   captureGroupLayoutSnapshot, createThreadOrderState, dedupeThreads, describePendingRequest, describeProcessItem,
-  disambiguateHostLabel, draftStorageKey, extractText, formatHarnessDisplayName, formatHostDirectoryError,
+  disambiguateHostLabel, draftStorageKey, extractText, formatHarnessDisplayName, formatHostDirectoryError, formatLinkError,
   formatRelativeTime, getCachedSnapshot, groupThreads, groupTurnItems, harnessFilterOptions, hostsEquivalent, isThreadUnreadCompleted,
   isWriterLockConflictError, markThreadOrderRead, matchesHarnessFilter, normalizeDisplayHosts, normalizeModels,
   pickPreferredHost, prependOlderTurns, readCumulativeRelayBytes, reconcileThreadOrderState, requestsEquivalent,
-  resolveContextualNewHarness, resolveEffortChoices, sanitizeDisplayText, setCachedSnapshot, stabilizeGroupsWhileHovered,
-  supportsHarnessModels, threadDisplayInfo, threadOrderKey, threadSourceBadge, threadsEquivalent,
+  resolveContextualNewHarness, resolveEffortChoices, resolveHostPlatform, sanitizeDisplayText, setCachedSnapshot,
+  stabilizeGroupsWhileHovered, supportsHarnessModels, threadDisplayInfo, threadOrderKey, threadSourceBadge, threadsEquivalent,
   writeCumulativeRelayBytes,
   type CockpitPendingItem, type HarnessFilterOption, type ModelChoice, type ThreadGroup, type ThreadOrderState,
 } from "./ui-helpers.ts";
@@ -112,6 +113,27 @@ function ProcessGroup({
   );
 }
 
+function AssistantCopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      className="msg-copy-btn"
+      aria-label="复制回复全文"
+      title="复制回复全文"
+      onClick={() => {
+        void navigator.clipboard?.writeText(text).then(() => {
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1600);
+        }).catch(() => {});
+      }}
+    >
+      {copied ? <IconCheck /> : <IconCopy />}
+      <span>{copied ? "已复制" : "复制"}</span>
+    </button>
+  );
+}
+
 function TurnRow({
   turn,
   expandingId,
@@ -122,14 +144,30 @@ function TurnRow({
   onExpandItem: (turnId: string, itemId: string) => void;
 }) {
   const segments = useMemo(() => groupTurnItems(turn.items), [turn.items]);
+  const hasVisibleOutput = segments.some(seg => (
+    (seg.kind === "assistant" && Boolean(extractText(seg.item)))
+    || (seg.kind === "processGroup" && seg.items.length > 0)
+  ));
 
   return (
     <div className="turn-block">
       {segments.map(seg => {
         if (seg.kind === "user") {
+          const text = extractText(seg.item);
+          const itemAttachments = Array.isArray(seg.item.attachments) ? seg.item.attachments as Fields[] : [];
           return (
             <div key={seg.id} className="msg-user">
-              {extractText(seg.item)}
+              {itemAttachments.length > 0 && (
+                <div className="msg-user-attachments">
+                  {itemAttachments.map((att, idx) => (
+                    <span key={idx} className="badge">
+                      <IconPaperclip />
+                      <span>{typeof att?.name === "string" && att.name ? att.name : `附件 ${idx + 1}`}</span>
+                    </span>
+                  ))}
+                </div>
+              )}
+              {text && <div>{text}</div>}
             </div>
           );
         }
@@ -138,6 +176,11 @@ function TurnRow({
           return text ? (
             <div key={seg.id} className="msg-assistant">
               <MarkdownView text={text} streaming={turn.status === "inProgress"} />
+              {turn.status !== "inProgress" && (
+                <div className="msg-assistant-actions">
+                  <AssistantCopyButton text={text} />
+                </div>
+              )}
             </div>
           ) : null;
         }
@@ -150,6 +193,12 @@ function TurnRow({
           />
         );
       })}
+      {turn.status === "inProgress" && !hasVisibleOutput && (
+        <div className="turn-thinking-row" role="status">
+          <span className="status-dot running" aria-hidden="true" />
+          <span>正在思考与生成回复…</span>
+        </div>
+      )}
       {turn.status === "failed" && (
         <div className="error-banner" role="alert">
           {turn.failure?.hint?.trim() || "这次执行未完成，可展开上方过程详情或继续提问。"}
@@ -223,8 +272,10 @@ export default function App() {
 
   const hostPopId = useId();
   const agentFilterPopId = useId();
+  const mobileMorePopId = useId();
   const hostPopRef = useRef<HTMLDivElement | null>(null);
   const agentFilterPopRef = useRef<HTMLDivElement | null>(null);
+  const mobileMorePopRef = useRef<HTMLDivElement | null>(null);
 
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [accountEmail, setAccountEmail] = useState<string | null>(null);
@@ -630,7 +681,7 @@ export default function App() {
       setDesktopInfo(result);
     } catch (error) {
       if (desktopRequestIdRef.current !== reqId || selectedHostIdRef.current !== hostId) return;
-      setDesktopError(error instanceof Error ? error.message : "读取远程桌面信息失败");
+      setDesktopError(formatLinkError(error, "读取远程桌面信息失败"));
     } finally {
       if (desktopRequestIdRef.current === reqId) setDesktopLoading(false);
     }
@@ -658,7 +709,7 @@ export default function App() {
     }
     if (!activeHostOnline) {
       setConnectionState("offline");
-      setHostError(`${activeHostName || "电脑"}当前离线`);
+      setHostError(`${activeHostName || "目标设备"}当前离线`);
       return;
     }
 
@@ -696,8 +747,13 @@ export default function App() {
         const boot = await client.bootstrap();
         if (cancelled) return;
         const verifiedName = session.getVerifiedHostName(hostId) ?? (typeof boot.host?.name === "string" ? boot.host.name.trim() : "");
-        if (verifiedName) {
-          setHosts(prev => prev.map(h => (h.deviceId === hostId && h.name !== verifiedName ? { ...h, name: verifiedName } : h)));
+        const verifiedPlatform = typeof boot.host?.platform === "string" ? boot.host.platform.trim() : "";
+        if (verifiedName || verifiedPlatform) {
+          setHosts(prev => prev.map(h => (
+            h.deviceId === hostId
+              ? { ...h, name: verifiedName || h.name, platform: verifiedPlatform || h.platform }
+              : h
+          )));
         }
         const cached = ensureHostCache(hostId);
         cached.bootstrap = boot;
@@ -795,7 +851,7 @@ export default function App() {
               setHostError("登录状态已过期，请重新登录");
               return;
             }
-            setHostError(err instanceof Error ? `${err.message}（重连中，已保留缓存内容）` : "实时事件连接中断（重连中）");
+            setHostError(formatLinkError(err, "实时连接暂时中断（正在重连，已保留缓存内容）"));
           },
           abort.signal,
           {
@@ -811,7 +867,7 @@ export default function App() {
       } catch (err) {
         if (!cancelled) {
           setConnectionState("offline");
-          setHostError(err instanceof Error ? err.message : "连接电脑失败");
+          setHostError(formatLinkError(err, "连接设备失败"));
         }
       }
     })();
@@ -911,7 +967,16 @@ export default function App() {
   const handleSelectComposerHarness = useCallback((id: string) => {
     setPreferredHarnessId(id);
     setNewHarnessId(id);
-  }, []);
+    const chosen = harnesses.find(h => h.id === id);
+    if (supportsHarnessModels(chosen) && apiRef.current && selectedHostIdRef.current) {
+      const targetHostId = selectedHostIdRef.current;
+      void apiRef.current.listModels().then(raw => {
+        const normalized = normalizeModels(raw);
+        ensureHostCache(targetHostId).models = normalized;
+        if (selectedHostIdRef.current === targetHostId) setModels(normalized);
+      }).catch(() => {});
+    }
+  }, [harnesses, ensureHostCache]);
 
   const openThread = useCallback(async (summary: ThreadSummary) => {
     const prevId = selectedThreadRef.current;
@@ -950,7 +1015,7 @@ export default function App() {
         setThreadSnapshot(snap);
       }
     } catch (err) {
-      setHostError(err instanceof Error ? err.message : "读取对话失败");
+      setHostError(formatLinkError(err, "读取对话失败"));
     } finally {
       setLoadingThread(false);
     }
@@ -987,7 +1052,7 @@ export default function App() {
         setThreadSnapshot(merged);
       }
     } catch (err) {
-      setHostError(err instanceof Error ? err.message : "加载更早消息失败");
+      setHostError(formatLinkError(err, "加载更早消息失败"));
     } finally {
       setLoadingOlder(false);
     }
@@ -1018,7 +1083,7 @@ export default function App() {
         return next;
       });
     } catch (err) {
-      setHostError(err instanceof Error ? err.message : "展开完整内容失败");
+      setHostError(formatLinkError(err, "展开完整内容失败"));
     } finally {
       setExpandingItemId(null);
     }
@@ -1039,7 +1104,7 @@ export default function App() {
     }
     if (client && hostId) {
       await refreshDirectoryAndRequests(client, hostId, nextArchived).catch(err => {
-        setHostError(err instanceof Error ? err.message : "切换列表失败");
+        setHostError(formatLinkError(err, "切换列表失败"));
       });
     }
   };
@@ -1065,7 +1130,7 @@ export default function App() {
       }
       await refreshDirectoryAndRequests(client, hostId, showArchivedRef.current);
     } catch (err) {
-      setHostError(err instanceof Error ? err.message : "更新归档状态失败");
+      setHostError(formatLinkError(err, "更新归档状态失败"));
     } finally {
       setArchivingThreadId(null);
     }
@@ -1210,7 +1275,7 @@ export default function App() {
       setRenamingThread(null);
       void refreshDirectoryAndRequests(client, hostId, showArchivedRef.current).catch(() => {});
     } catch (err) {
-      setRenameError(err instanceof Error ? err.message : "重命名失败");
+      setRenameError(formatLinkError(err, "重命名失败"));
     } finally {
       setRenamingBusy(false);
     }
@@ -1332,11 +1397,11 @@ export default function App() {
           hostId,
           threadId: current.id,
           message: err instanceof Error && err.message.trim()
-            ? err.message
-            : "当前对话正在被桌面端或其他客户端占用，可稍后重试或分叉新分支继续。",
+            ? formatLinkError(err, "当前对话正在被其他端占用，可稍后重试或分叉新分支继续。")
+            : "当前对话正在被其他端占用，可稍后重试或分叉新分支继续。",
         });
       } else {
-        setHostError(err instanceof Error ? `${err.message}` : "发送失败，请刷新核对当前对话状态");
+        setHostError(formatLinkError(err, "发送失败，请刷新核对当前对话状态"));
       }
     } finally {
       setSubmitting(false);
@@ -1353,7 +1418,7 @@ export default function App() {
       await client.interruptTurn(current.id, activeTurn?.id, current.harnessId);
       await refreshActiveTail(client, hostId, current.id);
     } catch (err) {
-      setHostError(err instanceof Error ? err.message : "停止任务失败");
+      setHostError(formatLinkError(err, "停止任务失败"));
     }
   };
 
@@ -1378,7 +1443,7 @@ export default function App() {
         setThreadSnapshot(snap);
       }
     } catch (err) {
-      setHostError(err instanceof Error ? err.message : "CLI 接力失败");
+      setHostError(formatLinkError(err, "接力继续失败"));
     } finally {
       setSubmitting(false);
     }
@@ -1507,6 +1572,7 @@ export default function App() {
   }, [selectedHostId, selectedThreadId, api, requests, openThread]);
 
   const activeHostLabel = activeHost ? disambiguateHostLabel(activeHost, hosts) : "";
+  const activeHostPlatform = resolveHostPlatform(activeHost?.platform ?? bootstrap?.host?.platform, activeHost?.name);
   const effectiveNewCwd = newThreadCwd || bootstrap?.cwd || "";
   const effectiveWorkspaceName = pathBasename(effectiveNewCwd);
   const currentRequests = requests.filter(r => !selectedThreadId || r.params.threadId === selectedThreadId || !r.params.threadId);
@@ -1515,8 +1581,10 @@ export default function App() {
   const isReadOnlyThread = threadSnapshot?.readOnly === true;
   const displayConvTitle = threadSnapshot ? (sanitizeDisplayText(threadSnapshot.name) || "未命名对话") : "新对话";
   const threadProjectName = threadSnapshot ? pathBasename(threadSnapshot.workspace || threadSnapshot.cwd) : "";
-  const showWelcomeHero = Boolean(activeHost && !threadSnapshot && !selectedThreadId && (api || threads.length > 0 || requests.length > 0));
+  const showWelcomeHero = Boolean(activeHost && !threadSnapshot && !selectedThreadId && !showArchived && (api || threads.length > 0 || requests.length > 0));
   const isCockpitActive = !selectedThreadId && !showArchived;
+  const isAppleClient = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+  const searchShortcutLabel = isAppleClient ? "⌘K" : "Ctrl+K";
 
   const pendingCountByThread = useMemo(() => {
     const counts = new Map<string, number>();
@@ -1717,26 +1785,22 @@ export default function App() {
   const disconnectedComposerNotice = connectionState === "reconnecting"
     ? "连接重连中，已保留草稿"
     : composerDisabled
-      ? "电脑暂未连接，已保留草稿；重连后即可发送"
+      ? "设备暂未连接，已保留草稿；重连后即可发送"
       : null;
 
   if (checkingAuth) {
     return (
       <main className="auth-shell">
-        <p className="conv-subtitle">正在恢复安全会话…</p>
+        <div className="auth-loading">
+          <IconBrandMark className="auth-logo-svg" />
+          <p className="conv-subtitle">正在恢复 OPL Cloud 安全会话…</p>
+        </div>
       </main>
     );
   }
 
   if (!accountEmail) {
-    return (
-      <SignInView
-        session={session}
-        onSignedIn={({ email }) => {
-          setAccountEmail(email);
-        }}
-      />
-    );
+    return <SignInView session={session} />;
   }
 
   const cockpitComposer = (
@@ -1788,24 +1852,19 @@ export default function App() {
 
       <aside ref={sidebarRef} className={`sidebar${sidebarOpen ? " open" : ""}`} aria-label="项目与对话目录">
         <div className="sidebar-brand-bar">
-          <button
-            type="button"
-            className="brand-chip brand-home-btn"
-            title="返回工作台总览"
-            onClick={handleOpenCockpit}
-          >
-            <IconBrandMark className="brand-mark" />
-            <span>OPL Link</span>
-          </button>
+          <div className="opl-brand-anchor">
+            <OplAppSwitcher current="remote" />
+            <OplBrandLockup product="Link" compact onClick={handleOpenCockpit} />
+          </div>
 
           <button
             type="button"
             className="host-trigger"
             popoverTarget={hostPopId}
-            title={activeHost ? `${activeHostLabel}（点击切换电脑）` : "选择在线电脑"}
+            title={activeHost ? `${activeHostLabel}（${activeHostPlatform.label}，点击切换设备）` : "选择在线设备"}
           >
-            <IconMonitor className="host-trigger-icon" />
-            <span className="host-trigger-name">{activeHost ? activeHostLabel : "未发现电脑"}</span>
+            <HostPlatformIcon kind={activeHostPlatform.kind} className="host-trigger-icon" />
+            <span className="host-trigger-name">{activeHost ? activeHostLabel : "未发现设备"}</span>
             {activeHost && (
               <span
                 className={`status-dot${activeHost.online ? " online" : ""}`}
@@ -1821,12 +1880,13 @@ export default function App() {
             popover="auto"
             className="popover-panel popover-down popover-end"
           >
-            <div className="popover-heading">切换在线电脑</div>
+            <div className="popover-heading">切换在线设备</div>
             {hosts.length === 0 ? (
-              <div className="popover-empty">暂无已登记电脑</div>
+              <div className="popover-empty">暂无已登记设备</div>
             ) : (
               hosts.map(h => {
                 const chosen = h.deviceId === selectedHostId;
+                const hPlat = resolveHostPlatform(h.platform, h.name);
                 return (
                   <button
                     key={h.deviceId}
@@ -1840,7 +1900,9 @@ export default function App() {
                     <span className="popover-item-check">{chosen ? <IconCheck /> : null}</span>
                     <span className="popover-item-body">
                       <span className="popover-item-title">{disambiguateHostLabel(h, hosts)}</span>
-                      <span className="popover-item-desc">{h.online ? "在线 · 端到端加密" : "当前离线"}</span>
+                      <span className="popover-item-desc">
+                        {hPlat.label} · {h.online ? "在线 · 端到端加密" : "当前离线"}
+                      </span>
                     </span>
                   </button>
                 );
@@ -1857,7 +1919,7 @@ export default function App() {
             >
               <span className="popover-item-check"><IconRefresh /></span>
               <span className="popover-item-body">
-                <span className="popover-item-title">重新扫描在线电脑</span>
+                <span className="popover-item-title">重新扫描在线设备</span>
               </span>
             </button>
           </div>
@@ -1913,8 +1975,8 @@ export default function App() {
               ref={searchInputRef}
               type="search"
               className="search-input"
-              aria-label="搜索项目或对话（⌘K）"
-              placeholder="搜索项目或对话 (⌘K)…"
+              aria-label={`搜索项目或对话（${searchShortcutLabel}）`}
+              placeholder={`搜索项目或对话 (${searchShortcutLabel})…`}
               value={searchTerm}
               onChange={e => {
                 frozenHoverLayoutRef.current = null;
@@ -1944,11 +2006,11 @@ export default function App() {
                 type="button"
                 className={`agent-filter-trigger${harnessFilter !== "all" ? " active" : ""}`}
                 popoverTarget={agentFilterPopId}
-                title="按 Agent 筛选对话目录（不会改动默认新建 Agent）"
+                title="按工具筛选对话目录（不会改动默认新建工具）"
               >
                 <IconTerminal className="filter-trigger-icon" />
                 <span className="filter-trigger-label">
-                  {activeFilterOption ? activeFilterOption.label : "全部 Agent"}
+                  {activeFilterOption ? activeFilterOption.label : "全部工具"}
                 </span>
                 <span className="filter-trigger-count tabular">
                   {activeFilterOption ? activeFilterOption.threadCount : scopeThreads.length}
@@ -1962,7 +2024,7 @@ export default function App() {
                 popover="auto"
                 className="popover-panel popover-down agent-filter-popover"
               >
-                <div className="popover-heading">按 Agent 筛选对话</div>
+                <div className="popover-heading">按工具筛选对话</div>
                 <button
                   type="button"
                   className={`popover-item${harnessFilter === "all" ? " selected" : ""}`}
@@ -1970,7 +2032,7 @@ export default function App() {
                 >
                   <span className="popover-item-check">{harnessFilter === "all" ? <IconCheck /> : null}</span>
                   <span className="popover-item-body">
-                    <span className="popover-item-title">全部 Agent</span>
+                    <span className="popover-item-title">全部工具</span>
                     <span className="popover-item-desc">按项目目录聚合所有会话</span>
                   </span>
                   <span className="popover-item-trailing">
@@ -2050,9 +2112,9 @@ export default function App() {
             <div className="sidebar-empty-wrap">
               <p className="sidebar-empty">
                 {!activeHost
-                  ? "请先在电脑启动 OPL Link"
+                  ? "请先在设备端登录 OPL Cloud 并开启 OPL Link"
                   : !activeHost.online && scopeThreads.length === 0
-                    ? "选中电脑当前离线"
+                    ? "选中设备当前离线"
                     : onlyRunning && !searchTerm.trim()
                       ? "当前没有正在运行或待审批的对话"
                       : "暂无符合筛选条件的项目或对话"}
@@ -2229,7 +2291,7 @@ export default function App() {
         </div>
 
         <div className="sidebar-footer">
-          <div className="sidebar-user" title={`${accountEmail} · Noise IK 端到端加密`}>
+          <div className="sidebar-user" title={`${accountEmail} · OPL Cloud 端到端加密`}>
             <IconShieldLock className="muted-icon" />
             <span className="sidebar-user-email">{accountEmail}</span>
           </div>
@@ -2272,8 +2334,8 @@ export default function App() {
                         + (isReadOnlyThread ? "（只读）" : ""),
                     ].filter(Boolean).join(" · ")
                   : activeHost
-                    ? ([activeHostLabel, effectiveWorkspaceName].filter(Boolean).join(" · ") || "远程指挥舱")
-                    : "等待电脑端 OPL Link 上线"}
+                    ? ([activeHostLabel, effectiveWorkspaceName].filter(Boolean).join(" · ") || "跨设备指挥舱")
+                    : "等待设备端 OPL Link 上线"}
               </p>
             </div>
           </div>
@@ -2288,7 +2350,7 @@ export default function App() {
               onReconnect={handleReconnect}
               onResetRelayUsage={handleResetCumulativeRelay}
             />
-            {activeHost && (
+            {activeHost && desktopBridgeSupported && (
               <button
                 type="button"
                 className="btn btn-sm btn-subtle"
@@ -2338,6 +2400,72 @@ export default function App() {
                 <IconRefresh />
               </button>
             )}
+            {threadSnapshot && api && selectedHostId && (
+              <>
+                <button
+                  type="button"
+                  className="icon-btn header-mobile-more"
+                  popoverTarget={mobileMorePopId}
+                  aria-label="更多操作"
+                  title="更多操作"
+                >
+                  <IconMoreHorizontal />
+                </button>
+                <div
+                  id={mobileMorePopId}
+                  ref={mobileMorePopRef}
+                  popover="auto"
+                  className="popover-panel popover-down popover-end"
+                >
+                  <button
+                    type="button"
+                    className="popover-item"
+                    disabled={loadingThread}
+                    onClick={() => {
+                      hidePopoverSafe(mobileMorePopRef.current);
+                      void refreshActiveTail(api, selectedHostId, threadSnapshot.id);
+                    }}
+                  >
+                    <span className="popover-item-check"><IconRefresh /></span>
+                    <span className="popover-item-body">
+                      <span className="popover-item-title">刷新当前对话</span>
+                    </span>
+                  </button>
+                  {canRenameThread(threadSnapshot, harnesses) && (
+                    <button
+                      type="button"
+                      className="popover-item"
+                      onClick={() => {
+                        hidePopoverSafe(mobileMorePopRef.current);
+                        setRenameError(null);
+                        setRenamingThread(threadSnapshot);
+                      }}
+                    >
+                      <span className="popover-item-check"><IconPencil /></span>
+                      <span className="popover-item-body">
+                        <span className="popover-item-title">重命名对话</span>
+                      </span>
+                    </button>
+                  )}
+                  {canArchiveThread(threadSnapshot, harnesses) && (
+                    <button
+                      type="button"
+                      className="popover-item"
+                      disabled={archivingThreadId === threadSnapshot.id || !activeHostOnline || connectionState !== "connected"}
+                      onClick={() => {
+                        hidePopoverSafe(mobileMorePopRef.current);
+                        handleArchiveThread(threadSnapshot);
+                      }}
+                    >
+                      <span className="popover-item-check"><IconArchive /></span>
+                      <span className="popover-item-body">
+                        <span className="popover-item-title">{threadSnapshot.archived ? "恢复对话" : "归档对话"}</span>
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
             {threadSnapshot && (
               <button
                 type="button"
@@ -2356,6 +2484,7 @@ export default function App() {
                 )}
               </button>
             )}
+            <OplThemeToggle />
           </div>
         </header>
 
@@ -2387,17 +2516,17 @@ export default function App() {
           >
             {!activeHost ? (
               <div className="empty-center">
-                <h2>尚未发现可连接的电脑</h2>
-                <p>在你的 Mac 或 Linux 工作站登录同一个 OPL 账号并启用 OPL Link，电脑上线后会自动出现。</p>
+                <h2>尚未发现可连接的设备</h2>
+                <p>在你的 Mac、Linux、Windows、云端工作空间或 Android 平板上的 OPL App 登录同一个 OPL Cloud 账号并开启 OPL Link，设备上线后会自动出现。</p>
                 <button type="button" className="btn btn-primary" onClick={() => void refreshHosts({ manual: true })}>
-                  立即检查在线电脑
+                  立即检查在线设备
                 </button>
               </div>
             ) : !api && !threadSnapshot && threads.length === 0 && requests.length === 0 ? (
               <div className="empty-center">
                 <h2>
                   {connectionState === "connecting" || connectionState === "reconnecting"
-                    ? `正在与 ${activeHost.name} 建立 Noise 加密隧道…`
+                    ? `正在与 ${activeHost.name} 建立安全加密连接…`
                     : `${activeHost.name} 暂未连接`}
                 </h2>
                 {hostError && <div className="error-banner" role="alert">{hostError}</div>}
@@ -2412,6 +2541,9 @@ export default function App() {
               <RemoteCockpit
                 activeHostId={selectedHostId}
                 activeHostLabel={activeHostLabel}
+                activeHostPlatform={activeHostPlatform.kind}
+                connectedHostsCount={Array.from(hostCacheRef.current.keys()).filter(id => hosts.some(h => h.deviceId === id && h.online)).length || (activeHost.online ? 1 : 0)}
+                onlineHostsCount={hosts.filter(h => h.online).length}
                 effectiveWorkspaceName={effectiveWorkspaceName}
                 activeHarness={activeHarness}
                 connectionState={connectionState}
@@ -2428,8 +2560,8 @@ export default function App() {
                 <h2>{loadingThread ? "正在同步对话内容…" : selectedThreadId && !api ? "此对话正文暂未缓存" : "从左侧项目选择对话"}</h2>
                 <p>
                   {selectedThreadId && !api
-                    ? "当前处于离线或重连状态；等待电脑恢复连接后将自动同步此对话记录。"
-                    : "按项目目录收拢历史记录，点击新建对话即可在电脑上发起新任务。"}
+                    ? "当前处于离线或重连状态；等待设备恢复连接后将自动同步此对话记录。"
+                    : "按项目目录收拢历史记录，点击新建对话即可在该设备上发起新任务。"}
                 </p>
                 {selectedThreadId && !api && (
                   <button type="button" className="btn btn-primary" onClick={handleReconnect}>
@@ -2443,7 +2575,17 @@ export default function App() {
                 {hostError && <div className="error-banner" role="alert">{hostError}</div>}
                 {lockedConflict && lockedConflict.hostId === selectedHostId && lockedConflict.threadId === threadSnapshot.id && (
                   <div className="lock-conflict-banner" role="alert">
-                    <div className="lock-conflict-title">该对话正在桌面端或其他客户端打开</div>
+                    <div className="lock-conflict-head">
+                      <div className="lock-conflict-title">该对话正在其他设备或桌面窗口打开</div>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        aria-label="关闭占用提示"
+                        onClick={() => setLockedConflict(null)}
+                      >
+                        <IconX />
+                      </button>
+                    </div>
                     <div className="lock-conflict-desc">
                       草稿与附件已安全保留。你可以在关闭另一端窗口后点击重试，或直接分叉出新分支继续对话。
                     </div>
@@ -2591,9 +2733,15 @@ export default function App() {
         api={api}
         request={activeRequest}
         thread={threadSnapshot}
+        syncingThread={loadingThread}
         hostLabel={activeRequestContext.hostLabel}
         threadTitle={activeRequestContext.threadTitle}
         onExpandTruncatedItem={expandItem}
+        onReloadChanges={() => {
+          if (api && selectedHostId && threadSnapshot) {
+            void refreshActiveTail(api, selectedHostId, threadSnapshot.id);
+          }
+        }}
         onClose={() => setActiveRequest(null)}
         onResponded={id => {
           setRequests(prev => prev.filter(r => r.id !== id));
@@ -2620,7 +2768,7 @@ export default function App() {
         description={pendingConfirmation?.kind === "archive"
           ? pendingConfirmation.item.archived
             ? "将这段对话恢复到最近列表。"
-            : "这段对话会移入归档列表，文件和内容仍保留在电脑上。"
+            : "这段对话会移入归档列表，文件和内容仍保留在原设备上。"
           : "清除当前浏览器保存的累计中转流量记录。"}
         confirmLabel={pendingConfirmation?.kind === "archive"
           ? pendingConfirmation.item.archived ? "恢复对话" : "归档对话"

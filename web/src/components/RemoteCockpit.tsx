@@ -2,16 +2,20 @@ import { useState, type ReactNode } from "react";
 import type { HarnessDescriptor, ThreadSummary } from "../protocol/index.ts";
 import {
   describePendingRequest, formatHarnessExecutionName, formatRelativeTime, threadDisplayInfo, threadSourceBadge,
-  type CockpitPendingItem, type CockpitSummary,
+  type CockpitPendingItem, type CockpitSummary, type HostPlatformKind,
 } from "../ui-helpers.ts";
 import type { ConnectionPhase } from "./ConnectionStatusPopover.tsx";
-import { IconActivity, IconBrandMark, IconChevronDown, IconChevronRight, IconRefresh, IconShieldLock } from "./Icons.tsx";
+import { IconActivity, IconChevronDown, IconChevronRight, IconRefresh, IconShieldLock } from "./Icons.tsx";
+import { HostPlatformIcon } from "./OplBrandChrome.tsx";
 
 const DEFAULT_VISIBLE_RUNNING = 6;
 
 interface RemoteCockpitProps {
   activeHostId: string | null;
   activeHostLabel: string;
+  activeHostPlatform?: HostPlatformKind;
+  connectedHostsCount?: number;
+  onlineHostsCount?: number;
   effectiveWorkspaceName: string;
   activeHarness: HarnessDescriptor | null;
   connectionState: ConnectionPhase;
@@ -31,6 +35,9 @@ function pathBasename(raw: string | undefined): string {
 export function RemoteCockpit({
   activeHostId,
   activeHostLabel,
+  activeHostPlatform = "device",
+  connectedHostsCount = 1,
+  onlineHostsCount = 1,
   effectiveWorkspaceName,
   activeHarness,
   connectionState,
@@ -49,21 +56,27 @@ export function RemoteCockpit({
     : summary.runningThreads.slice(0, DEFAULT_VISIBLE_RUNNING);
   const hiddenRunningCount = Math.max(0, runningCount - DEFAULT_VISIBLE_RUNNING);
 
+  const scopeHint = onlineHostsCount > 1 && connectedHostsCount < onlineHostsCount
+    ? `已汇总 ${connectedHostsCount}/${onlineHostsCount} 台已打开设备（切至其他在线设备即加入总览）`
+    : "";
   const statusBits = [
     pendingCount > 0 ? `${pendingCount} 项待审批` : "",
     runningCount > 0 ? `${runningCount} 项运行中` : "",
     pendingCount === 0 && runningCount === 0 && effectiveWorkspaceName ? `默认目录 ${effectiveWorkspaceName}` : "",
-    pendingCount === 0 && runningCount === 0 && activeHarness ? `默认 Agent · ${formatHarnessExecutionName(activeHarness)}` : "",
+    pendingCount === 0 && runningCount === 0 && activeHarness ? `默认工具 · ${formatHarnessExecutionName(activeHarness)}` : "",
+    scopeHint,
   ].filter(Boolean);
 
   return (
     <div className="cockpit-stage">
       <div className="cockpit-hero">
-        <IconBrandMark className="cockpit-mark-svg" />
+        <span className="cockpit-device-badge" aria-hidden="true">
+          <HostPlatformIcon kind={activeHostPlatform} className="cockpit-mark-svg" />
+        </span>
         <div className="cockpit-hero-copy">
           <h2 className="cockpit-title">{activeHostLabel || "接下来，做点什么？"}</h2>
           <p className="cockpit-subtitle">
-            {statusBits.length > 0 ? statusBits.join(" · ") : "查看待审批与进行中任务，或直接向电脑发起新任务"}
+            {statusBits.length > 0 ? statusBits.join(" · ") : "查看待审批与进行中任务，或直接向当前设备发起新任务"}
           </p>
         </div>
       </div>

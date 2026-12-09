@@ -55,6 +55,13 @@ struct PhoneCapabilitiesSheet: View {
                         Button("移除本次上下文", role: .destructive) { model.clearPhoneCapability() }
                     }
                 }
+                if let error = model.error {
+                    Section {
+                        Label(error, systemImage: "exclamationmark.circle")
+                            .font(.subheadline)
+                            .foregroundStyle(LinkTheme.danger)
+                    }
+                }
                 Section {
                     Text("配对和系统权限不会自动开启手机能力。发送成功后，本次上下文会自动清除；下一条消息不会继承。")
                         .font(.caption).foregroundStyle(.secondary)
@@ -67,6 +74,12 @@ struct PhoneCapabilitiesSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(model.phoneCapabilityRunning ? "读取中…" : "加入本次消息") { run() }
                         .disabled(model.phoneCapabilityRunning || module == .photos)
+                }
+            }
+            .onChange(of: module) { _, _ in
+                model.error = nil
+                if let fallback = actions.first, !actions.contains(action) {
+                    action = fallback
                 }
             }
             .onChange(of: photoItems) { _, items in

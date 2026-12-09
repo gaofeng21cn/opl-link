@@ -47,6 +47,7 @@ test("applyStreamingDraftToSnapshot upserts draft assistant text and reasoning i
   assert.equal(base.turns[0].items.length, 1);
   assert.equal(next.turns[0].items.length, 3);
   assert.equal(next.turns[0].items[1].type, "reasoning");
+  assert.equal(next.turns[0].items[1].status, "inProgress");
   assert.equal(next.turns[0].items[1].text, "thinking step");
   assert.equal(next.turns[0].items[2].id, "a-1");
   assert.equal(next.turns[0].items[2].text, "partial reply");

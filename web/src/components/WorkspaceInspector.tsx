@@ -1,9 +1,23 @@
 import { useEffect, useState, type RefObject } from "react";
 import type { ArtifactSummary, GitSummary, LinkAPI, WorkspaceEntry, WorkspaceFile } from "../protocol/index.ts";
-import { formatByteSize } from "../ui-helpers.ts";
+import { formatByteSize, formatLinkError } from "../ui-helpers.ts";
 import { DiffView } from "./DiffView.tsx";
-import { IconArrowLeft, IconChevronRight, IconDownload, IconFile, IconFolder, IconX } from "./Icons.tsx";
+import { IconArrowLeft, IconChevronRight, IconDownload, IconEye, IconFile, IconFolder, IconRefresh, IconX } from "./Icons.tsx";
 import { MarkdownView } from "./MarkdownView.tsx";
+
+const IMAGE_MIME_BY_EXT: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+  gif: "image/gif",
+  svg: "image/svg+xml",
+};
+
+function imageMimeForName(name: string): string | null {
+  const ext = name.toLowerCase().split(".").pop() ?? "";
+  return IMAGE_MIME_BY_EXT[ext] ?? null;
+}
 
 export type InspectorTabKey = "files" | "git" | "artifacts";
 
@@ -38,8 +52,13 @@ export function WorkspaceInspector({
   };
   const [currentPath, setCurrentPath] = useState("");
   const [entries, setEntries] = useState<WorkspaceEntry[]>([]);
+  const [listTruncated, setListTruncated] = useState(false);
   const [selectedFile, setSelectedFile] = useState<WorkspaceFile | null>(null);
+  const [returnTab, setReturnTab] = useState<InspectorTabKey | null>(null);
+  const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
   const [git, setGit] = useState<GitSummary | null>(null);
+  const [refreshNonce, setRefreshNonce] = useState(0);
   const [busy, setBusy] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -47,10 +66,25 @@ export function WorkspaceInspector({
   useEffect(() => {
     setCurrentPath("");
     setEntries([]);
+    setListTruncated(false);
     setSelectedFile(null);
+    setReturnTab(null);
     setGit(null);
     setError(null);
   }, [threadId]);
+
+  useEffect(() => {
+    return () => {
+      if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
+    };
+  }, [imagePreviewUrl]);
+
+  useEffect(() => {
+    setImagePreviewUrl(prev => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+  }, [selectedFile?.relativePath]);
 
   useEffect(() => {
     if (!open || !api || !threadId) return;
@@ -60,31 +94,57 @@ export function WorkspaceInspector({
 
     if (tab === "files") {
       void api.listWorkspace(threadId, currentPath, harnessId)
-        .then(res => { if (!cancelled) setEntries(res.entries); })
-        .catch(err => { if (!cancelled) setError(err instanceof Error ? err.message : "无法读取目录"); })
+        .then(res => {
+          if (!cancelled) {
+            setEntries(res.entries);
+            setListTruncated(res.truncated === true);
+          }
+        })
+        .catch(err => { if (!cancelled) setError(formatLinkError(err, "无法读取目录")); })
         .finally(() => { if (!cancelled) setBusy(false); });
     } else if (tab === "git") {
       void api.readWorkspaceGit(threadId, harnessId)
         .then(res => { if (!cancelled) setGit(res); })
-        .catch(err => { if (!cancelled) setError(err instanceof Error ? err.message : "无法读取 Git 状态"); })
+        .catch(err => { if (!cancelled) setError(formatLinkError(err, "无法读取 Git 状态")); })
         .finally(() => { if (!cancelled) setBusy(false); });
     } else {
       setBusy(false);
     }
     return () => { cancelled = true; };
-  }, [open, api, threadId, harnessId, tab, currentPath]);
+  }, [open, api, threadId, harnessId, tab, currentPath, refreshNonce]);
 
-  const openFile = async (relativePath: string) => {
+  const openFile = async (relativePath: string, fromTab?: InspectorTabKey) => {
     if (!api || !threadId) return;
     setBusy(true);
     setError(null);
     try {
       const file = await api.readWorkspaceFile(threadId, relativePath, harnessId);
+      setReturnTab(fromTab && fromTab !== "files" ? fromTab : null);
       setSelectedFile(file);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "无法读取文件");
+      setError(formatLinkError(err, "无法读取文件"));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const loadImagePreview = async (file: WorkspaceFile) => {
+    const mime = imageMimeForName(file.name);
+    if (!api || !threadId || !mime || previewBusy) return;
+    setPreviewBusy(true);
+    setError(null);
+    try {
+      const downloaded = await api.downloadWorkspaceFile(threadId, file.relativePath, harnessId);
+      const blob = new Blob([new Uint8Array(downloaded.bytes).buffer], { type: mime });
+      const nextUrl = URL.createObjectURL(blob);
+      setImagePreviewUrl(prev => {
+        if (prev) URL.revokeObjectURL(prev);
+        return nextUrl;
+      });
+    } catch (err) {
+      setError(formatLinkError(err, "加载图片预览失败"));
+    } finally {
+      setPreviewBusy(false);
     }
   };
 
@@ -105,16 +165,23 @@ export function WorkspaceInspector({
       anchor.click();
       anchor.remove();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "下载文件失败");
+      setError(formatLinkError(err, "下载文件失败"));
     } finally {
       if (url) URL.revokeObjectURL(url);
       setDownloading(false);
     }
   };
 
+  const closeSelectedFile = () => {
+    const back = returnTab;
+    setSelectedFile(null);
+    setReturnTab(null);
+    if (back) selectTab(back);
+  };
+
   const goParent = () => {
     if (selectedFile) {
-      setSelectedFile(null);
+      closeSelectedFile();
       return;
     }
     if (!currentPath) return;
@@ -155,6 +222,21 @@ export function WorkspaceInspector({
             产出物（{artifacts.length}）
           </button>
         </div>
+        {threadId && (
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="刷新工作区"
+            title="刷新工作区"
+            disabled={busy}
+            onClick={() => {
+              if (selectedFile) void openFile(selectedFile.relativePath, returnTab ?? undefined);
+              else setRefreshNonce(n => n + 1);
+            }}
+          >
+            <IconRefresh />
+          </button>
+        )}
         <button
           type="button"
           className="icon-btn"
@@ -178,9 +260,9 @@ export function WorkspaceInspector({
               selectedFile ? (
                 <>
                   <div className="inspector-bar">
-                    <button type="button" className="btn btn-sm" onClick={() => setSelectedFile(null)}>
+                    <button type="button" className="btn btn-sm" onClick={closeSelectedFile}>
                       <IconArrowLeft />
-                      <span>返回列表</span>
+                      <span>{returnTab === "git" ? "返回 Git" : returnTab === "artifacts" ? "返回产出物" : "返回列表"}</span>
                     </button>
                     <div className="inspector-bar-actions">
                       <span className="badge tabular">{formatByteSize(selectedFile.sizeBytes)}</span>
@@ -198,16 +280,37 @@ export function WorkspaceInspector({
                   <strong className="inspector-filepath">{selectedFile.relativePath}</strong>
                   {selectedFile.binary ? (
                     <div className="binary-file-notice">
-                      <p className="inspector-empty">二进制文件暂不提供文本预览，可直接下载到本地查看。</p>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-primary"
-                        disabled={downloading}
-                        onClick={() => void downloadFile(selectedFile)}
-                      >
-                        <IconDownload />
-                        <span>{downloading ? "正在下载…" : "下载文件"}</span>
-                      </button>
+                      {imagePreviewUrl ? (
+                        <img src={imagePreviewUrl} alt={selectedFile.name} className="inspector-image-preview" />
+                      ) : (
+                        <p className="inspector-empty">
+                          {imageMimeForName(selectedFile.name) && selectedFile.sizeBytes <= 10 * 1024 * 1024
+                            ? "图片文件可在线预览或直接下载。"
+                            : "二进制文件暂不提供文本预览，可直接下载查看。"}
+                        </p>
+                      )}
+                      <div className="inspector-bar-actions">
+                        {imageMimeForName(selectedFile.name) && selectedFile.sizeBytes <= 10 * 1024 * 1024 && !imagePreviewUrl && (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-subtle"
+                            disabled={previewBusy}
+                            onClick={() => void loadImagePreview(selectedFile)}
+                          >
+                            <IconEye />
+                            <span>{previewBusy ? "加载中…" : "预览图片"}</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          disabled={downloading}
+                          onClick={() => void downloadFile(selectedFile)}
+                        >
+                          <IconDownload />
+                          <span>{downloading ? "正在下载…" : "下载文件"}</span>
+                        </button>
+                      </div>
                     </div>
                   ) : selectedFile.name.toLowerCase().endsWith(".md") ? (
                     <div className="msg-assistant">
@@ -221,10 +324,13 @@ export function WorkspaceInspector({
               ) : (
                 <>
                   {currentPath && (
-                    <button type="button" className="btn btn-sm" onClick={goParent}>
-                      <IconArrowLeft />
-                      <span>返回上级（{currentPath}）</span>
-                    </button>
+                    <div className="inspector-path-bar">
+                      <button type="button" className="btn btn-sm" onClick={goParent} aria-label="返回上级目录">
+                        <IconArrowLeft />
+                        <span>上级</span>
+                      </button>
+                      <span className="inspector-path-crumb" title={currentPath}>{currentPath}</span>
+                    </div>
                   )}
                   {entries.length === 0 && !busy && <p className="inspector-empty">目录为空</p>}
                   {entries.map(entry => (
@@ -250,6 +356,9 @@ export function WorkspaceInspector({
                       </span>
                     </button>
                   ))}
+                  {listTruncated && (
+                    <p className="inspector-empty">目录项目较多，已按传输上限显示前 {entries.length} 项。</p>
+                  )}
                 </>
               )
             )}
@@ -263,6 +372,9 @@ export function WorkspaceInspector({
                     <span className="badge badge-accent">分支：{git.branch}</span>
                     <span className="inspector-empty tabular">{git.files.length} 处改动</span>
                   </div>
+                  {git.files.length === 0 && !git.unstagedDiff && !git.stagedDiff && (
+                    <p className="inspector-empty">当前工作区干净，暂无未提交改动。</p>
+                  )}
                   {git.files.map(f => {
                     const isDeleted = f.index === "D" || f.workingTree === "D";
                     return (
@@ -274,7 +386,7 @@ export function WorkspaceInspector({
                         title={isDeleted ? "该文件已在工作区删除，请在下方查看差异" : `打开 ${f.path}`}
                         onClick={() => {
                           selectTab("files");
-                          void openFile(f.path);
+                          void openFile(f.path, "git");
                         }}
                       >
                         <span className="file-row-main">
@@ -312,7 +424,7 @@ export function WorkspaceInspector({
                     className="file-row"
                     onClick={() => {
                       selectTab("files");
-                      void openFile(art.relativePath);
+                      void openFile(art.relativePath, "artifacts");
                     }}
                   >
                     <span className="file-row-main">
