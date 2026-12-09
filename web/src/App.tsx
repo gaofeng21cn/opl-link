@@ -11,12 +11,12 @@ import { Composer, type ProjectDirectoryOption } from "./components/Composer.tsx
 import { ConnectionStatusPopover } from "./components/ConnectionStatusPopover.tsx";
 import { DesktopConnectDialog } from "./components/DesktopConnectDialog.tsx";
 import {
-  IconArchive, IconArrowDown, IconBrandMark, IconCheck, IconChevronDown, IconChevronRight, IconCopy, IconEye, IconFile, IconFolder,
+  IconArchive, IconArrowDown, IconCheck, IconChevronDown, IconChevronRight, IconCopy, IconEye, IconFile, IconFolder,
   IconFolderOpen, IconInbox, IconLayoutGrid, IconLogOut, IconMenu, IconMonitor, IconMoreHorizontal, IconPanelRight, IconPaperclip,
   IconPencil, IconPlus, IconRefresh, IconSearch, IconShieldLock, IconSparkles, IconSquarePen, IconTerminal, IconX,
 } from "./components/Icons.tsx";
 import {
-  buildOplProductUrl, HostPlatformIcon, OplAppSwitcher, OplBrandLockup, OplThemeToggle,
+  buildOplProductUrl, HostPlatformIcon, OplAppSwitcher, OplBrandLockup, OplLiquidGlassIcon, OplThemeToggle,
 } from "./components/OplBrandChrome.tsx";
 import { MarkdownView } from "./components/MarkdownView.tsx";
 import { RemoteCockpit } from "./components/RemoteCockpit.tsx";
@@ -1806,7 +1806,7 @@ export default function App() {
     return (
       <main className="auth-shell">
         <div className="auth-loading">
-          <IconBrandMark className="auth-logo-svg" />
+          <OplLiquidGlassIcon size={36} className="auth-logo-img" />
           <p className="conv-subtitle">正在恢复 OPL Cloud 安全会话…</p>
         </div>
       </main>
@@ -1889,13 +1889,16 @@ export default function App() {
       <aside ref={sidebarRef} className={`sidebar${sidebarOpen ? " open" : ""}`} aria-label="项目与对话目录">
         <div className="sidebar-brand-bar">
           <div className="opl-brand-anchor">
-            <OplAppSwitcher current="link" />
-            <OplBrandLockup product="Link" compact onClick={handleOpenCockpit} />
+            <OplAppSwitcher current="remote" />
+            <OplBrandLockup product="Remote" onClick={handleOpenCockpit} />
           </div>
+        </div>
 
+        <div className="sidebar-head">
+          <div className="sidebar-host-row">
           <button
             type="button"
-            className="host-trigger"
+            className="host-trigger host-trigger-full"
             popoverTarget={hostPopId}
             title={activeHost ? `${activeHostLabel}（${activeHostPlatform.label}，点击切换设备）` : "选择在线设备"}
           >
@@ -2010,9 +2013,7 @@ export default function App() {
               </span>
             </button>
           </div>
-        </div>
-
-        <div className="sidebar-head">
+          </div>
           <div className="sidebar-primary-row">
             <button
               type="button"
@@ -2416,9 +2417,12 @@ export default function App() {
             >
               <IconMenu />
             </button>
+            <div className="mobile-only opl-brand-anchor">
+              <OplAppSwitcher current="remote" />
+            </div>
             <div className="conv-title-wrap">
               <h1 className="conv-title">
-                {threadSnapshot ? displayConvTitle : activeHost ? "远程工作台" : "OPL Link"}
+                {threadSnapshot ? displayConvTitle : activeHost ? "远程工作台" : "One Person Lab / Remote"}
               </h1>
               <p className="conv-subtitle" title={threadSnapshot ? undefined : effectiveNewCwd || undefined}>
                 {threadSnapshot

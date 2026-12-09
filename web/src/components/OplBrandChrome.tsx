@@ -1,11 +1,10 @@
 import {
-  useCallback, useEffect, useId, useLayoutEffect, useRef, useState,
-  type ComponentType, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent,
+  useCallback, useEffect, useId, useRef, useState,
+  type ComponentType, type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
-import { createPortal } from "react-dom";
 import type { HostPlatformKind } from "../ui-helpers.ts";
 import {
-  IconBrandMark, IconCloud, IconGlobe, IconKey, IconLaptop, IconMail, IconMonitor, IconMoon, IconServer,
+  IconCloud, IconGlobe, IconKey, IconLaptop, IconMail, IconMonitor, IconMoon, IconServer,
   IconSun, IconTablet,
 } from "./Icons.tsx";
 
@@ -13,10 +12,11 @@ export type OplExplicitTheme = "light" | "dark";
 export type OplThemePreference = "system" | OplExplicitTheme;
 
 const OPL_THEME_STORAGE_KEY = "opl-theme";
+const LEGACY_THEME_KEYS = ["color-scheme", "opl-netfleet-cloud-theme"] as const;
 const OPL_THEME_SYNC_EVENT = "opl-theme-change";
 
 interface OplSuiteProduct {
-  id: "cloud" | "gateway" | "link" | "mailx" | "desk" | "netfleet";
+  id: "cloud" | "gateway" | "remote" | "mailx" | "desk" | "netfleet";
   name: string;
   desc: string;
   subdomain: string;
@@ -26,7 +26,7 @@ interface OplSuiteProduct {
 const OPL_SUITE_PRODUCTS: ReadonlyArray<OplSuiteProduct> = [
   { id: "cloud", name: "Cloud", desc: "云端空间", subdomain: "cloud", Icon: IconCloud },
   { id: "gateway", name: "Gateway", desc: "模型网关", subdomain: "gateway", Icon: IconKey },
-  { id: "link", name: "Link", desc: "跨设备工作台", subdomain: "link", Icon: IconServer },
+  { id: "remote", name: "Remote", desc: "远程驾驶舱", subdomain: "remote", Icon: IconServer },
   { id: "mailx", name: "MailX", desc: "智能邮箱", subdomain: "mailx", Icon: IconMail },
   { id: "desk", name: "Desk", desc: "远程桌面", subdomain: "desk", Icon: IconMonitor },
   { id: "netfleet", name: "NetFleet", desc: "智能网络", subdomain: "netfleet", Icon: IconGlobe },
@@ -56,15 +56,21 @@ function readStoredOplTheme(): OplExplicitTheme | null {
   try {
     const direct = localStorage.getItem(OPL_THEME_STORAGE_KEY);
     if (direct === "light" || direct === "dark") return direct;
-    const legacy = localStorage.getItem("color-scheme");
-    if (legacy === "light" || legacy === "dark") {
-      localStorage.setItem(OPL_THEME_STORAGE_KEY, legacy);
-      return legacy;
+    for (const legacyKey of LEGACY_THEME_KEYS) {
+      const legacy = localStorage.getItem(legacyKey);
+      if (legacy === "light" || legacy === "dark") {
+        localStorage.setItem(OPL_THEME_STORAGE_KEY, legacy);
+        return legacy;
+      }
     }
   } catch {
     // Ignore storage access errors.
   }
   return null;
+}
+
+export function readOplThemePreference(): OplThemePreference {
+  return readStoredOplTheme() ?? "system";
 }
 
 function resolveEffectiveTheme(stored: OplExplicitTheme | null): OplExplicitTheme {
@@ -78,11 +84,7 @@ function resolveEffectiveTheme(stored: OplExplicitTheme | null): OplExplicitThem
 function applyDocumentTheme(stored: OplExplicitTheme | null): OplExplicitTheme {
   const effective = resolveEffectiveTheme(stored);
   if (typeof document !== "undefined") {
-    if (stored) {
-      document.documentElement.dataset.theme = stored;
-    } else {
-      delete document.documentElement.dataset.theme;
-    }
+    document.documentElement.dataset.theme = effective;
     const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
     if (meta) {
       meta.content = stored ?? "light dark";
@@ -91,16 +93,8 @@ function applyDocumentTheme(stored: OplExplicitTheme | null): OplExplicitTheme {
   return effective;
 }
 
-export function initOplTheme(): void {
-  applyDocumentTheme(readStoredOplTheme());
-}
-
-export function readOplThemePreference(): OplThemePreference {
-  return readStoredOplTheme() ?? "system";
-}
-
-export function setOplThemePreference(preference: OplThemePreference): void {
-  const stored: OplExplicitTheme | null = preference === "system" ? null : preference;
+export function setOplThemePreference(next: OplThemePreference): OplExplicitTheme {
+  const stored: OplExplicitTheme | null = next === "system" ? null : next;
   try {
     if (stored) {
       localStorage.setItem(OPL_THEME_STORAGE_KEY, stored);
@@ -111,10 +105,15 @@ export function setOplThemePreference(preference: OplThemePreference): void {
   } catch {
     // Ignore storage access errors.
   }
-  applyDocumentTheme(stored);
+  const effective = applyDocumentTheme(stored);
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event(OPL_THEME_SYNC_EVENT));
   }
+  return effective;
+}
+
+export function initOplTheme(): void {
+  applyDocumentTheme(readStoredOplTheme());
 }
 
 export function HostPlatformIcon({ kind, className }: { kind: HostPlatformKind; className?: string }) {
@@ -132,8 +131,37 @@ export function HostPlatformIcon({ kind, className }: { kind: HostPlatformKind; 
   }
 }
 
+export function OplLiquidGlassIcon({
+  size = 26,
+  className = "opl-brand-icon",
+}: {
+  size?: number;
+  className?: string;
+}) {
+  return (
+    <>
+      <img
+        className={`${className} opl-brand-icon--light`}
+        src="/opl-app-icon.webp"
+        width={size}
+        height={size}
+        alt=""
+        decoding="async"
+      />
+      <img
+        className={`${className} opl-brand-icon--dark`}
+        src="/opl-app-icon-dark.webp"
+        width={size}
+        height={size}
+        alt=""
+        decoding="async"
+      />
+    </>
+  );
+}
+
 export function OplBrandLockup({
-  product = "Link",
+  product = "Remote",
   compact = false,
   onClick,
 }: {
@@ -143,9 +171,9 @@ export function OplBrandLockup({
 }) {
   const content = (
     <>
-      <IconBrandMark className="opl-brand-mark" />
+      <OplLiquidGlassIcon size={compact ? 24 : 26} className="opl-brand-icon" />
       <span className="opl-brand-wordmark">
-        <span className="opl-brand-parent">{compact ? "OPL" : "One Person Lab"}</span>
+        <span className="opl-brand-parent">One Person Lab</span>
         <span className="opl-brand-sep" aria-hidden="true">/</span>
         <span className="opl-brand-product">{product}</span>
       </span>
@@ -162,36 +190,16 @@ export function OplBrandLockup({
 }
 
 export function OplAppSwitcher({
-  current = "link",
-  placement = "bottom-start",
+  current = "remote",
 }: {
-  current?: OplSuiteProduct["id"] | "remote";
-  placement?: "bottom-start" | "bottom-end";
+  current?: OplSuiteProduct["id"];
 }) {
-  const normalizedCurrent = current === "remote" ? "link" : current;
   const [open, setOpen] = useState(false);
-  const [panelStyle, setPanelStyle] = useState<CSSProperties>({});
   const panelId = useId();
   const containerRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const rootDomain = resolveOplRootDomain();
-
-  const updatePosition = useCallback(() => {
-    const btn = buttonRef.current;
-    if (!btn || typeof window === "undefined") return;
-    const rect = btn.getBoundingClientRect();
-    const vw = window.innerWidth;
-    const panelWidth = Math.min(316, vw - 24);
-    const desiredLeft = placement === "bottom-end" ? rect.right - panelWidth : rect.left;
-    const clampedLeft = Math.max(12, Math.min(desiredLeft, vw - panelWidth - 12));
-    setPanelStyle({
-      position: "fixed",
-      top: `${Math.round(rect.bottom + 8)}px`,
-      left: `${Math.round(clampedLeft)}px`,
-      width: `${Math.round(panelWidth)}px`,
-    });
-  }, [placement]);
 
   const closePanel = useCallback((restoreFocus = false) => {
     setOpen(false);
@@ -199,34 +207,20 @@ export function OplAppSwitcher({
   }, []);
 
   const openPanel = useCallback((focusFirst = false) => {
-    updatePosition();
     setOpen(true);
     if (focusFirst) {
       requestAnimationFrame(() => {
         panelRef.current?.querySelector<HTMLAnchorElement>("a[href]")?.focus();
       });
     }
-  }, [updatePosition]);
-
-  useLayoutEffect(() => {
-    if (!open) return;
-    updatePosition();
-    const onViewportChange = () => updatePosition();
-    window.addEventListener("resize", onViewportChange);
-    window.addEventListener("scroll", onViewportChange, true);
-    return () => {
-      window.removeEventListener("resize", onViewportChange);
-      window.removeEventListener("scroll", onViewportChange, true);
-    };
-  }, [open, updatePosition]);
+  }, []);
 
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (event: PointerEvent) => {
       if (
         event.target instanceof Node &&
-        !containerRef.current?.contains(event.target) &&
-        !panelRef.current?.contains(event.target)
+        !containerRef.current?.contains(event.target)
       ) {
         setOpen(false);
       }
@@ -278,53 +272,6 @@ export function OplAppSwitcher({
     }
   };
 
-  const panelNode = open ? (
-    <div
-      id={panelId}
-      ref={panelRef}
-      role="dialog"
-      aria-label="One Person Lab 产品矩阵"
-      className="opl-switcher__panel"
-      style={panelStyle}
-      onKeyDown={onPanelKeyDown}
-    >
-      <div className="opl-switcher__caption">One Person Lab 产品矩阵</div>
-      <div className="opl-switcher__grid">
-        {OPL_SUITE_PRODUCTS.map(item => {
-          const isCurrent = item.id === normalizedCurrent;
-          const href = `https://${item.subdomain}.${rootDomain}`;
-          const Glyph = item.Icon;
-          return (
-            <a
-              key={item.id}
-              href={href}
-              aria-current={isCurrent ? "page" : undefined}
-              className={`opl-switcher__item${isCurrent ? " is-current" : ""}`}
-              onClick={() => setOpen(false)}
-            >
-              <span aria-hidden="true" className="opl-switcher__glyph">
-                <Glyph />
-              </span>
-              <span className="opl-switcher__copy">
-                <span className="opl-switcher__name">{item.name}</span>
-                <span className="opl-switcher__desc">{item.desc}</span>
-              </span>
-            </a>
-          );
-        })}
-      </div>
-      <div className="opl-switcher__foot">
-        <a className="opl-switcher__foot-link" href={`https://${rootDomain}`} onClick={() => setOpen(false)}>
-          ← 总站首页
-        </a>
-        <a className="opl-switcher__foot-link" href={`https://status.${rootDomain}`} onClick={() => setOpen(false)}>
-          <span aria-hidden="true" className="opl-switcher__status-dot" />
-          <span>服务状态</span>
-        </a>
-      </div>
-    </div>
-  ) : null;
-
   return (
     <div className="opl-switcher" ref={containerRef}>
       <button
@@ -339,7 +286,7 @@ export function OplAppSwitcher({
         onClick={() => (open ? closePanel(false) : openPanel(false))}
         onKeyDown={onButtonKeyDown}
       >
-        <svg aria-hidden="true" fill="currentColor" width="15" height="15" viewBox="0 0 16 16">
+        <svg aria-hidden="true" fill="currentColor" width="16" height="16" viewBox="0 0 16 16">
           <circle cx="3.25" cy="3.25" r="1.35" />
           <circle cx="8" cy="3.25" r="1.35" />
           <circle cx="12.75" cy="3.25" r="1.35" />
@@ -351,7 +298,51 @@ export function OplAppSwitcher({
           <circle cx="12.75" cy="12.75" r="1.35" />
         </svg>
       </button>
-      {panelNode && typeof document !== "undefined" ? createPortal(panelNode, document.body) : null}
+      {open ? (
+        <div
+          id={panelId}
+          ref={panelRef}
+          role="dialog"
+          aria-label="One Person Lab 产品矩阵"
+          className="opl-switcher__panel"
+          onKeyDown={onPanelKeyDown}
+        >
+          <div className="opl-switcher__caption">One Person Lab 产品矩阵</div>
+          <div className="opl-switcher__grid">
+            {OPL_SUITE_PRODUCTS.map(item => {
+              const isCurrent = item.id === current;
+              const href = `https://${item.subdomain}.${rootDomain}`;
+              const Glyph = item.Icon;
+              return (
+                <a
+                  key={item.id}
+                  href={href}
+                  aria-current={isCurrent ? "page" : undefined}
+                  className={`opl-switcher__item${isCurrent ? " is-current" : ""}`}
+                  onClick={() => setOpen(false)}
+                >
+                  <span aria-hidden="true" className="opl-switcher__glyph">
+                    <Glyph />
+                  </span>
+                  <span className="opl-switcher__copy">
+                    <span className="opl-switcher__name">{item.name}</span>
+                    <span className="opl-switcher__desc">{item.desc}</span>
+                  </span>
+                </a>
+              );
+            })}
+          </div>
+          <div className="opl-switcher__foot">
+            <a className="opl-switcher__foot-link" href={`https://${rootDomain}`} onClick={() => setOpen(false)}>
+              ← 总站首页
+            </a>
+            <a className="opl-switcher__foot-link" href={`https://status.${rootDomain}`} onClick={() => setOpen(false)}>
+              <span aria-hidden="true" className="opl-switcher__status-dot" />
+              <span>服务状态</span>
+            </a>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -382,23 +373,10 @@ export function OplThemeToggle() {
   const toggle = () => {
     const next: OplExplicitTheme = theme === "dark" ? "light" : "dark";
     const system: OplExplicitTheme = window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-    try {
-      if (next === system) {
-        localStorage.removeItem(OPL_THEME_STORAGE_KEY);
-        localStorage.removeItem("color-scheme");
-        setTheme(applyDocumentTheme(null));
-      } else {
-        localStorage.setItem(OPL_THEME_STORAGE_KEY, next);
-        localStorage.removeItem("color-scheme");
-        setTheme(applyDocumentTheme(next));
-      }
-    } catch {
-      setTheme(applyDocumentTheme(next));
-    }
-    window.dispatchEvent(new Event(OPL_THEME_SYNC_EVENT));
+    setTheme(setOplThemePreference(next === system ? "system" : next));
   };
 
-  const label = theme === "dark" ? "当前深色外观，点击切换浅色" : "当前浅色外观，点击切换深色";
+  const label = theme === "dark" ? "当前深色外观，点击切换为浅色" : "当前浅色外观，点击切换为深色";
   return (
     <button
       type="button"

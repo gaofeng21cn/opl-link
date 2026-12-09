@@ -612,13 +612,14 @@ dialog::backdrop {
   align-items: center;
   gap: 6px;
   min-width: 0;
+  flex-shrink: 0;
 }
 .opl-brand-lockup {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   min-width: 0;
-  padding: 4px 6px;
+  padding: 4px 6px 4px 4px;
   border: 0;
   border-radius: var(--r-sm);
   background: transparent;
@@ -628,53 +629,104 @@ dialog::backdrop {
 }
 .opl-brand-lockup.is-static {
   cursor: default;
-  padding-inline: 2px;
 }
 .opl-brand-lockup:not(.is-static):hover {
   background: var(--hover-bg);
 }
-.opl-brand-mark {
-  width: 22px;
-  height: 22px;
+.opl-brand-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 6.5px;
+  display: block;
   flex-shrink: 0;
-  color: var(--accent);
+}
+.auth-logo-img {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  display: block;
+  flex-shrink: 0;
+}
+.opl-brand-icon--dark {
+  display: none;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .opl-brand-icon--light {
+    display: none;
+  }
+  :root:not([data-theme="light"]) .opl-brand-icon--dark {
+    display: block;
+  }
+}
+html[data-theme="dark"] .opl-brand-icon--light {
+  display: none;
+}
+html[data-theme="dark"] .opl-brand-icon--dark {
+  display: block;
 }
 .opl-brand-wordmark {
   display: inline-flex;
   align-items: baseline;
-  gap: 6px;
+  gap: 7px;
   min-width: 0;
   white-space: nowrap;
-  font-size: var(--text-base);
-  letter-spacing: -0.014em;
+  font-size: 0.9375rem;
+  line-height: 1.2;
 }
 .opl-brand-parent {
   font-weight: 650;
+  letter-spacing: -0.018em;
   color: var(--ink);
 }
 .opl-brand-sep {
-  color: var(--border-strong);
+  font-size: 0.875rem;
+  color: var(--muted);
+  opacity: 0.65;
   font-weight: 400;
+  user-select: none;
 }
 .opl-brand-product {
-  font-weight: 600;
-  color: var(--accent-strong);
+  font-weight: 560;
+  letter-spacing: -0.012em;
+  color: var(--ink-secondary);
+}
+@media (max-width: 520px) {
+  .opl-brand-anchor {
+    gap: 3px;
+  }
+  .opl-brand-lockup {
+    gap: 7px;
+    padding: 4px;
+  }
+  .opl-brand-icon {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+  }
+  .opl-brand-wordmark {
+    gap: 5px;
+    font-size: 0.84375rem;
+  }
+  .opl-brand-sep {
+    font-size: 0.8125rem;
+  }
 }
 
 .opl-switcher {
   position: relative;
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
 }
 .opl-switcher__btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: var(--r-xs);
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--muted);
   cursor: pointer;
@@ -690,17 +742,18 @@ dialog::backdrop {
   position: absolute;
   top: calc(100% + 8px);
   left: 0;
-  z-index: 60;
-  width: min(328px, calc(100vw - 24px));
+  z-index: 120;
+  width: min(312px, calc(100vw - 28px));
   padding: 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
+  border-radius: 14px;
   background: var(--surface);
   box-shadow: var(--shadow-popover);
+  display: grid;
+  gap: 8px;
 }
 .opl-switcher__caption {
-  padding: 2px 6px 8px;
-  font-size: var(--text-xs);
+  padding: 2px 6px 0;
+  font-size: 0.72rem;
   font-weight: 600;
   color: var(--muted);
   letter-spacing: 0.02em;
@@ -708,32 +761,33 @@ dialog::backdrop {
 .opl-switcher__grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
+  gap: 5px;
 }
 .opl-switcher__item {
   display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 8px;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
   border: 1px solid transparent;
-  border-radius: var(--r-sm);
+  border-radius: 10px;
   color: var(--ink);
   text-decoration: none;
+  min-width: 0;
   transition: background-color 120ms var(--ease-out), border-color 120ms var(--ease-out);
 }
 .opl-switcher__item:hover {
   text-decoration: none;
   background: var(--hover-bg);
-  border-color: var(--border);
 }
 .opl-switcher__item.is-current {
   background: var(--accent-soft);
   border-color: var(--accent-border);
 }
 .opl-switcher__glyph {
-  width: 26px;
-  height: 26px;
-  border-radius: var(--r-xs);
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
   background: var(--inset);
   color: var(--ink-secondary);
   display: inline-flex;
@@ -743,48 +797,59 @@ dialog::backdrop {
 }
 .opl-switcher__item.is-current .opl-switcher__glyph {
   background: var(--surface);
-  color: var(--accent-strong);
+  border-color: var(--accent-border);
+  color: var(--accent);
 }
 .opl-switcher__copy {
   min-width: 0;
-  display: flex;
-  flex-direction: column;
+  display: grid;
   gap: 1px;
 }
 .opl-switcher__name {
-  font-size: var(--text-sm);
-  font-weight: 600;
+  font-size: 0.84rem;
+  font-weight: 640;
+  letter-spacing: -0.01em;
   color: var(--ink);
   line-height: 1.25;
 }
+.opl-switcher__item.is-current .opl-switcher__name {
+  color: var(--accent);
+}
 .opl-switcher__desc {
-  font-size: 11px;
+  font-size: 0.72rem;
   color: var(--muted);
-  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.25;
 }
 .opl-switcher__foot {
-  margin-top: 8px;
-  padding-top: 8px;
+  padding: 7px 6px 2px;
   border-top: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-2);
+  font-size: 0.75rem;
 }
 .opl-switcher__foot-link {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 2px 6px;
-  font-size: var(--text-xs);
-  color: var(--muted);
+  padding: 4px 7px;
+  border-radius: 6px;
+  font-weight: 540;
+  color: var(--ink-secondary);
+  text-decoration: none;
 }
 .opl-switcher__foot-link:hover {
+  text-decoration: none;
+  background: var(--hover-bg);
   color: var(--ink);
 }
 .opl-switcher__status-dot {
-  width: 7px;
-  height: 7px;
+  width: 6.5px;
+  height: 6.5px;
   border-radius: 50%;
   background: var(--accent);
 }
@@ -793,11 +858,11 @@ dialog::backdrop {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   padding: 0;
   border: 1px solid var(--border);
-  border-radius: var(--r-xs);
+  border-radius: var(--r-sm);
   background: var(--surface);
   color: var(--ink-secondary);
   cursor: pointer;
@@ -806,6 +871,7 @@ dialog::backdrop {
 }
 .opl-theme-btn:hover {
   background: var(--hover-bg);
+  border-color: var(--border-strong);
   color: var(--ink);
 }
 
@@ -976,6 +1042,8 @@ dialog::backdrop {
 
 /* Left Sidebar */
 .sidebar {
+  position: relative;
+  z-index: 32;
   width: var(--sidebar-w);
   flex-shrink: 0;
   background: var(--sidebar-bg);
@@ -988,7 +1056,7 @@ dialog::backdrop {
 .sidebar-brand-bar {
   height: var(--header-h);
   flex-shrink: 0;
-  padding: 0 10px 0 var(--sp-3);
+  padding: 0 10px;
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
@@ -1023,6 +1091,11 @@ dialog::backdrop {
   height: 19px;
 }
 
+.sidebar-host-row {
+  display: flex;
+  align-items: center;
+}
+
 .host-trigger {
   min-width: 0;
   max-width: 168px;
@@ -1039,6 +1112,20 @@ dialog::backdrop {
   font-weight: 500;
   cursor: pointer;
   transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out);
+}
+.host-trigger.host-trigger-full {
+  width: 100%;
+  max-width: none;
+  min-block-size: max(var(--ctl-md), var(--target-size));
+  padding: 0 9px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  gap: 6px;
+}
+.host-trigger.host-trigger-full .host-trigger-name {
+  flex: 1;
+  text-align: left;
 }
 .host-trigger:hover {
   background: var(--hover-bg);
