@@ -4,9 +4,9 @@
 
 | 仓库 | 对外产品名 | 核心交付面 | 部署与分发渠道 |
 | --- | --- | --- | --- |
-| **`gaofeng21cn/opl-link-ios`（本仓）** | **OPL Link** | 原生 iOS / iPadOS 客户端（`OPLLink` + `LinkCore`）、无状态浏览器工作台（`web/`）及单容器 Relay + coturn 中继服务（`service/`） | iOS TestFlight / Xcode 构建；香港 `opl-hub-hk` 容器化托管统一入口 `https://link.medopl.com`（`ghcr.io/gaofeng21cn/opl-link-service`；`remote.medopl.com` 保留过渡兼容跳转） |
-| **`gaofeng21cn/opl-fleet-link`** | **OPL Fleet Link** | 电脑端多 Harness 守护进程（`host/`，`opl-link-host`）与 macOS 原生菜单栏伴侣（`OPLFleetLinkMenuBar`，接入 `OPLFleetBridgeKit` 选主） | 签名公证通用 `OPL-Fleet-Link.dmg`、Homebrew Cask `opl-fleet-link` 及 Linux Node.js 24+ CLI |
-| **`gaofeng21cn/opl-link-android`** | **OPL Link** | 原生 Android 客户端（`base`）与可选内置本机节点（`localHost`） | 独立按需迭代，对齐跨端 Wire v2 契约 |
+| **`gaofeng21cn/opl-link`（本仓）** | **OPL Link** | 三端同构 `web/` 核心 + `shared/` 契约、iOS 原生薄壳（`Sources/`）、Android 原生薄壳（`android/`，`base`）及单容器 Relay + coturn 服务（`service/`） | iOS TestFlight / Xcode、Android APK 发布（含 OTA `dl.medopl.com/link-releases/`）及 `opl-hub-hk` 托管统一入口 `https://link.medopl.com` |
+| **`gaofeng21cn/opl-fleet-bridge`** | **OPL Fleet Bridge** | 电脑端多 Harness 守护进程（`modules/fleet-link/host/`）与 macOS 原生菜单栏伴侣（`OPLFleetBridgeKit`） | 签名公证通用 DMG、Homebrew Cask `opl-fleet-bridge` 及 Linux Node.js 24+ CLI |
+| **`gaofeng21cn/opl-link-android`（已合并归档）** | **OPL Link** | 历史独立 Android 仓库，现已收敛至 `gaofeng21cn/opl-link`（`android/`）同构薄壳 | 新版从本仓发布 `v0.5.0+` |
 
 ## 核心源码范围（本仓）
 

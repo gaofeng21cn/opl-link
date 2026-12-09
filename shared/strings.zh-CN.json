@@ -1,0 +1,22 @@
+{
+  "schema": "opl.link.strings.zh-CN.v1",
+  "brandTitle": "One Person Lab / Remote",
+  "productName": "OPL Link",
+  "terms": {
+    "device": "设备",
+    "thinkingDepth": "思考深度",
+    "tool": "工具",
+    "relayMode": "云端安全中转",
+    "approvalPolicy": "远程执行审批策略"
+  },
+  "authErrors": {
+    "link_relay_not_entitled": "当前 OPL Cloud 账号未开通安全中转权限；请前往 OPL Cloud 开通服务。",
+    "link_service_not_entitled": "当前 OPL Cloud 账号未启用 OPL Link 跨设备连接服务。",
+    "service_not_entitled": "当前 OPL Cloud 账号未启用 OPL Link 跨设备连接服务。",
+    "oidc_denied": "已取消 OPL Cloud 登录授权。",
+    "oidc_state_invalid": "登录请求已过期或状态校验未通过，请重新发起登录。",
+    "link_account_required": "OPL Cloud 身份校验未通过，请确认账号已激活后重试。",
+    "link_auth_invalid": "OPL Cloud 身份校验未通过，请确认账号已激活后重试。",
+    "upstream_unavailable": "OPL Cloud 认证服务暂时不可用，请稍后重试。"
+  }
+}

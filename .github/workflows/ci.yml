@@ -46,6 +46,42 @@ jobs:
       - run: npm test --prefix web
       - run: npm run build --prefix web
 
+  android:
+    name: Android shell checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build and sync web bundle
+        run: |
+          npm ci --prefix web --ignore-scripts
+          npm run build --prefix web
+          node scripts/sync-web-bundle.mjs
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Set up Android SDK
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -d "$SDK_ROOT/platforms/android-35" ] || [ ! -d "$SDK_ROOT/build-tools/35.0.0" ]; then
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platforms;android-35" "build-tools;35.0.0"
+          fi
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+      - name: Run Android unit tests and build Debug APK
+        working-directory: android
+        run: ./gradlew :app:testBaseDebugUnitTest :app:assembleBaseDebug
+      - name: Verify APK bundle & 16KB compliance
+        run: python3 android/scripts/check-apk.py android/app/build/outputs/apk/base/debug/app-base-debug.apk
+
   native:
     name: Native source checks
     needs: runner
@@ -56,6 +92,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build and sync web bundle
+        run: |
+          npm ci --prefix web --ignore-scripts
+          npm run build --prefix web
+          node scripts/sync-web-bundle.mjs
       - name: Prepare build cache directories
         env:
           RUNNER_ENV: ${{ runner.environment }}
@@ -76,6 +122,11 @@ jobs:
         run: swift test --scratch-path "$OPL_LINK_SWIFT_SCRATCH"
       - name: Verify Release endpoint policy
         run: swift test --configuration release --scratch-path "$OPL_LINK_SWIFT_SCRATCH" --filter testDecodedEndpointIsRevalidatedBeforeRequest
+      - name: Regenerate Xcode project when xcodegen is available
+        run: |
+          if command -v xcodegen >/dev/null 2>&1; then
+            xcodegen generate
+          fi
       - name: Build unsigned iOS Simulator app
         run: xcodebuild -project OPLLink.xcodeproj -scheme OPLLink -destination 'generic/platform=iOS Simulator' -derivedDataPath "$OPL_LINK_DERIVED_DATA" CODE_SIGNING_ALLOWED=NO build
 

@@ -1,0 +1,41 @@
+{
+  "schema": "opl.link.native_bridge.v1",
+  "global": "__OPL_LINK_NATIVE__",
+  "methods": [
+    "getInfo",
+    "apiRequest",
+    "startOidcLogin",
+    "relayFetch",
+    "wsOpen",
+    "wsSend",
+    "wsClose",
+    "openExternalUrl",
+    "haptic",
+    "checkAppUpdate",
+    "openPhoneCapabilities",
+    "registerPush"
+  ],
+  "events": [
+    "ws:open",
+    "ws:message",
+    "ws:close",
+    "ws:error",
+    "auth:changed",
+    "composer:insert",
+    "app:foreground"
+  ],
+  "platforms": ["ios", "android"],
+  "apiRoutes": [
+    "GET /api/auth/me",
+    "POST /api/auth/logout",
+    "POST /api/session/revoke",
+    "GET /api/account/summary",
+    "GET /api/hosts",
+    "POST /api/enroll"
+  ],
+  "relayAllowlist": {
+    "httpsOrigin": "https://link.medopl.com",
+    "httpsPathPrefix": "/api/v1/",
+    "wsUrl": "wss://link.medopl.com/ws/v1/connect"
+  }
+}

@@ -10,15 +10,16 @@
   <a href="./README.md">English</a> | <a href="./README.zh-CN.md"><strong>中文</strong></a>
 </p>
 
-<h1 align="center">OPL Link (iOS)</h1>
+<h1 align="center">OPL Link</h1>
 
-<p align="center"><strong>面向 Codex、Claude Code、Antigravity 与 One Person Lab App 的通用手机端远程伴侣</strong></p>
-<p align="center">随时查看电脑端多引擎进展 · 加密本地缓存秒开与分页加载 · 回复审批与预览成果 · 全程端到端加密</p>
+<p align="center"><strong>Web · iOS · Android 三端同构通用远程伴侣（Codex / Claude Code / Antigravity / One Person Lab App）</strong></p>
+<p align="center">三端共享同一套 `web/` 核心体验 · 原生超薄安全壳（Keychain / Keystore / OIDC / OTA）· `link.medopl.com` 全程端到端加密</p>
 
 <p align="center">
-  <a href="https://github.com/gaofeng21cn/opl-link-ios/releases/latest"><img src="https://img.shields.io/github/v/release/gaofeng21cn/opl-link-ios?label=Latest%20release" alt="最新发布版本" /></a>
+  <a href="https://link.medopl.com"><img src="https://img.shields.io/badge/Web-link.medopl.com-0969da.svg" alt="Web 在线工作台" /></a>
+  <a href="https://github.com/gaofeng21cn/opl-link/releases"><img src="https://img.shields.io/github/v/release/gaofeng21cn/opl-link?include_prereleases&amp;label=Latest%20release" alt="最新发布版本" /></a>
   <img src="https://img.shields.io/badge/iOS%20%2F%20iPadOS-17%2B-blue.svg" alt="iOS 与 iPadOS 17+" />
-  <img src="https://img.shields.io/badge/Node.js-24%2B%20Standalone%20Host-339933.svg" alt="Node.js 24+ 独立后台宿主" />
+  <img src="https://img.shields.io/badge/Android-10%2B%20(API%2029%2B)-4c65ad.svg" alt="Android 10+ (API 29+)" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="Apache-2.0 许可证" /></a>
   <a href="https://github.com/gaofeng21cn/one-person-lab-app"><img src="https://img.shields.io/badge/ecosystem-One%20Person%20Lab-0969da.svg" alt="One Person Lab 生态" /></a>
 </p>
@@ -157,11 +158,11 @@ node modules/fleet-link/host/dist/cli.js pair
 | 平台 / 组件 | 当前状态 | 说明 |
 | --- | --- | --- |
 | **macOS 菜单栏伴侣（[`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge)，macOS 14+）** | Signed DMG & Homebrew Cask（正式签名分发） | 已整合至 [`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge)；Homebrew Cask `opl-fleet-bridge` 或固定直链 `OPL-Fleet-Bridge.dmg` |
-| **iPhone & iPad (iOS 17+)** | 维护者 TestFlight 邀请 / 源码构建 | 由本仓库（`OPLLink`）持续维护；参阅 [iOS 安装与分发说明](docs/ios-distribution.md)。电脑端 DMG 安装包统一由 [`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge) 发布。 |
-| **浏览器云端工作台 (`web/`)** | 浏览器 / 无状态容器 | 统一域名 `link.medopl.com`（Auth BFF + 加密中继）+ 浏览器内存 Noise IK 端到端加密直连 |
+| **iPhone & iPad (iOS 17+)** | 原生薄壳（`Sources/`） | 复用 `web/` 同构 SPA + `ASWebAuthenticationSession` OIDC + Keychain + APNs HPKE 推送 + 单次手机能力 |
+| **浏览器云端工作台 (`web/`)** | 统一核心 / `link.medopl.com` | 统一工作台核心（Auth BFF + 加密中继）+ `Noise_IK` 端到端加密与 WebRTC P2P 直连 |
+| **Android 手机与平板（`android/`）** | 原生薄壳（`cn.onepersonlab.opl.link`） | 复用 `web/` 同构 SPA + Custom Tabs OIDC + Keystore + `AppUpdater` 自更新 + 16KB 对齐纯远控 APK（合并自 `opl-link-android`） |
 | **电脑端独立后台宿主（[`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge) `modules/fleet-link/host/`）** | Node.js 24+ (`macOS` / `Linux`) | 由 [`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge) 维护，统一接入 Codex、Claude Code 与 Antigravity |
 | **Relay 中继服务 (`service/`)** | 单容器镜像 | 集成 Node Relay 与官方 coturn，用于托管服务或自行部署 |
-| **Android** | 早期开发中 | 蓝图与跨端协议规划见独立仓库 [`opl-link-android`](https://github.com/gaofeng21cn/opl-link-android) |
 
 ---
 
@@ -178,16 +179,23 @@ node modules/fleet-link/host/dist/cli.js pair
 ### 快速本地验证
 
 ```sh
-# 1. 检查全仓 JSON、Markdown 本地链接、必需资源，并运行 Swift LinkCoreTests
+# 1. 构建共享 Web 核心并同步至 iOS Resources/WebApp 与 android/app/src/main/assets/web
+npm ci --prefix web --ignore-scripts
+npm run check --prefix web && npm test --prefix web && npm run build --prefix web
+node scripts/sync-web-bundle.mjs
+
+# 2. 检查全仓 JSON、Markdown 链接、shared/ SSOT 契约，并运行 Swift LinkCoreTests
 npm test
 
-# 2. 基于 project.yml 重新生成 Xcode 工程（不硬编码任何个人 Apple Team ID）
+# 3. 基于 project.yml 重新生成 Xcode 工程并执行未签名 iOS 模拟器构建
 xcodegen generate
-
-# 3. 执行未签名 iOS 模拟器构建
 xcodebuild -project OPLLink.xcodeproj -scheme OPLLink \
   -destination 'generic/platform=iOS Simulator' \
   -derivedDataPath /tmp/opl-link-derived CODE_SIGNING_ALLOWED=NO build
+
+# 4. 验证并构建 Android 超薄原生壳与 16KB 对齐校验
+(cd android && ./gradlew :app:testBaseDebugUnitTest :app:assembleBaseDebug)
+python3 android/scripts/check-apk.py android/app/build/outputs/apk/base/debug/app-base-debug.apk
 ```
 
 电脑端独立宿主（`modules/fleet-link/host/`）与 macOS 菜单栏伴侣（`OPL Fleet Bridge.app`）现已统一整合至 **[`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge)**。
@@ -225,4 +233,4 @@ npm run build --prefix web
 | [开发与联调指南 (`docs/development.md`)](docs/development.md) | 本地构建、`--demo` 示例模式、独立宿主与联调测试车道 |
 | [Relay 服务说明 (`service/README.md`)](service/README.md) | 单容器 Relay + coturn 打包、配置参数表、账号/配对接口与镜像发布 |
 | [跨端权威合同 (`one-person-lab-app`)](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json) | 跨端产品、业务 wire、互联网接入、通用宿主与手机扩展合同来源 |
-| [第三方开源许可声明](THIRD_PARTY_NOTICES.md) · [Apache-2.0 许可证](LICENSE) | MarkdownUI、swift-noise、WebRTC、DSH Remote 等开源致谢与仓库根许可证 |
+| [第三方开源许可声明](THIRD_PARTY_NOTICES.md) · [Apache-2.0 许可证](LICENSE) | `swift-crypto`、DSH Remote 及 Web 依赖开源致谢与 Apache-2.0 许可证 |

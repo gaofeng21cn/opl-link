@@ -45,8 +45,8 @@ Keywords (`<= 100` chars):
 
 ## Public URLs
 
-- Privacy Policy URL: `https://github.com/gaofeng21cn/opl-link-ios/blob/main/docs/privacy-policy.md`
-- Support URL: `https://github.com/gaofeng21cn/opl-link-ios/blob/main/docs/ios-support.md`
+- Privacy Policy URL: `https://github.com/gaofeng21cn/opl-link/blob/main/docs/privacy-policy.md`
+- Support URL: `https://github.com/gaofeng21cn/opl-link/blob/main/docs/ios-support.md`
 - Marketing URL: `https://link.medopl.com`
 
 ## App Review Notes

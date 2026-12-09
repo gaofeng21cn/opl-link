@@ -122,6 +122,16 @@ public struct GatewayHost: Identifiable, Equatable, Sendable {
     }
 }
 
+public struct GatewayBFFResponse: Sendable {
+    public let status: Int
+    public let data: Data
+
+    public init(status: Int, data: Data) {
+        self.status = status
+        self.data = data
+    }
+}
+
 /// The fixed OPL Cloud endpoint exchanges the Gateway session for a Link Relay grant.
 /// Business requests still use a scoped per-host connection over Noise.
 public actor GatewayAccountClient {
@@ -149,7 +159,7 @@ public actor GatewayAccountClient {
     private var relayGrant: (token: String, expiresAt: Date)?
 
     public init(store: any GatewaySessionStore) {
-        self.init(store: store, session: LinkAPI.makeSession(NoRedirectDelegate()))
+        self.init(store: store, session: Connection.makeNoRedirectSession(NoRedirectDelegate()))
     }
 
     init(
@@ -366,43 +376,201 @@ public actor GatewayAccountClient {
         }
     }
 
-    public func connect(to host: GatewayHost, deviceName: String, store: any RemoteCredentialStore, previous: Connection? = nil) async throws -> Connection {
-        guard let profile = current?.profile else { throw Self.sessionExpired }
-        let attempt = generation
-        let peer = host.peer
-        guard enrollments.insert(peer.accountKey).inserted else { throw LinkError.disconnected }
-        defer { enrollments.remove(peer.accountKey) }
-        var identity = try await store.loadAccount(key: peer.accountKey) ?? RemoteAccount()
-        try check(attempt)
-        if let knownKey = identity.pinnedHostKey, knownKey != peer.hostIdentityKey { throw LinkError.identityChanged }
-        if previous?.remote?.hostDeviceID == peer.hostDeviceID, previous?.remote?.hostIdentityKey != peer.hostIdentityKey { throw LinkError.identityChanged }
-        identity.pinnedHostKey = peer.hostIdentityKey
-        // Save the stable identity before enrollment so cancellation cannot mint a replacement on retry.
-        try await store.saveAccount(identity, key: peer.accountKey)
-        let value = try await exchange("link/account/enroll", method: "POST", body: .object([
-            "hostDeviceId": .string(peer.hostDeviceID), "device": try identity.descriptor(name: deviceName)
-        ]), attempt: attempt, scope: peer.accountScope, reconcileResult: true)
-        guard value["serverUrl"].string == RemoteServiceOrigin.production,
-              value["accountScope"].string == peer.accountScope,
-              value["hostDeviceId"].string == peer.hostDeviceID else { throw LinkError.identityChanged }
-        identity.credentials = try RemoteCredentials(value)
-        try await store.saveAccount(identity, key: peer.accountKey)
+    public func performBFFRequest(method: String, path: String, body: Data? = nil) async -> GatewayBFFResponse {
+        let cleanMethod = method.uppercased()
+        let cleanPath = path.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? path
         do {
-            try check(attempt)
-            let client = try LinkAPI(accountPeer: peer, store: store)
-            do {
-                let connection = try await client.claimAccount(profile.id, deviceName: deviceName)
-                try check(attempt)
-                await client.close()
-                return connection
-            } catch {
-                await client.close()
-                throw error
+            if cleanMethod == "POST" && cleanPath == "/api/auth/logout" {
+                if let body, !body.isEmpty,
+                   let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+                   let deviceId = obj["clientDeviceId"] as? String,
+                   let scope = obj["accountScope"] as? String,
+                   let token = obj["accessToken"] as? String,
+                   !deviceId.isEmpty, !scope.isEmpty, !token.isEmpty {
+                    _ = try? await request(origin.url, path: "link/account/session/" + deviceId, method: "DELETE", token: token, scope: scope)
+                }
+                let previous = current
+                generation = UUID()
+                current = nil
+                relayGrant = nil
+                pendingVerification = nil
+                renewal?.cancel()
+                renewal = nil
+                try? await store.removeGatewaySession()
+                if let previous, !previous.refreshToken.isEmpty {
+                    _ = try? await gatewayRequest("auth/logout", method: "POST", body: .object([
+                        "refresh_token": .string(previous.refreshToken)
+                    ]), bearer: previous.accessToken)
+                }
+                return Self.bffJSON(200, ["signedIn": false])
             }
-        } catch is CancellationError {
-            await endLinkSession(peer, store: store)
-            throw CancellationError()
+
+            if cleanMethod == "POST" && cleanPath == "/api/session/revoke" {
+                guard let body,
+                      let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+                      let deviceId = obj["clientDeviceId"] as? String, UUID(uuidString: deviceId) != nil,
+                      let scope = obj["accountScope"] as? String, (try? RemoteWire.unbase64URL(scope).count) == 32,
+                      let token = obj["accessToken"] as? String, (16...8192).contains(token.utf8.count) else {
+                    return Self.bffJSON(400, ["error": "invalid_revocation"])
+                }
+                do {
+                    _ = try await request(origin.url, path: "link/account/session/" + deviceId, method: "DELETE", token: token, scope: scope)
+                    return Self.bffJSON(200, ["revoked": true])
+                } catch LinkError.server(let status, let code, let message) {
+                    return Self.bffJSON(status, ["error": code, "message": message])
+                }
+            }
+
+            if current == nil {
+                _ = try? await restore()
+            }
+            guard let sessionState = current else {
+                return Self.bffJSON(401, ["error": "session_required"])
+            }
+
+            if cleanMethod == "GET" && cleanPath == "/api/auth/me" {
+                return Self.bffJSON(200, [
+                    "signedIn": true,
+                    "email": sessionState.profile.email,
+                    "relayOrigin": RemoteServiceOrigin.production
+                ])
+            }
+
+            if cleanMethod == "GET" && cleanPath == "/api/account/summary" {
+                let attempt = generation
+                let active = (try? await validSession(sessionState, attempt: attempt)) ?? sessionState
+                var rawData: Data?
+                var rawStatus = 500
+                if let (data, status) = await fetchRawJSON(url: accountSummaryURL, token: active.accessToken) {
+                    if status == 401, let renewed = try? await refresh(active, attempt: attempt),
+                       let retry = await fetchRawJSON(url: accountSummaryURL, token: renewed.accessToken) {
+                        rawData = retry.0
+                        rawStatus = retry.1
+                    } else {
+                        rawData = data
+                        rawStatus = status
+                    }
+                }
+                if (200...299).contains(rawStatus), let rawData,
+                   var dict = (try? JSONSerialization.jsonObject(with: rawData)) as? [String: Any],
+                   dict["account"] != nil {
+                    dict["relayOrigin"] = RemoteServiceOrigin.production
+                    if let normalized = try? JSONSerialization.data(withJSONObject: dict, options: [.withoutEscapingSlashes]) {
+                        return GatewayBFFResponse(status: 200, data: normalized)
+                    }
+                }
+                return Self.bffJSON(200, Self.fallbackAccountSummaryDict(for: active.profile))
+            }
+
+            if cleanMethod == "GET" && cleanPath == "/api/hosts" {
+                let attempt = generation
+                let value = try await exchange("link/account/hosts", attempt: attempt)
+                guard let scope = value["accountScope"].string, try RemoteWire.unbase64URL(scope).count == 32,
+                      case .array(let entries) = value["items"] else {
+                    return Self.bffJSON(502, ["error": "invalid_relay_directory"])
+                }
+                let items: [[String: Any]] = entries.compactMap { entry in
+                    guard let id = entry["deviceId"].string, UUID(uuidString: id) != nil,
+                          let name = entry["name"].string,
+                          let key = entry["identityKey"].string, (try? RemoteWire.unbase64URL(key).count) == 32,
+                          let online = entry["online"].bool else { return nil }
+                    var item: [String: Any] = [
+                        "deviceId": id,
+                        "name": name,
+                        "identityKey": key,
+                        "online": online
+                    ]
+                    if let platform = entry["platform"].string?.trimmingCharacters(in: .whitespacesAndNewlines), !platform.isEmpty {
+                        item["platform"] = platform
+                    }
+                    item["lastSeenAt"] = entry["lastSeenAt"].number ?? NSNull()
+                    return item
+                }
+                return Self.bffJSON(200, [
+                    "accountScope": scope,
+                    "relayOrigin": RemoteServiceOrigin.production,
+                    "items": items
+                ])
+            }
+
+            if cleanMethod == "POST" && cleanPath == "/api/enroll" {
+                guard let body,
+                      let payload = try? RemoteWire.decode(body, maximum: 64 * 1024),
+                      let hostDeviceId = payload["hostDeviceId"].string, UUID(uuidString: hostDeviceId) != nil,
+                      case .object = payload["device"],
+                      let clientDeviceId = payload["device"]["deviceId"].string, UUID(uuidString: clientDeviceId) != nil else {
+                    return Self.bffJSON(400, ["error": "invalid_enrollment"])
+                }
+                let attempt = generation
+                let value = try await exchange("link/account/enroll", method: "POST", body: payload, attempt: attempt)
+                guard value["serverUrl"].string == RemoteServiceOrigin.production,
+                      value["hostDeviceId"].string == hostDeviceId,
+                      let accountScope = value["accountScope"].string, (try? RemoteWire.unbase64URL(accountScope).count) == 32 else {
+                    return Self.bffJSON(502, ["error": "invalid_relay_enrollment"])
+                }
+                let creds = try RemoteCredentials(value)
+                return Self.bffJSON(200, [
+                    "deviceId": clientDeviceId,
+                    "hostDeviceId": hostDeviceId,
+                    "serverUrl": RemoteServiceOrigin.production,
+                    "accountScope": accountScope,
+                    "accessToken": creds.accessToken,
+                    "refreshToken": creds.refreshToken,
+                    "accessTokenExpiresAt": Int64(creds.accessTokenExpiresAt),
+                    "refreshTokenExpiresAt": Int64(creds.refreshTokenExpiresAt)
+                ])
+            }
+
+            return Self.bffJSON(404, ["error": "not_found"])
+        } catch LinkError.server(let status, let code, let message) {
+            if status == 401 && code == "gateway_session_expired" {
+                current = nil
+                relayGrant = nil
+                try? await store.removeGatewaySession()
+            }
+            return Self.bffJSON(status, ["error": code, "message": message])
+        } catch {
+            return Self.bffJSON(502, ["error": "upstream_unavailable", "message": error.localizedDescription])
         }
+    }
+
+    private func fetchRawJSON(url: URL, token: String) async -> (Data, Int)? {
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.timeoutInterval = 12
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        guard let (data, response) = try? await session.data(for: req),
+              let http = response as? HTTPURLResponse else { return nil }
+        return (data, http.statusCode)
+    }
+
+    private static func fallbackAccountSummaryDict(for profile: GatewayAccountProfile) -> [String: Any] {
+        [
+            "account": [
+                "actorId": profile.id,
+                "email": profile.email
+            ],
+            "oplLimits": [String: Any](),
+            "origins": [
+                "cloud": GatewayEcosystemOrigins.production.cloud.absoluteString,
+                "gateway": GatewayEcosystemOrigins.production.gateway.absoluteString,
+                "link": GatewayEcosystemOrigins.production.link.absoluteString,
+                "status": GatewayEcosystemOrigins.production.status.absoluteString
+            ],
+            "entitlements": [
+                "linkRemote": ["available": true, "enabled": true],
+                "linkRelay": ["available": true, "enabled": true, "turnEnabled": true]
+            ],
+            "gateway": ["available": false],
+            "cloudWorkspaces": ["available": false, "items": [Any]()],
+            "relayOrigin": RemoteServiceOrigin.production
+        ]
+    }
+
+    private static func bffJSON(_ status: Int, _ dict: [String: Any]) -> GatewayBFFResponse {
+        let data = (try? JSONSerialization.data(withJSONObject: dict, options: [.withoutEscapingSlashes])) ?? Data("{}".utf8)
+        return GatewayBFFResponse(status: status, data: data)
     }
 
     public func signOut(connections: [Connection], store remoteStore: any RemoteCredentialStore) async throws {

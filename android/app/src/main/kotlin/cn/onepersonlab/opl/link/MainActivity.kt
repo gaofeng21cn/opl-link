@@ -1,0 +1,229 @@
+package cn.onepersonlab.opl.link
+
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.graphics.Color
+import android.net.Uri
+import android.os.Bundle
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.browser.customtabs.CustomTabsIntent
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.webkit.WebViewAssetLoader
+import java.io.ByteArrayInputStream
+
+class MainActivity : ComponentActivity(), NativeBridgeHostActions {
+    private lateinit var webView: WebView
+    private lateinit var bridge: NativeBridge
+    private lateinit var assetLoader: WebViewAssetLoader
+    private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
+    private var customTabOpened = false
+
+    private val filePickerLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val callback = fileChooserCallback
+        fileChooserCallback = null
+        if (callback == null) return@registerForActivityResult
+        val uris = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
+            ?: result.data?.clipData?.let { clip ->
+                Array(clip.itemCount) { idx -> clip.getItemAt(idx).uri }
+            }
+        callback.onReceiveValue(uris)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
+        )
+
+        val vault = LinkVault(this)
+        val authClient = GatewayAuthClient(vault)
+        val appUpdater = AppUpdater(this, BuildConfig.VERSION_NAME)
+        bridge = NativeBridge(authClient, appUpdater, this)
+
+        assetLoader = WebViewAssetLoader.Builder()
+            .setDomain(APP_ASSET_HOST)
+            .addPathHandler("/", WebViewAssetLoader.AssetsPathHandler(this))
+            .build()
+
+        webView = WebView(this).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.mediaPlaybackRequiresUserGesture = false
+            settings.allowFileAccess = false
+            settings.allowContentAccess = true
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            overScrollMode = WebView.OVER_SCROLL_NEVER
+            setBackgroundColor(Color.TRANSPARENT)
+
+            ViewCompat.setOnApplyWindowInsetsListener(this) { view, insets ->
+                val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+                val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+                val bottomInset = maxOf(bars.bottom, ime.bottom)
+                view.setPadding(bars.left, bars.top, bars.right, bottomInset)
+                WindowInsetsCompat.CONSUMED
+            }
+
+            addJavascriptInterface(bridge, "__OplAndroidHost")
+            webViewClient = createWebViewClient()
+            webChromeClient = createWebChromeClient()
+        }
+
+        bridge.attach(webView)
+        setContentView(webView)
+
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    if (webView.canGoBack()) {
+                        webView.goBack()
+                    } else {
+                        isEnabled = false
+                        onBackPressedDispatcher.onBackPressed()
+                    }
+                }
+            },
+        )
+
+        intent?.dataString?.takeIf(::isOidcCallback)?.let {
+            bridge.onOidcCallback(it)
+            intent?.data = null
+        }
+
+        if (savedInstanceState != null) {
+            webView.restoreState(savedInstanceState)
+        } else {
+            webView.loadUrl("https://$APP_ASSET_HOST/web/index.html")
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val data = intent.dataString
+        if (isOidcCallback(data) && data != null) {
+            customTabOpened = false
+            bridge.onOidcCallback(data)
+            intent.data = null
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (customTabOpened) {
+            customTabOpened = false
+            bridge.cancelPendingOidcIfUnresolved()
+        }
+        bridge.emitEvent("app:foreground")
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        webView.saveState(outState)
+    }
+
+    override fun onDestroy() {
+        bridge.destroy()
+        webView.destroy()
+        super.onDestroy()
+    }
+
+    override fun launchOidcCustomTab(authorizeUrl: String) {
+        customTabOpened = true
+        val tabs = CustomTabsIntent.Builder().setShowTitle(true).build()
+        tabs.launchUrl(this, Uri.parse(authorizeUrl))
+    }
+
+    override fun openExternalBrowser(url: String) {
+        runCatching {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        }
+    }
+
+    private fun createWebViewClient(): WebViewClient = object : WebViewClient() {
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            val url = request.url
+            if (!url.host.equals(APP_ASSET_HOST, ignoreCase = true)) return null
+            val path = url.encodedPath ?: "/"
+            if (path == BRIDGE_SCRIPT_PATH || path == "/web$BRIDGE_SCRIPT_PATH") {
+                return WebResourceResponse(
+                    "application/javascript",
+                    "utf-8",
+                    ByteArrayInputStream(NativeBridge.bootstrapScript().toByteArray(Charsets.UTF_8)),
+                )
+            }
+            val mappedPath = when {
+                path == "/" || path == "/index.html" -> "/web/index.html"
+                path.startsWith("/web/") -> path
+                else -> "/web$path"
+            }
+            val mappedUri = url.buildUpon().encodedPath(mappedPath).build()
+            val response = assetLoader.shouldInterceptRequest(mappedUri) ?: return null
+            if (mappedPath == "/web/index.html") {
+                val html = response.data.readBytes().toString(Charsets.UTF_8)
+                val injected = html.replaceFirst(
+                    "<head>",
+                    "<head>\n    <script src=\"$BRIDGE_SCRIPT_PATH\"></script>",
+                )
+                return WebResourceResponse(
+                    "text/html",
+                    "utf-8",
+                    ByteArrayInputStream(injected.toByteArray(Charsets.UTF_8)),
+                )
+            }
+            return response
+        }
+
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            val url = request.url
+            if (url.host.equals(APP_ASSET_HOST, ignoreCase = true)) return false
+            val scheme = url.scheme?.lowercase()
+            if (scheme == "https" || scheme == "http") {
+                openExternalBrowser(url.toString())
+                return true
+            }
+            return true
+        }
+    }
+
+    private fun createWebChromeClient(): WebChromeClient = object : WebChromeClient() {
+        override fun onShowFileChooser(
+            webView: WebView,
+            filePathCallback: ValueCallback<Array<Uri>>,
+            fileChooserParams: FileChooserParams,
+        ): Boolean {
+            fileChooserCallback?.onReceiveValue(null)
+            fileChooserCallback = filePathCallback
+            return runCatching {
+                filePickerLauncher.launch(fileChooserParams.createIntent())
+                true
+            }.getOrElse {
+                fileChooserCallback = null
+                false
+            }
+        }
+    }
+
+    private fun isOidcCallback(value: String?): Boolean =
+        value?.startsWith("opllink://oauth/callback", ignoreCase = true) == true ||
+            value?.startsWith("cn.onepersonlab.opl.link://oauth/callback", ignoreCase = true) == true
+
+    private companion object {
+        const val APP_ASSET_HOST = "appassets.androidplatform.net"
+        const val BRIDGE_SCRIPT_PATH = "/__opl_native_bridge.js"
+    }
+}

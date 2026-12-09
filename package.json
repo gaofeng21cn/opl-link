@@ -2,8 +2,9 @@
   "name": "opl-link",
   "version": "2.0.0",
   "private": true,
-  "description": "Native iOS and iPadOS companion for OPL App",
+  "description": "Unified Web, iOS, and Android companion plus Relay service for One Person Lab",
   "scripts": {
+    "sync:web": "node scripts/sync-web-bundle.mjs",
     "test": "node scripts/validate.mjs && node --test scripts/asc-testflight.test.mjs scripts/asc-appstore.test.mjs && swift test --scratch-path /tmp/opl-link-swift-tests"
   },
   "engines": { "node": ">=20" }

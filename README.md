@@ -10,15 +10,16 @@
   <a href="./README.md"><strong>English</strong></a> | <a href="./README.zh-CN.md">中文</a>
 </p>
 
-<h1 align="center">OPL Link (iOS)</h1>
+<h1 align="center">OPL Link</h1>
 
-<p align="center"><strong>Universal mobile companion for Codex, Claude Code, Antigravity, and One Person Lab App</strong></p>
-<p align="center">Continue live desktop &amp; CLI sessions · Instant mobile cache &amp; pagination · Approvals &amp; file delivery · End-to-end encrypted</p>
+<p align="center"><strong>Unified Web, iOS, and Android Remote Companion for Codex, Claude Code, Antigravity &amp; One Person Lab App</strong></p>
+<p align="center">One isomorphic `web/` SPA core · Thin native iOS &amp; Android shells · End-to-end encrypted via `link.medopl.com`</p>
 
 <p align="center">
-  <a href="https://github.com/gaofeng21cn/opl-link-ios/releases/latest"><img src="https://img.shields.io/github/v/release/gaofeng21cn/opl-link-ios?label=Latest%20release" alt="Latest release" /></a>
+  <a href="https://link.medopl.com"><img src="https://img.shields.io/badge/Web-link.medopl.com-0969da.svg" alt="Web App" /></a>
+  <a href="https://github.com/gaofeng21cn/opl-link/releases"><img src="https://img.shields.io/github/v/release/gaofeng21cn/opl-link?include_prereleases&amp;label=Latest%20release" alt="Latest release" /></a>
   <img src="https://img.shields.io/badge/iOS%20%2F%20iPadOS-17%2B-blue.svg" alt="iOS and iPadOS 17+" />
-  <img src="https://img.shields.io/badge/Node.js-24%2B%20Standalone%20Host-339933.svg" alt="Node.js 24+ Standalone Host" />
+  <img src="https://img.shields.io/badge/Android-10%2B%20(API%2029%2B)-4c65ad.svg" alt="Android 10+ (API 29+)" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="Apache-2.0 License" /></a>
   <a href="https://github.com/gaofeng21cn/one-person-lab-app"><img src="https://img.shields.io/badge/ecosystem-One%20Person%20Lab-0969da.svg" alt="One Person Lab Ecosystem" /></a>
 </p>
@@ -153,11 +154,11 @@ node modules/fleet-link/host/dist/cli.js pair
 | Component | Status | Notes |
 | --- | --- | --- |
 | **macOS Menu Bar Companion ([`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge), macOS 14+)** | Signed DMG & Homebrew Cask | Consolidated into [`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge); Homebrew Cask `opl-fleet-bridge` or direct `OPL-Fleet-Bridge.dmg` |
-| **iPhone & iPad (iOS 17+)** | Maintainer TestFlight Invite / Source Build | Maintained in this repository (`OPLLink`); see [iOS Distribution](docs/ios-distribution.md). Computer-side DMG releases are published in [`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge). |
-| **Cloud Web Workbench (`web/`)** | Browser / Stateless Container | Stateless Auth BFF + Relay (`link.medopl.com`) + browser-side Noise IK E2EE direct to Relay (`wss://`) |
+| **iPhone & iPad (iOS 17+)** | Thin Native Shell (`Sources/`) | Shared `web/` SPA inside `WKWebView` + `ASWebAuthenticationSession` + Keychain + APNs HPKE + PhoneCapabilities |
+| **Cloud Web Workbench (`web/`)** | Browser / Stateless Container | Stateless Auth BFF + Relay (`link.medopl.com`) + browser/JS `Noise_IK` E2EE & WebRTC P2P (`wss://`) |
+| **Android (`android/`, API 29+)** | Thin Native Shell (`cn.onepersonlab.opl.link`) | Shared `web/` SPA inside `WebView` + Custom Tabs OIDC + Keystore + `AppUpdater` OTA + 16KB aligned APK (consolidated from `opl-link-android`) |
 | **Standalone Computer Host ([`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge) `modules/fleet-link/host/`)** | Node.js 24+ (`macOS` / `Linux`) | Maintained in [`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge) for Codex, Claude Code, and Antigravity CLI/Desktop |
 | **Relay Service (`service/`)** | Containerized | Single container bundling the Node Relay + coturn for hosted or self-hosted deployments |
-| **Android** | Early Development | Tracked separately in [`opl-link-android`](https://github.com/gaofeng21cn/opl-link-android) |
 
 ---
 
@@ -174,17 +175,23 @@ node modules/fleet-link/host/dist/cli.js pair
 ### Quick Local Verification
 
 ```sh
-# 1. Validate JSON, local doc links, assets, and run Swift LinkCoreTests
+# 1. Build shared web core & sync into iOS Resources/WebApp and android/app/src/main/assets/web
+npm ci --prefix web --ignore-scripts
+npm run check --prefix web && npm test --prefix web && npm run build --prefix web
+node scripts/sync-web-bundle.mjs
+
+# 2. Validate JSON, local doc links, shared SSOT contracts, and run Swift LinkCoreTests
 npm test
 
-# 2. Regenerate Xcode project from project.yml (no hardcoded Apple Team ID)
+# 3. Regenerate Xcode project & build unsigned iOS Simulator shell
 xcodegen generate
-
-# 3. Unsigned iOS Simulator build
 xcodebuild -project OPLLink.xcodeproj -scheme OPLLink \
   -destination 'generic/platform=iOS Simulator' \
   -derivedDataPath /tmp/opl-link-derived CODE_SIGNING_ALLOWED=NO build
 
+# 4. Verify & build thin Android shell (16KB page-aligned Base APK)
+(cd android && ./gradlew :app:testBaseDebugUnitTest :app:assembleBaseDebug)
+python3 android/scripts/check-apk.py android/app/build/outputs/apk/base/debug/app-base-debug.apk
 ```
 
 Computer-side standalone Host (`modules/fleet-link/host/`) and macOS menu bar companion (`OPL Fleet Bridge.app`) builds now live in **[`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge)**.
@@ -222,4 +229,4 @@ The [image workflow](.github/workflows/link-service.yml) builds an immutable sin
 | [Development Guide (`docs/development.md`)](docs/development.md) | Local builds, Simulator tests, standalone Host testing, and live lanes |
 | [Relay Service (`service/README.md`)](service/README.md) | Single-container Relay + coturn packaging, config table, APIs, and image workflow |
 | [Cross-Repo Contracts (`one-person-lab-app`)](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json) | Canonical product, wire, internet, universal host, and extension contracts |
-| [Third-Party Notices](THIRD_PARTY_NOTICES.md) & [License (`LICENSE`)](LICENSE) | Upstream attributions (MarkdownUI, swift-noise, WebRTC, DSH Remote) and Apache-2.0 license |
+| [Third-Party Notices](THIRD_PARTY_NOTICES.md) & [License (`LICENSE`)](LICENSE) | Upstream attributions (`swift-crypto`, DSH Remote, Web dependencies) and Apache-2.0 license |
