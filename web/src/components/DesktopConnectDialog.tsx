@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { encode } from "uqr";
 import type { DesktopInfo } from "../protocol/index.ts";
-import { buildQrSvgPath, buildRustDeskQrPayload, resolveRustDeskServerFields } from "../protocol/rustdesk-config.ts";
+import {
+  buildDeskLaunchUrl,
+  buildQrSvgPath,
+  buildRustDeskQrPayload,
+  resolveRustDeskServerFields,
+  resolveSafeDeskOrigin,
+} from "../protocol/rustdesk-config.ts";
 import { IconCheck, IconCopy, IconDownload, IconEye, IconEyeOff, IconMonitor, IconRefresh, IconSparkles, IconX } from "./Icons.tsx";
-
-const DEFAULT_DESK_URL = "https://desk.medopl.com";
 
 interface DesktopConnectDialogProps {
   open: boolean;
@@ -20,16 +24,7 @@ interface DesktopConnectDialogProps {
   onClose: () => void;
   onRetry: () => void;
   onAutoConfigure?: (options?: { installIfMissing?: boolean; rotatePassword?: boolean }) => void;
-}
-
-function safeDeskUrl(raw: string | undefined): string {
-  if (!raw) return DEFAULT_DESK_URL;
-  try {
-    const url = new URL(raw);
-    return url.protocol === "https:" || url.protocol === "http:" ? url.href : DEFAULT_DESK_URL;
-  } catch {
-    return DEFAULT_DESK_URL;
-  }
+  onOpenDeskLaunch?: (syncOnly?: boolean) => void;
 }
 
 export function DesktopConnectDialog({
@@ -46,6 +41,7 @@ export function DesktopConnectDialog({
   onClose,
   onRetry,
   onAutoConfigure,
+  onOpenDeskLaunch,
 }: DesktopConnectDialogProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -128,7 +124,7 @@ export function DesktopConnectDialog({
         const url = URL.createObjectURL(blob);
         const anchor = document.createElement("a");
         anchor.href = url;
-        anchor.download = "opl-rustdesk-ferry-qr.png";
+        anchor.download = "opl-rustdesk-qr.png";
         document.body.appendChild(anchor);
         anchor.click();
         anchor.remove();
@@ -158,9 +154,19 @@ export function DesktopConnectDialog({
     window.location.assign(`rustdesk://connection/new/${encodeURIComponent(info.deviceId)}`);
   }, [info]);
 
-  const deskUrl = safeDeskUrl(info?.deskUrl);
+  const deskUrl = resolveSafeDeskOrigin(info?.deskUrl);
+  const directLaunchHref = buildDeskLaunchUrl({
+    deskUrl,
+    linkHostId: info?.linkHostId,
+    alias: hostLabel || info?.hostname,
+    hostname: info?.hostname,
+    platform: info?.platform,
+    crossdeskDeviceId: info?.crossdesk?.deviceId,
+    rustdeskDeviceId: info?.deviceId,
+    syncOnly: false,
+  });
   const canLaunchRustDesk = Boolean(desktopSupported && info?.available && info.deviceId);
-  const hasFerrySetup = Boolean(qrSvg || serverFields.host || serverFields.key || info?.configString);
+  const hasMobileRustDeskSetup = Boolean(qrSvg || serverFields.host || serverFields.key || info?.configString);
   const needsAutoConfigure = Boolean(
     desktopSupported
     && hostConnected
@@ -169,7 +175,27 @@ export function DesktopConnectDialog({
     && (!info?.available || !info?.deviceId || info?.configApplied === false),
   );
   const canResync = Boolean(canLaunchRustDesk && hostConnected && autoConfigureSupported && onAutoConfigure);
-  const subtitle = hostLabel ? `${hostLabel} · 远程桌面入口` : "远程桌面入口";
+  const subtitle = hostLabel ? `${hostLabel} · CrossDesk 主引擎 + RustDesk` : "CrossDesk 主引擎 + RustDesk";
+
+  const handleOpenDeskBrowser = (syncOnly = false) => {
+    if (onOpenDeskLaunch) {
+      onOpenDeskLaunch(syncOnly);
+      return;
+    }
+    const targetUrl = syncOnly
+      ? buildDeskLaunchUrl({
+          deskUrl,
+          linkHostId: info?.linkHostId,
+          alias: hostLabel || info?.hostname,
+          hostname: info?.hostname,
+          platform: info?.platform,
+          crossdeskDeviceId: info?.crossdesk?.deviceId,
+          rustdeskDeviceId: info?.deviceId,
+          syncOnly: true,
+        })
+      : directLaunchHref;
+    window.open(targetUrl, "_blank");
+  };
 
   const renderCopyableRow = (key: string, label: string, value: string, clamp = false) => (
     <div className="desktop-kv-row" key={key}>
@@ -193,13 +219,13 @@ export function DesktopConnectDialog({
     </div>
   );
 
-  const ferrySetupSection = hasFerrySetup ? (
-    <details className="desktop-ferry-panel">
-      <summary className="desktop-ferry-summary">
-        <span>Ferry / 移动端首次配网（仅需 1 次）</span>
+  const rustdeskSetupSection = hasMobileRustDeskSetup ? (
+    <details className="desktop-rustdesk-panel">
+      <summary className="desktop-rustdesk-summary">
+        <span>RustDesk 移动端扫码配网（仅需 1 次）</span>
         <span className="badge">扫码 / 三项配置</span>
       </summary>
-      <div className="desktop-ferry-body">
+      <div className="desktop-rustdesk-body">
         {qrSvg && (
           <div className="desktop-qr-card">
             <div className="desktop-qr-frame">
@@ -208,7 +234,7 @@ export function DesktopConnectDialog({
                 width={120}
                 height={120}
                 role="img"
-                aria-label="Ferry / RustDesk 服务器配网二维码"
+                aria-label="RustDesk 服务器配网二维码"
                 shapeRendering="crispEdges"
               >
                 <rect width={qrSvg.size} height={qrSvg.size} fill="#ffffff" />
@@ -217,7 +243,7 @@ export function DesktopConnectDialog({
             </div>
             <div className="desktop-qr-meta">
               <p className="desktop-note">
-                打开 iOS Ferry 或 RustDesk，选择「扫描二维码」即可一次填入 ID、中继与 Key。
+                打开移动端 RustDesk 客户端，选择「扫描二维码」即可一次填入 ID、中继与 Key。
               </p>
               <button type="button" className="btn btn-sm btn-subtle" onClick={handleDownloadQr}>
                 <IconDownload />
@@ -227,9 +253,9 @@ export function DesktopConnectDialog({
           </div>
         )}
         <div className="desktop-kv-list">
-          {serverFields.host && renderCopyableRow("ferry-host", "ID 服务器", serverFields.host)}
-          {serverFields.relay && renderCopyableRow("ferry-relay", "中继服务器", serverFields.relay)}
-          {serverFields.key && renderCopyableRow("ferry-key", "公钥 Key", serverFields.key)}
+          {serverFields.host && renderCopyableRow("rd-host", "ID 服务器", serverFields.host)}
+          {serverFields.relay && renderCopyableRow("rd-relay", "中继服务器", serverFields.relay)}
+          {serverFields.key && renderCopyableRow("rd-key", "公钥 Key", serverFields.key)}
           {info?.configString && renderCopyableRow("config", "RustDesk 配置串", info.configString, true)}
         </div>
       </div>
@@ -248,7 +274,7 @@ export function DesktopConnectDialog({
     >
       <div className="dialog-head">
         <div>
-          <h1 id={titleId} className="dialog-title">远程桌面连接</h1>
+          <h1 id={titleId} className="dialog-title">远程桌面与 RustDesk 配置</h1>
           <div className="dialog-subtitle">{subtitle}</div>
         </div>
         <form method="dialog">
@@ -286,10 +312,10 @@ export function DesktopConnectDialog({
                   <span>重试全自动配置</span>
                 </button>
               )}
-              <a className="btn btn-primary" href={deskUrl} target="_blank" rel="noopener noreferrer">
+              <button type="button" className="btn btn-primary" onClick={() => handleOpenDeskBrowser(false)}>
                 <IconMonitor />
-                <span>前往 OPL Desk 远程桌面</span>
-              </a>
+                <span>在 OPL Desk 打开浏览器桌面</span>
+              </button>
             </div>
           </>
         ) : canLaunchRustDesk && info?.deviceId ? (
@@ -298,6 +324,20 @@ export function DesktopConnectDialog({
               <p className="desktop-note" role="status">{configureNotice}</p>
             )}
             <div className="desktop-kv-list">
+              {info.crossdesk && (
+                <div className="desktop-kv-row">
+                  <span className="desktop-kv-label">浏览器桌面主引擎</span>
+                  <div className="desktop-kv-main">
+                    <code className="desktop-mono">
+                      {info.crossdesk.serverHost || "desk.medopl.com"}
+                    </code>
+                    <span className="badge">
+                      {info.crossdesk.installed ? (info.crossdesk.selfHosted ? "CrossDesk 已就绪" : "CrossDesk 待绑定") : "CrossDesk 未安装"}
+                    </span>
+                  </div>
+                </div>
+              )}
+
               <div className="desktop-kv-row">
                 <span className="desktop-kv-label">RustDesk ID</span>
                 <div className="desktop-kv-main">
@@ -318,7 +358,7 @@ export function DesktopConnectDialog({
 
               {info.password && (
                 <div className="desktop-kv-row">
-                  <span className="desktop-kv-label">远程桌面连接码</span>
+                  <span className="desktop-kv-label">RustDesk 连接码</span>
                   <div className="desktop-kv-main">
                     <code className="desktop-mono">
                       {showPassword ? info.password : "•".repeat(Math.min(14, Math.max(8, info.password.length)))}
@@ -336,8 +376,8 @@ export function DesktopConnectDialog({
                       <button
                         type="button"
                         className="btn btn-sm btn-subtle"
-                        aria-label="复制远程桌面连接码"
-                        onClick={() => void copyField("password", info.password!, "远程桌面连接码")}
+                        aria-label="复制 RustDesk 连接码"
+                        onClick={() => void copyField("password", info.password!, "RustDesk 连接码")}
                       >
                         {copiedKey === "password" ? <IconCheck /> : <IconCopy />}
                         <span>{copiedKey === "password" ? "已复制" : "复制"}</span>
@@ -360,7 +400,7 @@ export function DesktopConnectDialog({
               )}
             </div>
 
-            {ferrySetupSection}
+            {rustdeskSetupSection}
 
             {info.hasManagedPassword && info.passwordApplied === false && (
               <p className="desktop-note">
@@ -369,37 +409,54 @@ export function DesktopConnectDialog({
             )}
 
             <div className="desktop-cta-row">
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => handleOpenDeskBrowser(false)}
+              >
+                <IconMonitor />
+                <span>在 OPL Desk 打开浏览器桌面</span>
+              </button>
               {needsAutoConfigure && onAutoConfigure ? (
                 <button
                   type="button"
-                  className="btn btn-primary"
+                  className="btn btn-subtle"
                   disabled={configuring}
                   onClick={() => onAutoConfigure({ installIfMissing: true })}
                 >
                   <IconSparkles />
-                  <span>一键安装并全自动配置 RustDesk</span>
-                </button>
-              ) : info.password ? (
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => void handleLaunchRustDesk()}
-                >
-                  <IconMonitor />
-                  <span>复制连接码并打开 RustDesk</span>
+                  <span>一键配置 RustDesk</span>
                 </button>
               ) : (
-                <a
-                  className="btn btn-primary"
-                  href={`rustdesk://connection/new/${encodeURIComponent(info.deviceId)}`}
-                >
-                  <IconMonitor />
-                  <span>打开 RustDesk</span>
-                </a>
+                <>
+                  {info.password ? (
+                    <button
+                      type="button"
+                      className="btn btn-subtle"
+                      onClick={() => void handleLaunchRustDesk()}
+                    >
+                      <IconMonitor />
+                      <span>复制连接码并打开 RustDesk</span>
+                    </button>
+                  ) : (
+                    <a
+                      className="btn btn-subtle"
+                      href={`rustdesk://connection/new/${encodeURIComponent(info.deviceId)}`}
+                    >
+                      <IconMonitor />
+                      <span>打开 RustDesk</span>
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-subtle"
+                    onClick={() => handleOpenDeskBrowser(true)}
+                  >
+                    <IconRefresh />
+                    <span>同步连接码到 OPL Desk</span>
+                  </button>
+                </>
               )}
-              <a className="btn btn-subtle" href={deskUrl} target="_blank" rel="noopener noreferrer">
-                <span>打开 OPL Desk 网页端</span>
-              </a>
               {canResync && !needsAutoConfigure && onAutoConfigure && (
                 <button
                   type="button"
@@ -413,7 +470,7 @@ export function DesktopConnectDialog({
               )}
             </div>
             <p className="desktop-note">
-              支持在其他设备上导入该配置，并使用 OPL Cloud 登录实现快速直连。
+              点击上方主按钮直接打开 OPL Desk 浏览器桌面；连接码与服务器配置也会同步到 OPL Desk 统一管理。
             </p>
           </>
         ) : (
@@ -423,18 +480,26 @@ export function DesktopConnectDialog({
             )}
             <p className="dialog-summary">
               {!hostConnected
-                ? `${hostLabel || "当前设备"} 尚未建立实时连接，暂无法读取远程桌面访问凭证。`
+                ? `${hostLabel || "当前设备"} 尚未建立实时连接，仍可直接前往 OPL Desk 浏览器桌面。`
                 : !desktopSupported
-                  ? "当前设备未启用桌面画面桥接能力，暂时无法读取远程桌面 ID。"
+                  ? "当前设备未启用桌面配置桥接，可直接前往 OPL Desk 浏览器桌面。"
                   : needsAutoConfigure
                     ? "当前设备尚未完成 RustDesk 安装或自建服务器配置，点击下方按钮即可全自动完成部署。"
-                    : info?.reason || "当前设备尚未配置 RustDesk，可先通过 OPL Desk 网页端连接。"}
+                    : info?.reason || "当前设备尚未配置 RustDesk，可先通过 OPL Desk 浏览器桌面连接。"}
             </p>
             <div className="desktop-cta-row">
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => handleOpenDeskBrowser(false)}
+              >
+                <IconMonitor />
+                <span>在 OPL Desk 打开浏览器桌面</span>
+              </button>
               {needsAutoConfigure && onAutoConfigure && (
                 <button
                   type="button"
-                  className="btn btn-primary"
+                  className="btn btn-subtle"
                   disabled={configuring}
                   onClick={() => onAutoConfigure({ installIfMissing: true })}
                 >
@@ -448,15 +513,6 @@ export function DesktopConnectDialog({
                   <span>重新检测</span>
                 </button>
               )}
-              <a
-                className={needsAutoConfigure ? "btn btn-subtle" : "btn btn-primary"}
-                href={deskUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                <IconMonitor />
-                <span>前往 OPL Desk 远程桌面</span>
-              </a>
             </div>
           </>
         )}

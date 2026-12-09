@@ -3670,13 +3670,28 @@ html[data-theme="dark"] .opl-brand-icon--dark {
   line-height: 1.5;
   color: var(--muted);
 }
-.desktop-ferry-panel {
+.desktop-split-actions {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+.desktop-split-actions > .btn {
+  border: 0;
+  border-radius: 0;
+}
+.desktop-split-actions > .btn + .btn {
+  border-left: 1px solid var(--border);
+  padding-inline: 8px;
+}
+.desktop-rustdesk-panel {
   border: 1px solid var(--border);
   border-radius: var(--r-sm);
   background: var(--surface-subtle);
   overflow: hidden;
 }
-.desktop-ferry-summary {
+.desktop-rustdesk-summary {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -3689,10 +3704,10 @@ html[data-theme="dark"] .opl-brand-icon--dark {
   user-select: none;
   list-style: none;
 }
-.desktop-ferry-summary::-webkit-details-marker {
+.desktop-rustdesk-summary::-webkit-details-marker {
   display: none;
 }
-.desktop-ferry-body {
+.desktop-rustdesk-body {
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);

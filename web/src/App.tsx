@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  BrowserSession, LinkAPI, type AccountHostSummary, type AccountSummary, type BootstrapResponse, type DesktopInfo, type Fields,
+  BrowserSession, buildDeskLaunchUrl, isTrustedOriginWithFallback, LinkAPI, resolveSafeDeskOrigin,
+  type AccountHostSummary, type AccountSummary, type BootstrapResponse, type DesktopInfo, type Fields,
   type HarnessDescriptor, type OwnerEvent, type PendingServerRequest, type ThreadItem, type ThreadSnapshot,
   type ThreadSummary, type ThreadTurn, type TransportStats,
 } from "./protocol/index.ts";
@@ -13,7 +14,7 @@ import { DesktopConnectDialog } from "./components/DesktopConnectDialog.tsx";
 import {
   IconArchive, IconArrowDown, IconCheck, IconChevronDown, IconChevronRight, IconCopy, IconEye, IconFile, IconFolder,
   IconFolderOpen, IconInbox, IconLayoutGrid, IconLogOut, IconMenu, IconMonitor, IconMoon, IconMoreHorizontal, IconPanelRight, IconPaperclip,
-  IconPencil, IconPlus, IconRefresh, IconSearch, IconShieldLock, IconSparkles, IconSquarePen, IconSun, IconTerminal, IconX,
+  IconPencil, IconPlus, IconRefresh, IconSearch, IconShieldLock, IconSliders, IconSparkles, IconSquarePen, IconSun, IconTerminal, IconX,
 } from "./components/Icons.tsx";
 import {
   buildOplProductUrl, HostPlatformIcon, OplAppSwitcher, OplBrandLockup, OplLiquidGlassIcon, OplThemeToggle, useOplTheme,
@@ -418,6 +419,10 @@ export default function App() {
   const [desktopNotice, setDesktopNotice] = useState<string | null>(null);
   const [desktopInfo, setDesktopInfo] = useState<DesktopInfo | null>(null);
   const desktopRequestIdRef = useRef(0);
+  const desktopInfoRef = useRef<DesktopInfo | null>(null);
+  const activeHostRef = useRef<AccountHostSummary | null>(null);
+  const activeHostLabelRef = useRef("");
+  const deskOriginRef = useRef(resolveSafeDeskOrigin(buildOplProductUrl("desk")));
 
   const selectedThreadRef = useRef<string | null>(null);
   const snapshotRef = useRef<ThreadSnapshot | null>(null);
@@ -885,7 +890,74 @@ export default function App() {
     setDesktopConfiguring(false);
     setDesktopError(null);
     setDesktopNotice(null);
-    setDesktopInfo(null);
+  }, []);
+
+  const handleOpenDeskLaunch = useCallback((syncOnly = false) => {
+    const info = desktopInfoRef.current;
+    const host = activeHostRef.current;
+    const label = activeHostLabelRef.current;
+    const url = buildDeskLaunchUrl({
+      deskUrl: deskOriginRef.current,
+      linkHostId: info?.linkHostId || host?.deviceId || selectedHostIdRef.current || undefined,
+      alias: label || info?.hostname || host?.name || undefined,
+      hostname: info?.hostname || host?.name || undefined,
+      platform: info?.platform || host?.platform || undefined,
+      crossdeskDeviceId: info?.crossdesk?.deviceId || undefined,
+      rustdeskDeviceId: info?.deviceId || undefined,
+      syncOnly,
+    });
+    const popup = window.open(url, "_blank");
+    if (!popup) {
+      window.location.assign(url);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (connectionState !== "connected" || !desktopBridgeSupported || demoMode || !api || !selectedHostId) {
+      return;
+    }
+    const hostId = selectedHostId;
+    let cancelled = false;
+    void api.readDesktopInfo({ includeSecret: true }).then(info => {
+      if (!cancelled && selectedHostIdRef.current === hostId) {
+        setDesktopInfo(info);
+      }
+    }).catch(() => {
+      /* Silent desktop prefetch always fails open without disturbing active workspace work. */
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [connectionState, desktopBridgeSupported, demoMode, api, selectedHostId]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onMessage = (event: MessageEvent) => {
+      const expectedOrigin = deskOriginRef.current;
+      if (!isTrustedOriginWithFallback(event, expectedOrigin)) return;
+      const data = event.data as { type?: unknown } | null;
+      if (!data || typeof data !== "object" || data.type !== "opl-desk:ready") return;
+      const targetWindow = event.source as WindowProxy | null;
+      if (!targetWindow || typeof targetWindow.postMessage !== "function") return;
+      const info = desktopInfoRef.current;
+      const host = activeHostRef.current;
+      const label = activeHostLabelRef.current;
+      targetWindow.postMessage(
+        {
+          type: "opl-link:desktop-sync",
+          hostId: info?.linkHostId || host?.deviceId || "",
+          alias: label || info?.hostname || host?.name || "",
+          hostname: info?.hostname || host?.name || "",
+          platform: info?.platform || host?.platform || "",
+          crossdeskDeviceId: info?.crossdesk?.deviceId || "",
+          rustdeskDeviceId: info?.deviceId || "",
+          rustdeskPassword: info?.password || "",
+        },
+        expectedOrigin,
+      );
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
   }, []);
 
   // Connect selected online host over direct browser WSS + Noise IK without wiping cached UI
@@ -1831,6 +1903,10 @@ export default function App() {
   }, [selectedHostId, selectedThreadId, api, requests, openThread]);
 
   const activeHostLabel = activeHost ? disambiguateHostLabel(activeHost, hosts) : "";
+  desktopInfoRef.current = desktopInfo;
+  activeHostRef.current = activeHost;
+  activeHostLabelRef.current = activeHostLabel;
+  deskOriginRef.current = resolveSafeDeskOrigin(desktopInfo?.deskUrl || buildOplProductUrl("desk"));
   const activeHostPlatform = resolveHostPlatform(activeHost?.platform ?? bootstrap?.host?.platform, activeHost?.name);
   const effectiveNewCwd = newThreadCwd || bootstrap?.cwd || "";
   const effectiveWorkspaceName = pathBasename(effectiveNewCwd);
@@ -2718,17 +2794,30 @@ export default function App() {
               onReconnect={handleReconnect}
               onResetRelayUsage={handleResetCumulativeRelay}
             />
-            {activeHost && desktopBridgeSupported && (
-              <button
-                type="button"
-                className="btn btn-sm btn-subtle"
-                aria-label="远程桌面"
-                title="远程桌面"
-                onClick={handleOpenDesktopDialog}
-              >
-                <IconMonitor />
-                <span className="inspector-btn-label">远程桌面</span>
-              </button>
+            {activeHost && (
+              <div className="desktop-split-actions">
+                <button
+                  type="button"
+                  className="btn btn-sm btn-subtle"
+                  aria-label="远程桌面"
+                  title="直接前往 OPL Desk 启动浏览器桌面"
+                  onClick={() => handleOpenDeskLaunch(false)}
+                >
+                  <IconMonitor />
+                  <span className="inspector-btn-label">远程桌面</span>
+                </button>
+                {desktopBridgeSupported && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-subtle"
+                    aria-label="远程桌面与 RustDesk 配置"
+                    title="远程桌面与 RustDesk 配置"
+                    onClick={handleOpenDesktopDialog}
+                  >
+                    <IconSliders />
+                  </button>
+                )}
+              </div>
             )}
             {threadSnapshot && api && selectedHostId && canRenameThread(threadSnapshot, harnesses) && (
               <button
@@ -3222,6 +3311,7 @@ export default function App() {
         onClose={handleCloseDesktopDialog}
         onRetry={() => void loadDesktopInfo()}
         onAutoConfigure={opts => void handleAutoConfigureDesktop(opts)}
+        onOpenDeskLaunch={handleOpenDeskLaunch}
       />
       <AccountSummaryDialog
         open={accountDialogOpen}

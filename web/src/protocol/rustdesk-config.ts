@@ -1,10 +1,27 @@
 import type { DesktopInfo } from "./types.ts";
 
+export const DEFAULT_DESK_ORIGIN = "https://desk.medopl.com";
+
 export interface RustDeskServerFields {
   host?: string;
   relay?: string;
   api?: string;
   key?: string;
+}
+
+export interface DeskLaunchUrlParams {
+  deskUrl?: string;
+  linkHostId?: string;
+  alias?: string;
+  hostname?: string;
+  platform?: string;
+  crossdeskDeviceId?: string;
+  rustdeskDeviceId?: string;
+  syncOnly?: boolean;
+}
+
+interface OriginConstructorLike {
+  from(input: unknown): { isSameOrigin(other: unknown): boolean };
 }
 
 function cleanString(value: unknown): string | undefined {
@@ -62,7 +79,7 @@ export function resolveRustDeskServerFields(info?: Pick<DesktopInfo, "serverHost
   };
 }
 
-/** Build the standard RustDesk / Ferry QR configuration string. */
+/** Build the standard RustDesk QR configuration string. */
 export function buildRustDeskQrPayload(fields: RustDeskServerFields): string | null {
   const host = cleanString(fields.host);
   const key = cleanString(fields.key);
@@ -75,6 +92,74 @@ export function buildRustDeskQrPayload(fields: RustDeskServerFields): string | n
     ...(api ? { api } : {}),
     key,
   })}`;
+}
+
+/** Resolve a safe HTTPS (or loopback HTTP) OPL Desk origin. */
+export function resolveSafeDeskOrigin(raw?: string): string {
+  const cleaned = cleanString(raw);
+  if (!cleaned) return DEFAULT_DESK_ORIGIN;
+  try {
+    const parsed = new URL(cleaned);
+    const isLoopback = parsed.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(parsed.hostname);
+    if (parsed.protocol === "https:" || isLoopback) {
+      return parsed.origin;
+    }
+  } catch {
+    // Fall back to canonical OPL Desk origin.
+  }
+  return DEFAULT_DESK_ORIGIN;
+}
+
+/** Build the OPL Desk /launch entry URL without placing any secret in query parameters. */
+export function buildDeskLaunchUrl(params: DeskLaunchUrlParams): string {
+  const base = resolveSafeDeskOrigin(params.deskUrl);
+  const url = new URL("/launch", base);
+  const append = (key: string, value: string | undefined) => {
+    const clean = cleanString(value);
+    if (clean) url.searchParams.set(key, clean);
+  };
+  append("host_id", params.linkHostId);
+  append("alias", params.alias);
+  append("hostname", params.hostname);
+  append("platform", params.platform);
+  append("crossdesk_id", params.crossdeskDeviceId);
+  append("rustdesk_id", params.rustdeskDeviceId);
+  if (params.syncOnly) url.searchParams.set("sync_only", "1");
+  return url.toString();
+}
+
+/** Validate exact same-origin using the Origin API when supported, falling back to strict URL parsing. */
+export function isTrustedOriginWithFallback(candidate: unknown, expectedOrigin: string): boolean {
+  const expected = cleanString(expectedOrigin);
+  if (!expected) return false;
+  try {
+    const OriginApi = (globalThis as { Origin?: OriginConstructorLike }).Origin;
+    if (OriginApi && typeof OriginApi.from === "function") {
+      let candidateOrigin: { isSameOrigin(other: unknown): boolean };
+      try {
+        candidateOrigin = OriginApi.from(candidate);
+      } catch (err) {
+        if (typeof MessageEvent !== "undefined" && candidate instanceof MessageEvent) {
+          candidateOrigin = OriginApi.from(candidate.origin);
+        } else {
+          throw err;
+        }
+      }
+      return candidateOrigin.isSameOrigin(OriginApi.from(expected));
+    }
+    const raw =
+      typeof candidate === "string"
+        ? candidate
+        : typeof MessageEvent !== "undefined" && candidate instanceof MessageEvent
+          ? candidate.origin
+          : "";
+    if (!raw || raw === "null") return false;
+    const candUrl = new URL(raw);
+    const expUrl = new URL(expected);
+    return candUrl.origin !== "null" && candUrl.origin === expUrl.origin;
+  } catch {
+    return false;
+  }
 }
 
 /** Convert a square QR boolean matrix into a compact run-length SVG path. */

@@ -96,9 +96,19 @@ export interface HarnessDescriptor {
   capabilities: string[];
 }
 export interface HostDescriptor { id: string; name: string; platform: string }
+export interface CrossDeskStatus {
+  installed: boolean;
+  selfHosted: boolean;
+  serverHost?: string;
+  serverPort?: number;
+  configPath?: string;
+  deviceId?: string;
+}
 export interface DesktopInfo {
   available: boolean;
   protocol: "rustdesk";
+  linkHostId?: string;
+  crossdesk?: CrossDeskStatus;
   deviceId?: string;
   hostname: string;
   platform: string;
