@@ -31,6 +31,7 @@ import java.util.concurrent.TimeUnit
 internal interface NativeBridgeHostActions {
     fun launchOidcCustomTab(authorizeUrl: String)
     fun openExternalBrowser(url: String)
+    fun shareFile(filename: String, mimeType: String, bytes: ByteArray)
 }
 
 internal class NativeBridge(
@@ -159,6 +160,16 @@ internal class NativeBridge(
             "checkAppUpdate" -> {
                 val (status, message) = appUpdater.checkAndInstallLatest()
                 JSONObject().put("supported", true).put("status", status).put("message", message)
+            }
+            "shareFile" -> {
+                val base64 = params.optString("base64", "")
+                require(base64.isNotEmpty()) { "Missing file content" }
+                val bytes = Base64.decode(base64, Base64.DEFAULT)
+                require(bytes.isNotEmpty() && bytes.size <= 20 * 1024 * 1024) { "File size out of range" }
+                val filename = params.optString("filename", "download")
+                val mimeType = params.optString("mimeType", "application/octet-stream")
+                mainHandler.post { hostActions.shareFile(filename, mimeType, bytes) }
+                JSONObject().put("ok", true)
             }
             else -> throw IllegalArgumentException("Unsupported bridge method: $method")
         }
@@ -300,7 +311,8 @@ internal class NativeBridge(
                     .put("phoneCapabilities", false)
                     .put("appUpdate", true)
                     .put("pushNotifications", false)
-                    .put("haptic", true),
+                    .put("haptic", true)
+                    .put("shareFile", true),
             )
 
         fun bootstrapScript(): String {

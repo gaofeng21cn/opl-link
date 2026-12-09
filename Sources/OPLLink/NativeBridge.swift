@@ -75,7 +75,8 @@ final class NativeBridge: NSObject, WKScriptMessageHandler, ASWebAuthenticationP
                 "phoneCapabilities": true,
                 "appUpdate": false,
                 "pushNotifications": true,
-                "haptic": true
+                "haptic": true,
+                "shareFile": true
             ]
         ]
     }
@@ -242,6 +243,10 @@ final class NativeBridge: NSObject, WKScriptMessageHandler, ASWebAuthenticationP
 
         case "registerPush":
             await requestPushRegistration()
+            return jsonString(["ok": true])
+
+        case "shareFile":
+            try handleShareFile(params)
             return jsonString(["ok": true])
 
         default:
@@ -462,6 +467,38 @@ final class NativeBridge: NSObject, WKScriptMessageHandler, ASWebAuthenticationP
     private func emitCloseOnce(id: String, code: Int, reason: String) {
         guard closedSocketIDs.insert(id).inserted else { return }
         emitEvent("ws:close", payload: ["id": id, "code": code, "reason": reason])
+    }
+
+    private func handleShareFile(_ params: [String: Any]) throws {
+        guard let b64 = params["base64"] as? String,
+              let data = Data(base64Encoded: b64),
+              !data.isEmpty,
+              data.count <= 20 * 1024 * 1024 else {
+            throw LinkError.oversizedFile
+        }
+        let rawName = (params["filename"] as? String) ?? "download"
+        let baseName = URL(fileURLWithPath: rawName).lastPathComponent
+        let cleanName = (baseName.isEmpty || baseName == "." || baseName == "..") ? "download" : baseName
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("opl-share", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let targetURL = dir.appendingPathComponent("\(UUID().uuidString.prefix(8))-\(cleanName)")
+        try data.write(to: targetURL, options: [.atomic, .completeFileProtection])
+
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
+              let rootVC = scene.windows.first(where: \.isKeyWindow)?.rootViewController ?? scene.windows.first?.rootViewController else {
+            throw LinkError.unknownOutcome
+        }
+        var topVC = rootVC
+        while let presented = topVC.presentedViewController {
+            topVC = presented
+        }
+        let activity = UIActivityViewController(activityItems: [targetURL], applicationActivities: nil)
+        if let popover = activity.popoverPresentationController {
+            popover.sourceView = topVC.view
+            popover.sourceRect = CGRect(x: topVC.view.bounds.midX, y: topVC.view.bounds.midY, width: 1, height: 1)
+            popover.permittedArrowDirections = []
+        }
+        topVC.present(activity, animated: true)
     }
 
     private func triggerHapticFeedback(_ kind: String) {

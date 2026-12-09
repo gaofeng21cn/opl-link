@@ -13,7 +13,8 @@
     "haptic",
     "checkAppUpdate",
     "openPhoneCapabilities",
-    "registerPush"
+    "registerPush",
+    "shareFile"
   ],
   "events": [
     "ws:open",

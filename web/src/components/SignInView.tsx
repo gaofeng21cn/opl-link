@@ -9,6 +9,7 @@ import {
 interface SignInViewProps {
   session: BrowserSession;
   onSignedIn?: (email: string) => void;
+  onEnterDemo?: () => void;
 }
 
 export function formatOidcAuthError(code: string | null | undefined): string | null {
@@ -35,7 +36,7 @@ export function formatOidcAuthError(code: string | null | undefined): string | n
   return `登录失败（${normalized}）。`;
 }
 
-export function SignInView({ session, onSignedIn }: SignInViewProps) {
+export function SignInView({ session, onSignedIn, onEnterDemo }: SignInViewProps) {
   const [redirecting, setRedirecting] = useState(false);
   const [errorCode, setErrorCode] = useState<string | null>(() => {
     if (typeof window === "undefined") return null;
@@ -123,12 +124,25 @@ export function SignInView({ session, onSignedIn }: SignInViewProps) {
             >
               {redirecting ? "正在跳转 OPL Cloud…" : "使用 OPL Cloud 登录"}
             </button>
+            {onEnterDemo && (
+              <button
+                type="button"
+                className="btn btn-subtle"
+                data-testid="enter-demo-btn"
+                disabled={redirecting}
+                onClick={onEnterDemo}
+              >
+                先看看演示（免登录体验）
+              </button>
+            )}
           </div>
 
           <div className="privacy-note">
             <IconShieldLock className="privacy-note-icon" />
             <span>
-              会话内容与工程文件始终保留在你的设备上，通信全程端到端加密。云端仅透传加密密文，关闭标签页或退出登录时自动撤销本次浏览器授权。
+              {isNativeShell()
+                ? "会话内容与工程文件始终保留在你的设备上，通信全程端到端加密。凭据由系统安全密钥库保护，退出登录时自动撤销本机授权。"
+                : "会话内容与工程文件始终保留在你的设备上，通信全程端到端加密。云端仅透传加密密文，关闭标签页或退出登录时自动撤销本次浏览器授权。"}
             </span>
           </div>
 

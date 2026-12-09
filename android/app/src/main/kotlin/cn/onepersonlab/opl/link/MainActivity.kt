@@ -1,6 +1,7 @@
 package cn.onepersonlab.opl.link
 
 import android.annotation.SuppressLint
+import android.content.ClipData
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
@@ -18,10 +19,13 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewAssetLoader
 import java.io.ByteArrayInputStream
+import java.io.File
+import java.util.Locale
 
 class MainActivity : ComponentActivity(), NativeBridgeHostActions {
     private lateinit var webView: WebView
@@ -89,11 +93,17 @@ class MainActivity : ComponentActivity(), NativeBridgeHostActions {
             this,
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
-                    if (webView.canGoBack()) {
-                        webView.goBack()
-                    } else {
-                        isEnabled = false
-                        onBackPressedDispatcher.onBackPressed()
+                    val callback = this
+                    webView.evaluateJavascript(
+                        "window.__OPL_LINK_HANDLE_BACK__ ? String(Boolean(window.__OPL_LINK_HANDLE_BACK__())) : 'false'",
+                    ) { result ->
+                        if (result == "\"true\"" || result == "true") return@evaluateJavascript
+                        if (webView.canGoBack()) {
+                            webView.goBack()
+                        } else {
+                            callback.isEnabled = false
+                            onBackPressedDispatcher.onBackPressed()
+                        }
                     }
                 }
             },
@@ -107,7 +117,7 @@ class MainActivity : ComponentActivity(), NativeBridgeHostActions {
         if (savedInstanceState != null) {
             webView.restoreState(savedInstanceState)
         } else {
-            webView.loadUrl("https://$APP_ASSET_HOST/web/index.html")
+            webView.loadUrl("https://$APP_ASSET_HOST/")
         }
     }
 
@@ -154,6 +164,29 @@ class MainActivity : ComponentActivity(), NativeBridgeHostActions {
         }
     }
 
+    override fun shareFile(filename: String, mimeType: String, bytes: ByteArray) {
+        val rawBase = filename.substringAfterLast('/').substringAfterLast('\\').trim()
+        val safeName = if (rawBase.isBlank() || rawBase == "." || rawBase == "..") "download" else rawBase.take(120)
+        val dir = File(cacheDir, "shared-workspace").apply { mkdirs() }
+        dir.listFiles()?.forEach { old ->
+            if (old.isFile && System.currentTimeMillis() - old.lastModified() > 3_600_000L) {
+                old.delete()
+            }
+        }
+        val outFile = File(dir, "${System.currentTimeMillis()}-$safeName")
+        outFile.writeBytes(bytes)
+        val uri = FileProvider.getUriForFile(this, "$packageName.files", outFile)
+        val resolvedMime = mimeType.ifBlank { "*/*" }
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = resolvedMime
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, safeName)
+            clipData = ClipData.newRawUri(safeName, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        startActivity(Intent.createChooser(shareIntent, safeName))
+    }
+
     private fun createWebViewClient(): WebViewClient = object : WebViewClient() {
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
             val url = request.url
@@ -173,6 +206,7 @@ class MainActivity : ComponentActivity(), NativeBridgeHostActions {
             }
             val mappedUri = url.buildUpon().encodedPath(mappedPath).build()
             val response = assetLoader.shouldInterceptRequest(mappedUri) ?: return null
+            val forcedMime = normalizedMimeType(mappedPath)
             if (mappedPath == "/web/index.html") {
                 val html = response.data.readBytes().toString(Charsets.UTF_8)
                 val injected = html.replaceFirst(
@@ -184,6 +218,9 @@ class MainActivity : ComponentActivity(), NativeBridgeHostActions {
                     "utf-8",
                     ByteArrayInputStream(injected.toByteArray(Charsets.UTF_8)),
                 )
+            }
+            if (forcedMime != null && !forcedMime.equals(response.mimeType, ignoreCase = true)) {
+                return WebResourceResponse(forcedMime, response.encoding ?: "utf-8", response.data)
             }
             return response
         }
@@ -221,6 +258,22 @@ class MainActivity : ComponentActivity(), NativeBridgeHostActions {
     private fun isOidcCallback(value: String?): Boolean =
         value?.startsWith("opllink://oauth/callback", ignoreCase = true) == true ||
             value?.startsWith("cn.onepersonlab.opl.link://oauth/callback", ignoreCase = true) == true
+
+    private fun normalizedMimeType(path: String): String? {
+        val ext = path.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        return when (ext) {
+            "js", "mjs" -> "application/javascript"
+            "css" -> "text/css"
+            "html", "htm" -> "text/html"
+            "json" -> "application/json"
+            "webmanifest" -> "application/manifest+json"
+            "svg" -> "image/svg+xml"
+            "webp" -> "image/webp"
+            "png" -> "image/png"
+            "woff2" -> "font/woff2"
+            else -> null
+        }
+    }
 
     private companion object {
         const val APP_ASSET_HOST = "appassets.androidplatform.net"

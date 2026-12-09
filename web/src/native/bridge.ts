@@ -7,6 +7,7 @@ export interface NativeCapabilities {
   appUpdate?: boolean;
   pushNotifications?: boolean;
   haptic?: boolean;
+  shareFile?: boolean;
 }
 
 export interface NativeShellInfo {
@@ -321,6 +322,7 @@ export function createNativeSessionOptions(): BrowserSessionOptions {
     platform: info.platform,
     clientVersion: info.version,
     deviceName: info.deviceName,
+    allowWebRTC: true,
     skipPagehideRevocation: true,
     fetchImplementation: apiFetch,
     relayFetchImplementation: relayFetch,
@@ -360,4 +362,18 @@ export async function registerPush(): Promise<void> {
   const caps = getNativeCapabilities();
   if (!isNativeShell() || !caps.pushNotifications) return;
   await invokeNative("registerPush").catch(() => {});
+}
+
+export async function shareNativeFile(
+  filename: string,
+  bytes: Uint8Array,
+  mimeType = "application/octet-stream",
+): Promise<boolean> {
+  if (!isNativeShell()) return false;
+  await invokeNative("shareFile", {
+    filename,
+    mimeType,
+    base64: bytesToBase64(bytes),
+  });
+  return true;
 }

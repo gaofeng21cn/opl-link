@@ -22,6 +22,7 @@ struct WebViewHost: UIViewRepresentable {
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
+        webView.uiDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = false
         webView.isOpaque = false
         webView.backgroundColor = .systemBackground
@@ -46,7 +47,7 @@ struct WebViewHost: UIViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         let bridge: NativeBridge
         var loadedBootURL: URL?
 
@@ -75,6 +76,20 @@ struct WebViewHost: UIViewRepresentable {
                 }
             }
             decisionHandler(.cancel)
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            createWebViewWith configuration: WKWebViewConfiguration,
+            for navigationAction: WKNavigationAction,
+            windowFeatures: WKWindowFeatures
+        ) -> WKWebView? {
+            if let url = navigationAction.request.url,
+               let scheme = url.scheme?.lowercased(),
+               scheme == "https" || scheme == "http" {
+                UIApplication.shared.open(url)
+            }
+            return nil
         }
     }
 }

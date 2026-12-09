@@ -15,6 +15,7 @@ class NativeBridgeContractTest {
         val caps = info.getJSONObject("capabilities")
         assertTrue(caps.getBoolean("appUpdate"))
         assertTrue(caps.getBoolean("haptic"))
+        assertTrue(caps.getBoolean("shareFile"))
         assertFalse(caps.getBoolean("phoneCapabilities"))
         assertFalse(caps.getBoolean("pushNotifications"))
 
@@ -29,6 +30,9 @@ class NativeBridgeContractTest {
         if (sharedContract != null) {
             val contract = JSONObject(sharedContract.readText())
             assertEquals("__OPL_LINK_NATIVE__", contract.getString("global"))
+            val methods = contract.getJSONArray("methods")
+            val names = (0 until methods.length()).map { methods.getString(it) }
+            assertTrue(names.contains("shareFile"))
         }
     }
 }
