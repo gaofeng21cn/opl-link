@@ -419,7 +419,17 @@ final class LinkCoreTests: XCTestCase {
         XCTAssertEqual(mac.symbolName, "laptopcomputer")
         XCTAssertEqual(HostPlatformInfo.resolve(platform: "android", fallbackName: "Pad").label, "Android 平板")
         XCTAssertEqual(HostPlatformInfo.resolve(platform: "cloud", fallbackName: "Workspace").label, "云端工作空间")
+        XCTAssertEqual(HostPlatformInfo.resolve(platform: "container", fallbackName: "Container").kind, .cloud)
         XCTAssertEqual(HostPlatformInfo.resolve(platform: nil, fallbackName: "Box").label, "设备")
+        let gitSummary = WorkspaceGitSummary(.object([
+            "branch": .string("main"),
+            "summary": .string("2 files changed"),
+            "diff": .string("+added line"),
+            "files": .array([.object(["path": .string("README.md"), "status": .string("M")])])
+        ]))
+        XCTAssertTrue(gitSummary.available)
+        XCTAssertEqual(gitSummary.branch, "main")
+        XCTAssertEqual(gitSummary.files.first?.path, "README.md")
         let now = Date(timeIntervalSince1970: 10_000)
         XCTAssertEqual(Conversation.relativeTimeLabel(for: Date(timeIntervalSince1970: 9_955), now: now), "刚刚")
         XCTAssertEqual(Conversation.relativeTimeLabel(for: Date(timeIntervalSince1970: 9_700), now: now), "5 分钟前")

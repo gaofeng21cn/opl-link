@@ -273,7 +273,7 @@ export function Composer({
               </div>
             </>
           ) : (
-            <span className="tool-chip" title={`当前对话绑定 Agent：${formatHarnessExecutionName(activeHarness)}`}>
+            <span className="tool-chip" title={`当前对话绑定工具：${formatHarnessExecutionName(activeHarness)}`}>
               <IconTerminal />
               <span>{harnessLabel}</span>
             </span>

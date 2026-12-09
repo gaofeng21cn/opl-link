@@ -171,7 +171,27 @@ struct ConversationScreen: View {
         .modifier(LinkNavigationContext(title: conversation?.title ?? "新对话", subtitle: navigationSubtitle))
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button { files = true } label: { Label("文件", systemImage: "folder") }
+                Menu {
+                    Label(model.online ? model.transportPathLabel : model.connectionStatus, systemImage: model.hostPlatformInfo.symbolName)
+                    Label("端到端加密已启用（Noise_IK）", systemImage: "lock.shield")
+                    Button { Task { await model.refresh() } } label: { Label("重新同步", systemImage: "arrow.clockwise") }
+                } label: {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(model.online ? LinkTheme.accent : (model.reconnecting ? LinkTheme.attention : LinkTheme.muted))
+                            .frame(width: 6, height: 6)
+                        Text(model.online ? model.transportPathLabel : (model.reconnecting ? "重连中" : "离线"))
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(LinkTheme.ink)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(LinkTheme.surface, in: Capsule())
+                }
+                .accessibilityLabel("连接路径：\(model.online ? model.transportPathLabel : model.connectionStatus)")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { files = true } label: { Label("工作区", systemImage: "folder") }
                     .disabled(conversation == nil || !model.online).accessibilityIdentifier("workspaceFiles")
             }
             ToolbarItem(placement: .topBarTrailing) {
@@ -338,6 +358,58 @@ struct ConversationScreen: View {
                     Spacer()
                     if conversation.activeTurnID != nil { Button("停止") { Task { await model.stopTurn() } }.font(.caption.weight(.semibold)).accessibilityIdentifier("stopTurn") }
                 }.padding(.horizontal, 12)
+            }
+            if model.supportsModels && (!model.models.isEmpty || !model.supportedReasoningEfforts.isEmpty) {
+                HStack(spacing: 8) {
+                    if !model.models.isEmpty {
+                        Menu {
+                            Button(model.defaultModelDisplayName.map { "沿用设备默认（\($0)）" } ?? "沿用设备默认") { model.selectedModel = ""; model.reasoningEffort = "" }
+                            ForEach(Array(model.models.enumerated()), id: \.offset) { _, entry in
+                                let id = entry["id"].string ?? entry["model"].string ?? ""
+                                Button(entry["displayName"].string ?? entry["name"].string ?? id) { model.selectedModel = id; model.reasoningEffort = "" }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "cpu")
+                                Text(model.selectedModelDisplayName ?? model.defaultModelDisplayName.map { "默认 · \($0)" } ?? "沿用设备默认")
+                                    .lineLimit(1)
+                                Image(systemName: "chevron.up.chevron.down").font(.caption2)
+                            }
+                            .font(.caption.weight(.medium))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .foregroundStyle(model.selectedModel.isEmpty ? LinkTheme.muted : LinkTheme.accent)
+                            .background(LinkTheme.surface, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if !model.supportedReasoningEfforts.isEmpty {
+                        Menu {
+                            Button(model.effectiveDefaultReasoningEffort.map { "沿用设备默认（\(HostSession.reasoningEffortLabel($0))）" } ?? "沿用设备默认") { model.reasoningEffort = "" }
+                            ForEach(Array(model.supportedReasoningEfforts.enumerated()), id: \.offset) { _, effort in
+                                let value = effort["reasoningEffort"].string ?? effort["effort"].string ?? effort.string ?? ""
+                                Button(HostSession.reasoningEffortLabel(value)) { model.reasoningEffort = value }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "sparkles")
+                                Text(model.reasoningEffort.isEmpty
+                                     ? (model.effectiveDefaultReasoningEffort.map { "思考 · 默认(\(HostSession.reasoningEffortLabel($0)))" } ?? "思考 · 默认")
+                                     : "思考 · \(HostSession.reasoningEffortLabel(model.reasoningEffort))")
+                                    .lineLimit(1)
+                                Image(systemName: "chevron.up.chevron.down").font(.caption2)
+                            }
+                            .font(.caption.weight(.medium))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .foregroundStyle(model.reasoningEffort.isEmpty ? LinkTheme.muted : LinkTheme.accent)
+                            .background(LinkTheme.surface, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 4)
             }
             if !model.attachments.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {

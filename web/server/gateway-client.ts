@@ -39,6 +39,40 @@ function safeEqualString(a: string, b: string): boolean {
   return timingSafeEqual(left, right);
 }
 
+export interface AccountSummaryPayload {
+  account: {
+    actorId: string;
+    email: string;
+    emailVerified?: boolean;
+    name?: string;
+    preferredUsername?: string;
+    role?: string;
+    notificationEmail?: string;
+    notificationEmailVerified?: boolean;
+  };
+  oplLimits: Record<string, unknown>;
+  origins: {
+    cloud: string;
+    gateway: string;
+    link: string;
+    status: string;
+  };
+  entitlements: {
+    linkRemote: { available: boolean; enabled?: boolean; role?: string; origin?: string };
+    linkRelay: { available: boolean; enabled?: boolean; turnEnabled?: boolean };
+  };
+  gateway: {
+    available: boolean;
+    reasonCode?: string;
+  };
+  cloudWorkspaces: {
+    available: boolean;
+    reasonCode?: string;
+    items: Array<{ id?: string; name?: string; status?: string; url?: string }>;
+  };
+  relayOrigin: string;
+}
+
 interface Upstreams {
   cloudOrigin: string;
   relayOrigin: string;
@@ -262,6 +296,140 @@ export class GatewayClient {
     const found = keysByKid.get(kid);
     if (!found) throw new HTTPError(401, "link_auth_invalid");
     return found;
+  }
+
+  async fetchAccountSummary(session: Session): Promise<{ summary: AccountSummaryPayload; session: Session }> {
+    let current = session;
+    if (current.accessTokenExpiresAt - Date.now() <= 60_000 && current.refreshToken) {
+      try {
+        current = await this.refreshOidcTokens(current);
+      } catch {
+        // Fail open below with cached identity + canonical origins.
+      }
+    }
+
+    const requestSummary = async (token: string) => {
+      try {
+        return await this.call(this.origins.cloudOrigin, "/api/v2/client/account-summary", "GET", undefined, token);
+      } catch {
+        return null;
+      }
+    };
+
+    let response = await requestSummary(current.accessToken);
+    if (response && response.status === 401 && current.refreshToken) {
+      try {
+        current = await this.refreshOidcTokens(current);
+        response = await requestSummary(current.accessToken);
+      } catch {
+        response = null;
+      }
+    }
+
+    const fallbackOrigins = this.defaultEcosystemOrigins();
+    if (!response || !response.ok) {
+      return {
+        session: current,
+        summary: {
+          account: { actorId: current.actorId, email: current.email },
+          oplLimits: {},
+          origins: fallbackOrigins,
+          entitlements: {
+            linkRemote: { available: false },
+            linkRelay: { available: false },
+          },
+          gateway: { available: false, reasonCode: "upstream_unavailable" },
+          cloudWorkspaces: { available: false, reasonCode: "upstream_unavailable", items: [] },
+          relayOrigin: this.origins.relayOrigin,
+        },
+      };
+    }
+
+    const data = response.data;
+    const rawAccount = fields(data.account);
+    const rawOrigins = fields(data.origins);
+    const rawEntitlements = fields(data.entitlements);
+    const rawLinkRemote = fields(rawEntitlements.linkRemote);
+    const rawLinkRelay = fields(rawEntitlements.linkRelay);
+    const rawGateway = fields(data.gateway);
+    const rawWorkspaces = fields(data.cloudWorkspaces);
+    const rawItems = Array.isArray(rawWorkspaces.items) ? rawWorkspaces.items : [];
+
+    return {
+      session: current,
+      summary: {
+        account: {
+          actorId: typeof rawAccount.actorId === "string" && rawAccount.actorId ? rawAccount.actorId : current.actorId,
+          email: typeof rawAccount.email === "string" && rawAccount.email ? rawAccount.email : current.email,
+          ...(typeof rawAccount.emailVerified === "boolean" ? { emailVerified: rawAccount.emailVerified } : {}),
+          ...(typeof rawAccount.name === "string" && rawAccount.name ? { name: rawAccount.name } : {}),
+          ...(typeof rawAccount.preferredUsername === "string" && rawAccount.preferredUsername ? { preferredUsername: rawAccount.preferredUsername } : {}),
+          ...(typeof rawAccount.role === "string" && rawAccount.role ? { role: rawAccount.role } : {}),
+          ...(typeof rawAccount.notificationEmail === "string" && rawAccount.notificationEmail ? { notificationEmail: rawAccount.notificationEmail } : {}),
+          ...(typeof rawAccount.notificationEmailVerified === "boolean" ? { notificationEmailVerified: rawAccount.notificationEmailVerified } : {}),
+        },
+        oplLimits: fields(data.oplLimits),
+        origins: {
+          cloud: typeof rawOrigins.cloud === "string" && rawOrigins.cloud ? rawOrigins.cloud : fallbackOrigins.cloud,
+          gateway: typeof rawOrigins.gateway === "string" && rawOrigins.gateway ? rawOrigins.gateway : fallbackOrigins.gateway,
+          link: typeof rawOrigins.link === "string" && rawOrigins.link ? rawOrigins.link : fallbackOrigins.link,
+          status: typeof rawOrigins.status === "string" && rawOrigins.status ? rawOrigins.status : fallbackOrigins.status,
+        },
+        entitlements: {
+          linkRemote: {
+            available: rawLinkRemote.available === true,
+            ...(typeof rawLinkRemote.enabled === "boolean" ? { enabled: rawLinkRemote.enabled } : {}),
+            ...(typeof rawLinkRemote.role === "string" && rawLinkRemote.role ? { role: rawLinkRemote.role } : {}),
+            ...(typeof rawLinkRemote.origin === "string" && rawLinkRemote.origin ? { origin: rawLinkRemote.origin } : {}),
+          },
+          linkRelay: {
+            available: rawLinkRelay.available === true,
+            ...(typeof rawLinkRelay.enabled === "boolean" ? { enabled: rawLinkRelay.enabled } : {}),
+            ...(typeof rawLinkRelay.turnEnabled === "boolean" ? { turnEnabled: rawLinkRelay.turnEnabled } : {}),
+          },
+        },
+        gateway: {
+          available: rawGateway.available === true,
+          ...(typeof rawGateway.reasonCode === "string" && rawGateway.reasonCode ? { reasonCode: rawGateway.reasonCode } : {}),
+        },
+        cloudWorkspaces: {
+          available: rawWorkspaces.available === true,
+          ...(typeof rawWorkspaces.reasonCode === "string" && rawWorkspaces.reasonCode ? { reasonCode: rawWorkspaces.reasonCode } : {}),
+          items: rawItems
+            .map(item => fields(item))
+            .map(item => ({
+              ...(typeof item.id === "string" ? { id: item.id } : {}),
+              ...(typeof item.name === "string" ? { name: item.name } : {}),
+              ...(typeof item.status === "string" ? { status: item.status } : {}),
+              ...(typeof item.url === "string" ? { url: item.url } : {}),
+            })),
+        },
+        relayOrigin: this.origins.relayOrigin,
+      },
+    };
+  }
+
+  private defaultEcosystemOrigins(): AccountSummaryPayload["origins"] {
+    try {
+      const host = new URL(this.origins.cloudOrigin).hostname.toLowerCase();
+      if (host && host !== "localhost" && host !== "127.0.0.1" && host !== "[::1]" && !host.endsWith(".localhost")) {
+        const root = host.startsWith("cloud.") ? host.slice("cloud.".length) : host.split(".").slice(-2).join(".");
+        if (root) {
+          return {
+            cloud: `https://cloud.${root}`,
+            gateway: `https://gateway.${root}`,
+            link: `https://link.${root}`,
+            status: `https://status.${root}`,
+          };
+        }
+      }
+    } catch { /* fall back to canonical medopl.com origins */ }
+    return {
+      cloud: this.origins.cloudOrigin.startsWith("https://") ? this.origins.cloudOrigin : "https://cloud.medopl.com",
+      gateway: "https://gateway.medopl.com",
+      link: this.origins.relayOrigin.startsWith("https://") ? this.origins.relayOrigin : "https://link.medopl.com",
+      status: "https://status.medopl.com",
+    };
   }
 
   private async grant(actorId: string, token: string) {

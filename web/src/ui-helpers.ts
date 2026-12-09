@@ -34,7 +34,7 @@ export interface HarnessFilterOption {
 export function formatHarnessDisplayName(
   harness: { id?: string; name?: string } | null | undefined,
 ): string {
-  if (!harness) return "默认 Agent";
+  if (!harness) return "默认工具";
   switch (harness.id) {
     case "codex": return "Codex";
     case "antigravity":
@@ -53,7 +53,7 @@ export function formatHarnessDisplayName(
       if (cleaned && cleaned.toUpperCase() !== "AGY" && cleaned.toUpperCase() !== "DSH") {
         return cleaned;
       }
-      return harness.id || "未知 Agent";
+      return harness.id || "未知工具";
     }
   }
 }
@@ -61,7 +61,7 @@ export function formatHarnessDisplayName(
 export function formatHarnessExecutionName(
   harness: { id?: string; name?: string } | null | undefined,
 ): string {
-  if (!harness) return "默认 Agent";
+  if (!harness) return "默认工具";
   if (harness.id === "antigravity-cli") return "Antigravity CLI";
   if (harness.id === "antigravity-desktop") return "Antigravity 桌面版";
   return formatHarnessDisplayName(harness);
@@ -93,7 +93,7 @@ export function resolveHostPlatform(
   if (raw === "android") {
     return { kind: "android", label: "Android 平板", supportsDesktopBridge: false };
   }
-  if (raw === "cloud" || raw === "docker" || raw === "container") {
+  if (raw === "cloud" || raw === "docker" || raw === "container" || raw === "sandbox" || raw === "remote-cloud") {
     return { kind: "cloud", label: "云端工作空间", supportsDesktopBridge: false };
   }
   if (raw === "linux") {
@@ -531,7 +531,7 @@ export function describeProcessItem(item: ThreadItem): { title: string; badge: s
     return { title, badge: "变更", detail: diffs };
   }
   if (type === "reasoning") {
-    return { title: "思考过程", badge: "推理", detail: extractText(item) };
+    return { title: "思考过程", badge: "思考", detail: extractText(item) };
   }
   const tool = typeof item.tool === "string" ? item.tool : (typeof item.name === "string" ? item.name : type);
   const parts: string[] = [];
@@ -1096,11 +1096,11 @@ const EFFORT_LABELS: Record<string, string> = {
 
 const EFFORT_DESCRIPTIONS: Record<string, string> = {
   none: "不开启额外深度思考，响应最快",
-  minimal: "极轻量推理，适合简单问答",
-  low: "轻量推理，响应更快",
-  medium: "兼顾速度与推理深度，适合日常任务",
-  high: "更深入推理，适合复杂问题与排障",
-  xhigh: "超高深度推理，适合高难度工程任务",
+  minimal: "极轻量思考，适合简单问答",
+  low: "轻量思考，响应更快",
+  medium: "兼顾速度与思考深度，适合日常任务",
+  high: "更深入思考，适合复杂问题与排障",
+  xhigh: "超高深度思考，适合高难度工程任务",
   max: "使用最高思考强度",
   ultra: "使用极限思考强度",
 };
@@ -1256,7 +1256,10 @@ export function formatRelativeTime(timestampSecondsOrMs: number | null | undefin
   if (diffSec < 60) return "刚刚";
   if (diffSec < 3600) return `${Math.floor(diffSec / 60)} 分钟前`;
   if (diffSec < 86_400) return `${Math.floor(diffSec / 3600)} 小时前`;
-  return `${Math.floor(diffSec / 86_400)} 天前`;
+  const days = Math.floor(diffSec / 86_400);
+  if (days < 7) return `${days} 天前`;
+  const date = new Date(ms);
+  return `${date.getMonth() + 1}月${date.getDate()}日`;
 }
 
 export function hasReadableApprovalScope(request: PendingServerRequest, thread: ThreadSnapshot | null): boolean {

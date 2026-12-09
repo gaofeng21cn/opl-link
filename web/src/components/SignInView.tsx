@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { BrowserSession } from "../protocol/index.ts";
 import { IconBrandMark, IconShieldLock } from "./Icons.tsx";
-import { OplAppSwitcher, OplBrandLockup, OplThemeToggle } from "./OplBrandChrome.tsx";
+import { buildOplProductUrl, OplAppSwitcher, OplBrandLockup, OplThemeToggle } from "./OplBrandChrome.tsx";
 
 interface SignInViewProps {
   session: BrowserSession;
@@ -33,11 +33,15 @@ export function formatOidcAuthError(code: string | null | undefined): string | n
 
 export function SignInView({ session }: SignInViewProps) {
   const [redirecting, setRedirecting] = useState(false);
-  const [error, setError] = useState<string | null>(() => {
+  const [errorCode, setErrorCode] = useState<string | null>(() => {
     if (typeof window === "undefined") return null;
-    const params = new URLSearchParams(window.location.search);
-    return formatOidcAuthError(params.get("auth_error"));
+    return new URLSearchParams(window.location.search).get("auth_error")?.trim() || null;
   });
+  const [error, setError] = useState<string | null>(() => formatOidcAuthError(errorCode));
+  const cloudUrl = buildOplProductUrl("cloud");
+  const showCloudEnableAction = errorCode === "link_relay_not_entitled"
+    || errorCode === "link_service_not_entitled"
+    || errorCode === "service_not_entitled";
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -50,6 +54,7 @@ export function SignInView({ session }: SignInViewProps) {
   }, []);
 
   const handleOidcSignIn = () => {
+    setErrorCode(null);
     setError(null);
     setRedirecting(true);
     const returnTo = typeof window !== "undefined"
@@ -63,7 +68,7 @@ export function SignInView({ session }: SignInViewProps) {
       <header className="public-nav-wrap">
         <nav aria-label="One Person Lab 导航" className="public-nav">
           <div className="opl-brand-anchor">
-            <OplAppSwitcher current="remote" />
+            <OplAppSwitcher current="link" />
             <OplBrandLockup product="Link" />
           </div>
           <div className="public-nav-actions">
@@ -83,6 +88,11 @@ export function SignInView({ session }: SignInViewProps) {
 
           <div className="auth-form">
             {error && <p className="field-error" role="alert">{error}</p>}
+            {showCloudEnableAction && (
+              <a className="btn btn-subtle" href={cloudUrl} target="_blank" rel="noopener noreferrer">
+                前往 OPL Cloud 开通服务
+              </a>
+            )}
 
             <button
               type="button"
@@ -102,7 +112,7 @@ export function SignInView({ session }: SignInViewProps) {
           </div>
 
           <div className="auth-footer">
-            <a href="https://cloud.medopl.com" target="_blank" rel="noopener noreferrer">
+            <a href={cloudUrl} target="_blank" rel="noopener noreferrer">
               前往 OPL Cloud 控制台
             </a>
             <span>支持 Mac / Linux / Windows / 平板</span>

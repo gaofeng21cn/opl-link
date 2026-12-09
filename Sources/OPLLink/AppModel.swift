@@ -2,6 +2,9 @@ import SwiftUI
 import Observation
 import LinkCore
 import Network
+#if canImport(AuthenticationServices)
+import AuthenticationServices
+#endif
 
 @MainActor @Observable
 final class AppModel {
@@ -333,6 +336,7 @@ final class AppModel {
 
     var gatewaySheet = false
     private(set) var gatewayProfile: GatewayAccountProfile?
+    private(set) var gatewayAccountSummary: GatewayAccountSummary?
     private(set) var gatewayHosts: [GatewayHost] = []
     private(set) var hiddenGatewayHosts: [GatewayHost] = []
     private var discoveredGatewayHosts: [GatewayHost] = []
@@ -343,6 +347,13 @@ final class AppModel {
     private(set) var gatewaySigningOut = false
     private(set) var gatewayVerificationRequired = false
     private(set) var gatewayRefreshing = false
+    var cloudPortalURL: URL { gatewayAccountSummary?.origins.cloud ?? GatewayEcosystemOrigins.production.cloud }
+    var gatewayPortalURL: URL { gatewayAccountSummary?.origins.gateway ?? GatewayEcosystemOrigins.production.gateway }
+    var statusPortalURL: URL { gatewayAccountSummary?.origins.status ?? GatewayEcosystemOrigins.production.status }
+    func isEntitlementError(_ message: String?) -> Bool {
+        guard let message else { return false }
+        return message.contains("尚未开通") || message.contains("未开通") || message.contains("未启用")
+    }
     func start() async {
         guard !started else { return }
         started = true
@@ -375,6 +386,7 @@ final class AppModel {
         if gatewayProfile != nil {
             await refreshGatewayHosts()
             await syncAccountPushDevice()
+            gatewayAccountSummary = await gateway.accountSummary()
         } else if pairedSession == nil, let existing = availablePairings.first {
             await selectDevice(existing.id)
         }
@@ -421,11 +433,88 @@ final class AppModel {
             await previous?.stop()
             await refreshGatewayHosts()
             await syncAccountPushDevice()
+            gatewayAccountSummary = await gateway.accountSummary()
         } catch {
             guard epoch == gatewayEpoch else { return }
             gatewayError = error.localizedDescription
         }
     }
+
+    func refreshGatewayAccountSummary() async {
+        guard gatewayProfile != nil else { return }
+        gatewayAccountSummary = await gateway.accountSummary()
+    }
+
+    func signInWithOidc() async {
+        guard !gatewaySigningIn, !gatewaySigningOut, !pairing, gatewayProfile == nil else { return }
+        #if canImport(AuthenticationServices) && os(iOS)
+        gatewaySigningIn = true
+        gatewayError = nil
+        let epoch = UUID()
+        gatewayEpoch = epoch
+        defer { gatewaySigningIn = false }
+        do {
+            let authReq = try GatewayAccountClient.beginOidcAuthorization()
+            let callbackURL = try await Self.presentOidcSession(url: authReq.authorizeURL, callbackScheme: authReq.callbackScheme)
+            let profile = try await gateway.completeOidcSignIn(callbackURL: callbackURL, request: authReq)
+            guard epoch == gatewayEpoch else { return }
+            let previous = pairedSession
+            pairedSession = nil
+            focusedHostID = nil
+            computerFilter = nil
+            gatewaySheet = false
+            gatewayProfile = profile
+            gatewayVerificationRequired = false
+            gatewayHosts = []
+            gatewayDirectoryError = nil
+            await previous?.stop()
+            await refreshGatewayHosts()
+            await syncAccountPushDevice()
+            gatewayAccountSummary = await gateway.accountSummary()
+        } catch {
+            guard epoch == gatewayEpoch else { return }
+            if let asErr = error as? ASWebAuthenticationSessionError, asErr.code == .canceledLogin {
+                return
+            }
+            gatewayError = error.localizedDescription
+        }
+        #else
+        gatewayError = "当前系统环境不支持网页单点登录，请使用账号密码登录。"
+        #endif
+    }
+
+    #if canImport(AuthenticationServices) && os(iOS)
+    private final class WebAuthAnchorProvider: NSObject, ASWebAuthenticationPresentationContextProviding {
+        func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+            UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .flatMap(\.windows)
+                .first { $0.isKeyWindow }
+                ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.windows.first
+                ?? ASPresentationAnchor()
+        }
+    }
+
+    private static func presentOidcSession(url: URL, callbackScheme: String) async throws -> URL {
+        let provider = WebAuthAnchorProvider()
+        return try await withCheckedThrowingContinuation { continuation in
+            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: callbackScheme) { callbackURL, error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else if let callbackURL {
+                    continuation.resume(returning: callbackURL)
+                } else {
+                    continuation.resume(throwing: LinkError.invalidResponse)
+                }
+            }
+            session.presentationContextProvider = provider
+            session.prefersEphemeralWebBrowserSession = false
+            if !session.start() {
+                continuation.resume(throwing: LinkError.serviceUnavailable)
+            }
+        }
+    }
+    #endif
 
     func pair(_ raw: String, confirmed: Bool = false) async {
         guard !pairing, !pushBinding, !gatewaySigningOut else { return }
@@ -682,6 +771,7 @@ final class AppModel {
         do {
             try await gateway.signOut(connections: managed, store: vault)
             gatewayProfile = nil
+            gatewayAccountSummary = nil
             gatewaySheet = false
             connections.removeAll { $0.gatewayAccountID == profile.id }
             storage.value.gatewayLogoutPending = nil

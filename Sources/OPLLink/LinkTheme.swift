@@ -28,24 +28,26 @@ enum LinkTheme {
     }
 }
 
-/// Twin concentric geometric rings representing One Person Lab / Link.
+/// Interlocked pill rings (-42 deg) representing One Person Lab / Link.
 struct OplBrandMark: View {
     var size: CGFloat = 24
     var color: Color = LinkTheme.accent
     var body: some View {
+        let strokeWidth = max(1.9, size * 0.115)
+        let ringWidth = size * 0.48
+        let ringHeight = size * 0.34
+        let spread = size * 0.16
         ZStack {
-            Circle()
-                .strokeBorder(color.opacity(0.28), lineWidth: max(1.5, size * 0.08))
-                .frame(width: size, height: size)
-            Circle()
-                .strokeBorder(color, lineWidth: max(1.8, size * 0.11))
-                .frame(width: size * 0.62, height: size * 0.62)
-                .offset(x: -size * 0.06, y: -size * 0.04)
-            Circle()
-                .fill(color)
-                .frame(width: max(3, size * 0.18), height: max(3, size * 0.18))
-                .offset(x: size * 0.16, y: size * 0.16)
+            RoundedRectangle(cornerRadius: ringHeight / 2, style: .continuous)
+                .strokeBorder(LinkTheme.ink, lineWidth: strokeWidth)
+                .frame(width: ringWidth, height: ringHeight)
+                .offset(x: -spread)
+            RoundedRectangle(cornerRadius: ringHeight / 2, style: .continuous)
+                .strokeBorder(color, lineWidth: strokeWidth)
+                .frame(width: ringWidth, height: ringHeight)
+                .offset(x: spread)
         }
+        .rotationEffect(.degrees(-42))
         .frame(width: size, height: size)
         .accessibilityHidden(true)
     }

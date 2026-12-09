@@ -32,6 +32,7 @@ async function fixture(
     omitIdTokenEmail = false,
     grantStatus = undefined as number | undefined,
     relayDataEnabled = undefined as boolean | undefined,
+    accountSummaryStatus = undefined as number | undefined,
   } = {},
 ) {
   const calls: { url: string; authorization?: string; scope?: string }[] = [];
@@ -66,6 +67,7 @@ async function fixture(
     grantSoon,
     grantStatus,
     relayDataEnabled,
+    accountSummaryStatus,
   });
 
   const staticRoot = await mkdtemp(join(tmpdir(), "opl-web-static-"));
@@ -308,4 +310,36 @@ test("BFF redirects with specific auth_error on relay_data_enabled=false, state 
   const cancelled = await request("/api/auth/oidc/callback?error=access_denied");
   assert.equal(cancelled.status, 302);
   assert.equal(cancelled.headers.get("location"), "/?auth_error=oidc_denied");
+});
+
+test("BFF serves /api/account/summary, fails open when Cloud summary is unavailable, and supports unified link.medopl.com origin", async t => {
+  const full = await fixture(t, { secure: true });
+  const loginFull = await full.completeOidcLogin();
+  const resFull = await full.request("/api/account/summary", undefined, { cookie: sessionHeader(loginFull) });
+  assert.equal(resFull.status, 200);
+  const bodyFull = await resFull.json();
+  assert.equal(bodyFull.account.email, email);
+  assert.equal(bodyFull.origins.link, "https://link.medopl.com");
+  assert.equal(bodyFull.entitlements.linkRemote.enabled, true);
+
+  const degraded = await fixture(t, { secure: true, accountSummaryStatus: 503 });
+  const loginDegraded = await degraded.completeOidcLogin();
+  const resDegraded = await degraded.request("/api/account/summary", undefined, { cookie: sessionHeader(loginDegraded) });
+  assert.equal(resDegraded.status, 200);
+  const bodyDegraded = await resDegraded.json();
+  assert.equal(bodyDegraded.account.email, email);
+  assert.equal(bodyDegraded.origins.link, "https://link.medopl.com");
+  assert.equal(bodyDegraded.entitlements.linkRemote.available, false);
+
+  const unifiedConfig = readConfig({
+    NODE_ENV: "production",
+    OPL_WEB_PUBLIC_ORIGIN: "https://link.medopl.com",
+    OPL_LINK_RELAY_ORIGIN: "https://link.medopl.com",
+    OPL_CLOUD_ORIGIN: "https://cloud.medopl.com",
+    OPL_OIDC_CLIENT_SECRET: "prod-secret-fixture",
+    OPL_WEB_SESSION_SECRET: randomBytes(32).toString("hex"),
+  });
+  assert.equal(unifiedConfig.publicOrigin, "https://link.medopl.com");
+  assert.equal(unifiedConfig.relayOrigin, "https://link.medopl.com");
+  assert.equal(unifiedConfig.oidcRedirectUri, "https://link.medopl.com/api/auth/oidc/callback");
 });

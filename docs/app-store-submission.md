@@ -30,7 +30,7 @@ Description:
 >
 > 核心功能：
 >
-> • 多电脑连接与管理：登录与电脑端一致的 OPL Gateway 账号即可自动发现名下在线电脑，支持「全部电脑」聚合视图或单机筛选；同时支持扫描电脑端一次性二维码与粘贴链接连接。
+> • 多设备连接与管理：登录与工作端一致的 OPL Cloud / OPL Gateway 账号即可自动发现名下在线设备（Mac、Linux、Windows、云端工作空间与 Android 平板），支持分组浏览与「全部设备」聚合视图；同时支持扫描设备一次性二维码与粘贴链接连接。
 > • 跨端工作流接力：同步查看电脑端工作区的任务列表与运行进度，支持补充操作说明、中断当前执行，并可附带最多 5 个图片或文档附件。
 > • 原生阅读与单次审批：清晰排版 Markdown 表格与可复制代码块；支持底部原生面板查看命令详情与文件改动 Diff 后单次放行或拒绝，并支持多题结构化确认。
 > • 工作区文件浏览与预览：按需从电脑工作区下载任务关联文件，支持原生 Markdown 阅读、QuickLook 预览与系统分享。
@@ -47,7 +47,7 @@ Keywords (`<= 100` chars):
 
 - Privacy Policy URL: `https://github.com/gaofeng21cn/opl-link-ios/blob/main/docs/privacy-policy.md`
 - Support URL: `https://github.com/gaofeng21cn/opl-link-ios/blob/main/docs/ios-support.md`
-- Marketing URL: `https://remote.medopl.com`
+- Marketing URL: `https://link.medopl.com`
 
 ## App Review Notes
 

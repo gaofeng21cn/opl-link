@@ -154,7 +154,7 @@ node modules/fleet-link/host/dist/cli.js pair
 | --- | --- | --- |
 | **macOS Menu Bar Companion ([`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge), macOS 14+)** | Signed DMG & Homebrew Cask | Consolidated into [`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge); Homebrew Cask `opl-fleet-bridge` or direct `OPL-Fleet-Bridge.dmg` |
 | **iPhone & iPad (iOS 17+)** | Maintainer TestFlight Invite / Source Build | Maintained in this repository (`OPLLink`); see [iOS Distribution](docs/ios-distribution.md). Computer-side DMG releases are published in [`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge). |
-| **Cloud Web Workbench (`web/`)** | Browser / Stateless Container | Stateless Auth BFF (`remote.medopl.com`) + browser-side Noise IK E2EE direct to Relay (`wss://`) |
+| **Cloud Web Workbench (`web/`)** | Browser / Stateless Container | Stateless Auth BFF + Relay (`link.medopl.com`) + browser-side Noise IK E2EE direct to Relay (`wss://`) |
 | **Standalone Computer Host ([`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge) `modules/fleet-link/host/`)** | Node.js 24+ (`macOS` / `Linux`) | Maintained in [`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge) for Codex, Claude Code, and Antigravity CLI/Desktop |
 | **Relay Service (`service/`)** | Containerized | Single container bundling the Node Relay + coturn for hosted or self-hosted deployments |
 | **Android** | Early Development | Tracked separately in [`opl-link-android`](https://github.com/gaofeng21cn/opl-link-android) |

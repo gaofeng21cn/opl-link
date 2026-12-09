@@ -657,7 +657,7 @@ final class HostSession {
             } catch {
                 guard isCurrent(current, client), selectionEpoch == selectedEpoch, !Task.isCancelled else { return false }
                 guard (error as? LinkError) == .invalidResponse else { throw error }
-                threadReadError = "这条对话暂时无法读取，请重试或在电脑上查看。"
+                threadReadError = "这条对话暂时无法读取，请重试或在原设备上查看。"
                 return false
             }
         }
@@ -816,7 +816,7 @@ final class HostSession {
     }
     func send(steer: Bool = false, forkLockedThread: Bool = false) async {
         guard canSend else { return }
-        if demo { error = "这是演示模式。连接电脑后可以发送消息和附件。"; return }
+        if demo { error = "这是演示模式。连接设备后可以发送消息和附件。"; return }
         guard let api else { return }
         let effectiveSteer = steer && !forkLockedThread
         let submitted = draft, key = draftKey, originSelection = selection, current = generation
@@ -929,7 +929,7 @@ final class HostSession {
         catch { if isCurrent(current, api) { self.error = operationUncertain ? LinkError.unknownOutcome.localizedDescription : error.localizedDescription; await refresh() } }
     }
     func respond(_ request: PendingRequest, payload: JSONValue) async -> Bool {
-        guard online, !operationUncertain, let api, !demo else { error = demo ? "演示请求不会发给电脑。" : LinkError.disconnected.localizedDescription; return false }
+        guard online, !operationUncertain, let api, !demo else { error = demo ? "演示请求不会发给设备。" : LinkError.disconnected.localizedDescription; return false }
         guard projection.owns(request), request.threadID == selection, payload["id"] == request.wireID else { error = "这条请求已变化，请重新读取后处理。"; pendingRequest = nil; return false }
         let current = generation
         do {
@@ -1007,6 +1007,19 @@ final class HostSession {
         let result = try await api.invoke("listThreadWorkspace", .object(payload))
         guard isCurrent(current, api) else { throw CancellationError() }
         return result["entries"].array.compactMap(WorkspaceEntry.init)
+    }
+    func workspaceGit(threadID: String) async throws -> WorkspaceGitSummary {
+        guard let api, !demo else {
+            return WorkspaceGitSummary(branch: demo ? "main (demo)" : nil, summary: "", diff: "", files: [], available: !demo, reason: demo ? "演示模式暂不提供 Git 实时变更" : nil)
+        }
+        let current = generation
+        var payload: [String: JSONValue] = ["threadId": .string(threadID)]
+        if let harnessID = selectedConversation?.harnessID ?? projection.conversations.first(where: { $0.id == threadID })?.harnessID, multiHarnessSupported {
+            payload["harnessId"] = .string(harnessID)
+        }
+        let result = try await api.invoke("readThreadWorkspaceGit", .object(payload))
+        guard isCurrent(current, api) else { throw CancellationError() }
+        return WorkspaceGitSummary(result)
     }
     func download(threadID: String, artifact: ArtifactReference) async throws -> URL {
         guard let api, online, !demo else { throw LinkError.disconnected }

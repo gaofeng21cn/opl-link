@@ -158,7 +158,7 @@ node modules/fleet-link/host/dist/cli.js pair
 | --- | --- | --- |
 | **macOS 菜单栏伴侣（[`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge)，macOS 14+）** | Signed DMG & Homebrew Cask（正式签名分发） | 已整合至 [`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge)；Homebrew Cask `opl-fleet-bridge` 或固定直链 `OPL-Fleet-Bridge.dmg` |
 | **iPhone & iPad (iOS 17+)** | 维护者 TestFlight 邀请 / 源码构建 | 由本仓库（`OPLLink`）持续维护；参阅 [iOS 安装与分发说明](docs/ios-distribution.md)。电脑端 DMG 安装包统一由 [`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge) 发布。 |
-| **浏览器云端工作台 (`web/`)** | 浏览器 / 无状态容器 | 无状态 Auth BFF（`remote.medopl.com`）+ 浏览器内存 Noise IK 端到端加密直连中继 |
+| **浏览器云端工作台 (`web/`)** | 浏览器 / 无状态容器 | 统一域名 `link.medopl.com`（Auth BFF + 加密中继）+ 浏览器内存 Noise IK 端到端加密直连 |
 | **电脑端独立后台宿主（[`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge) `modules/fleet-link/host/`）** | Node.js 24+ (`macOS` / `Linux`) | 由 [`opl-fleet-bridge`](https://github.com/gaofeng21cn/opl-fleet-bridge) 维护，统一接入 Codex、Claude Code 与 Antigravity |
 | **Relay 中继服务 (`service/`)** | 单容器镜像 | 集成 Node Relay 与官方 coturn，用于托管服务或自行部署 |
 | **Android** | 早期开发中 | 蓝图与跨端协议规划见独立仓库 [`opl-link-android`](https://github.com/gaofeng21cn/opl-link-android) |

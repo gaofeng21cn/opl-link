@@ -70,6 +70,8 @@ export interface MockOidcCloudOptions {
   grantStatus?: number;
   relayDataEnabled?: boolean;
   grantTokenOverride?: string;
+  accountSummaryStatus?: number;
+  accountSummaryBody?: Record<string, unknown>;
 }
 
 export async function listenMockOidcCloud(t: TestContext, opts: MockOidcCloudOptions) {
@@ -155,6 +157,30 @@ export async function listenMockOidcCloud(t: TestContext, opts: MockOidcCloudOpt
       const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
       if (!accessTokens.has(token)) return respond(res, 401, { error: "invalid_token" });
       return respond(res, 200, { sub: actorId, email });
+    }
+    if (req.method === "GET" && parsedUrl.pathname === "/api/v2/client/account-summary") {
+      const auth = req.headers.authorization ?? "";
+      const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+      if (!accessTokens.has(token)) return respond(res, 401, { error: "invalid_token" });
+      if (opts.accountSummaryStatus && opts.accountSummaryStatus !== 200) {
+        return respond(res, opts.accountSummaryStatus, { error: "account_summary_unavailable" });
+      }
+      return respond(res, 200, opts.accountSummaryBody ?? {
+        account: { actorId, email, emailVerified: true, name: "Owner", role: "owner" },
+        oplLimits: { relay_data_enabled: opts.relayDataEnabled ?? true },
+        origins: {
+          cloud: "https://cloud.medopl.com",
+          gateway: "https://gateway.medopl.com",
+          link: "https://link.medopl.com",
+          status: "https://status.medopl.com",
+        },
+        entitlements: {
+          linkRemote: { available: true, enabled: true, origin: opts.relayOrigin },
+          linkRelay: { available: true, enabled: opts.relayDataEnabled ?? true, turnEnabled: true },
+        },
+        gateway: { available: false, reasonCode: "session_required_for_gateway_wallet" },
+        cloudWorkspaces: { available: false, reasonCode: "session_required_for_workspaces", items: [] },
+      });
     }
     if (req.method === "POST" && parsedUrl.pathname === "/api/v2/client/service-grant") {
       const auth = req.headers.authorization ?? "";

@@ -4,7 +4,7 @@
 
 ## 端侧开发与维护优先级
 
-- **P0 主战场 — Cloud 端（`web/` + `service/`，公网入口 `https://remote.medopl.com` 与本机独立 Host）**：Cloud Web 部署后即时生效、迭代成本最低。所有新功能、体验优化、协议调整与问题修复**优先在 Cloud 端落地并第一时间上线验证**。
+- **P0 主战场 — Cloud 端（`web/` + `service/`，统一公网入口 `https://link.medopl.com` 与本机独立 Host）**：Cloud Web 部署后即时生效、迭代成本最低。所有新功能、体验优化、协议调整与问题修复**优先在 Cloud 端落地并第一时间上线验证**。
 - **P1 次优先 — iOS / iPadOS（`Sources/OPLLink`、`Sources/LinkCore`）**：待 Cloud 端方案验证稳定后同步对齐体验与能力，按需打包 iOS TestFlight （电脑端 `OPL Fleet Link` 在 `app/opl-fleet-link` 独立维护）。
 - **P2 非日常维护 — Android（`gaofeng21cn/opl-link-android`）**：Android 非个人主力设备，仅服务少量外部用户需求，**不属于日常维护与同步发版范围**；默认不随日常改动跟进更新，仅在明确要求阶段性跨端对齐时集中同步与发包。
 
@@ -30,6 +30,6 @@
 
 `docs/product.md` 持有产品体验，`PRODUCT.md` 为入口；`DESIGN.md` 持有设计规则；`docs/architecture.md` 持有实现与同步；`docs/delivery-plan.md` 区分源码、模拟器、真实 Host、真机和分发。跨端合同链接原 owner，不复制平行 truth。
 
-原生或 macOS 菜单栏改动运行 `npm test`、`swift test` 与相应未签名构建，改变交互时运行受影响 UI test 并查看实际截图。Host 改动运行 `npm test --prefix host && npm run build --prefix host`；Cloud Web 改动运行 `npm run check --prefix web && npm test --prefix web && npm run build --prefix web` 并部署验证线上入口 `https://remote.medopl.com`。Relay 改动运行 `npm run check --prefix service`、`npm test --prefix service` 与 `npm run build --prefix service`；容器变化验证真实运行入口。临时构建与结果放 `/tmp` 或机器缓存，不写入 Git。
+原生或 macOS 菜单栏改动运行 `npm test`、`swift test` 与相应未签名构建，改变交互时运行受影响 UI test 并查看实际截图。Host 改动运行 `npm test --prefix host && npm run build --prefix host`；Cloud Web 改动运行 `npm run check --prefix web && npm test --prefix web && npm run build --prefix web` 并部署验证线上入口 `https://link.medopl.com`。Relay 改动运行 `npm run check --prefix service`、`npm test --prefix service` 与 `npm run build --prefix service`；容器变化验证真实运行入口。临时构建与结果放 `/tmp` 或机器缓存，不写入 Git。
 
 原生 CI 只做源码测试和模拟器构建，不发布 Apple App。独立 `link-service.yml` 在 main 发布 Relay/coturn 单容器的 immutable 镜像、provenance 与 receipt；Instance 仅消费准确 digest 并负责部署和公网资格验证。服务镜像发布不构成 iOS、TestFlight、App Store 或桌面安装发布授权。对外 commit / PR / Issue 新文本使用英文。

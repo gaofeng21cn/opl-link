@@ -171,12 +171,18 @@ export function createWebServer(config = readConfig(), options: { staticRoot?: s
         return json(res, 200, await revoke(grant));
       }
       case "GET /api/auth/me":
+      case "GET /api/account/summary":
       case "GET /api/hosts":
       case "POST /api/enroll": {
         const session = cookies.read(req, secure);
         if (!session || session.relayOrigin !== config.relayOrigin) throw new HTTPError(401, "session_required");
         if (path === "/api/auth/me") {
           return json(res, 200, { signedIn: true, email: session.email, relayOrigin: session.relayOrigin });
+        }
+        if (path === "/api/account/summary") {
+          const { summary, session: updated } = await gateway.fetchAccountSummary(session);
+          if (updated !== session) cookies.write(res, secure, updated);
+          return json(res, 200, summary);
         }
         const request = path === "/api/enroll" ? enrollment(await readBody(req)) : undefined;
         let active: typeof session;
