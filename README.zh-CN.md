@@ -2,7 +2,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/branding/opl-link-logo-dark.webp" />
     <source media="(prefers-color-scheme: light)" srcset="assets/branding/opl-link-logo.webp" />
-    <img src="assets/branding/opl-link-logo.webp" alt="OPL Link logo" width="120" decoding="async" />
+    <img src="assets/branding/opl-link-logo.webp" alt="OPL Link logo" width="132" decoding="async" />
   </picture>
 </p>
 
