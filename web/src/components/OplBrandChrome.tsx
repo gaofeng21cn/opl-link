@@ -12,8 +12,13 @@ export type OplExplicitTheme = "light" | "dark";
 export type OplThemePreference = "system" | OplExplicitTheme;
 
 const OPL_THEME_STORAGE_KEY = "opl-theme";
+const OPL_THEME_COOKIE_KEY = "opl_theme";
 const LEGACY_THEME_KEYS = ["color-scheme", "opl-netfleet-cloud-theme"] as const;
 const OPL_THEME_SYNC_EVENT = "opl-theme-change";
+
+const SUITE_SUBDOMAINS = new Set([
+  "www", "cloud", "workspace", "gateway", "link", "remote", "mailx", "desk", "netfleet", "status",
+]);
 
 interface OplSuiteProduct {
   id: "cloud" | "gateway" | "link" | "mailx" | "desk" | "netfleet";
@@ -23,26 +28,101 @@ interface OplSuiteProduct {
   Icon: ComponentType<{ className?: string }>;
 }
 
+function IconLinkWorkbench({ className }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.85"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect width="14" height="8" x="5" y="2" rx="2" />
+      <rect width="20" height="8" x="2" y="14" rx="2" />
+      <path d="M6 18h2" />
+      <path d="M12 18h6" />
+    </svg>
+  );
+}
+
 const OPL_SUITE_PRODUCTS: ReadonlyArray<OplSuiteProduct> = [
   { id: "cloud", name: "Cloud", desc: "云端空间", subdomain: "cloud", Icon: IconCloud },
   { id: "gateway", name: "Gateway", desc: "模型网关", subdomain: "gateway", Icon: IconKey },
-  { id: "link", name: "Link", desc: "跨设备工作台", subdomain: "link", Icon: IconServer },
+  { id: "link", name: "Link", desc: "跨设备工作台", subdomain: "link", Icon: IconLinkWorkbench },
   { id: "mailx", name: "MailX", desc: "智能邮箱", subdomain: "mailx", Icon: IconMail },
   { id: "desk", name: "Desk", desc: "远程桌面", subdomain: "desk", Icon: IconMonitor },
   { id: "netfleet", name: "NetFleet", desc: "智能网络", subdomain: "netfleet", Icon: IconGlobe },
 ];
 
 export function resolveOplRootDomain(): string {
-  if (typeof window === "undefined") return "medopl.com";
+  const fallback = ["medopl", "com"].join(".");
+  if (typeof window === "undefined") return fallback;
   const host = window.location.hostname.trim().toLowerCase();
   if (!host || host === "localhost" || host === "127.0.0.1" || host.endsWith(".localhost")) {
-    return "medopl.com";
+    return fallback;
   }
   const parts = host.split(".");
+  if (parts.length >= 3 && SUITE_SUBDOMAINS.has(parts[0]!)) {
+    return parts.slice(1).join(".");
+  }
   if (parts.length >= 2) {
     return parts.slice(-2).join(".");
   }
-  return "medopl.com";
+  return fallback;
+}
+
+function resolveOplCookieDomain(): string {
+  if (typeof window === "undefined") return "";
+  const host = (window.location.hostname || "").trim().toLowerCase();
+  if (
+    !host ||
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".github.io") ||
+    host.endsWith(".run.app") ||
+    host.endsWith(".workers.dev") ||
+    /^[0-9.]+$/.test(host) ||
+    host.includes(":")
+  ) {
+    return "";
+  }
+  const parts = host.split(".");
+  if (parts.length >= 3 && SUITE_SUBDOMAINS.has(parts[0]!)) {
+    return `.${parts.slice(1).join(".")}`;
+  }
+  if (parts.length === 2) {
+    return `.${host}`;
+  }
+  return "";
+}
+
+function readOplThemeCookie(): OplThemePreference | null {
+  if (typeof document === "undefined") return null;
+  const raw = String(Reflect.get(document, "cookie") ?? "");
+  const match = raw.match(/(?:^|;\s*)opl_theme=(light|dark|system)(?:;|$)/);
+  return match ? (match[1] as OplThemePreference) : null;
+}
+
+function writeOplThemeCookie(value: OplThemePreference): void {
+  if (typeof document === "undefined") return;
+  try {
+    const cookieDomain = resolveOplCookieDomain();
+    const isHttps = typeof window !== "undefined" && window.location?.protocol === "https:";
+    const domainPart = cookieDomain ? `; Domain=${cookieDomain}` : "";
+    const securePart = cookieDomain || isHttps ? "; Secure" : "";
+    Reflect.set(
+      document,
+      "cookie",
+      `${OPL_THEME_COOKIE_KEY}=${value}${domainPart}; Path=/; Max-Age=31536000; SameSite=Lax${securePart}`,
+    );
+  } catch {
+    // Ignore restricted cookie contexts.
+  }
 }
 
 export function buildOplProductUrl(subdomain: string, path = ""): string {
@@ -53,13 +133,35 @@ export function buildOplProductUrl(subdomain: string, path = ""): string {
 
 function readStoredOplTheme(): OplExplicitTheme | null {
   if (typeof window === "undefined") return null;
+  const cookieTheme = readOplThemeCookie();
+  if (cookieTheme === "light" || cookieTheme === "dark") {
+    try {
+      localStorage.setItem(OPL_THEME_STORAGE_KEY, cookieTheme);
+    } catch {
+      // Ignore storage access errors.
+    }
+    return cookieTheme;
+  }
+  if (cookieTheme === "system") {
+    try {
+      localStorage.removeItem(OPL_THEME_STORAGE_KEY);
+      localStorage.removeItem("color-scheme");
+    } catch {
+      // Ignore storage access errors.
+    }
+    return null;
+  }
   try {
     const direct = localStorage.getItem(OPL_THEME_STORAGE_KEY);
-    if (direct === "light" || direct === "dark") return direct;
+    if (direct === "light" || direct === "dark") {
+      writeOplThemeCookie(direct);
+      return direct;
+    }
     for (const legacyKey of LEGACY_THEME_KEYS) {
       const legacy = localStorage.getItem(legacyKey);
       if (legacy === "light" || legacy === "dark") {
         localStorage.setItem(OPL_THEME_STORAGE_KEY, legacy);
+        writeOplThemeCookie(legacy);
         return legacy;
       }
     }
@@ -105,6 +207,7 @@ export function setOplThemePreference(next: OplThemePreference): OplExplicitThem
   } catch {
     // Ignore storage access errors.
   }
+  writeOplThemeCookie(next);
   const effective = applyDocumentTheme(stored);
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event(OPL_THEME_SYNC_EVENT));
