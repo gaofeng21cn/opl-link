@@ -1,23 +1,75 @@
 import SwiftUI
 import LinkCore
 
-/// DSH Go's restrained reading hierarchy, expressed through native iOS controls.
+/// One Person Lab Swiss Precision theme tokens, expressed through native iOS controls.
 enum LinkTheme {
-    static let canvas = adaptive(0xF3F5FA, 0x1C2028)
-    static let surface = adaptive(0xFFFFFF, 0x272C36)
-    static let inset = adaptive(0xE9EDF4, 0x222731)
-    static let userMessage = adaptive(0xE5EBF6, 0x2C3548)
-    static let accent = adaptive(0x4C65AD, 0xA2BAF2)
-    static let onAccent = adaptive(0xFFFFFF, 0x17233B)
-    static let attention = adaptive(0x946013, 0xE7B768)
-    static let attentionSurface = adaptive(0xFAF0DD, 0x393226)
-    static let ink = Color(uiColor: .label)
-    static let muted = adaptive(0x5E6572, 0xB5BDCA)
+    static let canvas = adaptive(0xF6F7F9, 0x0C0D10)
+    static let sidebar = adaptive(0xF8F8F8, 0x101218)
+    static let surface = adaptive(0xFFFFFF, 0x161921)
+    static let inset = adaptive(0xF0F0F0, 0x1C202B)
+    static let border = adaptive(0xE5E5E5, 0x262B36)
+    static let userMessage = adaptive(0xEAF5FC, 0x142233)
+    static let accent = adaptive(0x0369A1, 0x38BDF8)
+    static let accentFill = adaptive(0x0369A1, 0x0284C7)
+    static let onAccent = adaptive(0xFFFFFF, 0xFFFFFF)
+    static let attention = adaptive(0xB45309, 0xFBBF24)
+    static let attentionSurface = adaptive(0xFFFBEB, 0x2B2212)
+    static let danger = adaptive(0xB91C1C, 0xF87171)
+    static let dangerSurface = adaptive(0xFEF2F2, 0x2D171A)
+    static let verified = adaptive(0x15803D, 0x4ADE80)
+    static let ink = adaptive(0x171717, 0xF3F4F6)
+    static let muted = adaptive(0x575757, 0xB4BAC8)
+    static let secondaryMuted = adaptive(0x737373, 0x8B93A6)
     private static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
         Color(UIColor { traits in
             let value = traits.userInterfaceStyle == .dark ? dark : light
             return UIColor(red: CGFloat((value >> 16) & 255) / 255, green: CGFloat((value >> 8) & 255) / 255, blue: CGFloat(value & 255) / 255, alpha: 1)
         })
+    }
+}
+
+/// Twin concentric geometric rings representing One Person Lab / Link.
+struct OplBrandMark: View {
+    var size: CGFloat = 24
+    var color: Color = LinkTheme.accent
+    var body: some View {
+        ZStack {
+            Circle()
+                .strokeBorder(color.opacity(0.28), lineWidth: max(1.5, size * 0.08))
+                .frame(width: size, height: size)
+            Circle()
+                .strokeBorder(color, lineWidth: max(1.8, size * 0.11))
+                .frame(width: size * 0.62, height: size * 0.62)
+                .offset(x: -size * 0.06, y: -size * 0.04)
+            Circle()
+                .fill(color)
+                .frame(width: max(3, size * 0.18), height: max(3, size * 0.18))
+                .offset(x: size * 0.16, y: size * 0.16)
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+struct OplBrandLockup: View {
+    var compact: Bool = false
+    var body: some View {
+        HStack(spacing: 8) {
+            OplBrandMark(size: compact ? 20 : 24)
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(compact ? "OPL" : "One Person Lab")
+                    .font(.system(size: compact ? 14 : 15, weight: .semibold))
+                    .foregroundStyle(LinkTheme.ink)
+                Text("/")
+                    .font(.system(size: compact ? 13 : 14, weight: .regular))
+                    .foregroundStyle(LinkTheme.secondaryMuted)
+                Text("Link")
+                    .font(.system(size: compact ? 14 : 15, weight: .semibold))
+                    .foregroundStyle(LinkTheme.accent)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("One Person Lab Link")
     }
 }
 

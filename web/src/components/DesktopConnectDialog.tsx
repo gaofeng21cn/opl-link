@@ -107,7 +107,7 @@ export function DesktopConnectDialog({
 
       <div className="dialog-body scroller">
         {loading ? (
-          <p className="dialog-summary">正在通过 Noise 加密隧道读取远程桌面配置…</p>
+          <p className="dialog-summary">正在安全读取远程桌面连接信息…</p>
         ) : error ? (
           <>
             <div className="error-banner" role="alert">{error}</div>
@@ -188,7 +188,7 @@ export function DesktopConnectDialog({
 
               {info.configString && (
                 <div className="desktop-kv-row">
-                  <span className="desktop-kv-label">Ferry / RustDesk 配置串</span>
+                  <span className="desktop-kv-label">OPL Desk / RustDesk 服务器配置串</span>
                   <div className="desktop-kv-main">
                     <code className="desktop-mono desktop-mono-clamp" title={info.configString}>
                       {info.configString}
@@ -222,17 +222,17 @@ export function DesktopConnectDialog({
               </a>
             </div>
             <p className="desktop-note">
-              Apple 设备也可在 Ferry 中配置自建服务器并使用 OPL Cloud 登录，实现免手输配对直连。
+              支持在其他设备上导入该配置，并使用 OPL Cloud 登录实现快速直连。
             </p>
           </>
         ) : (
           <>
             <p className="dialog-summary">
               {!hostConnected
-                ? `${hostLabel || "当前电脑"} 尚未建立实时 Noise 连接，暂无法读取本机 RustDesk 凭证。`
+                ? `${hostLabel || "当前设备"} 尚未建立实时连接，暂无法读取远程桌面访问凭证。`
                 : !desktopSupported
-                  ? "当前电脑尚未启用或升级桌面桥接能力（desktopBridge），暂时无法自动读取 RustDesk ID。"
-                  : info?.reason || "当前电脑尚未配置或安装 RustDesk，可先通过 OPL Desk 网页端继续远程桌面。"}
+                  ? "当前设备未启用桌面画面桥接能力，暂时无法读取远程桌面 ID。"
+                  : info?.reason || "当前设备尚未配置 RustDesk，可先通过 OPL Desk 网页端连接。"}
             </p>
             <div className="desktop-cta-row">
               {desktopSupported && hostConnected && (

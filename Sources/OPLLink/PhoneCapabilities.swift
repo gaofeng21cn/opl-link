@@ -215,7 +215,7 @@ final class PhoneCapabilityBroker: NSObject, CLLocationManagerDelegate {
     }
 
     private func health() async throws -> String {
-        guard HKHealthStore.isHealthDataAvailable() else { throw PhoneCapabilityError.unavailable("当前设备不支持 HealthKit。") }
+        guard HKHealthStore.isHealthDataAvailable() else { throw PhoneCapabilityError.unavailable("当前设备不支持健康摘要读取。") }
         let store = HKHealthStore()
         let identifiers: [(HKQuantityTypeIdentifier, String, HKUnit, HKStatisticsOptions)] = [
             (.stepCount, "steps", .count(), .cumulativeSum),
@@ -250,7 +250,7 @@ final class PhoneCapabilityBroker: NSObject, CLLocationManagerDelegate {
 
     private func alarm(_ action: PhoneCapabilityAction) async throws -> String {
         #if canImport(AlarmKit)
-        guard #available(iOS 26.0, *) else { throw PhoneCapabilityError.unavailable("一次性闹钟需要 iOS 26 或更高版本。") }
+        guard #available(iOS 26.0, *) else { throw PhoneCapabilityError.unavailable("当前系统版本暂不支持一次性闹钟（需 iOS 26 及以上）。") }
         guard case .create(let title, let date) = action else { throw PhoneCapabilityError.invalidInput("闹钟需要标题和时间。") }
         let manager = AlarmManager.shared
         guard try await manager.requestAuthorization() == .authorized else { throw PhoneCapabilityError.permissionDenied("闹钟权限未开启。") }
@@ -263,7 +263,7 @@ final class PhoneCapabilityBroker: NSObject, CLLocationManagerDelegate {
         _ = try await manager.schedule(id: id, configuration: configuration)
         return try json(module: "alarms", value: ["created": true, "id": id.uuidString, "title": title, "date": ISO8601DateFormatter().string(from: date), "owner": "OPL Link"])
         #else
-        throw PhoneCapabilityError.unavailable("当前 SDK 未提供 AlarmKit。")
+        throw PhoneCapabilityError.unavailable("当前系统版本暂不支持一次性闹钟。")
         #endif
     }
 

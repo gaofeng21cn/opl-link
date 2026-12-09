@@ -4,6 +4,7 @@ import MarkdownUI
 /// GFM reading uses a native renderer; wide tables and code scroll independently.
 struct MarkdownText: View {
     let text: String
+    @ScaledMetric(relativeTo: .body) private var bodySize: CGFloat = 17
     var body: some View {
         Markdown(text)
             .markdownBlockStyle(\.codeBlock) { configuration in
@@ -26,7 +27,7 @@ struct MarkdownText: View {
             .markdownBlockStyle(\.table) { configuration in
                 ScrollView(.horizontal) { configuration.label.fixedSize(horizontal: true, vertical: false) }
             }
-            .markdownTextStyle(\.text) { FontSize(17); ForegroundColor(LinkTheme.ink) }
+            .markdownTextStyle(\.text) { FontSize(bodySize); ForegroundColor(LinkTheme.ink) }
             .markdownTextStyle(\.link) { ForegroundColor(LinkTheme.accent) }
             .markdownTheme(.gitHub)
             .textSelection(.enabled)

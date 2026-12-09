@@ -207,12 +207,20 @@ export function createWebServer(config = readConfig(), options: { staticRoot?: s
           throw new HTTPError(502, "invalid_relay_directory");
         }
         const items = data.items.map(value => {
-          const { deviceId, name, identityKey, lastSeenAt, online } = fields(value);
+          const { deviceId, name, platform, identityKey, lastSeenAt, online } = fields(value);
           if (!validId(deviceId) || typeof name !== "string" || typeof online !== "boolean" ||
-              !keyBytes(identityKey) || (lastSeenAt != null && !Number.isSafeInteger(lastSeenAt))) {
+              !keyBytes(identityKey) || (lastSeenAt != null && !Number.isSafeInteger(lastSeenAt)) ||
+              (platform !== undefined && platform !== null && typeof platform !== "string")) {
             throw new HTTPError(502, "invalid_relay_host");
           }
-          return { deviceId, name, identityKey, lastSeenAt: lastSeenAt ?? null, online };
+          return {
+            deviceId,
+            name,
+            ...(typeof platform === "string" && platform.trim() ? { platform: platform.trim() } : {}),
+            identityKey,
+            lastSeenAt: lastSeenAt ?? null,
+            online,
+          };
         });
         return json(res, 200, { accountScope: data.accountScope, relayOrigin: config.relayOrigin, items });
       }

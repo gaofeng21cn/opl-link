@@ -473,8 +473,8 @@ export function createRelayService(config: RelayConfig) {
       const offlineSince = Date.now() - 24 * 60 * 60_000;
       const items = hub?.store.list().filter(({ descriptor, lastSeenAt }) => descriptor.role === 'host' && Object.hasOwn(hub.accountAccess.hosts, descriptor.deviceId)
         && (lastSeenAt >= offlineSince || hub.gateway.peers.has(descriptor.deviceId))).map(host => {
-        const { deviceId, name, identityKey, lastSeenAt, online } = describe(hub, host);
-        return { deviceId, name, identityKey, lastSeenAt, online };
+        const { deviceId, name, platform, identityKey, lastSeenAt, online } = describe(hub, host);
+        return { deviceId, name, platform, identityKey, lastSeenAt, online };
       }) ?? [];
       reply(200, { accountScope, items }); return;
     }

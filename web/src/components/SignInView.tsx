@@ -1,20 +1,20 @@
 import { useEffect, useState } from "react";
 import type { BrowserSession } from "../protocol/index.ts";
 import { IconBrandMark, IconShieldLock } from "./Icons.tsx";
+import { OplAppSwitcher, OplBrandLockup, OplThemeToggle } from "./OplBrandChrome.tsx";
 
 interface SignInViewProps {
   session: BrowserSession;
-  onSignedIn?: (info: { email: string; relayOrigin: string }) => void;
 }
 
 export function formatOidcAuthError(code: string | null | undefined): string | null {
   const normalized = (code ?? "").trim();
   if (!normalized) return null;
   if (normalized === "link_relay_not_entitled") {
-    return "当前账号未开通 OPL Link 云端中转权限，网页端无法连接；直连 / P2P 请使用 OPL Link 客户端，或联系管理员开通中转权限。";
+    return "当前 OPL Cloud 账号未开通网页端安全中转权限；请改用直连客户端，或在 OPL Cloud 开通中转服务。";
   }
   if (normalized === "link_service_not_entitled" || normalized === "service_not_entitled") {
-    return "当前 OPL Cloud 账号未启用 OPL Link 远程服务权限。";
+    return "当前 OPL Cloud 账号未启用 OPL Link 跨设备连接服务。";
   }
   if (normalized === "oidc_denied") {
     return "已取消 OPL Cloud 登录授权。";
@@ -59,43 +59,56 @@ export function SignInView({ session }: SignInViewProps) {
   };
 
   return (
-    <main className="auth-shell">
-      <section className="auth-card" aria-labelledby="auth-heading">
-        <div className="auth-brand">
-          <IconBrandMark className="auth-logo-svg" />
-          <div>
-            <h1 id="auth-heading" className="auth-title">OPL Link 远程工作台</h1>
-            <p className="auth-subtitle">使用 OPL Cloud 通行密钥（Passkey）免密登录，连接你的在线电脑</p>
+    <div className="auth-page">
+      <header className="public-nav-wrap">
+        <nav aria-label="One Person Lab 导航" className="public-nav">
+          <div className="opl-brand-anchor">
+            <OplAppSwitcher current="remote" />
+            <OplBrandLockup product="Link" />
           </div>
-        </div>
+          <div className="public-nav-actions">
+            <OplThemeToggle />
+          </div>
+        </nav>
+      </header>
+      <main className="auth-shell">
+        <section className="auth-card" aria-labelledby="auth-heading">
+          <div className="auth-brand">
+            <IconBrandMark className="auth-logo-svg" />
+            <div>
+              <h1 id="auth-heading" className="auth-title">One Person Lab / Link</h1>
+              <p className="auth-subtitle">使用你的 OPL Cloud 账号登录（支持邮箱密码与通行密钥），跨设备继续你在 Mac、Linux、Windows、云端与 Android 平板上的工作</p>
+            </div>
+          </div>
 
-        <div className="auth-form">
-          {error && <p className="field-error" role="alert">{error}</p>}
+          <div className="auth-form">
+            {error && <p className="field-error" role="alert">{error}</p>}
 
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={redirecting}
-            onClick={handleOidcSignIn}
-          >
-            {redirecting ? "正在跳转 OPL Cloud…" : "使用 OPL Cloud 登录"}
-          </button>
-        </div>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={redirecting}
+              onClick={handleOidcSignIn}
+            >
+              {redirecting ? "正在跳转 OPL Cloud…" : "使用 OPL Cloud 登录"}
+            </button>
+          </div>
 
-        <div className="privacy-note">
-          <IconShieldLock className="privacy-note-icon" />
-          <span>
-            浏览器端直接运行 <strong>Noise IK 端到端加密</strong>。统一认证复用 OPL Cloud 通行密钥与 30 天单点登录；云端中继与 Web 网关仅透传加密分片，关闭标签页或退出时自动吊销本次临时设备授权。
-          </span>
-        </div>
+          <div className="privacy-note">
+            <IconShieldLock className="privacy-note-icon" />
+            <span>
+              会话内容与工程文件始终保留在你的设备上，通信全程端到端加密。云端仅透传加密密文，关闭标签页或退出登录时自动撤销本次浏览器授权。
+            </span>
+          </div>
 
-        <div className="auth-footer">
-          <a href="https://cloud.medopl.com" target="_blank" rel="noopener noreferrer">
-            前往 OPL Cloud 控制台
-          </a>
-          <span>会话关闭自动吊销临时设备</span>
-        </div>
-      </section>
-    </main>
+          <div className="auth-footer">
+            <a href="https://cloud.medopl.com" target="_blank" rel="noopener noreferrer">
+              前往 OPL Cloud 控制台
+            </a>
+            <span>支持 Mac / Linux / Windows / 平板</span>
+          </div>
+        </section>
+      </main>
+    </div>
   );
 }

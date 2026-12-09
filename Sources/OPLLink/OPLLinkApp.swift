@@ -49,7 +49,9 @@ struct OPLLinkApp: App {
                     }
                 }
                 .onOpenURL { url in
-                    if url.scheme == "opllink", url.host == "pair" { Task { await model.pair(url.absoluteString) } }
+                    if url.scheme?.lowercased() == "opllink", url.host == "pair" || url.host == "push-bind" {
+                        Task { await model.pair(url.absoluteString) }
+                    }
                 }
                 .onChange(of: scenePhase) { old, new in
                     if new == .background { model.suspend() }

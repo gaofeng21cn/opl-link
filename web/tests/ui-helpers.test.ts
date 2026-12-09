@@ -80,7 +80,7 @@ test("groupThreads puts real projects above temporary conversations and disambig
   assert.equal(groups[1].label, "proj");
   assert.equal(groups[1].subtitle, "/Users/me/work/proj");
   assert.equal(groups[2].key, "scratch:dsh");
-  assert.equal(groups[2].label, "临时对话 · DeepSeek Harness");
+  assert.equal(groups[2].label, "临时对话 · 协作工作台");
   assert.equal(groups[2].isProjectless, true);
   assert.equal(groups[2].items.length, 1);
   assert.equal(groups[3].key, "scratch:codex");
@@ -194,26 +194,26 @@ test("normalizeModels, full Agent display names, filter dropdown counts and deco
   assert.equal(supportsHarnessModels(harnesses[1]), false);
   assert.equal(supportsHarnessModels(harnesses[2]), false);
 
-  assert.equal(describeHarnessModelBehavior(harnesses[1]), "走本机 agy CLI（独立 API Key / 凭据），沿用 CLI 默认模型");
-  assert.equal(describeHarnessModelBehavior(harnesses[2]), "沿用本机 Antigravity 默认模型");
-  assert.equal(describeHarnessModelBehavior(harnesses[3]), "沿用本机 Claude Code 默认模型");
-  assert.equal(describeHarnessModelBehavior(harnesses[4]), "沿用本机 DeepSeek Harness 默认配置");
+  assert.equal(describeHarnessModelBehavior(harnesses[1]), "沿用当前设备的 Antigravity 默认模型");
+  assert.equal(describeHarnessModelBehavior(harnesses[2]), "沿用当前设备的 Antigravity 默认模型");
+  assert.equal(describeHarnessModelBehavior(harnesses[3]), "沿用当前设备的 Claude Code 默认模型");
+  assert.equal(describeHarnessModelBehavior(harnesses[4]), "沿用当前设备的协作工作台默认配置");
 
   assert.equal(formatHarnessExecutionName(harnesses[0]), "Codex");
   assert.equal(formatHarnessExecutionName(harnesses[1]), "Antigravity CLI");
   assert.equal(formatHarnessExecutionName(harnesses[2]), "Antigravity 桌面版");
   assert.equal(formatHarnessShortName(harnesses[1]), "Antigravity");
   assert.equal(formatHarnessDisplayName(harnesses[3]), "Claude Code");
-  assert.equal(formatHarnessDisplayName(harnesses[4]), "DeepSeek Harness");
-  assert.equal(formatHostDirectoryError(new Error("relay_request_failed")), "中继目录同步暂时失败，正在自动重试");
-  assert.equal(formatHostDirectoryError(new Error("upstream_unavailable")), "中继服务暂时不可达，正在自动重试");
-  assert.equal(formatHostDirectoryError(new Error("custom_err")), "custom_err");
+  assert.equal(formatHarnessDisplayName(harnesses[4]), "协作工作台");
+  assert.equal(formatHostDirectoryError(new Error("relay_request_failed")), "云端目录同步暂时失败，正在自动重试");
+  assert.equal(formatHostDirectoryError(new Error("upstream_unavailable")), "云端连接服务暂时不可达，正在自动重试");
+  assert.equal(formatHostDirectoryError(new Error("custom_err")), "读取设备目录失败");
 
   // Without threads argument, returns all registered groups with full names
   const rawOptions = harnessFilterOptions(harnesses);
   assert.deepEqual(rawOptions.map(option => option.id), ["codex", "antigravity", "claude", "dsh", "kimi"]);
   assert.equal(rawOptions.find(option => option.id === "antigravity")?.label, "Antigravity");
-  assert.equal(rawOptions.find(option => option.id === "dsh")?.label, "DeepSeek Harness");
+  assert.equal(rawOptions.find(option => option.id === "dsh")?.label, "协作工作台");
   assert.equal(rawOptions.find(option => option.id === "claude")?.label, "Claude Code");
 
   // With threads argument, computes threadCount/runningCount and hides offline zero-thread options (kimi) while keeping offline dsh if it has history
@@ -333,7 +333,7 @@ test("threadSourceBadge, canRenameThread and disambiguateHostLabel use full Agen
   assert.equal(threadSourceBadge({ harnessId: "antigravity-cli" }, "all"), "Antigravity CLI");
   assert.equal(threadSourceBadge({ harnessId: "codex" }, "all"), "Codex");
   assert.equal(threadSourceBadge({ harnessId: "claude" }, "all"), "Claude Code");
-  assert.equal(threadSourceBadge({ harnessId: "dsh" }, "all"), "DeepSeek Harness");
+  assert.equal(threadSourceBadge({ harnessId: "dsh" }, "all"), "协作工作台");
   assert.equal(threadSourceBadge({ harnessId: "claude" }, "claude"), "");
   assert.equal(threadSourceBadge({ harnessId: "codex" }, "codex"), "");
 
@@ -657,4 +657,39 @@ test("setCachedSnapshot and getCachedSnapshot enforce LRU cap while keeping pinn
   assert.equal(snapshots.has("t2"), true);
   assert.equal(snapshots.has("t3"), false);
   assert.equal(snapshots.has("t4"), true);
+});
+
+test("resolveHostPlatform and formatLinkError map platform descriptors and user-facing errors consistently", async () => {
+  const { resolveHostPlatform, formatLinkError } = await import("../src/ui-helpers.ts");
+  assert.deepEqual(resolveHostPlatform("darwin", "Studio Mac"), {
+    kind: "darwin",
+    label: "Mac",
+    supportsDesktopBridge: true,
+  });
+  assert.deepEqual(resolveHostPlatform("android", "MatePad Pro"), {
+    kind: "android",
+    label: "Android 平板",
+    supportsDesktopBridge: false,
+  });
+  assert.deepEqual(resolveHostPlatform("cloud", "Runner"), {
+    kind: "cloud",
+    label: "云端工作空间",
+    supportsDesktopBridge: false,
+  });
+  assert.deepEqual(resolveHostPlatform(undefined, "Unknown box"), {
+    kind: "device",
+    label: "设备",
+    supportsDesktopBridge: false,
+  });
+
+  assert.equal(
+    formatLinkError({ code: "host_offline", message: "Host is offline" }),
+    "目标设备当前离线，上线后将自动恢复连接",
+  );
+  assert.equal(
+    formatLinkError(new Error("relay_data_enabled required")),
+    "当前 OPL Cloud 账号未开通云端安全中转服务，请改用直连或在 OPL Cloud 开通服务",
+  );
+  assert.equal(formatLinkError(new Error("raw internal trace"), "后备文案"), "后备文案");
+  assert.equal(formatLinkError(new Error("工作区暂时只读，无法保存"), "后备文案"), "工作区暂时只读，无法保存");
 });

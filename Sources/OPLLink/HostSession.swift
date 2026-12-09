@@ -85,9 +85,14 @@ final class HostSession {
     private var inFlightMutations: [UUID: String] = [:]
     private let phoneCapabilities = PhoneCapabilityBroker()
     private let connectionLog = Logger(subsystem: "com.onepersonlab.link", category: "Connection")
+    var hostPlatformInfo: HostPlatformInfo {
+        if let connection { return connection.resolvedPlatform }
+        if demo { return HostPlatformInfo.resolve(platform: "darwin", fallbackName: "MacBook Pro") }
+        return HostPlatformInfo.resolve(platform: nil, fallbackName: deviceName)
+    }
     var deviceName: String { connection?.displayName ?? (demo ? "演示 MacBook Pro" : "尚未连接") }
     var connectionStatus: String {
-        if demo { return "示例数据，未连接电脑" }
+        if demo { return "示例数据，未连接设备" }
         if online { return "已连接 · \(transportPathLabel)" }
         if connecting { return "正在连接…" }
         if reconnecting { return "正在重新连接…" }
@@ -96,10 +101,10 @@ final class HostSession {
     var transportPathLabel: String {
         switch transportEvidence?.selectedTransport {
         case "lan": return "局域网直连"
-        case "p2p": return "互联网直连"
-        case "turn": return "TURN 中继"
-        case "relay": return "兼容中转"
-        default: return "正在确认连接方式"
+        case "p2p": return "点对点直连"
+        case "turn": return "云端安全中转"
+        case "relay": return "云端安全中转"
+        default: return "正在建立安全通道"
         }
     }
     var online: Bool { demo || projection.isSynchronized }

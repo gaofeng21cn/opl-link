@@ -16,7 +16,7 @@ struct WorkspaceSheet: View {
         NavigationStack {
             List {
                 if !path.isEmpty { Button { path = path.split(separator: "/").dropLast().joined(separator: "/") } label: { Label("上一级", systemImage: "arrow.up") } }
-                if let error { Text(error).foregroundStyle(.red).font(.subheadline) }
+                if let error { Text(error).foregroundStyle(LinkTheme.danger).font(.subheadline) }
                 if loading { ProgressView("正在读取文件…") }
                 ForEach(entries) { entry in
                     Button {
@@ -36,7 +36,7 @@ struct WorkspaceSheet: View {
                         }
                     }.disabled(entry.kind == "symlink" || loading || !model.online)
                 }
-                if !loading, entries.isEmpty, error == nil { ContentUnavailableView(model.demo ? "演示模式" : "文件夹为空", systemImage: "folder", description: Text(model.demo ? "连接电脑后可浏览项目文件。" : "当前目录中没有可显示的文件。")) }
+                if !loading, entries.isEmpty, error == nil { ContentUnavailableView(model.demo ? "演示模式" : "文件夹为空", systemImage: "folder", description: Text(model.demo ? "连接设备后可浏览项目文件。" : "当前目录中没有可显示的文件。")) }
             }
             .navigationTitle(path.isEmpty ? "文件" : URL(fileURLWithPath: path).lastPathComponent).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }

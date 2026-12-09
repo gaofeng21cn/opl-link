@@ -50,7 +50,7 @@ final class OPLLinkUITests: XCTestCase {
         let filter = app.buttons["computerFilter"]
         XCTAssertTrue(filter.waitForExistence(timeout: 10))
         filter.tap()
-        app.buttons["账号和电脑"].tap()
+        app.buttons["账号与设备"].tap()
 
         let firstHost = app.buttons["manageGatewayHost-\(firstHostID)"]
         let secondHost = app.buttons["manageGatewayHost-\(secondHostID)"]
@@ -61,7 +61,7 @@ final class OPLLinkUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Gaofeng-Mini · 00000001")).firstMatch.exists)
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Gaofeng-Mini · 00000002")).firstMatch.exists)
         XCTAssertTrue(app.staticTexts["连接失败"].exists)
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "电脑尚未在线")).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "目标设备当前离线")).firstMatch.exists)
         capture(app, "duplicate-computers-with-identity-suffixes")
 
         firstHost.tap()
@@ -79,7 +79,7 @@ final class OPLLinkUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.buttons["confirmComputer"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["hostFingerprint"].exists)
-        XCTAssertTrue(app.staticTexts["确认这台电脑"].exists)
+        XCTAssertTrue(app.staticTexts["确认这台设备"].exists)
         capture(app, "scanned-computer-identity-confirmation")
     }
     func testDemoShowsProjectsAndCanonicalStyleConversation() {
@@ -132,12 +132,12 @@ final class OPLLinkUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["SMALL_CONVERSATION_BODY"].waitForExistence(timeout: 10))
         app.buttons["添加附件与选择模型"].firstMatch.tap()
         app.buttons["模型"].firstMatch.tap()
-        let defaultModel = app.buttons["沿用电脑默认（Astra）"].firstMatch
+        let defaultModel = app.buttons["沿用设备默认（Astra）"].firstMatch
         XCTAssertTrue(defaultModel.waitForExistence(timeout: 5))
         defaultModel.tap()
         app.buttons["添加附件与选择模型"].firstMatch.tap()
         app.buttons["思考深度"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["沿用电脑默认（极高）"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["沿用设备默认（极高）"].firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["极限"].firstMatch.exists)
         capture(app, "configured-reasoning-on-duo")
     }
@@ -163,7 +163,7 @@ final class OPLLinkUITests: XCTestCase {
         XCTAssertTrue(large.waitForExistence(timeout: 10))
         large.tap()
         XCTAssertTrue(app.staticTexts["LARGE_CONVERSATION_BODY"].waitForExistence(timeout: 30))
-        XCTAssertFalse(app.staticTexts["电脑返回了无法识别的数据，请更新两端后重试。"].exists)
+        XCTAssertFalse(app.staticTexts["设备返回了无法识别的数据，请更新两端后重试。"].exists)
         capture(app, "large-conversation-after-switch")
     }
     func testFirstRunAndNativeApprovalSheet() {
@@ -186,10 +186,12 @@ final class OPLLinkUITests: XCTestCase {
             app.collectionViews.firstMatch.swipeUp(velocity: .slow)
         }
         XCTAssertTrue(title.exists)
-        XCTAssertTrue(app.staticTexts["transportPath"].label.contains("示例数据，未连接电脑"))
+        if !app.staticTexts["transportPath"].exists { title.tap() }
+        XCTAssertTrue(app.staticTexts["transportPath"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["transportPath"].label.contains("示例数据，未连接设备"))
         XCTAssertTrue(app.staticTexts["局域网直连"].exists)
-        reveal(app.staticTexts["TURN 中继"], in: app)
-        XCTAssertTrue(app.staticTexts["TURN 中继"].exists)
+        reveal(app.staticTexts["云端安全中转"], in: app)
+        XCTAssertTrue(app.staticTexts["云端安全中转"].exists)
         capture(app, "connection-diagnostics")
     }
     func testDirectorySeparatesTemporaryChatsAndExposesFiles() {
@@ -211,7 +213,7 @@ final class OPLLinkUITests: XCTestCase {
         XCTAssertTrue(files.waitForExistence(timeout: 5)); XCTAssertTrue(files.isHittable)
         capture(app, "visible-files-toolbar")
         files.tap()
-        XCTAssertTrue(app.staticTexts["连接电脑后可浏览项目文件。"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["连接设备后可浏览项目文件。"].waitForExistence(timeout: 5))
         capture(app, "workspace-files-entry")
     }
     func testDraftSurvivesNativeOrientationChange() {

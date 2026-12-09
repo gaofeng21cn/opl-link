@@ -216,7 +216,7 @@ final class LinkCoreTests: XCTestCase {
             "临时对话 · Claude Code",
             "临时对话 · Codex",
             "临时对话 · Cursor",
-            "临时对话 · DeepSeek Harness",
+            "临时对话 · 协作工作台",
             "临时对话 · Gemini CLI"
         ])
         XCTAssertEqual(groups[0].conversations.count, 2)
@@ -390,7 +390,7 @@ final class LinkCoreTests: XCTestCase {
             ("codex", "codex", "Codex"),
             ("claude", "claude", "Claude Code"),
             ("antigravity-cli", "antigravity", "Antigravity"),
-            ("dsh", "dsh", "DeepSeek Harness"),
+            ("dsh", "dsh", "协作工作台"),
             ("opencode", "acp", "OpenCode"),
             ("cursor", "acp", "Cursor"),
             ("copilot", "acp", "Copilot CLI"),
@@ -404,15 +404,22 @@ final class LinkCoreTests: XCTestCase {
         XCTAssertEqual(HarnessInfo.canonicalExecutionName(id: "antigravity-cli", kind: "antigravity"), "Antigravity CLI")
         XCTAssertEqual(HarnessInfo.canonicalExecutionName(id: "antigravity-desktop", kind: "antigravity"), "Antigravity 桌面版")
         let agyCLI = HarnessInfo(id: "antigravity-cli", kind: "antigravity", name: "Antigravity CLI", mode: "readwrite", online: true, capabilities: ["startTurn"])
-        XCTAssertEqual(agyCLI.modelBehaviorDescription, "走本机 agy CLI（独立 API Key / 凭据），沿用 CLI 默认模型")
+        XCTAssertEqual(agyCLI.modelBehaviorDescription, "沿用当前设备的 Antigravity 默认模型")
         XCTAssertEqual(
             HarnessInfo.formatHostDirectoryError(LinkError.server(502, "relay_request_failed", "relay_request_failed")),
-            "中继目录同步暂时失败，正在自动重试"
+            "云端目录同步暂时失败，正在自动重试"
         )
         XCTAssertEqual(
             HarnessInfo.formatHostDirectoryError(LinkError.server(503, "upstream_unavailable", "upstream_unavailable")),
-            "中继服务暂时不可达，正在自动重试"
+            "云端连接服务暂时不可达，正在自动重试"
         )
+        let mac = HostPlatformInfo.resolve(platform: "darwin", fallbackName: "Studio Mac")
+        XCTAssertEqual(mac.kind, .darwin)
+        XCTAssertEqual(mac.label, "Mac")
+        XCTAssertEqual(mac.symbolName, "laptopcomputer")
+        XCTAssertEqual(HostPlatformInfo.resolve(platform: "android", fallbackName: "Pad").label, "Android 平板")
+        XCTAssertEqual(HostPlatformInfo.resolve(platform: "cloud", fallbackName: "Workspace").label, "云端工作空间")
+        XCTAssertEqual(HostPlatformInfo.resolve(platform: nil, fallbackName: "Box").label, "设备")
         let now = Date(timeIntervalSince1970: 10_000)
         XCTAssertEqual(Conversation.relativeTimeLabel(for: Date(timeIntervalSince1970: 9_955), now: now), "刚刚")
         XCTAssertEqual(Conversation.relativeTimeLabel(for: Date(timeIntervalSince1970: 9_700), now: now), "5 分钟前")

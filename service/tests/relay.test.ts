@@ -220,7 +220,7 @@ test('Gateway account discovery and enrollment authorize one compatible host and
   const discovered = await directory();
   assert.deepEqual(discovered.data.accountScope, host.credentials!.accountScope);
   assert.equal(discovered.data.items.length, 1);
-  assert.deepEqual(discovered.data.items[0], { deviceId: host.deviceId, name: host.name, identityKey: host.identityKey, online: true, lastSeenAt: discovered.data.items[0].lastSeenAt });
+  assert.deepEqual(discovered.data.items[0], { deviceId: host.deviceId, name: host.name, platform: host.platform, identityKey: host.identityKey, online: true, lastSeenAt: discovered.data.items[0].lastSeenAt });
   assert.ok(discovered.data.items[0].lastSeenAt > 0);
   assert.equal((await api(base, '/api/v1/link/account/hosts', { token: accountA, scope: anotherAccount.credentials!.accountScope })).status, 403);
   assert.equal((await accountEnroll(anotherAccount, phone)).status, 404);

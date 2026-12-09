@@ -30,12 +30,15 @@ public protocol GatewaySessionStore: Sendable {
 public struct GatewayHost: Identifiable, Equatable, Sendable {
     public var id: String { peer.hostDeviceID }
     public let name: String
+    public let platform: String?
     public let online: Bool
     public let lastSeenAt: Double?
     public let peer: RemotePeer
     public var displayName: String { Connection.displayName(for: name) }
-    public init(name: String, online: Bool, lastSeenAt: Double?, peer: RemotePeer) {
+    public var resolvedPlatform: HostPlatformInfo { HostPlatformInfo.resolve(platform: platform, fallbackName: displayName) }
+    public init(name: String, platform: String? = nil, online: Bool, lastSeenAt: Double?, peer: RemotePeer) {
         self.name = name
+        self.platform = platform
         self.online = online
         self.lastSeenAt = lastSeenAt
         self.peer = peer
@@ -83,7 +86,7 @@ public actor GatewayAccountClient {
     }
 
     public func login(email: String, password: String) async throws -> GatewayLoginResult {
-        guard !signingOut, current == nil else { throw Self.signInFailure("请先退出当前 OPL 账号。") }
+        guard !signingOut, current == nil else { throw Self.signInFailure("请先退出当前 OPL Cloud 账号。") }
         let attempt = UUID()
         generation = attempt
         pendingVerification = nil
@@ -100,7 +103,7 @@ public actor GatewayAccountClient {
     }
 
     public func verify(code: String) async throws -> GatewayAccountProfile {
-        guard !signingOut, let pendingVerification else { throw Self.signInFailure("请重新登录 OPL 账号。") }
+        guard !signingOut, let pendingVerification else { throw Self.signInFailure("请重新登录 OPL Cloud 账号。") }
         let attempt = generation
         let value = try await gatewayRequest("auth/login/2fa", method: "POST", body: .object([
             "temp_token": .string(pendingVerification), "totp_code": .string(code)
@@ -120,7 +123,7 @@ public actor GatewayAccountClient {
                   let key = entry["identityKey"].string, try RemoteWire.unbase64URL(key).count == 32,
                   let online = entry["online"].bool else { throw LinkError.invalidResponse }
             let peer = RemotePeer(origin: origin, accountScope: scope, hostDeviceID: id, hostIdentityKey: key, gatewayEnrollment: true)
-            return GatewayHost(name: name, online: online, lastSeenAt: entry["lastSeenAt"].number, peer: peer)
+            return GatewayHost(name: name, platform: entry["platform"].string, online: online, lastSeenAt: entry["lastSeenAt"].number, peer: peer)
         }
     }
 
@@ -312,7 +315,7 @@ public actor GatewayAccountClient {
         let envelope: JSONValue
         do { envelope = try await request(Self.gateway, path: path, method: method, body: body, token: bearer) }
         catch LinkError.server(let status, _, _) where (400...499).contains(status) && status != 429 {
-            if signingIn { throw Self.signInFailure(path.hasSuffix("2fa") ? "验证码无效，请确认后重试。" : "无法登录 OPL Gateway，请核对账号、密码和登录验证要求。") }
+            if signingIn { throw Self.signInFailure(path.hasSuffix("2fa") ? "验证码无效，请确认后重试。" : "无法登录 OPL Cloud，请核对账号、密码和登录验证要求。") }
             throw Self.sessionExpired
         }
         guard envelope["code"].number == 0, let body = envelope["data"].object else { throw LinkError.invalidResponse }
@@ -343,7 +346,7 @@ public actor GatewayAccountClient {
             let value = try? RemoteWire.decode(data, maximum: 64 * 1024)
             let code = value?["error"]["code"].string ?? value?["error"].string ?? "service_error"
             if code == "HOST_OFFLINE" { throw LinkError.hostOffline }
-            let message = code == "DEVICE_REVOKED" ? "这台手机的授权已在电脑上撤销。" : "连接服务暂时无法完成请求，请稍后再试。"
+            let message = code == "DEVICE_REVOKED" ? "当前手机的连接授权已撤销。" : "连接服务暂时无法完成请求，请稍后再试。"
             throw LinkError.server(http.statusCode, code, message)
         }
         if http.statusCode == 204 && data.isEmpty {
