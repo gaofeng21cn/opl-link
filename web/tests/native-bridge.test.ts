@@ -9,6 +9,7 @@ import {
   getNativePlatform,
   isNativeShell,
   openExternalUrl,
+  shareNativeFile,
   startNativeOidcLogin,
   type NativeBridgeHost,
 } from "../src/native/bridge.ts";
@@ -84,6 +85,7 @@ test("maps BrowserSession fetchImplementation, relayFetchImplementation and WebS
   assert.equal(opts.platform, "android");
   assert.equal(opts.clientVersion, "0.5.0-beta.1");
   assert.equal(opts.deviceName, "Pixel Test");
+  assert.equal(opts.allowWebRTC, true);
   assert.equal(opts.skipPagehideRevocation, true);
 
   const apiRes = await opts.fetchImplementation!("/api/auth/me", { method: "GET" });
@@ -100,6 +102,14 @@ test("maps BrowserSession fetchImplementation, relayFetchImplementation and WebS
 
   await openExternalUrl("https://cloud.medopl.com");
   assert.equal(calls.some(c => c.method === "openExternalUrl"), true);
+
+  assert.equal(await shareNativeFile("report.md", new Uint8Array([35, 32, 79, 80, 76]), "text/markdown"), true);
+  const shareCall = calls.find(c => c.method === "shareFile");
+  assert.deepEqual(shareCall?.params, {
+    filename: "report.md",
+    mimeType: "text/markdown",
+    base64: "IyBPUEw=",
+  });
 
   const ws = opts.socketFactory!("wss://link.medopl.com/ws/v1/connect", ["opl-relay-v1"]);
   const received: unknown[] = [];

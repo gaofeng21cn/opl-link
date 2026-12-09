@@ -3607,7 +3607,7 @@ html[data-theme="dark"] .opl-brand-icon--dark {
   box-shadow: var(--shadow-sm);
 }
 
-/* Native shell safe areas (iOS WKWebView & Android edge-to-edge WebView) */
+/* Native shell safe areas (iOS WKWebView edge-to-edge & Android WindowInsets WebView) */
 html.opl-native-shell,
 html.opl-native-shell body,
 html.opl-native-shell #root {
@@ -3619,21 +3619,28 @@ html.opl-native-shell .app-shell {
   padding-left: env(safe-area-inset-left, 0px);
   padding-right: env(safe-area-inset-right, 0px);
 }
-html.opl-native-shell .stage-header,
-html.opl-native-shell .public-nav-wrap {
-  padding-top: max(env(safe-area-inset-top, 0px), 6px);
+html.opl-native-ios .stage-header {
+  height: calc(var(--header-h) + env(safe-area-inset-top, 0px));
+  padding-top: env(safe-area-inset-top, 0px);
 }
-html.opl-native-shell .sidebar-head {
-  padding-top: max(env(safe-area-inset-top, 0px), 10px);
+html.opl-native-ios .public-nav-wrap {
+  padding-top: env(safe-area-inset-top, 0px);
 }
-html.opl-native-shell .composer-dock,
-html.opl-native-shell .sidebar-footer {
+html.opl-native-ios .sidebar-brand-bar {
+  height: calc(var(--header-h) + env(safe-area-inset-top, 0px));
+  padding-top: env(safe-area-inset-top, 0px);
+}
+html.opl-native-ios .composer-dock,
+html.opl-native-ios .sidebar-footer {
   padding-bottom: max(env(safe-area-inset-bottom, 0px), 10px);
 }
 html.opl-native-shell .auth-shell {
-  min-height: 100dvh;
   padding-bottom: max(env(safe-area-inset-bottom, 0px), 20px);
 }
 html.opl-native-shell .composer-kbd {
   display: none;
+}
+.demo-exit-btn {
+  border: 0;
+  cursor: pointer;
 }

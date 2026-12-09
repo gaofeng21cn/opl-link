@@ -1,4 +1,5 @@
 import { useEffect, useState, type RefObject } from "react";
+import { isNativeShell, shareNativeFile } from "../native/bridge.ts";
 import type { ArtifactSummary, GitSummary, LinkAPI, WorkspaceEntry, WorkspaceFile } from "../protocol/index.ts";
 import { formatByteSize, formatLinkError } from "../ui-helpers.ts";
 import { DiffView } from "./DiffView.tsx";
@@ -155,8 +156,13 @@ export function WorkspaceInspector({
     let url = "";
     try {
       const downloaded = await api.downloadWorkspaceFile(threadId, file.relativePath, harnessId);
+      const mime = imageMimeForName(file.name) || (file.name.endsWith(".md") ? "text/markdown; charset=utf-8" : "application/octet-stream");
+      if (isNativeShell()) {
+        await shareNativeFile(file.name || "download", new Uint8Array(downloaded.bytes), mime);
+        return;
+      }
       const buffer = new Uint8Array(downloaded.bytes).buffer;
-      const blob = new Blob([buffer], { type: "application/octet-stream" });
+      const blob = new Blob([buffer], { type: mime });
       url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;

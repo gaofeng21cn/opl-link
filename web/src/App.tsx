@@ -20,6 +20,7 @@ import {
 } from "./components/OplBrandChrome.tsx";
 import { MarkdownView } from "./components/MarkdownView.tsx";
 import { createNativeSessionOptions, initNativeShell, isNativeShell, registerPush, subscribeNativeEvent } from "./native/bridge.ts";
+import { createDemoLinkAPI, DEMO_ACCOUNT_EMAIL, DEMO_ACCOUNT_HOSTS, DEMO_ACCOUNT_SUMMARY, DEMO_HOSTS } from "./demo/demo-mode.ts";
 import { RemoteCockpit } from "./components/RemoteCockpit.tsx";
 import { RenameThreadDialog } from "./components/RenameThreadDialog.tsx";
 import { SignInView } from "./components/SignInView.tsx";
@@ -284,6 +285,7 @@ export default function App() {
   const mobileMorePopRef = useRef<HTMLDivElement | null>(null);
 
   const [checkingAuth, setCheckingAuth] = useState(true);
+  const [demoMode, setDemoMode] = useState(false);
   const [accountEmail, setAccountEmail] = useState<string | null>(null);
   const [accountSummary, setAccountSummary] = useState<AccountSummary | null>(null);
   const [accountDialogOpen, setAccountDialogOpen] = useState(false);
@@ -469,6 +471,12 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
+    if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("demo") === "1") {
+      setDemoMode(true);
+      setAccountEmail(DEMO_ACCOUNT_EMAIL);
+      setCheckingAuth(false);
+      return () => { active = false; };
+    }
     void session.checkSession()
       .then(res => {
         if (!active) return;
@@ -480,6 +488,13 @@ export default function App() {
   }, [session]);
 
   const refreshHosts = useCallback(async (options?: { manual?: boolean }) => {
+    if (demoMode) {
+      const displayHosts = normalizeDisplayHosts(DEMO_ACCOUNT_HOSTS.items);
+      setHosts(displayHosts);
+      setSelectedHostId(prev => pickPreferredHost(displayHosts, prev));
+      setHostError(null);
+      return;
+    }
     if (hostRefreshInFlightRef.current) return;
     hostRefreshInFlightRef.current = true;
     try {
@@ -520,6 +535,14 @@ export default function App() {
       setConnectionState("idle");
       return;
     }
+    if (demoMode) {
+      setAccountSummary(DEMO_ACCOUNT_SUMMARY);
+      const displayHosts = normalizeDisplayHosts(DEMO_HOSTS);
+      setHosts(displayHosts);
+      setSelectedHostId(prev => pickPreferredHost(displayHosts, prev));
+      setHostError(null);
+      return;
+    }
     let active = true;
     void session.fetchAccountSummary().then(sum => {
       if (active && sum) setAccountSummary(sum);
@@ -553,7 +576,7 @@ export default function App() {
         document.removeEventListener("visibilitychange", onVisibilityChange);
       }
     };
-  }, [accountEmail, refreshHosts, session]);
+  }, [accountEmail, demoMode, refreshHosts, session]);
 
   const captureSidebarAnchor = useCallback((hostId: string, archived: boolean) => {
     const el = threadListRef.current;
@@ -773,7 +796,8 @@ export default function App() {
     setHostError(null);
     void (async () => {
       try {
-        const client = await session.connectHost(hostId);
+        const hostEntry = hosts.find(h => h.deviceId === hostId) ?? DEMO_HOSTS[0];
+        const client = demoMode ? createDemoLinkAPI(hostEntry) : await session.connectHost(hostId);
         if (cancelled) return;
         setApi(client);
         const boot = await client.bootstrap();
@@ -910,7 +934,7 @@ export default function App() {
       if (tailTimer) clearTimeout(tailTimer);
       if (dirTimer) clearTimeout(dirTimer);
     };
-  }, [accountEmail, selectedHostId, activeHostOnline, activeHostName, session, ensureHostCache, bumpCacheVersion, refreshActiveTail, refreshDirectoryAndRequests, reconnectNonce]);
+  }, [accountEmail, demoMode, selectedHostId, activeHostOnline, activeHostName, session, ensureHostCache, bumpCacheVersion, refreshActiveTail, refreshDirectoryAndRequests, reconnectNonce]);
 
   const harnesses = bootstrap?.harnesses ?? [];
   const scopeThreads = useMemo(
@@ -937,6 +961,10 @@ export default function App() {
     let active = true;
     const refresh = () => {
       if (!active) return;
+      if (demoMode) {
+        setTransportStats(api ? api.transportStats() : null);
+        return;
+      }
       const next = session.transportStats(selectedHostId ?? undefined);
       const nextDisplay = next.state === "idle" ? null : next;
       setTransportStats(prev => {
@@ -970,7 +998,7 @@ export default function App() {
       active = false;
       unsubscribe();
     };
-  }, [accountEmail, session, selectedHostId, api]);
+  }, [accountEmail, demoMode, session, selectedHostId, api]);
 
   const activeHarness: HarnessDescriptor | null = useMemo(() => {
     if (threadSnapshot) {
@@ -1493,12 +1521,40 @@ export default function App() {
   }, []);
 
   const handleLogout = async () => {
+    if (demoMode) {
+      setDemoMode(false);
+      setAccountEmail(null);
+      return;
+    }
     try {
       await session.logout();
     } finally {
       setAccountEmail(null);
     }
   };
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleBack = () => {
+      if (activeRequest) { setActiveRequest(null); return true; }
+      if (renamingThread) { setRenamingThread(null); return true; }
+      if (pendingConfirmation) { setPendingConfirmation(null); return true; }
+      if (desktopDialogOpen) { handleCloseDesktopDialog(); return true; }
+      if (settingsDialogOpen) { setSettingsDialogOpen(false); return true; }
+      if (accountDialogOpen) { setAccountDialogOpen(false); return true; }
+      if (inspectorOpen) { setInspectorOpen(false); return true; }
+      if (isCompactViewport && sidebarOpen) { setSidebarOpen(false); return true; }
+      return false;
+    };
+    (window as { __OPL_LINK_HANDLE_BACK__?: () => boolean }).__OPL_LINK_HANDLE_BACK__ = handleBack;
+    return () => {
+      delete (window as { __OPL_LINK_HANDLE_BACK__?: () => boolean }).__OPL_LINK_HANDLE_BACK__;
+    };
+  }, [
+    activeRequest, renamingThread, pendingConfirmation, desktopDialogOpen,
+    settingsDialogOpen, accountDialogOpen, inspectorOpen, isCompactViewport,
+    sidebarOpen, handleCloseDesktopDialog,
+  ]);
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
@@ -1832,7 +1888,16 @@ export default function App() {
   }
 
   if (!accountEmail) {
-    return <SignInView session={session} onSignedIn={email => setAccountEmail(email)} />;
+    return (
+      <SignInView
+        session={session}
+        onSignedIn={email => setAccountEmail(email)}
+        onEnterDemo={() => {
+          setDemoMode(true);
+          setAccountEmail(DEMO_ACCOUNT_EMAIL);
+        }}
+      />
+    );
   }
 
   const cockpitComposer = (
@@ -2459,6 +2524,16 @@ export default function App() {
           </div>
 
           <div className="stage-header-right">
+            {demoMode && (
+              <button
+                type="button"
+                className="badge badge-amber demo-exit-btn"
+                title="点击退出演示模式"
+                onClick={() => void handleLogout()}
+              >
+                演示模式 · 退出
+              </button>
+            )}
             <ConnectionStatusPopover
               connectionState={connectionState}
               hasActiveHost={Boolean(activeHost)}
