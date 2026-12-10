@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { extname, resolve, sep } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { bearer, checkedOrigin, fields, GatewayClient, HTTPError, LEGACY_RELAY_ORIGIN } from "./gateway-client.js";
+import { bearer, checkedOrigin, fields, GatewayClient, HTTPError, LEGACY_RELAY_ORIGIN, type DeskHostRecord } from "./gateway-client.js";
 import { securityHeaders } from "./security-headers.js";
 import { SessionCookies, sessionSecret } from "./session-cookie.js";
 
@@ -68,6 +68,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
     listenHost: env.OPL_WEB_LISTEN_HOST ?? "0.0.0.0",
     relayOrigin: checkedOrigin(env.OPL_LINK_RELAY_ORIGIN ?? LEGACY_RELAY_ORIGIN, allowLoopback),
     cloudOrigin: checkedOrigin(env.OPL_CLOUD_ORIGIN ?? "https://cloud.medopl.com", allowLoopback),
+    deskOrigin: env.OPL_LINK_DESK_ORIGIN?.trim() ? checkedOrigin(env.OPL_LINK_DESK_ORIGIN.trim(), allowLoopback) : undefined,
     publicOrigin,
     oidcClientId,
     oidcClientSecret: rawOidcSecret || "test-oidc-client-secret",
@@ -189,6 +190,7 @@ export function createWebServer(config = readConfig(), options: { staticRoot?: s
       case "GET /api/auth/me":
       case "GET /api/account/summary":
       case "GET /api/hosts":
+      case "POST /api/hosts/wake":
       case "POST /api/enroll": {
         const session = cookies.read(req, secure);
         if (!session || session.relayOrigin !== config.relayOrigin) throw new HTTPError(401, "session_required");
@@ -199,6 +201,14 @@ export function createWebServer(config = readConfig(), options: { staticRoot?: s
           const { summary, session: updated } = await gateway.fetchAccountSummary(session);
           if (updated !== session) cookies.write(res, secure, updated);
           return json(res, 200, summary);
+        }
+        if (path === "/api/hosts/wake") {
+          const body = await readBody(req);
+          const hostKey = typeof body.hostKey === "string" ? body.hostKey.trim() : "";
+          if (!hostKey) throw new HTTPError(400, "invalid_host_key");
+          const wakeRes = await gateway.wakeDeskHost(session, hostKey);
+          if (wakeRes.session !== session) cookies.write(res, secure, wakeRes.session);
+          return json(res, 200, wakeRes.result);
         }
         const request = path === "/api/enroll" ? enrollment(await readBody(req)) : undefined;
         let active: typeof session;
@@ -224,11 +234,15 @@ export function createWebServer(config = readConfig(), options: { staticRoot?: s
           return json(res, 200, { deviceId: request.device.deviceId, hostDeviceId, serverUrl, accountScope,
             accessToken, refreshToken, accessTokenExpiresAt, refreshTokenExpiresAt });
         }
-        const data = await gateway.relay("/api/v1/link/account/hosts", "GET", active.grantToken, undefined, active.accountScope);
+        const [data, deskResult] = await Promise.all([
+          gateway.relay("/api/v1/link/account/hosts", "GET", active.grantToken, undefined, active.accountScope),
+          config.deskOrigin ? gateway.fetchDeskDirectory(active) : Promise.resolve(undefined),
+        ]);
+        if (deskResult && deskResult.session !== active) cookies.write(res, secure, deskResult.session);
         if (!keyBytes(data.accountScope) || (active.accountScope && data.accountScope !== active.accountScope) || !Array.isArray(data.items)) {
           throw new HTTPError(502, "invalid_relay_directory");
         }
-        const items = data.items.map(value => {
+        const rawItems = data.items.map(value => {
           const { deviceId, name, platform, identityKey, lastSeenAt, online } = fields(value);
           if (!validId(deviceId) || typeof name !== "string" || typeof online !== "boolean" ||
               !keyBytes(identityKey) || (lastSeenAt != null && !Number.isSafeInteger(lastSeenAt)) ||
@@ -244,7 +258,17 @@ export function createWebServer(config = readConfig(), options: { staticRoot?: s
             online,
           };
         });
-        return json(res, 200, { accountScope: data.accountScope, relayOrigin: config.relayOrigin, items });
+        if (!config.deskOrigin || !deskResult) {
+          return json(res, 200, { accountScope: data.accountScope, relayOrigin: config.relayOrigin, items: rawItems });
+        }
+        const { items, deskHosts } = mergeRelayAndDeskHosts(rawItems, deskResult.hosts);
+        return json(res, 200, {
+          accountScope: data.accountScope,
+          relayOrigin: config.relayOrigin,
+          deskOrigin: config.deskOrigin,
+          items,
+          deskHosts,
+        });
       }
       default: throw new HTTPError(404, "not_found");
     }
@@ -264,6 +288,43 @@ export function createWebServer(config = readConfig(), options: { staticRoot?: s
     });
   });
   return server;
+}
+
+function mergeRelayAndDeskHosts<T extends { deviceId: string; name: string }>(
+  relayItems: T[],
+  deskEntries: DeskHostRecord[],
+): { items: Array<T & { desk?: DeskHostRecord }>; deskHosts: DeskHostRecord[] } {
+  const matchedDeskIndices = new Set<number>();
+  const deskByLinkId = new Map<string, number>();
+  deskEntries.forEach((entry, idx) => {
+    if (entry.linkHostId) deskByLinkId.set(entry.linkHostId, idx);
+  });
+
+  const norm = (value: string | undefined) => (value ?? "").trim().toLowerCase();
+  const findByNameFallback = (hostName: string): number | undefined => {
+    const key = norm(hostName);
+    if (!key) return undefined;
+    const candidates: number[] = [];
+    deskEntries.forEach((entry, idx) => {
+      if (matchedDeskIndices.has(idx)) return;
+      const names = [entry.hostname, entry.fleetNodeId, entry.alias].map(norm).filter(Boolean);
+      if (names.includes(key)) candidates.push(idx);
+    });
+    return candidates.length === 1 ? candidates[0] : undefined;
+  };
+
+  const items = relayItems.map(item => {
+    let deskIdx = deskByLinkId.get(item.deviceId);
+    if (deskIdx === undefined) {
+      deskIdx = findByNameFallback(item.name);
+    }
+    if (deskIdx === undefined) return item;
+    matchedDeskIndices.add(deskIdx);
+    return { ...item, desk: deskEntries[deskIdx] };
+  });
+
+  const deskHosts = deskEntries.filter((_, idx) => !matchedDeskIndices.has(idx));
+  return { items, deskHosts };
 }
 
 function resolveCallbackUri(req: IncomingMessage, publicOrigin: string | undefined, secure: boolean) {

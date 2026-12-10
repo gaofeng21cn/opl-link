@@ -68,6 +68,8 @@ export interface MockOidcCloudOptions {
   accessTokenExpiresInSec?: number;
   grantSoon?: boolean;
   grantStatus?: number;
+  deskGrantStatus?: number;
+  deskOrigin?: string;
   relayDataEnabled?: boolean;
   grantTokenOverride?: string;
   accountSummaryStatus?: number;
@@ -186,6 +188,20 @@ export async function listenMockOidcCloud(t: TestContext, opts: MockOidcCloudOpt
       const auth = req.headers.authorization ?? "";
       const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
       if (!accessTokens.has(token)) return respond(res, 401, { error: "unauthorized" });
+      if (body?.service === "opl_desk" && body?.scope === "device:sync") {
+        if (opts.deskGrantStatus) {
+          return respond(res, opts.deskGrantStatus, { error: opts.deskGrantStatus >= 500 ? "unavailable" : "service_not_entitled" });
+        }
+        grants++;
+        return respond(res, 200, {
+          service: "opl_desk",
+          enabled: true,
+          actor_id: actorId,
+          origin: opts.deskOrigin ?? "https://desk.medopl.com",
+          grant_token: "fixture-desk-grant-" + grants,
+          expires_at: new Date(Date.now() + 60_000).toISOString(),
+        });
+      }
       if (body?.service !== "link_relay" || body?.scope !== "device:enroll") {
         return respond(res, 400, { error: "invalid_request" });
       }

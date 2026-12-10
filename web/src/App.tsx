@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  BrowserSession, buildDeskLaunchUrl, isTrustedOriginWithFallback, LinkAPI, resolveSafeDeskOrigin,
-  type AccountHostSummary, type AccountSummary, type BootstrapResponse, type DesktopInfo, type Fields,
+  BrowserSession, buildDeskLaunchUrl, isTrustedOriginWithFallback, LinkAPI, resolveSafeDeskOrigin, SessionError,
+  type AccountHostSummary, type AccountSummary, type BootstrapResponse, type DeskHostMeta, type DesktopInfo, type Fields,
   type HarnessDescriptor, type OwnerEvent, type PendingServerRequest, type ThreadItem, type ThreadSnapshot,
   type ThreadSummary, type ThreadTurn, type TransportStats,
 } from "./protocol/index.ts";
@@ -14,7 +14,7 @@ import { DesktopConnectDialog } from "./components/DesktopConnectDialog.tsx";
 import {
   IconArchive, IconArrowDown, IconCheck, IconChevronDown, IconChevronRight, IconCopy, IconEye, IconFile, IconFolder,
   IconFolderOpen, IconInbox, IconLayoutGrid, IconLogOut, IconMenu, IconMonitor, IconMoon, IconMoreHorizontal, IconPanelRight, IconPaperclip,
-  IconPencil, IconPlus, IconRefresh, IconSearch, IconShieldLock, IconSliders, IconSparkles, IconSquarePen, IconSun, IconTerminal, IconX,
+  IconPencil, IconPlus, IconPower, IconRefresh, IconSearch, IconShieldLock, IconSliders, IconSparkles, IconSquarePen, IconSun, IconTerminal, IconX,
 } from "./components/Icons.tsx";
 import {
   buildOplProductUrl, HostPlatformIcon, OplAppSwitcher, OplBrandLockup, OplLiquidGlassIcon, OplThemeToggle, useOplTheme,
@@ -32,8 +32,8 @@ import { useAutoUpdateNotice } from "./update-monitor.ts";
 import {
   applyStreamingDraftToSnapshot, buildCockpitSummary, canArchiveThread, canForkLockedThread, canRenameThread,
   captureGroupLayoutSnapshot, createThreadOrderState, dedupeThreads, describePendingRequest, describeProcessItem,
-  disambiguateHostLabel, draftStorageKey, extractText, formatHarnessDisplayName, formatHostDirectoryError, formatLinkError,
-  formatRelativeTime, getCachedSnapshot, groupThreads, groupTurnItems, harnessFilterOptions, hostsEquivalent, isThreadUnreadCompleted,
+  deskHostsEquivalent, disambiguateHostLabel, draftStorageKey, extractText, formatHarnessDisplayName, formatHostDirectoryError, formatLinkError,
+  formatRelativeTime, formatSiteLabel, getCachedSnapshot, groupThreads, groupTurnItems, harnessFilterOptions, hostsEquivalent, isThreadUnreadCompleted,
   isWriterLockConflictError, markThreadOrderRead, matchesHarnessFilter, normalizeDisplayHosts, normalizeModels,
   pickPreferredHost, prependOlderTurns, readCumulativeRelayBytes, reconcileThreadOrderState, requestsEquivalent,
   resolveContextualNewHarness, resolveEffortChoices, resolveHostPlatform, sanitizeDisplayText, setCachedSnapshot,
@@ -335,7 +335,11 @@ export default function App() {
   const [accountDialogOpen, setAccountDialogOpen] = useState(false);
   const [settingsDialogOpen, setSettingsDialogOpen] = useState(false);
   const [hosts, setHosts] = useState<AccountHostSummary[]>([]);
+  const [deskHosts, setDeskHosts] = useState<DeskHostMeta[]>([]);
+  const [directoryDeskOrigin, setDirectoryDeskOrigin] = useState<string | null>(null);
   const [selectedHostId, setSelectedHostId] = useState<string | null>(null);
+  const [wakingHostKeys, setWakingHostKeys] = useState<Record<string, boolean>>({});
+  const [wakeFeedback, setWakeFeedback] = useState<{ hostKey: string; message: string; isError?: boolean } | null>(null);
 
   const [api, setApi] = useState<LinkAPI | null>(null);
   const [transportStats, setTransportStats] = useState<TransportStats | null>(null);
@@ -423,6 +427,10 @@ export default function App() {
   const activeHostRef = useRef<AccountHostSummary | null>(null);
   const activeHostLabelRef = useRef("");
   const deskOriginRef = useRef(resolveSafeDeskOrigin(buildOplProductUrl("desk")));
+  const requestedHostRef = useRef<string | null>(
+    typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("host")?.trim() || null : null,
+  );
+  const wakePollTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
 
   const selectedThreadRef = useRef<string | null>(null);
   const snapshotRef = useRef<ThreadSnapshot | null>(null);
@@ -563,8 +571,27 @@ export default function App() {
       const directory = await session.fetchHosts();
       lastHostRefreshAtRef.current = Date.now();
       const displayHosts = normalizeDisplayHosts(directory.items);
+      const nextDeskHosts = Array.isArray(directory.deskHosts) ? directory.deskHosts : [];
+      setDirectoryDeskOrigin(directory.deskOrigin ? resolveSafeDeskOrigin(directory.deskOrigin) : null);
       setHosts(prev => (hostsEquivalent(prev, displayHosts) ? prev : displayHosts));
-      setSelectedHostId(prev => pickPreferredHost(displayHosts, prev));
+      setDeskHosts(prev => (deskHostsEquivalent(prev, nextDeskHosts) ? prev : nextDeskHosts));
+      const requested = requestedHostRef.current?.trim().toLowerCase();
+      let matchedRequestedId: string | null = null;
+      if (requested) {
+        const hit = displayHosts.find(item => (
+          item.deviceId.toLowerCase() === requested
+          || item.name.trim().toLowerCase() === requested
+          || (item.desk?.fleetNodeId ?? "").trim().toLowerCase() === requested
+          || (item.desk?.deviceId ?? "").trim().toLowerCase() === requested
+          || (item.desk?.hostname ?? "").trim().toLowerCase() === requested
+          || (item.desk?.alias ?? "").trim().toLowerCase() === requested
+        ));
+        if (hit) {
+          matchedRequestedId = hit.deviceId;
+          requestedHostRef.current = null;
+        }
+      }
+      setSelectedHostId(prev => matchedRequestedId ?? pickPreferredHost(displayHosts, prev));
       hostDirectoryFailuresRef.current = 0;
       const prevDirError = hostDirectoryErrorRef.current;
       if (prevDirError) {
@@ -586,12 +613,26 @@ export default function App() {
   }, [session]);
 
   useEffect(() => {
+    const timers = wakePollTimersRef.current;
+    return () => {
+      for (const timer of timers) clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
+
+  useEffect(() => {
     if (!accountEmail) {
+      for (const timer of wakePollTimersRef.current) clearTimeout(timer);
+      wakePollTimersRef.current.clear();
       setAccountSummary(null);
       setAccountDialogOpen(false);
       setSettingsDialogOpen(false);
       hostCacheRef.current.clear();
       setHosts([]);
+      setDeskHosts([]);
+      setDirectoryDeskOrigin(null);
+      setWakeFeedback(null);
+      setWakingHostKeys({});
       setSelectedHostId(null);
       setApi(null);
       setConnectionState("idle");
@@ -892,6 +933,39 @@ export default function App() {
     setDesktopNotice(null);
   }, []);
 
+  const handleWakeHost = useCallback(async (hostKey: string, displayLabel: string) => {
+    const cleanKey = hostKey.trim();
+    if (!cleanKey || wakingHostKeys[cleanKey]) return;
+    setWakingHostKeys(prev => ({ ...prev, [cleanKey]: true }));
+    setWakeFeedback({ hostKey: cleanKey, message: `正在向 ${displayLabel} 发送开机唤醒指令…` });
+    try {
+      await session.wakeHost(cleanKey);
+      setWakeFeedback({ hostKey: cleanKey, message: `已向 ${displayLabel} 发送 WoL 魔术包，等待设备上线…` });
+      for (const delayMs of [2500, 6000, 11000, 18000, 26000]) {
+        const timer = setTimeout(() => {
+          wakePollTimersRef.current.delete(timer);
+          void refreshHosts({ manual: true });
+        }, delayMs);
+        wakePollTimersRef.current.add(timer);
+      }
+    } catch (err) {
+      let msg = `唤醒 ${displayLabel} 失败`;
+      if (err instanceof SessionError) {
+        if (err.code === "desk_wol_not_configured") msg = `${displayLabel} 未配置网络唤醒目标`;
+        else if (err.code === "desk_host_not_found") msg = `未在云端目录找到 ${displayLabel}`;
+        else if (err.code === "desk_wake_forbidden" || err.code === "desk_service_not_entitled") msg = "当前账号无权唤醒该主机";
+        else msg = `${displayLabel} 唤醒中继暂不可达（${err.code}）`;
+      }
+      setWakeFeedback({ hostKey: cleanKey, message: msg, isError: true });
+    } finally {
+      setWakingHostKeys(prev => {
+        const next = { ...prev };
+        delete next[cleanKey];
+        return next;
+      });
+    }
+  }, [refreshHosts, session, wakingHostKeys]);
+
   const handleOpenDeskLaunch = useCallback((syncOnly = false) => {
     const info = desktopInfoRef.current;
     const host = activeHostRef.current;
@@ -899,11 +973,11 @@ export default function App() {
     const url = buildDeskLaunchUrl({
       deskUrl: deskOriginRef.current,
       linkHostId: info?.linkHostId || host?.deviceId || selectedHostIdRef.current || undefined,
-      alias: label || info?.hostname || host?.name || undefined,
-      hostname: info?.hostname || host?.name || undefined,
+      alias: label || info?.hostname || host?.desk?.alias || host?.name || undefined,
+      hostname: info?.hostname || host?.desk?.hostname || host?.name || undefined,
       platform: info?.platform || host?.platform || undefined,
-      crossdeskDeviceId: info?.crossdesk?.deviceId || undefined,
-      rustdeskDeviceId: info?.deviceId || undefined,
+      crossdeskDeviceId: info?.crossdesk?.deviceId || (host?.desk?.protocol === "crossdesk" ? host.desk.deviceId : undefined),
+      rustdeskDeviceId: info?.deviceId || host?.desk?.rustdeskId || (host?.desk?.protocol === "rustdesk" ? host.desk.deviceId : undefined),
       syncOnly,
     });
     const popup = window.open(url, "_blank");
@@ -1907,7 +1981,7 @@ export default function App() {
   desktopInfoRef.current = desktopInfo;
   activeHostRef.current = activeHost;
   activeHostLabelRef.current = activeHostLabel;
-  deskOriginRef.current = resolveSafeDeskOrigin(desktopInfo?.deskUrl || buildOplProductUrl("desk"));
+  deskOriginRef.current = resolveSafeDeskOrigin(desktopInfo?.deskUrl || directoryDeskOrigin || buildOplProductUrl("desk"));
   const activeHostPlatform = resolveHostPlatform(activeHost?.platform ?? bootstrap?.host?.platform, activeHost?.name);
   const effectiveNewCwd = newThreadCwd || bootstrap?.cwd || "";
   const effectiveWorkspaceName = pathBasename(effectiveNewCwd);
@@ -2265,7 +2339,7 @@ export default function App() {
             className="popover-panel popover-down popover-end"
           >
             <div className="popover-heading">切换在线设备</div>
-            {hosts.length === 0 && stoppedCloudWorkspaces.length === 0 ? (
+            {hosts.length === 0 && deskHosts.length === 0 && stoppedCloudWorkspaces.length === 0 ? (
               <div className="popover-empty">暂无已登记设备</div>
             ) : (
               <>
@@ -2319,9 +2393,19 @@ export default function App() {
                     {localHosts.map(h => {
                       const chosen = h.deviceId === selectedHostId;
                       const hPlat = resolveHostPlatform(h.platform, h.name);
-                      return (
+                      const siteLabel = formatSiteLabel(h.desk?.site);
+                      const wakeKey = h.desk?.fleetNodeId || h.desk?.deviceId || h.deviceId;
+                      const canWake = !h.online && h.desk?.wolConfigured === true;
+                      const waking = Boolean(wakingHostKeys[wakeKey]);
+                      const displayTitle = disambiguateHostLabel(h, hosts);
+                      const descParts = [
+                        siteLabel,
+                        h.desk?.hardwareSummary || hPlat.label,
+                        h.online ? "在线 · 安全连接" : "当前离线",
+                      ].filter(Boolean);
+                      const itemBtn = (
                         <button
-                          key={h.deviceId}
+                          key={canWake ? undefined : h.deviceId}
                           type="button"
                           className={`popover-item${chosen ? " selected" : ""}`}
                           onClick={() => {
@@ -2331,15 +2415,90 @@ export default function App() {
                         >
                           <span className="popover-item-check">{chosen ? <IconCheck /> : null}</span>
                           <span className="popover-item-body">
-                            <span className="popover-item-title">{disambiguateHostLabel(h, hosts)}</span>
-                            <span className="popover-item-desc">
-                              {hPlat.label} · {h.online ? "在线 · 安全连接" : "当前离线"}
-                            </span>
+                            <span className="popover-item-title">{displayTitle}</span>
+                            <span className="popover-item-desc">{descParts.join(" · ")}</span>
                           </span>
                         </button>
                       );
+                      if (!canWake) return itemBtn;
+                      return (
+                        <div key={h.deviceId} className="popover-host-row">
+                          {itemBtn}
+                          <button
+                            type="button"
+                            className="popover-wake-btn"
+                            disabled={waking}
+                            onClick={() => void handleWakeHost(wakeKey, displayTitle)}
+                          >
+                            <IconPower />
+                            <span>{waking ? "唤醒中" : "唤醒"}</span>
+                          </button>
+                        </div>
+                      );
                     })}
                   </>
+                )}
+                {deskHosts.length > 0 && (
+                  <>
+                    <div className="host-group-label">OPL Fleet 托管主机（桌面 / 待机）</div>
+                    {deskHosts.map(d => {
+                      const siteLabel = formatSiteLabel(d.site);
+                      const wakeKey = d.fleetNodeId || d.deviceId;
+                      const waking = Boolean(wakingHostKeys[wakeKey]);
+                      const deskHref = buildDeskLaunchUrl({
+                        deskUrl: deskOriginRef.current,
+                        linkHostId: d.linkHostId,
+                        alias: d.alias,
+                        hostname: d.hostname || d.fleetNodeId,
+                        platform: undefined,
+                        crossdeskDeviceId: d.protocol === "crossdesk" ? d.deviceId : undefined,
+                        rustdeskDeviceId: d.rustdeskId || (d.protocol === "rustdesk" ? d.deviceId : undefined),
+                      });
+                      const descParts = [
+                        siteLabel,
+                        d.hardwareSummary || (d.protocol === "rustdesk" ? "RustDesk" : "CrossDesk"),
+                        d.online ? "桌面在线" : "休眠 / 离线",
+                      ].filter(Boolean);
+                      return (
+                        <div key={`desk-${d.deviceId}`} className="popover-desk-host">
+                          <div className="popover-desk-host-info">
+                            <span className="popover-desk-host-title">
+                              <span className={`status-dot${d.online ? " online" : ""}`} aria-hidden="true" />
+                              <span>{d.alias || d.fleetNodeId || d.deviceId}</span>
+                            </span>
+                            <span className="popover-item-desc">{descParts.join(" · ")}</span>
+                          </div>
+                          <div className="popover-desk-host-actions">
+                            {!d.online && d.wolConfigured && (
+                              <button
+                                type="button"
+                                className="popover-wake-btn"
+                                disabled={waking}
+                                onClick={() => void handleWakeHost(wakeKey, d.alias || d.deviceId)}
+                              >
+                                <IconPower />
+                                <span>{waking ? "唤醒中" : "唤醒"}</span>
+                              </button>
+                            )}
+                            <a
+                              className="popover-desk-link"
+                              href={deskHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={() => hidePopoverSafe(hostPopRef.current)}
+                            >
+                              远程桌面
+                            </a>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </>
+                )}
+                {wakeFeedback && (
+                  <div className={`popover-wake-feedback${wakeFeedback.isError ? " is-error" : ""}`} role="status">
+                    {wakeFeedback.message}
+                  </div>
                 )}
               </>
             )}
@@ -3009,6 +3168,47 @@ export default function App() {
               <div className="empty-center">
                 <h2>尚未发现可连接的设备</h2>
                 <p>在你的 Mac、Linux、Windows、云端工作空间或 Android 平板上的 OPL App 登录同一个 OPL Cloud 账号并开启 OPL Link，设备上线后会自动出现。</p>
+                {deskHosts.length > 0 && (
+                  <div className="empty-desk-hosts">
+                    {deskHosts.map(d => {
+                      const wakeKey = d.fleetNodeId || d.deviceId;
+                      const waking = Boolean(wakingHostKeys[wakeKey]);
+                      const siteLabel = formatSiteLabel(d.site);
+                      const deskHref = buildDeskLaunchUrl({
+                        deskUrl: deskOriginRef.current,
+                        linkHostId: d.linkHostId,
+                        alias: d.alias,
+                        hostname: d.hostname || d.fleetNodeId,
+                        crossdeskDeviceId: d.protocol === "crossdesk" ? d.deviceId : undefined,
+                        rustdeskDeviceId: d.rustdeskId || (d.protocol === "rustdesk" ? d.deviceId : undefined),
+                      });
+                      return (
+                        <div key={`empty-desk-${d.deviceId}`} className="empty-desk-host-row">
+                          <div className="empty-desk-host-meta">
+                            <strong>{d.alias || d.fleetNodeId || d.deviceId}</strong>
+                            <span>{[siteLabel, d.hardwareSummary, d.online ? "桌面在线" : "休眠 / 离线"].filter(Boolean).join(" · ")}</span>
+                          </div>
+                          <div className="popover-desk-host-actions">
+                            {!d.online && d.wolConfigured && (
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-subtle"
+                                disabled={waking}
+                                onClick={() => void handleWakeHost(wakeKey, d.alias || d.deviceId)}
+                              >
+                                <IconPower />
+                                <span>{waking ? "唤醒中…" : "唤醒开机"}</span>
+                              </button>
+                            )}
+                            <a className="btn btn-sm btn-subtle" href={deskHref} target="_blank" rel="noopener noreferrer">
+                              远程桌面
+                            </a>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
                 <button type="button" className="btn btn-primary" onClick={() => void refreshHosts({ manual: true })}>
                   立即检查在线设备
                 </button>
@@ -3020,6 +3220,16 @@ export default function App() {
                     ? `正在与 ${activeHost.name} 建立安全加密连接…`
                     : `${activeHost.name} 暂未连接`}
                 </h2>
+                {activeHost.desk && (activeHost.desk.site || activeHost.desk.hardwareSummary) && (
+                  <p className="empty-host-meta">
+                    {[formatSiteLabel(activeHost.desk.site), activeHost.desk.hardwareSummary].filter(Boolean).join(" · ")}
+                  </p>
+                )}
+                {wakeFeedback && (
+                  <div className={wakeFeedback.isError ? "error-banner" : "wake-status-banner"} role="status">
+                    <span>{wakeFeedback.message}</span>
+                  </div>
+                )}
                 {hostError && (
                   <div className={showEntitlementBannerCta ? "error-banner error-banner-with-action" : "error-banner"} role="alert">
                     <span>{hostError}</span>
@@ -3031,10 +3241,23 @@ export default function App() {
                   </div>
                 )}
                 {connectionState !== "connecting" && (
-                  <button type="button" className="btn btn-primary" onClick={handleReconnect}>
-                    <IconRefresh />
-                    <span>重新连接</span>
-                  </button>
+                  <div className="empty-center-actions">
+                    {!activeHost.online && activeHost.desk?.wolConfigured && (
+                      <button
+                        type="button"
+                        className="btn btn-subtle"
+                        disabled={Boolean(wakingHostKeys[activeHost.desk.fleetNodeId || activeHost.desk.deviceId || activeHost.deviceId])}
+                        onClick={() => void handleWakeHost(activeHost.desk?.fleetNodeId || activeHost.desk?.deviceId || activeHost.deviceId, activeHostLabel || activeHost.name)}
+                      >
+                        <IconPower />
+                        <span>{wakingHostKeys[activeHost.desk.fleetNodeId || activeHost.desk.deviceId || activeHost.deviceId] ? "唤醒中…" : "唤醒开机"}</span>
+                      </button>
+                    )}
+                    <button type="button" className="btn btn-primary" onClick={handleReconnect}>
+                      <IconRefresh />
+                      <span>重新连接</span>
+                    </button>
+                  </div>
                 )}
               </div>
             ) : showWelcomeHero ? (

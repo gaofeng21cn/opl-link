@@ -1,7 +1,7 @@
 import { extractPhoneCapabilityBlocks } from "./phone-context.ts";
 import type {
-  AccountHostSummary, Fields, HarnessDescriptor, PendingServerRequest, ThreadItem, ThreadSnapshot, ThreadSummary,
-  ThreadTurn,
+  AccountHostSummary, DeskHostMeta, Fields, HarnessDescriptor, PendingServerRequest, ThreadItem, ThreadSnapshot,
+  ThreadSummary, ThreadTurn,
 } from "./protocol/index.ts";
 
 export interface ThreadGroup {
@@ -588,6 +588,45 @@ export function pickPreferredHost(displayHosts: AccountHostSummary[], previousId
   return displayHosts[0]?.deviceId ?? null;
 }
 
+export function formatSiteLabel(site?: string): string {
+  switch ((site ?? "").trim().toLowerCase()) {
+    case "home":
+      return "家庭";
+    case "lab":
+      return "实验室";
+    case "portable":
+      return "便携";
+    case "cloud":
+      return "云端";
+    default:
+      return (site ?? "").trim();
+  }
+}
+
+function deskMetaEquivalent(a?: DeskHostMeta, b?: DeskHostMeta): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.deviceId === b.deviceId
+    && a.protocol === b.protocol
+    && a.alias === b.alias
+    && (a.fleetNodeId ?? "") === (b.fleetNodeId ?? "")
+    && (a.site ?? "") === (b.site ?? "")
+    && (a.wolTarget ?? "") === (b.wolTarget ?? "")
+    && (a.wolRelayId ?? "") === (b.wolRelayId ?? "")
+    && a.wolConfigured === b.wolConfigured
+    && (a.hardwareSummary ?? "") === (b.hardwareSummary ?? "")
+    && (a.availabilityPolicy ?? "") === (b.availabilityPolicy ?? "")
+    && (a.hostname ?? "") === (b.hostname ?? "")
+    && (a.linkHostId ?? "") === (b.linkHostId ?? "")
+    && (a.rustdeskId ?? "") === (b.rustdeskId ?? "")
+    && a.online === b.online;
+}
+
+export function deskHostsEquivalent(a: DeskHostMeta[], b: DeskHostMeta[]): boolean {
+  if (a.length !== b.length) return false;
+  return a.every((item, idx) => deskMetaEquivalent(item, b[idx]));
+}
+
 export function hostsEquivalent(a: AccountHostSummary[], b: AccountHostSummary[]): boolean {
   if (a.length !== b.length) return false;
   return a.every((host, idx) => {
@@ -596,7 +635,8 @@ export function hostsEquivalent(a: AccountHostSummary[], b: AccountHostSummary[]
       && host.name === other.name
       && host.online === other.online
       && host.identityKey === other.identityKey
-      && (host.lastSeenAt ?? null) === (other.lastSeenAt ?? null);
+      && (host.lastSeenAt ?? null) === (other.lastSeenAt ?? null)
+      && deskMetaEquivalent(host.desk, other.desk);
   });
 }
 

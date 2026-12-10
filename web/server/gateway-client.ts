@@ -73,9 +73,41 @@ export interface AccountSummaryPayload {
   relayOrigin: string;
 }
 
+export interface DeskHostRecord {
+  deviceId: string;
+  protocol: string;
+  alias: string;
+  groupName?: string;
+  fleetNodeId?: string;
+  site?: string;
+  wolTarget?: string;
+  wolRelayId?: string;
+  wolConfigured: boolean;
+  hardwareSummary?: string;
+  availabilityPolicy?: string;
+  managedSource?: string;
+  hostname?: string;
+  linkHostId?: string;
+  rustdeskId?: string;
+  online: boolean;
+  controlled?: boolean;
+}
+
+export interface DeskWakeResult {
+  ok: true;
+  deviceId?: string;
+  fleetNodeId?: string;
+  wolTarget?: string;
+  wolRelayId?: string;
+  relay?: Record<string, unknown>;
+}
+
+const DESK_HOST_KEY = /^[A-Za-z0-9._:-]{1,128}$/;
+
 interface Upstreams {
   cloudOrigin: string;
   relayOrigin: string;
+  deskOrigin?: string;
   oidcClientId: string;
   oidcClientSecret: string;
 }
@@ -407,6 +439,138 @@ export class GatewayClient {
         relayOrigin: this.origins.relayOrigin,
       },
     };
+  }
+
+  async fetchDeskDirectory(session: Session): Promise<{ hosts: DeskHostRecord[]; session: Session }> {
+    if (!this.origins.deskOrigin) return { hosts: [], session };
+    let current = session;
+    try {
+      const granted = await this.requestDeskGrant(current, false);
+      current = granted.session;
+      if (!granted.grantToken) return { hosts: [], session: current };
+      const response = await this.call(
+        this.origins.deskOrigin,
+        "/api/directory/hosts",
+        "GET",
+        undefined,
+        granted.grantToken,
+        undefined,
+        AbortSignal.timeout(4000),
+      );
+      if (!response.ok || !Array.isArray(response.data.hosts)) {
+        return { hosts: [], session: current };
+      }
+      const hosts: DeskHostRecord[] = [];
+      for (const raw of response.data.hosts) {
+        const item = fields(raw);
+        const deviceId = typeof item.device_id === "string" ? item.device_id.trim() : "";
+        if (!deviceId) continue;
+        const optStr = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : undefined);
+        hosts.push({
+          deviceId,
+          protocol: optStr(item.protocol) ?? "crossdesk",
+          alias: optStr(item.alias) ?? deviceId,
+          ...(optStr(item.group_name) ? { groupName: optStr(item.group_name) } : {}),
+          ...(optStr(item.fleet_node_id) ? { fleetNodeId: optStr(item.fleet_node_id) } : {}),
+          ...(optStr(item.site) ? { site: optStr(item.site) } : {}),
+          ...(optStr(item.wol_target) ? { wolTarget: optStr(item.wol_target) } : {}),
+          ...(optStr(item.wol_relay_id) ? { wolRelayId: optStr(item.wol_relay_id) } : {}),
+          wolConfigured: item.wol_configured === true,
+          ...(optStr(item.hardware_summary) ? { hardwareSummary: optStr(item.hardware_summary) } : {}),
+          ...(optStr(item.availability_policy) ? { availabilityPolicy: optStr(item.availability_policy) } : {}),
+          ...(optStr(item.managed_source) ? { managedSource: optStr(item.managed_source) } : {}),
+          ...(optStr(item.hostname) ? { hostname: optStr(item.hostname) } : {}),
+          ...(optStr(item.link_host_id) ? { linkHostId: optStr(item.link_host_id) } : {}),
+          ...(optStr(item.rustdesk_id) ? { rustdeskId: optStr(item.rustdesk_id) } : {}),
+          online: item.online === true,
+          ...(typeof item.controlled === "boolean" ? { controlled: item.controlled } : {}),
+        });
+      }
+      return { hosts, session: current };
+    } catch {
+      return { hosts: [], session: current };
+    }
+  }
+
+  async wakeDeskHost(session: Session, rawHostKey: string): Promise<{ result: DeskWakeResult; session: Session }> {
+    if (!this.origins.deskOrigin) throw new HTTPError(503, "desk_unavailable");
+    const hostKey = rawHostKey.trim();
+    if (!DESK_HOST_KEY.test(hostKey)) throw new HTTPError(400, "invalid_host_key");
+    const granted = await this.requestDeskGrant(session, true);
+    const current = granted.session;
+    if (!granted.grantToken) throw new HTTPError(403, "desk_service_not_entitled");
+    const response = await this.call(
+      this.origins.deskOrigin,
+      "/api/directory/hosts/" + encodeURIComponent(hostKey) + "/wake",
+      "POST",
+      undefined,
+      granted.grantToken,
+      undefined,
+      AbortSignal.timeout(10000),
+    );
+    if (!response.ok) {
+      if (response.status === 401) throw new HTTPError(401, "desk_wake_unauthorized");
+      if (response.status === 403) throw new HTTPError(403, "desk_wake_forbidden");
+      if (response.status === 404) throw new HTTPError(404, "desk_host_not_found");
+      if (response.status === 409) throw new HTTPError(409, "desk_wol_not_configured");
+      throw new HTTPError(502, "desk_wake_failed");
+    }
+    const optStr = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : undefined);
+    const relayObj = fields(response.data.relay);
+    return {
+      session: current,
+      result: {
+        ok: true,
+        ...(optStr(response.data.device_id) ? { deviceId: optStr(response.data.device_id) } : {}),
+        ...(optStr(response.data.fleet_node_id) ? { fleetNodeId: optStr(response.data.fleet_node_id) } : {}),
+        ...(optStr(response.data.wol_target) ? { wolTarget: optStr(response.data.wol_target) } : {}),
+        ...(optStr(response.data.wol_relay_id) ? { wolRelayId: optStr(response.data.wol_relay_id) } : {}),
+        ...(Object.keys(relayObj).length > 0 ? { relay: relayObj } : {}),
+      },
+    };
+  }
+
+  private async requestDeskGrant(session: Session, throwOnError: boolean): Promise<{ grantToken: string | null; session: Session }> {
+    let current = session;
+    if (current.accessTokenExpiresAt - Date.now() <= 60_000 && current.refreshToken) {
+      try {
+        current = await this.refreshOidcTokens(current);
+      } catch (error) {
+        if (throwOnError) throw error;
+      }
+    }
+    const issueGrant = (token: string) => this.call(
+      this.origins.cloudOrigin,
+      "/api/v2/client/service-grant",
+      "POST",
+      { service: "opl_desk", scope: "device:sync" },
+      token,
+    );
+    let response = await issueGrant(current.accessToken);
+    if (response.status === 401 && current.refreshToken) {
+      try {
+        current = await this.refreshOidcTokens(current);
+        response = await issueGrant(current.accessToken);
+      } catch (error) {
+        if (throwOnError) throw error;
+        return { grantToken: null, session: current };
+      }
+    }
+    if (response.status === 401) {
+      if (throwOnError) throw new HTTPError(401, "link_auth_invalid");
+      return { grantToken: null, session: current };
+    }
+    if (response.status >= 500) {
+      if (throwOnError) throw new HTTPError(502, "upstream_unavailable");
+      return { grantToken: null, session: current };
+    }
+    const value = response.data;
+    const actorOk = typeof value.actor_id !== "string" || value.actor_id === current.actorId;
+    if (!response.ok || value.service !== "opl_desk" || value.enabled !== true || !actorOk || !bearer(value.grant_token)) {
+      if (throwOnError) throw new HTTPError(403, "desk_service_not_entitled");
+      return { grantToken: null, session: current };
+    }
+    return { grantToken: value.grant_token, session: current };
   }
 
   private defaultEcosystemOrigins(): AccountSummaryPayload["origins"] {

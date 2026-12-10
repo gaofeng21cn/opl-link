@@ -10,7 +10,7 @@ import {
   pickPreferredHost, prependOlderTurns, readCumulativeRelayBytes, reconcileThreadOrderState, requestsEquivalent,
   resolveContextualNewHarness, resolveEffortChoices, resolveHostPlatform, sanitizeDisplayText, sanitizeExternalUrl,
   stabilizeGroupsWhileHovered, supportsHarnessModels, syncNewHarnessWithFilter, threadDisplayInfo, threadOrderKey,
-  threadSourceBadge, threadsEquivalent, tokenizeInline, writeCumulativeRelayBytes,
+  deskHostsEquivalent, formatSiteLabel, threadSourceBadge, threadsEquivalent, tokenizeInline, writeCumulativeRelayBytes,
 } from "../src/ui-helpers.ts";
 import type {
   AccountHostSummary, HarnessDescriptor, PendingServerRequest, ThreadItem, ThreadSnapshot, ThreadSummary,
@@ -741,4 +741,18 @@ test("sanitizeDisplayText hides phone capability raw JSON behind human-readable 
   assert.equal(agyModels[0].defaultEffort, "high");
   assert.deepEqual(agyModels[0].efforts.map(e => e.value), ["low", "high", "xhigh"]);
   assert.deepEqual(agyModels[1].efforts, []);
+
+  assert.equal(formatSiteLabel("home"), "家庭");
+  assert.equal(formatSiteLabel("lab"), "实验室");
+  assert.equal(formatSiteLabel("portable"), "便携");
+  const deskA = [{ deviceId: "772590003", protocol: "crossdesk", alias: "4090", wolConfigured: true, online: false, site: "home" }];
+  const deskB = [{ deviceId: "772590003", protocol: "crossdesk", alias: "4090", wolConfigured: true, online: true, site: "home" }];
+  assert.equal(deskHostsEquivalent(deskA, deskB), false);
+  assert.equal(
+    hostsEquivalent(
+      [{ deviceId: "h1", name: "Mini", identityKey: "k1", online: true, lastSeenAt: 1, desk: deskA[0] }],
+      [{ deviceId: "h1", name: "Mini", identityKey: "k1", online: true, lastSeenAt: 1, desk: deskB[0] }],
+    ),
+    false,
+  );
 });
