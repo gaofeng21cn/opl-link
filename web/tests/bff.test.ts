@@ -355,3 +355,160 @@ test("BFF serves /api/account/summary, fails open when Cloud summary is unavaila
   assert.equal(typeof versionBody.buildId, "string");
   assert.ok(versionBody.buildId.length > 0);
 });
+
+test("BFF correlates OPL Desk directory hosts, fails open when Desk is unavailable, and proxies POST /api/hosts/wake", async t => {
+  const wakeRequests: string[] = [];
+  let deskDirectoryStatus = 200;
+  let deskWakeStatus = 200;
+  const deskOrigin = await listen(t, mockUpstream((req, res) => {
+    if (req.method === "GET" && req.url === "/api/directory/hosts") {
+      if (deskDirectoryStatus !== 200) return respond(res, deskDirectoryStatus, { detail: "unavailable" });
+      return respond(res, 200, {
+        ok: true,
+        hosts: [
+          {
+            device_id: "504739572",
+            protocol: "crossdesk",
+            alias: "M5 Pro Mac mini",
+            group_name: "家庭主机",
+            fleet_node_id: "gaofeng-mini-m5pro",
+            site: "home",
+            wol_target: "",
+            wol_relay_id: "",
+            wol_configured: false,
+            hardware_summary: "Apple M5 Pro · 64GB · macOS",
+            availability_policy: "always_on",
+            managed_source: "manual",
+            hostname: "gaofeng-mini-m5pro",
+            link_host_id: hostId,
+            rustdesk_id: "113359853",
+            online: true,
+            password: "must-never-appear-in-bff-output",
+          },
+          {
+            device_id: "772590003",
+            protocol: "crossdesk",
+            alias: "4090 工作站",
+            group_name: "家庭主机",
+            fleet_node_id: "gaofeng-workstation",
+            site: "home",
+            wol_target: "gaofeng-workstation",
+            wol_relay_id: "home",
+            wol_configured: true,
+            hardware_summary: "RTX 4090 · Windows / WSL2",
+            availability_policy: "on_demand",
+            managed_source: "fleet_sync",
+            hostname: "gaofeng-workstation",
+            link_host_id: "",
+            rustdesk_id: "",
+            online: false,
+          },
+        ],
+      });
+    }
+    const wakeMatch = req.method === "POST" ? req.url?.match(/^\/api\/directory\/hosts\/([^/]+)\/wake$/) : null;
+    if (wakeMatch) {
+      const hostKey = decodeURIComponent(wakeMatch[1]);
+      wakeRequests.push(hostKey);
+      if (deskWakeStatus !== 200) return respond(res, deskWakeStatus, { detail: "not configured" });
+      return respond(res, 200, {
+        ok: true,
+        device_id: "772590003",
+        fleet_node_id: hostKey,
+        wol_target: "gaofeng-workstation",
+        wol_relay_id: "home",
+        relay: { ok: true, relay: "opl-fleet-bridge" },
+      });
+    }
+    respond(res, 404, {});
+  }));
+
+  const relayOrigin = await listen(t, mockUpstream((req, res) => {
+    if (req.url === "/api/v1/link/account/hosts") {
+      return respond(res, 200, {
+        accountScope: scope,
+        items: [{ deviceId: hostId, name: "Fixture", platform: "darwin", identityKey: device.identityKey, online: true }],
+      });
+    }
+    respond(res, 404, {});
+  }));
+
+  const oidc = await listenMockOidcCloud(t, { relayOrigin, deskOrigin, email });
+  const staticRoot = await mkdtemp(join(tmpdir(), "opl-web-desk-static-"));
+  t.after(() => rm(staticRoot, { recursive: true, force: true }));
+  await mkdir(join(staticRoot, "assets"));
+  await writeFile(join(staticRoot, "index.html"), "<!doctype html><title>Fixture</title>");
+
+  const config = readConfig({
+    NODE_ENV: "test",
+    OPL_WEB_ALLOW_LOOPBACK_UPSTREAMS: "1",
+    OPL_CLOUD_ORIGIN: oidc.cloudOrigin,
+    OPL_LINK_RELAY_ORIGIN: relayOrigin,
+    OPL_LINK_DESK_ORIGIN: deskOrigin,
+    OPL_WEB_PUBLIC_ORIGIN: publicOrigin,
+    OPL_WEB_SESSION_SECRET: randomBytes(32).toString("hex"),
+  });
+  const base = await listen(t, createWebServer(config, { staticRoot }));
+  const request = (path: string, body?: unknown, headers: Record<string, string> = {}) =>
+    new Promise<Response>((resolve, reject) => {
+      const req = httpRequest(base + path, {
+        method: body === undefined ? "GET" : "POST",
+        headers: {
+          host: new URL(publicOrigin).host,
+          "x-forwarded-proto": "https",
+          ...(body === undefined ? {} : { origin: publicOrigin, "content-type": "application/json" }),
+          ...headers,
+        },
+      }, async res => {
+        try {
+          const parts: Buffer[] = [];
+          for await (const part of res) parts.push(part);
+          const responseHeaders = new Headers();
+          for (let i = 0; i < res.rawHeaders.length; i += 2) responseHeaders.append(res.rawHeaders[i], res.rawHeaders[i + 1]);
+          resolve(new Response(Buffer.concat(parts), { status: res.statusCode, headers: responseHeaders }));
+        } catch (error) { reject(error); }
+      });
+      req.on("error", reject);
+      req.end(body === undefined ? undefined : JSON.stringify(body));
+    });
+
+  const start = await request("/api/auth/oidc/login");
+  const txCookie = start.headers.getSetCookie()[0]?.split(";")[0] ?? "";
+  const { code, state } = oidc.issueAuthCode(start.headers.get("location") ?? "");
+  const login = await request(`/api/auth/oidc/callback?code=${encodeURIComponent(code)}&state=${encodeURIComponent(state)}`, undefined, { cookie: txCookie });
+  const cookie = sessionHeader(login);
+
+  const hostsRes = await request("/api/hosts", undefined, { cookie });
+  assert.equal(hostsRes.status, 200);
+  const hostsBody = await hostsRes.json();
+  assert.equal(hostsBody.deskOrigin, deskOrigin);
+  assert.equal(hostsBody.items.length, 1);
+  assert.equal(hostsBody.items[0].desk.fleetNodeId, "gaofeng-mini-m5pro");
+  assert.equal(hostsBody.items[0].desk.site, "home");
+  assert.equal(hostsBody.items[0].desk.password, undefined);
+  assert.equal(hostsBody.deskHosts.length, 1);
+  assert.equal(hostsBody.deskHosts[0].fleetNodeId, "gaofeng-workstation");
+  assert.equal(hostsBody.deskHosts[0].wolConfigured, true);
+
+  assert.equal((await request("/api/hosts/wake", { hostKey: "gaofeng-workstation" })).status, 401);
+  assert.equal((await request("/api/hosts/wake", { hostKey: "../bad" }, { cookie })).status, 400);
+
+  const wakeOk = await request("/api/hosts/wake", { hostKey: "gaofeng-workstation" }, { cookie });
+  assert.equal(wakeOk.status, 200);
+  const wakeBody = await wakeOk.json();
+  assert.equal(wakeBody.ok, true);
+  assert.equal(wakeBody.wolTarget, "gaofeng-workstation");
+  assert.deepEqual(wakeRequests, ["gaofeng-workstation"]);
+
+  deskWakeStatus = 409;
+  assert.equal((await request("/api/hosts/wake", { hostKey: "gaofeng-workstation" }, { cookie })).status, 409);
+
+  // Desk directory failure must fail open so Relay hosts still load cleanly
+  deskDirectoryStatus = 503;
+  const degradedHosts = await request("/api/hosts", undefined, { cookie });
+  assert.equal(degradedHosts.status, 200);
+  const degradedBody = await degradedHosts.json();
+  assert.equal(degradedBody.items.length, 1);
+  assert.equal(degradedBody.items[0].desk, undefined);
+  assert.deepEqual(degradedBody.deskHosts, []);
+});

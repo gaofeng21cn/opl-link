@@ -6,7 +6,7 @@ import { RelayTransport, type RelayTransportOptions, type TransportStats } from 
 import type { BrowserRtcClientOptions } from "./browser-rtc.ts";
 import type {
   AccountHostSummary, AccountHosts, AccountSummary, ClientDevice, EnrollmentCredentials, SessionRevocation,
-  SignedInSession,
+  SignedInSession, WakeHostReceipt,
 } from "./types.ts";
 
 export class SessionError extends Error {
@@ -163,6 +163,10 @@ export class BrowserSession {
     }
     this.directory = structuredClone(hosts);
     return hosts;
+  }
+
+  async wakeHost(hostKey: string): Promise<WakeHostReceipt> {
+    return this.request<WakeHostReceipt>("/api/hosts/wake", { hostKey });
   }
 
   enrollHost(hostDeviceId: string, options: { forceRefresh?: boolean } = {}): Promise<EnrollmentCredentials> {

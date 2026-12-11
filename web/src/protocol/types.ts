@@ -1,5 +1,32 @@
 export type Fields = Record<string, unknown>;
 
+export interface DeskHostMeta {
+  deviceId: string;
+  protocol: string;
+  alias: string;
+  groupName?: string;
+  fleetNodeId?: string;
+  site?: string;
+  wolTarget?: string;
+  wolRelayId?: string;
+  wolConfigured: boolean;
+  hardwareSummary?: string;
+  availabilityPolicy?: string;
+  managedSource?: string;
+  hostname?: string;
+  linkHostId?: string;
+  rustdeskId?: string;
+  online: boolean;
+  controlled?: boolean;
+}
+export interface WakeHostReceipt {
+  ok: boolean;
+  deviceId?: string;
+  fleetNodeId?: string;
+  wolTarget?: string;
+  wolRelayId?: string;
+  relay?: Fields;
+}
 export interface AccountHostSummary {
   deviceId: string;
   name: string;
@@ -7,11 +34,14 @@ export interface AccountHostSummary {
   identityKey: string;
   online: boolean;
   lastSeenAt: number | null;
+  desk?: DeskHostMeta;
 }
 export interface AccountHosts {
   accountScope: string;
   relayOrigin: string;
+  deskOrigin?: string;
   items: AccountHostSummary[];
+  deskHosts?: DeskHostMeta[];
 }
 export interface ClientDevice {
   deviceId: string;
