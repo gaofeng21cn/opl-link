@@ -55,10 +55,24 @@ export function requireHostGrant(
       try {
         const frameBytes = Array.isArray(raw) ? raw.reduce((total, chunk) => total + chunk.byteLength, 0) : raw.byteLength;
         const transportPolicy = policy ? policy(deviceId) : DEFAULT_TRANSPORT_POLICY;
-        const inspectLimit = transportPolicy.relayDataEnabled ? MAX_CONTROL_FRAME_BYTES : MAX_RELAY_FRAME_BYTES;
-        if (!binary && frameBytes <= inspectLimit) {
+        if (!binary && frameBytes <= MAX_RELAY_FRAME_BYTES) {
           let frame;
           try { frame = decodeControlFrame(raw.toString()); } catch { /* upstream owns malformed messages */ }
+          if (frame) {
+            const payloadRecord = frame.payload as Record<string, unknown> | undefined;
+            const targetDeviceId = typeof payloadRecord?.targetDeviceId === 'string' ? payloadRecord.targetDeviceId : undefined;
+            if (targetDeviceId !== undefined) {
+              if (peer.role === 'client' && !allowed(deviceId, targetDeviceId)) {
+                reject('MEMBERSHIP_REQUIRED');
+                return;
+              }
+              if (peer.role === 'host' && !allowed(targetDeviceId, deviceId)) {
+                // Revoke only the unauthorized client without tearing down the Host's other sessions.
+                gateway.disconnect(targetDeviceId, 'AUTH_INVALID');
+                return;
+              }
+            }
+          }
           if (frame?.type === 'connect.request' && peer.role === 'client') {
             const payload = frame.payload as { hostDeviceId: string; preferredTransports: string[] };
             const hostId = payload.hostDeviceId;

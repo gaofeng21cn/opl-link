@@ -526,3 +526,24 @@ test('a late identity response cannot create a new account after the service has
   await request; await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(readdirSync(path.join(temporary, 'accounts')), []);
 });
+
+test('invitation enrollment retries idempotently across service restart within TTL without writing raw tokens to disk', async () => {
+  const host = await onlineHost();
+  const invite = await invitation(host);
+  assert.equal(invite.status, 200);
+  const client = makeDevice('client');
+  const first = await enrollBody(host, invite.data.enrollmentToken, client);
+  assert.equal(first.status, 200);
+  assert.ok(!diskContents(temporary).includes(first.data.accessToken));
+  assert.ok(!diskContents(temporary).includes(first.data.refreshToken));
+
+  for (const wire of wires.splice(0)) wire.socket.terminate();
+  await app.close();
+  await start();
+  const retried = await enrollBody(host, invite.data.enrollmentToken, client);
+  assert.equal(retried.status, 200);
+  assert.equal(retried.data.hostDeviceId, host.deviceId);
+  assert.ok(!diskContents(temporary).includes(retried.data.accessToken));
+  assert.equal((await api(base, '/api/v1/me', { scope: retried.data.accountScope, token: retried.data.accessToken })).status, 200);
+  assert.equal((await enrollBody(host, invite.data.enrollmentToken)).status, 409);
+});

@@ -22,7 +22,13 @@ const INVITATION_TTL = 120_000;
 const metaSchema = z.object({
   version: z.literal(1),
   grants: z.record(z.string(), z.string()),
-  invitations: z.record(z.string(), z.object({ id: z.string().uuid(), hostDeviceId: z.string(), expiresAt: z.number().int().positive(), usedBy: z.string().optional() })),
+  invitations: z.record(z.string(), z.object({
+    id: z.string().uuid(),
+    hostDeviceId: z.string(),
+    expiresAt: z.number().int().positive(),
+    usedBy: z.string().optional(),
+    usedSignature: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  })),
 }).strict();
 const accountAccessSchema = z.object({
   version: z.literal(1),
@@ -355,14 +361,20 @@ export function createRelayService(config: RelayConfig) {
     for (const [clientId] of clients) hub.store.invalidate(clientId);
   }
   function revokeClient(hub: Hub, clientId: string): void {
-    hub.store.revoke(clientId);
     if (Object.hasOwn(hub.accountAccess.grants, clientId)) {
       const grants = { ...hub.accountAccess.grants };
       delete grants[clientId];
       saveAccountAccess(hub, { ...hub.accountAccess, grants });
-    } else {
+    } else if (Object.hasOwn(hub.meta.grants, clientId)) {
       delete hub.meta.grants[clientId];
       writeMeta(hub);
+    }
+    // Terminate live control/relay tunnels before token-store mutation can throw.
+    hub.gateway.disconnect(clientId, 'AUTH_INVALID');
+    try {
+      hub.store.revoke(clientId);
+    } catch (error) {
+      if (!(error instanceof ApiError) || (error.code !== 'DEVICE_REVOKED' && error.code !== 'DEVICE_NOT_FOUND')) throw error;
     }
   }
   async function verifyGateway(req: IncomingMessage): Promise<{ scope: string; policy?: TransportPolicy }> {
@@ -501,10 +513,24 @@ export function createRelayService(config: RelayConfig) {
       if (!invite || invite.expiresAt <= Date.now()) throw apiError('PAIRING_EXPIRED', 410);
       const signature = createHash('sha256').update(JSON.stringify(body.device)).digest('hex');
       if (invite.usedBy) {
+        if (invite.usedBy !== body.device.deviceId) throw apiError('PAIRING_USED', 409);
         const cached = hub.enrollmentResponses.get(key);
-        if (!cached || cached.signature !== signature || invite.usedBy !== body.device.deviceId) throw apiError('PAIRING_USED', 409);
-        hub.store.authenticate(cached.response.accessToken);
-        reply(200, cached.response); return;
+        if (cached) {
+          if (cached.signature !== signature) throw apiError('PAIRING_USED', 409);
+          hub.store.authenticate(cached.response.accessToken);
+          reply(200, cached.response); return;
+        }
+        if (invite.usedSignature !== signature || hub.gateway.peers.has(body.device.deviceId) || hub.meta.grants[body.device.deviceId] !== invite.hostDeviceId) {
+          throw apiError('PAIRING_USED', 409);
+        }
+        const existing = hub.store.get(body.device.deviceId);
+        if (existing.descriptor.identityKey !== body.device.identityKey || existing.descriptor.role !== 'client' || existing.lastSeenAt > 0) {
+          throw apiError('PAIRING_USED', 409);
+        }
+        hub.store.get(invite.hostDeviceId);
+        const recovered = { ...hub.store.register(body.device), serverUrl: currentOrigin(), accountScope: hub.scope, hostDeviceId: invite.hostDeviceId };
+        hub.enrollmentResponses.set(key, { signature, expiresAt: invite.expiresAt, response: recovered });
+        reply(200, recovered); return;
       }
       const oldGrant = hub.meta.grants[body.device.deviceId];
       if (Object.hasOwn(hub.accountAccess.grants, body.device.deviceId) || (oldGrant && oldGrant !== invite.hostDeviceId)) throw apiError('DEVICE_SCOPE_REQUIRED', 409);
@@ -512,7 +538,7 @@ export function createRelayService(config: RelayConfig) {
       catch (error) { if (!(error instanceof ApiError) || error.code !== 'DEVICE_NOT_FOUND') throw error; }
       hub.store.get(invite.hostDeviceId);
       const before = structuredClone(hub.meta);
-      hub.meta.grants[body.device.deviceId] = invite.hostDeviceId; invite.usedBy = body.device.deviceId;
+      hub.meta.grants[body.device.deviceId] = invite.hostDeviceId; invite.usedBy = body.device.deviceId; invite.usedSignature = signature;
       writeMeta(hub);
       let tokens: Credentials;
       try { tokens = hub.store.register(body.device); }
@@ -553,6 +579,7 @@ export function createRelayService(config: RelayConfig) {
       const grant = hub.accountAccess.grants[clientId];
       if (device.descriptor.role !== 'client' || device.descriptor.deviceId !== clientId || !grant) throw apiError('MEMBERSHIP_REQUIRED', 403);
       saveAccountAccess(hub, { ...hub.accountAccess, grants: { ...hub.accountAccess.grants, [clientId]: { ...grant, active: false } } });
+      hub.gateway.disconnect(clientId, 'AUTH_INVALID');
       hub.store.invalidate(clientId);
       reply(200, { status: 'disconnected' }); return;
     }
