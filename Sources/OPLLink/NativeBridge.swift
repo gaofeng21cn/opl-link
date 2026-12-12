@@ -197,11 +197,19 @@ final class NativeBridge: NSObject, WKScriptMessageHandler, ASWebAuthenticationP
             } else {
                 bodyData = nil
             }
-            let reply = await gateway.performBFFRequest(method: httpMethod, path: path, body: bodyData)
-            if httpMethod == "POST", path == "/api/auth/logout", let token = apnsTokenHex, !token.isEmpty {
-                let devID = preferences.resolvedPushDeviceID()
-                Task { await self.gateway.unregisterAccountPushDevice(deviceID: "ios-\(devID)") }
+            let cleanPath = path.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? path
+            let logoutPushDeviceID: String?
+            if httpMethod == "POST", cleanPath == "/api/auth/logout", let token = apnsTokenHex, !token.isEmpty {
+                logoutPushDeviceID = "ios-\(preferences.resolvedPushDeviceID())"
+            } else {
+                logoutPushDeviceID = nil
             }
+            let reply = await gateway.performBFFRequest(
+                method: httpMethod,
+                path: path,
+                body: bodyData,
+                pushDeviceIDToUnregister: logoutPushDeviceID
+            )
             return jsonString([
                 "status": reply.status,
                 "text": String(decoding: reply.data, as: UTF8.self)

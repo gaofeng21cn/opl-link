@@ -376,11 +376,23 @@ public actor GatewayAccountClient {
         }
     }
 
-    public func performBFFRequest(method: String, path: String, body: Data? = nil) async -> GatewayBFFResponse {
+    public func performBFFRequest(
+        method: String,
+        path: String,
+        body: Data? = nil,
+        pushDeviceIDToUnregister: String? = nil
+    ) async -> GatewayBFFResponse {
         let cleanMethod = method.uppercased()
         let cleanPath = path.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? path
         do {
             if cleanMethod == "POST" && cleanPath == "/api/auth/logout" {
+                if let rawPushID = pushDeviceIDToUnregister?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !rawPushID.isEmpty {
+                    if current == nil {
+                        _ = try? await restore()
+                    }
+                    await unregisterAccountPushDevice(deviceID: rawPushID)
+                }
                 if let body, !body.isEmpty,
                    let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
                    let deviceId = obj["clientDeviceId"] as? String,

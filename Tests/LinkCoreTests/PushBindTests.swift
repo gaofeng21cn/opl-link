@@ -196,4 +196,82 @@ final class PushBindTests: XCTestCase {
         XCTAssertEqual(putAttempts, 2)
         XCTAssertTrue(seenMethods.contains("DELETE /api/v2/client/push-devices/iphone-uuid-1"))
     }
+
+    func testLogoutUnregistersPushDeviceBeforeRevokingSessionAndProceedsOnTransportFailure() async throws {
+        let store = MemoryGatewayStore(GatewaySession(
+            profile: GatewayAccountProfile(id: "42", email: "user@example.test"),
+            accessToken: "gw-active-token",
+            refreshToken: "gw-refresh-token",
+            expiresAt: Date().addingTimeInterval(3600)
+        ))
+        let pushURL = URL(string: "https://cloud.example.test/api/v2/client/push-devices")!
+        let client = GatewayAccountClient(store: store, session: mockSession(), pushDevicesURL: pushURL)
+        _ = try await client.restore()
+
+        var callOrder: [String] = []
+        var sessionRevoked = false
+        PushBindURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            let method = request.httpMethod ?? ""
+            let auth = request.value(forHTTPHeaderField: "Authorization") ?? ""
+            callOrder.append("\(method) \(path)")
+            if method == "DELETE" && path == "/api/v2/client/push-devices/ios-dev-uuid-9" {
+                XCTAssertFalse(sessionRevoked, "Push device unregister must execute while session token is still active")
+                XCTAssertEqual(auth, "Bearer gw-active-token")
+                return (204, Data())
+            }
+            if method == "POST" && path == "/api/v1/auth/logout" {
+                sessionRevoked = true
+                XCTAssertEqual(auth, "Bearer gw-active-token")
+                return (200, Data(#"{"code":0}"#.utf8))
+            }
+            XCTFail("Unexpected request: \(method) \(path)")
+            return (500, Data())
+        }
+
+        let reply = await client.performBFFRequest(
+            method: "POST",
+            path: "/api/auth/logout",
+            body: nil,
+            pushDeviceIDToUnregister: "ios-dev-uuid-9"
+        )
+        XCTAssertEqual(reply.status, 200)
+        XCTAssertEqual(callOrder, [
+            "DELETE /api/v2/client/push-devices/ios-dev-uuid-9",
+            "POST /api/v1/auth/logout"
+        ])
+        let remaining = try await store.loadGatewaySession()
+        XCTAssertNil(remaining)
+
+        try await store.saveGatewaySession(GatewaySession(
+            profile: GatewayAccountProfile(id: "42", email: "user@example.test"),
+            accessToken: "gw-active-token-2",
+            refreshToken: "gw-refresh-token-2",
+            expiresAt: Date().addingTimeInterval(3600)
+        ))
+        _ = try await client.restore()
+        callOrder.removeAll()
+        PushBindURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            let method = request.httpMethod ?? ""
+            callOrder.append("\(method) \(path)")
+            if method == "DELETE" {
+                throw URLError(.timedOut)
+            }
+            return (200, Data(#"{"code":0}"#.utf8))
+        }
+        let fallbackReply = await client.performBFFRequest(
+            method: "POST",
+            path: "/api/auth/logout",
+            body: nil,
+            pushDeviceIDToUnregister: "ios-dev-uuid-9"
+        )
+        XCTAssertEqual(fallbackReply.status, 200)
+        XCTAssertEqual(callOrder, [
+            "DELETE /api/v2/client/push-devices/ios-dev-uuid-9",
+            "POST /api/v1/auth/logout"
+        ])
+        let afterFallback = try await store.loadGatewaySession()
+        XCTAssertNil(afterFallback)
+    }
 }
