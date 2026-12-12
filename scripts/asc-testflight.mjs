@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import crypto from 'node:crypto';
+import { AscApiError, DEFAULT_ASC_BASE_URL, createAscClient, createAscJwt } from './asc-client.mjs';
+
+export { AscApiError, DEFAULT_ASC_BASE_URL, createAscClient, createAscJwt };
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-export const DEFAULT_ASC_BASE_URL = 'https://api.appstoreconnect.apple.com';
 export const DEFAULT_BUNDLE_ID = 'com.onepersonlab.link';
 export const DEFAULT_EXTERNAL_GROUP = 'OPL Link External';
 export const DEFAULT_LOCALE = 'zh-Hans';
@@ -120,128 +121,6 @@ export function loadAscConfig(options = {}) {
     externalGroup,
     baseUrl: baseUrl.replace(/\/+$/, ''),
     configPath: hasFile ? configPath : null,
-  };
-}
-
-/**
- * Create a short-lived ES256 JWT for the App Store Connect API.
- */
-export function createAscJwt({ issuerId, keyId, privateKeyPem, nowSec = Math.floor(Date.now() / 1000), ttlSec = 900 }) {
-  if (!issuerId || !keyId || !privateKeyPem) {
-    throw new Error('createAscJwt requires issuerId, keyId, and privateKeyPem.');
-  }
-  const safeTtl = Math.min(Math.max(Number(ttlSec) || 900, 60), 1200);
-  const header = Buffer.from(JSON.stringify({ alg: 'ES256', kid: keyId, typ: 'JWT' })).toString('base64url');
-  const payload = Buffer.from(
-    JSON.stringify({
-      iss: issuerId,
-      iat: nowSec,
-      exp: nowSec + safeTtl,
-      aud: 'appstoreconnect-v1',
-    }),
-  ).toString('base64url');
-  const signingInput = `${header}.${payload}`;
-  const signature = crypto.sign('sha256', Buffer.from(signingInput), {
-    key: privateKeyPem,
-    dsaEncoding: 'ieee-p1363',
-  });
-  return `${signingInput}.${signature.toString('base64url')}`;
-}
-
-export class AscApiError extends Error {
-  constructor(message, { status, method, path: apiPath, errors = [] }) {
-    super(message);
-    this.name = 'AscApiError';
-    this.status = status;
-    this.method = method;
-    this.apiPath = apiPath;
-    this.errors = errors;
-  }
-}
-
-function formatAscError(status, method, apiPath, rawBody) {
-  let errors = [];
-  let summary = '';
-  try {
-    const parsed = rawBody ? JSON.parse(rawBody) : null;
-    if (Array.isArray(parsed?.errors)) {
-      errors = parsed.errors;
-      summary = errors
-        .map((e) => [e.code, e.title, e.detail].filter(Boolean).join(': '))
-        .filter(Boolean)
-        .join(' | ');
-    }
-  } catch {
-    summary = rawBody ? rawBody.slice(0, 300) : '';
-  }
-  const suffix = summary ? ` - ${summary}` : '';
-  return new AscApiError(`App Store Connect API ${method} ${apiPath} failed (HTTP ${status})${suffix}`, {
-    status,
-    method,
-    path: apiPath,
-    errors,
-  });
-}
-
-/**
- * Create a lightweight App Store Connect REST client backed by ES256 JWTs.
- */
-export function createAscClient({
-  issuerId,
-  keyId,
-  privateKeyPem,
-  baseUrl = DEFAULT_ASC_BASE_URL,
-  fetchImpl = globalThis.fetch,
-  nowMs = () => Date.now(),
-}) {
-  if (typeof fetchImpl !== 'function') {
-    throw new Error('fetch implementation is required for createAscClient.');
-  }
-  const normalizedBase = baseUrl.replace(/\/+$/, '');
-  let cachedToken = '';
-  let tokenExpiresAtSec = 0;
-
-  function getToken() {
-    const nowSec = Math.floor(nowMs() / 1000);
-    if (!cachedToken || nowSec >= tokenExpiresAtSec - 60) {
-      const ttlSec = 900;
-      cachedToken = createAscJwt({ issuerId, keyId, privateKeyPem, nowSec, ttlSec });
-      tokenExpiresAtSec = nowSec + ttlSec;
-    }
-    return cachedToken;
-  }
-
-  async function request(method, apiPath, body) {
-    const url = apiPath.startsWith('http://') || apiPath.startsWith('https://')
-      ? apiPath
-      : `${normalizedBase}${apiPath.startsWith('/') ? '' : '/'}${apiPath}`;
-    const headers = {
-      Authorization: `Bearer ${getToken()}`,
-      Accept: 'application/json',
-    };
-    let serializedBody;
-    if (body !== undefined) {
-      headers['Content-Type'] = 'application/json';
-      serializedBody = JSON.stringify(body);
-    }
-    const response = await fetchImpl(url, {
-      method,
-      headers,
-      body: serializedBody,
-    });
-    const text = await response.text();
-    if (!response.ok) {
-      throw formatAscError(response.status, method, apiPath, text);
-    }
-    if (!text) return null;
-    return JSON.parse(text);
-  }
-
-  return {
-    get: (apiPath) => request('GET', apiPath),
-    post: (apiPath, body) => request('POST', apiPath, body),
-    patch: (apiPath, body) => request('PATCH', apiPath, body),
-    request,
   };
 }
 
@@ -736,6 +615,7 @@ function extractPlistScalarViaPlutil(plistPath, keyPath) {
   try {
     const out = execFileSync('plutil', ['-extract', keyPath, 'raw', plistPath], {
       encoding: 'utf8',
+      timeout: 10000,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     return { available: true, value: out.trim() };
@@ -790,7 +670,7 @@ function extractPlistVersionsViaPython(plistPath) {
         ].join('\n'),
         plistPath,
       ],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+      { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'] },
     );
     const parsed = JSON.parse(out);
     return {

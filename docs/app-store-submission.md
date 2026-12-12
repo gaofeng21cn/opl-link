@@ -2,6 +2,8 @@
 
 This document owns the editable App Store listing copy, review guidance, and App Privacy mapping for the native iOS / iPadOS client (`OPLLink`). It is not a live status report; verify the live record with `node scripts/asc-appstore.mjs status`.
 
+The App Store script uses a local copy of the shared `opl-release/scripts/asc/asc-client.mjs` module. Pass `--timeout-sec` to change the default 15-minute build wait or 3-minute budget per screenshot. After a timeout, check the remote result before repeating a write, especially with `--replace`.
+
 ## Submission Identity
 
 - App name: `OPL Link`
