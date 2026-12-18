@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -126,7 +126,7 @@ async function fixture(
     );
   }
 
-  return { request, completeOidcLogin, oidc, calls, relayOrigin, config, options };
+  return { baseUrl: base, request, completeOidcLogin, oidc, calls, relayOrigin, config, options };
 }
 
 function findSessionCookie(response: Response): string {
@@ -257,16 +257,29 @@ test("BFF rejects cross-site API requests before auth, validates Origin and Host
 });
 
 test("BFF serves PWA manifest and PNG icons, and the public manifest references its icons", async t => {
-  const { request } = await fixture(t);
+  const { baseUrl, request } = await fixture(t);
   const manifest = await request("/manifest.webmanifest");
   assert.equal(manifest.status, 200);
   assert.equal(manifest.headers.get("content-type"), "application/manifest+json");
-  assert.equal(manifest.headers.get("cache-control"), "no-cache");
+  assert.equal(manifest.headers.get("cache-control"), "public, max-age=86400, stale-while-revalidate=604800");
   assert.deepEqual(await manifest.json(), { display: "standalone", start_url: "/" });
 
   const icon = await request("/icon-192.png");
   assert.equal(icon.status, 200);
   assert.equal(icon.headers.get("content-type"), "image/png");
+  assert.equal(icon.headers.get("cache-control"), "public, max-age=86400, stale-while-revalidate=604800");
+  const iconEtag = icon.headers.get("etag");
+  assert.ok(iconEtag);
+  const icon304 = await new Promise<{ status: number; etag: string | undefined }>((resolve, reject) => {
+    const req = httpRequest(baseUrl + "/icon-192.png", { method: "GET", headers: { "if-none-match": iconEtag } }, res => {
+      res.resume();
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, etag: res.headers.etag as string | undefined }));
+    });
+    req.on("error", reject);
+    req.end();
+  });
+  assert.equal(icon304.status, 304);
+  assert.equal(icon304.etag, iconEtag);
 
   const publicRoot = resolve(import.meta.dirname, "../public");
   const publicManifest = JSON.parse(await readFile(join(publicRoot, "manifest.webmanifest"), "utf8")) as {
@@ -511,4 +524,46 @@ test("BFF correlates OPL Desk directory hosts, fails open when Desk is unavailab
   assert.equal(degradedBody.items.length, 1);
   assert.equal(degradedBody.items[0].desk, undefined);
   assert.deepEqual(degradedBody.deskHosts, []);
+});
+
+test("BFF computes SHA-256 script-src CSP hash from inline boot script and serves ETag 304 on HTML", async t => {
+  const staticRoot = await mkdtemp(join(tmpdir(), "opl-web-inline-"));
+  t.after(() => rm(staticRoot, { recursive: true, force: true }));
+  const inlineCode = "document.documentElement.dataset.theme='dark';";
+  const expectedSha = `'sha256-${createHash("sha256").update(inlineCode, "utf8").digest("base64")}'`;
+  await writeFile(join(staticRoot, "index.html"), `<!doctype html><head><script>${inlineCode}</script></head><body></body>`);
+
+  const config = readConfig({
+    NODE_ENV: "test",
+    OPL_WEB_ALLOW_LOOPBACK_UPSTREAMS: "1",
+    OPL_CLOUD_ORIGIN: "http://127.0.0.1:65432",
+    OPL_LINK_RELAY_ORIGIN: "http://127.0.0.1:65433",
+    OPL_WEB_SESSION_SECRET: randomBytes(32).toString("hex"),
+  });
+  const base = await listen(t, createWebServer(config, { staticRoot }));
+  const get = (path: string, headers: Record<string, string> = {}) =>
+    new Promise<{ status: number; headers: Headers; body: string }>((resolve, reject) => {
+      const req = httpRequest(base + path, { method: "GET", headers }, async res => {
+        try {
+          const parts: Buffer[] = [];
+          for await (const part of res) parts.push(part);
+          const responseHeaders = new Headers();
+          for (let i = 0; i < res.rawHeaders.length; i += 2) responseHeaders.append(res.rawHeaders[i], res.rawHeaders[i + 1]);
+          resolve({ status: res.statusCode ?? 0, headers: responseHeaders, body: Buffer.concat(parts).toString("utf8") });
+        } catch (error) { reject(error); }
+      });
+      req.on("error", reject);
+      req.end();
+    });
+
+  const htmlRes = await get("/");
+  assert.equal(htmlRes.status, 200);
+  const csp = htmlRes.headers.get("content-security-policy") || "";
+  assert.ok(csp.includes(`script-src 'self' ${expectedSha}`), `Expected CSP inline hash ${expectedSha}, got: ${csp}`);
+  const etag = htmlRes.headers.get("etag");
+  assert.ok(etag);
+  const notModified = await get("/", { "if-none-match": etag });
+  assert.equal(notModified.status, 304);
+  assert.equal(notModified.headers.get("etag"), etag);
+  assert.equal(notModified.body, "");
 });

@@ -1,4 +1,4 @@
-import { createPublicKey, diffieHellman, generateKeyPairSync } from "node:crypto";
+import { createHash, createPublicKey, diffieHellman, generateKeyPairSync } from "node:crypto";
 import { createReadStream, readFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -83,12 +83,13 @@ export function createWebServer(config = readConfig(), options: { staticRoot?: s
   const gateway = new GatewayClient(config, options.fetchImplementation);
   const cookies = new SessionCookies(config.secret);
   const root = resolve(options.staticRoot ?? STATIC_ROOT);
+  const inlineScriptCsp = extractInlineScriptCsp(resolve(root, "index.html"));
   const publicHost = config.publicOrigin ? new URL(config.publicOrigin).host : undefined;
 
   async function route(req: IncomingMessage, res: ServerResponse) {
     const raw = req.url ?? "/";
     const apiPrefix = /^\/api(?:[/?]|%2f|%5c|$)/i.test(raw);
-    securityHeaders(res, config.relayOrigin, apiPrefix);
+    securityHeaders(res, config.relayOrigin, apiPrefix, apiPrefix ? undefined : inlineScriptCsp);
     if (!raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\")) throw new HTTPError(400, "invalid_path");
     const url = new URL(raw, "http://local.invalid");
     let path: string;
@@ -399,6 +400,21 @@ function revocation(body: Record<string, unknown>) {
   return { clientDeviceId, accountScope, accessToken };
 }
 
+function extractInlineScriptCsp(indexPath: string): string | undefined {
+  try {
+    const html = readFileSync(indexPath, "utf8");
+    const hashes: string[] = [];
+    for (const m of html.matchAll(/<script(?![^>]*\bsrc\b)[^>]*>([\s\S]*?)<\/script>/gi)) {
+      if (m[1]) {
+        hashes.push(`'sha256-${createHash("sha256").update(m[1], "utf8").digest("base64")}'`);
+      }
+    }
+    return hashes.length > 0 ? hashes.join(" ") : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 async function serveAsset(req: IncomingMessage, res: ServerResponse, root: string, path: string) {
   if (path.includes("\\") || path.includes("\0") || path.split("/").some(segment => segment.startsWith("."))) {
     throw new HTTPError(404, "not_found");
@@ -407,17 +423,33 @@ async function serveAsset(req: IncomingMessage, res: ServerResponse, root: strin
   let file = resolve(root, "." + path);
   if (file !== root && !file.startsWith(root + sep)) throw new HTTPError(404, "not_found");
   let info = await stat(file).catch(() => undefined);
+  const indexHtmlPath = resolve(root, "index.html");
   if (!info?.isFile()) {
     if (asset || (req.method !== "GET" && req.method !== "HEAD") || req.headers["sec-fetch-dest"] && req.headers["sec-fetch-dest"] !== "document" ||
         req.headers.accept && !/\btext\/html\b|\*\/\*/i.test(req.headers.accept)) throw new HTTPError(404, "not_found");
-    file = resolve(root, "index.html");
+    file = indexHtmlPath;
     info = await stat(file).catch(() => undefined);
     if (!info?.isFile()) throw new HTTPError(404, "not_found");
+  }
+  const isImmutable = path.startsWith("/assets/");
+  const isBrandAsset = file !== indexHtmlPath && /\.(?:webp|png|svg|ico|webmanifest|woff2)$/i.test(file);
+  const cacheControl = isImmutable
+    ? "public, max-age=31536000, immutable"
+    : isBrandAsset
+      ? "public, max-age=86400, stale-while-revalidate=604800"
+      : "no-cache";
+  const etag = `W/"${info.size.toString(16)}-${Math.floor(info.mtimeMs).toString(16)}"`;
+  const ifNoneMatch = req.headers["if-none-match"];
+  if (ifNoneMatch && (ifNoneMatch.trim() === "*" || ifNoneMatch.split(",").some(v => v.trim() === etag))) {
+    res.writeHead(304, { ETag: etag, "Cache-Control": cacheControl });
+    res.end();
+    return;
   }
   res.writeHead(200, {
     "Content-Type": TYPES[extname(file)] ?? "application/octet-stream",
     "Content-Length": info.size,
-    "Cache-Control": path.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-cache",
+    "Cache-Control": cacheControl,
+    ETag: etag,
   });
   if (req.method === "HEAD") res.end();
   else await pipeline(createReadStream(file), res);

@@ -1,16 +1,13 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   BrowserSession, buildDeskLaunchUrl, isTrustedOriginWithFallback, LinkAPI, resolveSafeDeskOrigin, SessionError,
   type AccountHostSummary, type AccountSummary, type BootstrapResponse, type DeskHostMeta, type DesktopInfo, type Fields,
   type HarnessDescriptor, type OwnerEvent, type PendingServerRequest, type ThreadItem, type ThreadSnapshot,
   type ThreadSummary, type ThreadTurn, type TransportStats,
 } from "./protocol/index.ts";
-import { AccountSummaryDialog, LinkSettingsDialog } from "./components/AccountDialogs.tsx";
-import { ApprovalDialog } from "./components/ApprovalDialog.tsx";
 import { ConfirmActionDialog } from "./components/ConfirmActionDialog.tsx";
 import { Composer, type ProjectDirectoryOption } from "./components/Composer.tsx";
 import { ConnectionStatusPopover } from "./components/ConnectionStatusPopover.tsx";
-import { DesktopConnectDialog } from "./components/DesktopConnectDialog.tsx";
 import {
   IconArchive, IconArrowDown, IconCheck, IconChevronDown, IconChevronRight, IconCopy, IconEye, IconFile, IconFolder,
   IconFolderOpen, IconInbox, IconLayoutGrid, IconLogOut, IconMenu, IconMonitor, IconMoon, IconMoreHorizontal, IconPanelRight, IconPaperclip,
@@ -22,13 +19,21 @@ import {
 import { MarkdownView } from "./components/MarkdownView.tsx";
 import { createNativeSessionOptions, initNativeShell, isNativeShell, registerPush, subscribeNativeEvent } from "./native/bridge.ts";
 import { composePromptWithPhoneContexts, extractPhoneCapabilityBlocks, parseComposerInsertPayload, type PhoneContextItem } from "./phone-context.ts";
-import { createDemoLinkAPI, DEMO_ACCOUNT_EMAIL, DEMO_ACCOUNT_HOSTS, DEMO_ACCOUNT_SUMMARY, DEMO_HOSTS } from "./demo/demo-mode.ts";
-import { RemoteCockpit } from "./components/RemoteCockpit.tsx";
 import { RenameThreadDialog } from "./components/RenameThreadDialog.tsx";
 import { SignInView } from "./components/SignInView.tsx";
 import { UpdateNoticeStrip } from "./components/UpdateNoticeStrip.tsx";
-import { WorkspaceInspector, type InspectorTabKey } from "./components/WorkspaceInspector.tsx";
+import type { InspectorTabKey } from "./components/WorkspaceInspector.tsx";
 import { useAutoUpdateNotice } from "./update-monitor.ts";
+
+const WorkspaceInspector = lazy(() => import("./components/WorkspaceInspector.tsx").then(m => ({ default: m.WorkspaceInspector })));
+const AccountSummaryDialog = lazy(() => import("./components/AccountDialogs.tsx").then(m => ({ default: m.AccountSummaryDialog })));
+const LinkSettingsDialog = lazy(() => import("./components/AccountDialogs.tsx").then(m => ({ default: m.LinkSettingsDialog })));
+const DesktopConnectDialog = lazy(() => import("./components/DesktopConnectDialog.tsx").then(m => ({ default: m.DesktopConnectDialog })));
+const RemoteCockpit = lazy(() => import("./components/RemoteCockpit.tsx").then(m => ({ default: m.RemoteCockpit })));
+const ApprovalDialog = lazy(() => import("./components/ApprovalDialog.tsx").then(m => ({ default: m.ApprovalDialog })));
+
+let demoModePromise: Promise<typeof import("./demo/demo-mode.ts")> | null = null;
+const loadDemoMode = () => (demoModePromise ??= import("./demo/demo-mode.ts"));
 import {
   applyStreamingDraftToSnapshot, buildCockpitSummary, canArchiveThread, canForkLockedThread, canRenameThread,
   captureGroupLayoutSnapshot, createThreadOrderState, dedupeThreads, describePendingRequest, describeProcessItem,
@@ -542,9 +547,12 @@ export default function App() {
   useEffect(() => {
     let active = true;
     if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("demo") === "1") {
-      setDemoMode(true);
-      setAccountEmail(DEMO_ACCOUNT_EMAIL);
-      setCheckingAuth(false);
+      void loadDemoMode().then(m => {
+        if (!active) return;
+        setDemoMode(true);
+        setAccountEmail(m.DEMO_ACCOUNT_EMAIL);
+        setCheckingAuth(false);
+      });
       return () => { active = false; };
     }
     void session.checkSession()
@@ -559,7 +567,8 @@ export default function App() {
 
   const refreshHosts = useCallback(async (options?: { manual?: boolean }) => {
     if (demoMode) {
-      const displayHosts = normalizeDisplayHosts(DEMO_ACCOUNT_HOSTS.items);
+      const m = await loadDemoMode();
+      const displayHosts = normalizeDisplayHosts(m.DEMO_ACCOUNT_HOSTS.items);
       setHosts(displayHosts);
       setSelectedHostId(prev => pickPreferredHost(displayHosts, prev));
       setHostError(null);
@@ -639,12 +648,16 @@ export default function App() {
       return;
     }
     if (demoMode) {
-      setAccountSummary(DEMO_ACCOUNT_SUMMARY);
-      const displayHosts = normalizeDisplayHosts(DEMO_HOSTS);
-      setHosts(displayHosts);
-      setSelectedHostId(prev => pickPreferredHost(displayHosts, prev));
-      setHostError(null);
-      return;
+      let active = true;
+      void loadDemoMode().then(m => {
+        if (!active) return;
+        setAccountSummary(m.DEMO_ACCOUNT_SUMMARY);
+        const displayHosts = normalizeDisplayHosts(m.DEMO_HOSTS);
+        setHosts(displayHosts);
+        setSelectedHostId(prev => pickPreferredHost(displayHosts, prev));
+        setHostError(null);
+      });
+      return () => { active = false; };
     }
     let active = true;
     void session.fetchAccountSummary().then(sum => {
@@ -1076,8 +1089,9 @@ export default function App() {
     setHostError(null);
     void (async () => {
       try {
-        const hostEntry = hosts.find(h => h.deviceId === hostId) ?? DEMO_HOSTS[0];
-        const client = demoMode ? createDemoLinkAPI(hostEntry) : await session.connectHost(hostId);
+        const demoMod = demoMode ? await loadDemoMode() : null;
+        const hostEntry = hosts.find(h => h.deviceId === hostId) ?? demoMod?.DEMO_HOSTS[0];
+        const client = demoMod && hostEntry ? demoMod.createDemoLinkAPI(hostEntry) : await session.connectHost(hostId);
         if (cancelled) return;
         setApi(client);
         const boot = await client.bootstrap();
@@ -2226,8 +2240,10 @@ export default function App() {
         updateNoticeSlot={updateNoticeNode}
         onSignedIn={email => setAccountEmail(email)}
         onEnterDemo={() => {
-          setDemoMode(true);
-          setAccountEmail(DEMO_ACCOUNT_EMAIL);
+          void loadDemoMode().then(m => {
+            setDemoMode(true);
+            setAccountEmail(m.DEMO_ACCOUNT_EMAIL);
+          });
         }}
       />
     );
@@ -3261,22 +3277,24 @@ export default function App() {
                 )}
               </div>
             ) : showWelcomeHero ? (
-              <RemoteCockpit
-                activeHostId={selectedHostId}
-                activeHostLabel={activeHostLabel}
-                activeHostPlatform={activeHostPlatform.kind}
-                connectedHostsCount={Array.from(hostCacheRef.current.keys()).filter(id => hosts.some(h => h.deviceId === id && h.online)).length || (activeHost.online ? 1 : 0)}
-                onlineHostsCount={hosts.filter(h => h.online).length}
-                effectiveWorkspaceName={effectiveWorkspaceName}
-                activeHarness={activeHarness}
-                connectionState={connectionState}
-                summary={cockpitSummary}
-                hostError={hostError}
-                onReconnect={handleReconnect}
-                onSelectPending={jumpToPendingItem}
-                onOpenThread={openThreadForHost}
-                composerNode={cockpitComposer}
-              />
+              <Suspense fallback={null}>
+                <RemoteCockpit
+                  activeHostId={selectedHostId}
+                  activeHostLabel={activeHostLabel}
+                  activeHostPlatform={activeHostPlatform.kind}
+                  connectedHostsCount={Array.from(hostCacheRef.current.keys()).filter(id => hosts.some(h => h.deviceId === id && h.online)).length || (activeHost.online ? 1 : 0)}
+                  onlineHostsCount={hosts.filter(h => h.online).length}
+                  effectiveWorkspaceName={effectiveWorkspaceName}
+                  activeHarness={activeHarness}
+                  connectionState={connectionState}
+                  summary={cockpitSummary}
+                  hostError={hostError}
+                  onReconnect={handleReconnect}
+                  onSelectPending={jumpToPendingItem}
+                  onOpenThread={openThreadForHost}
+                  composerNode={cockpitComposer}
+                />
+              </Suspense>
             ) : !threadSnapshot ? (
               <div className="empty-center">
                 {hostError && (
@@ -3461,41 +3479,43 @@ export default function App() {
         )}
       </main>
 
-      <WorkspaceInspector
-        asideRef={inspectorRef}
-        open={inspectorOpen && Boolean(threadSnapshot)}
-        api={api}
-        threadId={threadSnapshot?.id ?? null}
-        harnessId={threadSnapshot?.harnessId}
-        artifacts={threadSnapshot?.artifactsSummary ?? []}
-        activeTab={inspectorTab}
-        onTabChange={setInspectorTab}
-        onClose={() => setInspectorOpen(false)}
-      />
+      <Suspense fallback={null}>
+        <WorkspaceInspector
+          asideRef={inspectorRef}
+          open={inspectorOpen && Boolean(threadSnapshot)}
+          api={api}
+          threadId={threadSnapshot?.id ?? null}
+          harnessId={threadSnapshot?.harnessId}
+          artifacts={threadSnapshot?.artifactsSummary ?? []}
+          activeTab={inspectorTab}
+          onTabChange={setInspectorTab}
+          onClose={() => setInspectorOpen(false)}
+        />
 
-      <ApprovalDialog
-        api={api}
-        request={activeRequest}
-        thread={threadSnapshot}
-        syncingThread={loadingThread}
-        hostLabel={activeRequestContext.hostLabel}
-        threadTitle={activeRequestContext.threadTitle}
-        onExpandTruncatedItem={expandItem}
-        onReloadChanges={() => {
-          if (api && selectedHostId && threadSnapshot) {
-            void refreshActiveTail(api, selectedHostId, threadSnapshot.id);
-          }
-        }}
-        onClose={() => setActiveRequest(null)}
-        onResponded={id => {
-          setRequests(prev => prev.filter(r => r.id !== id));
-          if (selectedHostId) {
-            const cached = ensureHostCache(selectedHostId);
-            cached.requests = cached.requests.filter(r => r.id !== id);
-            bumpCacheVersion();
-          }
-        }}
-      />
+        <ApprovalDialog
+          api={api}
+          request={activeRequest}
+          thread={threadSnapshot}
+          syncingThread={loadingThread}
+          hostLabel={activeRequestContext.hostLabel}
+          threadTitle={activeRequestContext.threadTitle}
+          onExpandTruncatedItem={expandItem}
+          onReloadChanges={() => {
+            if (api && selectedHostId && threadSnapshot) {
+              void refreshActiveTail(api, selectedHostId, threadSnapshot.id);
+            }
+          }}
+          onClose={() => setActiveRequest(null)}
+          onResponded={id => {
+            setRequests(prev => prev.filter(r => r.id !== id));
+            if (selectedHostId) {
+              const cached = ensureHostCache(selectedHostId);
+              cached.requests = cached.requests.filter(r => r.id !== id);
+              bumpCacheVersion();
+            }
+          }}
+        />
+      </Suspense>
       <RenameThreadDialog
         open={renamingThread !== null}
         initialName={renamingThread ? threadDisplayInfo(renamingThread).title : ""}
@@ -3521,42 +3541,44 @@ export default function App() {
         onCancel={() => setPendingConfirmation(null)}
         onConfirm={confirmPendingAction}
       />
-      <DesktopConnectDialog
-        open={desktopDialogOpen}
-        hostLabel={activeHostLabel}
-        loading={desktopLoading}
-        configuring={desktopConfiguring}
-        error={desktopError}
-        configureNotice={desktopNotice}
-        desktopSupported={desktopBridgeSupported}
-        autoConfigureSupported={desktopAutoConfigureSupported}
-        hostConnected={Boolean(api && activeHostOnline && connectionState === "connected")}
-        info={desktopInfo}
-        onClose={handleCloseDesktopDialog}
-        onRetry={() => void loadDesktopInfo()}
-        onAutoConfigure={opts => void handleAutoConfigureDesktop(opts)}
-        onOpenDeskLaunch={handleOpenDeskLaunch}
-      />
-      <AccountSummaryDialog
-        open={accountDialogOpen}
-        email={accountEmail}
-        accountSummary={accountSummary}
-        activeHostLabel={activeHostLabel}
-        connectionSummary={connectionSummaryLabel}
-        onClose={() => setAccountDialogOpen(false)}
-        onOpenSettings={() => setSettingsDialogOpen(true)}
-        onLogout={() => void handleLogout()}
-      />
-      <LinkSettingsDialog
-        open={settingsDialogOpen}
-        email={accountEmail}
-        relayOrigin={accountSummary?.relayOrigin || accountSummary?.origins.link || buildOplProductUrl("link")}
-        activeHostLabel={activeHostLabel}
-        connectionSummary={connectionSummaryLabel}
-        cumulativeRelayBytes={cumulativeRelayBytes}
-        onResetRelayUsage={handleResetCumulativeRelay}
-        onClose={() => setSettingsDialogOpen(false)}
-      />
+      <Suspense fallback={null}>
+        <DesktopConnectDialog
+          open={desktopDialogOpen}
+          hostLabel={activeHostLabel}
+          loading={desktopLoading}
+          configuring={desktopConfiguring}
+          error={desktopError}
+          configureNotice={desktopNotice}
+          desktopSupported={desktopBridgeSupported}
+          autoConfigureSupported={desktopAutoConfigureSupported}
+          hostConnected={Boolean(api && activeHostOnline && connectionState === "connected")}
+          info={desktopInfo}
+          onClose={handleCloseDesktopDialog}
+          onRetry={() => void loadDesktopInfo()}
+          onAutoConfigure={opts => void handleAutoConfigureDesktop(opts)}
+          onOpenDeskLaunch={handleOpenDeskLaunch}
+        />
+        <AccountSummaryDialog
+          open={accountDialogOpen}
+          email={accountEmail}
+          accountSummary={accountSummary}
+          activeHostLabel={activeHostLabel}
+          connectionSummary={connectionSummaryLabel}
+          onClose={() => setAccountDialogOpen(false)}
+          onOpenSettings={() => setSettingsDialogOpen(true)}
+          onLogout={() => void handleLogout()}
+        />
+        <LinkSettingsDialog
+          open={settingsDialogOpen}
+          email={accountEmail}
+          relayOrigin={accountSummary?.relayOrigin || accountSummary?.origins.link || buildOplProductUrl("link")}
+          activeHostLabel={activeHostLabel}
+          connectionSummary={connectionSummaryLabel}
+          cumulativeRelayBytes={cumulativeRelayBytes}
+          onResetRelayUsage={handleResetCumulativeRelay}
+          onClose={() => setSettingsDialogOpen(false)}
+        />
+      </Suspense>
     </div>
   );
 }

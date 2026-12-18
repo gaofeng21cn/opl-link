@@ -1,10 +1,11 @@
 import type { ServerResponse } from "node:http";
 
-export function securityHeaders(res: ServerResponse, relayOrigin: string, api: boolean) {
+export function securityHeaders(res: ServerResponse, relayOrigin: string, api: boolean, extraScriptSrc?: string) {
   const websocket = new URL(relayOrigin);
   websocket.protocol = websocket.protocol === "https:" ? "wss:" : "ws:";
+  const scriptSrc = extraScriptSrc ? `script-src 'self' ${extraScriptSrc}` : "script-src 'self'";
   res.setHeader("Content-Security-Policy", [
-    "default-src 'self'", "script-src 'self'", "style-src 'self'", "object-src 'none'",
+    "default-src 'self'", scriptSrc, "style-src 'self'", "object-src 'none'",
     "base-uri 'none'", "frame-ancestors 'none'", "form-action 'self'",
     "connect-src 'self' " + relayOrigin + " " + websocket.origin,
   ].join("; "));
