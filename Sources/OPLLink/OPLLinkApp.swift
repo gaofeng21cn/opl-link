@@ -49,6 +49,7 @@ struct OPLLinkApp: App {
                     ProgressView("正在加载 OPL Link…")
                 }
             }
+            .preferHorizontalSystemBarsIfAvailable()
             .task {
                 Task.detached(priority: .utility) {
                     LegacyStorageHygiene.sweepDefaultLocations()
@@ -129,5 +130,20 @@ struct OPLLinkApp: App {
         } catch {
             pushBindNotice = error.localizedDescription
         }
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func preferHorizontalSystemBarsIfAvailable() -> some View {
+        #if compiler(>=6.4)
+        if #available(iOS 27.1, *) {
+            self.toolbarVerticalBehavior(.disabled)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
     }
 }
