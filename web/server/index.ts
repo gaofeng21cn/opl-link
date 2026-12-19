@@ -12,12 +12,15 @@ import { SessionCookies, sessionSecret } from "./session-cookie.js";
 const BODY_LIMIT = 16 * 1024;
 const STATIC_ROOT = fileURLToPath(new URL("../client/", import.meta.url));
 const WEB_PACKAGE_VERSION = (() => {
-  try {
-    const raw = JSON.parse(readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8")) as { version?: unknown };
-    return typeof raw.version === "string" && raw.version.trim() ? raw.version.trim() : "2.1.0";
-  } catch {
-    return "2.1.0";
+  for (const rel of ["../../package.json", "../package.json"]) {
+    try {
+      const raw = JSON.parse(readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8")) as { version?: unknown };
+      if (typeof raw.version === "string" && raw.version.trim()) return raw.version.trim();
+    } catch {
+      // Try next relative candidate (dist/server vs server)
+    }
   }
+  return "0.0.0";
 })();
 const DEVICE_ID = /^[0-9A-Za-z-]{1,36}$/;
 const { privateKey: x25519CheckKey } = generateKeyPairSync("x25519");

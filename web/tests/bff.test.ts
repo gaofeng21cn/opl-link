@@ -360,11 +360,15 @@ test("BFF serves /api/account/summary, fails open when Cloud summary is unavaila
   assert.equal(unifiedConfig.version, "2.1.0");
   assert.equal(unifiedConfig.buildId, "2.1.0+testsha12345");
 
+  const pkgVersion = JSON.parse(await readFile(resolve(import.meta.dirname, "../package.json"), "utf8")).version as string;
+  const defaultConfig = readConfig({ OPL_OIDC_CLIENT_SECRET: "test-secret" });
+  assert.equal(defaultConfig.version, pkgVersion);
+
   const versionRes = await full.request("/api/version");
   assert.equal(versionRes.status, 200);
   assert.equal(versionRes.headers.get("cache-control"), "no-store");
   const versionBody = await versionRes.json();
-  assert.equal(versionBody.version, "2.1.0");
+  assert.equal(versionBody.version, pkgVersion);
   assert.equal(typeof versionBody.buildId, "string");
   assert.ok(versionBody.buildId.length > 0);
 });
