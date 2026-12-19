@@ -20,6 +20,7 @@
 		A86813D05A0006F1806AA99C /* NativeBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62B03316C4D7921931DB76D5 /* NativeBridge.swift */; };
 		A8C797D040C51D7835E93669 /* LinkCore in Frameworks */ = {isa = PBXBuildFile; productRef = 11B59B67CFEAF77E65887746 /* LinkCore */; };
 		AC20A8FB2D53E0CBE1437AB7 /* LinkCore in Frameworks */ = {isa = PBXBuildFile; productRef = 313D96EB729BC60079D567B3 /* LinkCore */; };
+		AC7FC2EC2AE50957E9FF72B3 /* LayoutOcclusionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B870546FE741C966F1E54207 /* LayoutOcclusionTests.swift */; };
 		C3AE312B064F69E25928AD79 /* PushBindTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 119A06FBF3687082A7C4C40B /* PushBindTests.swift */; };
 		CB97CEBB94E62A1BAC980B28 /* Persistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F1138F3A3C822BD001BE73F /* Persistence.swift */; };
 		CFCBEF86C38964168E5C278F /* PhoneCapabilitiesSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 198AB19D7CD5870CDF888984 /* PhoneCapabilitiesSheet.swift */; };
@@ -86,6 +87,7 @@
 		86EBECDA8E3FF8C0DF576666 /* PhoneCapabilityFormattingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneCapabilityFormattingTests.swift; sourceTree = "<group>"; };
 		8957A567E7105BE0409F1A0B /* PushCryptoTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushCryptoTests.swift; sourceTree = "<group>"; };
 		92787B56B9FC35149C4730E3 /* OPLLink.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = OPLLink.entitlements; sourceTree = "<group>"; };
+		B870546FE741C966F1E54207 /* LayoutOcclusionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LayoutOcclusionTests.swift; sourceTree = "<group>"; };
 		C524B3AE75DA0F0B3197236A /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		D5947E0FC4FF5D13314A284C /* LocalWebAssetServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalWebAssetServer.swift; sourceTree = "<group>"; };
 		E0DE6961BA6345BE167BEE1C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -158,6 +160,7 @@
 		70ABB283543C77F074CC259A /* LinkCoreTests */ = {
 			isa = PBXGroup;
 			children = (
+				B870546FE741C966F1E54207 /* LayoutOcclusionTests.swift */,
 				ECA2A7BD41CD1BCF403913F4 /* LinkCoreTests.swift */,
 				86EBECDA8E3FF8C0DF576666 /* PhoneCapabilityFormattingTests.swift */,
 				119A06FBF3687082A7C4C40B /* PushBindTests.swift */,
@@ -384,6 +387,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AC7FC2EC2AE50957E9FF72B3 /* LayoutOcclusionTests.swift in Sources */,
 				2498C237F52D435BCB9CF9EF /* LinkCoreTests.swift in Sources */,
 				9AF46DAE7CCDE363FF83AB10 /* PhoneCapabilityFormattingTests.swift in Sources */,
 				C3AE312B064F69E25928AD79 /* PushBindTests.swift in Sources */,
