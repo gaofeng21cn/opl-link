@@ -17,7 +17,7 @@ import {
   buildOplProductUrl, HostPlatformIcon, OplAppSwitcher, OplBrandLockup, OplLiquidGlassIcon, OplThemeToggle, useOplTheme,
 } from "./components/OplBrandChrome.tsx";
 import { MarkdownView } from "./components/MarkdownView.tsx";
-import { createNativeSessionOptions, initNativeShell, isNativeShell, registerPush, subscribeNativeEvent } from "./native/bridge.ts";
+import { createNativeSessionOptions, initNativeShell, isNativeShell, registerPush, subscribeNativeEvent, triggerHaptic } from "./native/bridge.ts";
 import { composePromptWithPhoneContexts, extractPhoneCapabilityBlocks, parseComposerInsertPayload, type PhoneContextItem } from "./phone-context.ts";
 import { RenameThreadDialog } from "./components/RenameThreadDialog.tsx";
 import { SignInView } from "./components/SignInView.tsx";
@@ -525,6 +525,22 @@ export default function App() {
 
   useEffect(() => session.installPagehideRevocation(), [session]);
   useEffect(() => initNativeShell(), []);
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.visualViewport) return;
+    const vv = window.visualViewport;
+    const syncKeyboardInset = () => {
+      const inset = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+      document.documentElement.style.setProperty("--keyboard-inset-bottom", `${inset}px`);
+    };
+    syncKeyboardInset();
+    vv.addEventListener("resize", syncKeyboardInset);
+    vv.addEventListener("scroll", syncKeyboardInset);
+    return () => {
+      vv.removeEventListener("resize", syncKeyboardInset);
+      vv.removeEventListener("scroll", syncKeyboardInset);
+      document.documentElement.style.removeProperty("--keyboard-inset-bottom");
+    };
+  }, []);
   useEffect(() => subscribeNativeEvent("composer:insert", payload => {
     const parsed = parseComposerInsertPayload(payload);
     if (parsed.phoneContexts.length === 0 && !parsed.plainText) return;
@@ -1673,6 +1689,7 @@ export default function App() {
     const submitPhoneContexts = phoneContextsByKey[submitKey] ?? [];
     const hostId = selectedHostIdRef.current;
     if (!client || (!text && submitAttachments.length === 0 && submitPhoneContexts.length === 0) || submitting || !hostId) return;
+    void triggerHaptic("light");
     const forkMode = options?.forkLockedThread === true;
     setSubmitting(true);
     setHostError(null);

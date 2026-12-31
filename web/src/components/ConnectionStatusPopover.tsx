@@ -107,6 +107,7 @@ export function ConnectionStatusPopover({
             <dd className="conn-dl-inline">
               <IconShieldLock className="conn-lock-icon" />
               <span>安全加密传输已启用</span>
+              <span className="badge conn-e2ee-pill">Noise_IK</span>
             </dd>
           </div>
           <div className="conn-dl-row">

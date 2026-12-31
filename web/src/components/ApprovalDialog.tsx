@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { triggerHaptic } from "../native/bridge.ts";
 import type { Fields, LinkAPI, PendingServerRequest, ThreadSnapshot } from "../protocol/index.ts";
 import { describePendingRequest, formatLinkError, hasReadableApprovalScope } from "../ui-helpers.ts";
 import { DiffView } from "./DiffView.tsx";
@@ -109,7 +110,7 @@ export function ApprovalDialog({
   };
 
   if (!request) {
-    return <dialog ref={dialogRef} aria-labelledby="approval-dialog-title" onClose={handleNativeClose} />;
+    return <dialog ref={dialogRef} className="approval-dialog" aria-labelledby="approval-dialog-title" onClose={handleNativeClose} />;
   }
 
   const isQuestion = request.method === "item/tool/requestUserInput";
@@ -129,13 +130,16 @@ export function ApprovalDialog({
 
   const submit = async (resultPayload: Fields) => {
     if (!api) return;
+    void triggerHaptic(resultPayload.decision === "decline" ? "warning" : "medium");
     setBusy(true);
     setError(null);
     try {
       await api.respondToRequest(request.id, { result: resultPayload }, request.harnessId);
+      void triggerHaptic("success");
       onResponded(request.id);
       dialogRef.current?.close("submitted");
     } catch (err) {
+      void triggerHaptic("warning");
       setError(formatLinkError(err, "提交处理失败"));
     } finally {
       setBusy(false);
@@ -156,7 +160,7 @@ export function ApprovalDialog({
   const contextLine = [hostLabel, threadTitle].filter(Boolean).join(" · ");
 
   return (
-    <dialog ref={dialogRef} aria-labelledby="approval-dialog-title" onClose={handleNativeClose}>
+    <dialog ref={dialogRef} className="approval-dialog" aria-labelledby="approval-dialog-title" onClose={handleNativeClose}>
       <div className="dialog-head">
         <div>
           <h1 id="approval-dialog-title" className="dialog-title">{title}</h1>
