@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { EventEmitter, once } from "node:events";
-import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { getCACertificates, setDefaultCACertificates } from "node:tls";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { gunzipSync } from "node:zlib";
 import WebSocket from "ws";
 import { createWebServer, readConfig } from "../dist/server/index.js";
 import { BrowserSession, type SocketFactory, type OwnerEvent } from "../src/protocol/index.ts";
@@ -23,8 +24,16 @@ test("browser falls back to Relay on one socket and uses the real Host after lin
   t.after(() => rm(directory, { recursive: true, force: true }));
   const output = join(directory, "dist", "interop.mjs");
   await mkdir(join(directory, "dist"), { recursive: true });
-  await mkdir(join(directory, "vendor"), { recursive: true });
-  await cp(fileURLToPath(new URL("./fixtures/vendor/dsh-remote", import.meta.url)), join(directory, "vendor/dsh-remote"), { recursive: true });
+  const vendorOut = join(directory, "vendor/dsh-remote");
+  const vendorSrc = fileURLToPath(new URL("./fixtures/vendor/dsh-remote", import.meta.url));
+  await mkdir(vendorOut, { recursive: true });
+  for (const entry of await readdir(vendorSrc)) {
+    if (entry.endsWith(".gz")) {
+      await writeFile(join(vendorOut, entry.slice(0, -3)), gunzipSync(await readFile(join(vendorSrc, entry))));
+    } else {
+      await cp(join(vendorSrc, entry), join(vendorOut, entry), { recursive: true });
+    }
+  }
   await cp(fileURLToPath(new URL("./fixtures/host-interop.bundle.mjs", import.meta.url)), output);
   await symlink(join(repo, "web/node_modules"), join(directory, "node_modules"), "dir");
   const { createLinkCompanion, createLinkInternet, MultiHarnessRouter, createRelayService } =

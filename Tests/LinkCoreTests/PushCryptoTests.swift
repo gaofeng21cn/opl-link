@@ -1,9 +1,10 @@
 import Crypto
 import Foundation
-import XCTest
+import Testing
 @testable import LinkCore
 
-final class PushCryptoTests: XCTestCase {
+@Suite("PushCrypto RFC 9180 HPKE")
+struct PushCryptoTests {
     private struct Vector: Decodable {
         let version: Int
         let suite: String
@@ -15,7 +16,7 @@ final class PushCryptoTests: XCTestCase {
         let ciphertextB64: String
     }
 
-    private func vector() throws -> Vector {
+    private func loadVector() throws -> Vector {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
@@ -24,38 +25,39 @@ final class PushCryptoTests: XCTestCase {
         return try JSONDecoder().decode(Vector.self, from: data)
     }
 
-    func testOpensNodeRFC9180Vector() throws {
-        guard #available(macOS 14, *) else { throw XCTSkip("HPKE requires macOS 14") }
-        let vector = try vector()
-        XCTAssertEqual(vector.version, 1)
-        XCTAssertEqual(vector.suite, "X25519_SHA256_AES_GCM_256")
-        XCTAssertEqual(vector.infoUtf8, String(decoding: PushCrypto.info, as: UTF8.self))
+    @Test func opensNodeRFC9180Vector() throws {
+        guard #available(macOS 14, *) else { return }
+        let vector = try loadVector()
+        #expect(vector.version == 1)
+        #expect(vector.suite == "X25519_SHA256_AES_GCM_256")
+        #expect(vector.infoUtf8 == String(decoding: PushCrypto.info, as: UTF8.self))
         let privateKey = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: RemoteWire.unbase64(vector.recipientPrivateKeyB64))
-        XCTAssertEqual(privateKey.publicKey.rawRepresentation, Data(base64Encoded: vector.recipientPublicKeyB64))
+        #expect(privateKey.publicKey.rawRepresentation == Data(base64Encoded: vector.recipientPublicKeyB64))
         let plaintext = try PushCrypto.open(
             RemoteWire.unbase64(vector.ciphertextB64),
             encapsulatedKey: RemoteWire.unbase64(vector.encapsulatedKeyB64),
             with: privateKey
         )
-        XCTAssertEqual(String(data: plaintext, encoding: .utf8), vector.plaintextUtf8)
-        print("HPKE_VECTOR_VERIFIED suite=\(vector.suite) plaintext_bytes=\(plaintext.count)")
+        #expect(String(data: plaintext, encoding: .utf8) == vector.plaintextUtf8)
     }
 
-    func testSealsOpensAndRejectsTampering() throws {
-        guard #available(macOS 14, *) else { throw XCTSkip("HPKE requires macOS 14") }
+    @Test func sealsOpensAndRejectsTampering() throws {
+        guard #available(macOS 14, *) else { return }
         let keys = PushCrypto.generateKeyPair()
         let plaintext = Data("push payload".utf8)
         let sealed = try PushCrypto.seal(plaintext, to: keys.publicKey)
-        XCTAssertEqual(try PushCrypto.open(sealed.ciphertext, encapsulatedKey: sealed.encapsulatedKey, with: keys.privateKey), plaintext)
+        #expect(try PushCrypto.open(sealed.ciphertext, encapsulatedKey: sealed.encapsulatedKey, with: keys.privateKey) == plaintext)
         var tampered = sealed.ciphertext
         tampered[tampered.startIndex] ^= 0x01
-        XCTAssertThrowsError(try PushCrypto.open(tampered, encapsulatedKey: sealed.encapsulatedKey, with: keys.privateKey))
+        #expect(throws: (any Error).self) {
+            try PushCrypto.open(tampered, encapsulatedKey: sealed.encapsulatedKey, with: keys.privateKey)
+        }
     }
 
-    func testKeyStoreKeepsTheSameRecipientKey() throws {
+    @Test func keyStoreKeepsTheSameRecipientKey() throws {
         let store = PushKeyStore.shared
         let first = try store.loadOrCreate()
         let second = try store.loadOrCreate()
-        XCTAssertEqual(first.rawRepresentation, second.rawRepresentation)
+        #expect(first.rawRepresentation == second.rawRepresentation)
     }
 }
