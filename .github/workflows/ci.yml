@@ -3,7 +3,13 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - 'README*.md'
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - 'README*.md'
   workflow_dispatch:
     inputs:
       github_hosted:
@@ -67,6 +73,8 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
       - name: Set up Android SDK
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
@@ -147,7 +155,7 @@ jobs:
         id: ops_app_token
         if: ${{ vars.OPL_OPS_READONLY_APP_ID != '' }}
         continue-on-error: true
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.OPL_OPS_READONLY_APP_ID }}
           private-key: ${{ secrets.OPL_OPS_READONLY_APP_PRIVATE_KEY }}
