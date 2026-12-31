@@ -226,6 +226,7 @@ npm run build --prefix web
 
 | 文档 / 仓库 | 说明 |
 | --- | --- |
+| [完整文档总索引 (`docs/README.md`)](docs/README.md) | 产品、架构、Relay 服务、TestFlight 分发、App Store 元数据真源与隐私支持文档导航 |
 | [产品体验规范 (`docs/product.md`)](docs/product.md) | 完整产品路径、断网恢复与可选手机扩展规则（[`PRODUCT.md`](PRODUCT.md) 为入口） |
 | [界面与交互设计 (`DESIGN.md`)](DESIGN.md) | iPhone / 折叠屏 / iPad 自适应排版、字号与无障碍规范 |
 | [系统架构 (`docs/architecture.md`)](docs/architecture.md) | 配对安全、Noise IK、移动加载优化、多 Harness 独立后台宿主与文件分段传输 |

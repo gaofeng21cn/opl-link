@@ -222,6 +222,7 @@ The [image workflow](.github/workflows/link-service.yml) builds an immutable sin
 
 | Document / Repository | Purpose |
 | --- | --- |
+| [Documentation Index (`docs/README.md`)](docs/README.md) | Complete index of product, architecture, Relay, TestFlight, App Store SSOT, and privacy docs |
 | [Product Experience (`docs/product.md`)](docs/product.md) | Detailed mobile workflows, offline recovery, and optional extension boundaries |
 | [Design System (`DESIGN.md`)](DESIGN.md) | Adaptive iPhone / Duo / iPad layouts, typography, and interaction rules |
 | [Architecture (`docs/architecture.md`)](docs/architecture.md) | Pairing security, Noise IK, WebRTC/TURN/WSS fallback, mobile optimization, and standalone Host |
