@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   verify:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,6 +53,8 @@ jobs:
           OPL_BUILD_ID="${APP_VERSION}+${GITHUB_SHA::12}"
           TRANSFER_IMAGE="opl-link-web:deploy-${GITHUB_SHA::12}"
           docker buildx build --platform linux/amd64 --load \
+            --cache-from type=gha,scope=opl-link-web \
+            --cache-to type=gha,mode=max,scope=opl-link-web \
             --build-arg "OPL_BUILD_ID=$OPL_BUILD_ID" \
             --tag opl-link-web:prod --tag "$TRANSFER_IMAGE" web
           printf '%s\n' "APP_VERSION=$APP_VERSION" "OPL_BUILD_ID=$OPL_BUILD_ID" \
