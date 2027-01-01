@@ -326,3 +326,48 @@ test('Cloud grant rejects malformed limits and enforces two-tier Remote control 
 
   await encryptedRoundTrip(host, client, h, c);
 });
+
+test('Cloud grant verifier refreshes JWKS when cache expires or same kid rotates', async () => {
+  const key1 = generateKeyPairSync('ed25519');
+  const key2 = generateKeyPairSync('ed25519');
+  const jwk1 = { ...(key1.publicKey.export({ format: 'jwk' }) as Record<string, unknown>), alg: 'EdDSA', use: 'sig', kid: 'kid-shared' };
+  const jwk2 = { ...(key2.publicKey.export({ format: 'jwk' }) as Record<string, unknown>), alg: 'EdDSA', use: 'sig', kid: 'kid-shared' };
+  let activeKeys = [jwk1];
+  let jwksHits = 0;
+
+  jwksServer = createServer((_req, res) => {
+    jwksHits += 1;
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ keys: activeKeys }));
+  });
+  jwksServer.listen(0, '127.0.0.1');
+  await once(jwksServer, 'listening');
+  const jwksOrigin = `http://127.0.0.1:${(jwksServer.address() as { port: number }).port}`;
+
+  const origin = await startService({
+    cloudGrant: {
+      issuer: 'https://cloud.example.test',
+      jwksUrl: `${jwksOrigin}/.well-known/opl-grant-jwks.json`,
+      allowGatewayFallback: false,
+      cacheTtlMs: 25,
+      refreshCooldownMs: 0,
+    },
+  });
+
+  const oldToken = signGrantToken({ privateKey: key1.privateKey, kid: 'kid-shared' });
+  assert.equal((await api(origin, '/api/v1/link/account/hosts', { token: oldToken })).status, 200);
+  const hitsAfterFirst = jwksHits;
+
+  // Rotate key under the same kid; signature failure must force a cooldown-gated JWKS refresh.
+  activeKeys = [jwk2];
+  const newToken = signGrantToken({ privateKey: key2.privateKey, kid: 'kid-shared' });
+  assert.equal((await api(origin, '/api/v1/link/account/hosts', { token: newToken })).status, 200);
+  assert.ok(jwksHits > hitsAfterFirst);
+  assert.equal((await api(origin, '/api/v1/link/account/hosts', { token: oldToken })).status, 401);
+
+  // Removing kid-shared and letting cache TTL expire must reject old token even when kid was cached.
+  const key3 = generateKeyPairSync('ed25519');
+  activeKeys = [{ ...(key3.publicKey.export({ format: 'jwk' }) as Record<string, unknown>), alg: 'EdDSA', use: 'sig', kid: 'kid-new' }];
+  await new Promise(resolve => setTimeout(resolve, 40));
+  assert.equal((await api(origin, '/api/v1/link/account/hosts', { token: newToken })).status, 401);
+});

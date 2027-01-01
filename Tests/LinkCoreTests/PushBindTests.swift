@@ -43,6 +43,12 @@ private actor MemoryGatewayStore: GatewaySessionStore {
     func removeGatewaySession() async throws { session = nil }
 }
 
+private actor MemoryPendingPushStore: PendingPushUnregisterStore {
+    var items: [PendingPushUnregistration] = []
+    func loadPendingPushUnregistrations() async -> [PendingPushUnregistration] { items }
+    func savePendingPushUnregistrations(_ items: [PendingPushUnregistration]) async { self.items = items }
+}
+
 private func readBodyData(from request: URLRequest) -> Data {
     if let body = request.httpBody {
         return body
@@ -153,7 +159,8 @@ final class PushBindTests: XCTestCase {
             expiresAt: Date().addingTimeInterval(3600)
         ))
         let pushURL = URL(string: "https://cloud.example.test/api/v2/client/push-devices")!
-        let client = GatewayAccountClient(store: store, session: mockSession(), pushDevicesURL: pushURL)
+        let pendingStore = MemoryPendingPushStore()
+        let client = GatewayAccountClient(store: store, session: mockSession(), pushDevicesURL: pushURL, pendingPushStore: pendingStore)
         _ = try await client.restore()
 
         var putAttempts = 0
@@ -205,7 +212,8 @@ final class PushBindTests: XCTestCase {
             expiresAt: Date().addingTimeInterval(3600)
         ))
         let pushURL = URL(string: "https://cloud.example.test/api/v2/client/push-devices")!
-        let client = GatewayAccountClient(store: store, session: mockSession(), pushDevicesURL: pushURL)
+        let pendingStore = MemoryPendingPushStore()
+        let client = GatewayAccountClient(store: store, session: mockSession(), pushDevicesURL: pushURL, pendingPushStore: pendingStore)
         _ = try await client.restore()
 
         var callOrder: [String] = []
@@ -273,5 +281,83 @@ final class PushBindTests: XCTestCase {
         ])
         let afterFallback = try await store.loadGatewaySession()
         XCTAssertNil(afterFallback)
+        let fallbackJSON = try JSONSerialization.jsonObject(with: fallbackReply.data) as? [String: Any]
+        XCTAssertEqual(fallbackJSON?["pushUnregistered"] as? Bool, false)
+        let queued = await pendingStore.loadPendingPushUnregistrations()
+        XCTAssertEqual(queued, [PendingPushUnregistration(actorID: "42", deviceID: "ios-dev-uuid-9")])
+
+        // Restoring the same account replays the queued push unregister and clears it.
+        var replayed = false
+        PushBindURLProtocol.handler = { request in
+            if request.httpMethod == "DELETE" && request.url?.path == "/api/v2/client/push-devices/ios-dev-uuid-9" {
+                replayed = true
+                return (204, Data())
+            }
+            XCTFail("Unexpected request: \(request.httpMethod ?? "") \(request.url?.path ?? "")")
+            return (500, Data())
+        }
+        try await store.saveGatewaySession(GatewaySession(
+            profile: GatewayAccountProfile(id: "42", email: "user@example.test"),
+            accessToken: "gw-active-token-3",
+            refreshToken: "gw-refresh-token-3",
+            expiresAt: Date().addingTimeInterval(3600)
+        ))
+        _ = try await client.restore()
+        XCTAssertTrue(replayed)
+        let remainingPending = await pendingStore.loadPendingPushUnregistrations()
+        XCTAssertTrue(remainingPending.isEmpty)
+    }
+
+    func testLogoutRefreshesExpiredTokenBeforeDeletingPushDevice() async throws {
+        let store = MemoryGatewayStore(GatewaySession(
+            profile: GatewayAccountProfile(id: "42", email: "user@example.test"),
+            accessToken: "gw-stale-token",
+            refreshToken: "gw-refresh-token",
+            expiresAt: Date().addingTimeInterval(3600)
+        ))
+        let pushURL = URL(string: "https://cloud.example.test/api/v2/client/push-devices")!
+        let pendingStore = MemoryPendingPushUnregisterStoreForTest()
+        let client = GatewayAccountClient(store: store, session: mockSession(), pushDevicesURL: pushURL, pendingPushStore: pendingStore)
+        _ = try await client.restore()
+
+        var sequence: [String] = []
+        PushBindURLProtocol.handler = { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+            let auth = request.value(forHTTPHeaderField: "Authorization") ?? ""
+            sequence.append("\(method) \(path) [\(auth)]")
+            if method == "DELETE" && path == "/api/v2/client/push-devices/ios-dev-401" {
+                return auth == "Bearer gw-stale-token"
+                    ? (401, Data(#"{"error":"unauthorized"}"#.utf8))
+                    : (204, Data())
+            }
+            if method == "POST" && path == "/api/v1/auth/refresh" {
+                return (200, Data(#"{"code":0,"data":{"access_token":"gw-renewed-token-1","refresh_token":"gw-refresh-token-2","expires_in":3600}}"#.utf8))
+            }
+            if method == "POST" && path == "/api/v1/auth/logout" {
+                return (200, Data(#"{"code":0}"#.utf8))
+            }
+            XCTFail("Unexpected request: \(method) \(path)")
+            return (500, Data())
+        }
+        let reply = await client.performBFFRequest(
+            method: "POST",
+            path: "/api/auth/logout",
+            body: nil,
+            pushDeviceIDToUnregister: "ios-dev-401"
+        )
+        XCTAssertEqual(reply.status, 200)
+        let body = try JSONSerialization.jsonObject(with: reply.data) as? [String: Any]
+        XCTAssertEqual(body?["pushUnregistered"] as? Bool, true)
+        XCTAssertEqual(sequence, [
+            "DELETE /api/v2/client/push-devices/ios-dev-401 [Bearer gw-stale-token]",
+            "POST /api/v1/auth/refresh []",
+            "DELETE /api/v2/client/push-devices/ios-dev-401 [Bearer gw-renewed-token-1]",
+            "POST /api/v1/auth/logout [Bearer gw-renewed-token-1]"
+        ])
+        let pending = await pendingStore.loadPendingPushUnregistrations()
+        XCTAssertTrue(pending.isEmpty)
     }
 }
+
+private typealias MemoryPendingPushUnregisterStoreForTest = MemoryPendingPushStore

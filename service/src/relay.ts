@@ -19,6 +19,12 @@ const SCOPE = /^[A-Za-z0-9_-]{43}$/;
 const MAX_BODY = 16 * 1024;
 const MAX_GATEWAY_BODY = 1024 * 1024;
 const INVITATION_TTL = 120_000;
+const pushTokenBindingSchema = z.object({
+  clientDeviceId: z.string().min(1).max(64),
+  hostDeviceId: z.string().min(1).max(64),
+  sandbox: z.boolean().optional(),
+  updatedAt: z.number().int().positive(),
+}).strict();
 const metaSchema = z.object({
   version: z.literal(1),
   grants: z.record(z.string(), z.string()),
@@ -29,6 +35,7 @@ const metaSchema = z.object({
     usedBy: z.string().optional(),
     usedSignature: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   })),
+  pushTokens: z.record(z.string(), pushTokenBindingSchema).optional(),
 }).strict();
 const accountAccessSchema = z.object({
   version: z.literal(1),
@@ -361,14 +368,25 @@ export function createRelayService(config: RelayConfig) {
     for (const [clientId] of clients) hub.store.invalidate(clientId);
   }
   function revokeClient(hub: Hub, clientId: string): void {
+    let metaChanged = false;
     if (Object.hasOwn(hub.accountAccess.grants, clientId)) {
       const grants = { ...hub.accountAccess.grants };
       delete grants[clientId];
       saveAccountAccess(hub, { ...hub.accountAccess, grants });
     } else if (Object.hasOwn(hub.meta.grants, clientId)) {
       delete hub.meta.grants[clientId];
-      writeMeta(hub);
+      metaChanged = true;
     }
+    if (hub.meta.pushTokens) {
+      for (const [token, binding] of Object.entries(hub.meta.pushTokens)) {
+        if (binding.clientDeviceId === clientId) {
+          delete hub.meta.pushTokens[token];
+          metaChanged = true;
+        }
+      }
+      if (Object.keys(hub.meta.pushTokens).length === 0) delete hub.meta.pushTokens;
+    }
+    if (metaChanged) writeMeta(hub);
     // Terminate live control/relay tunnels before token-store mutation can throw.
     hub.gateway.disconnect(clientId, 'AUTH_INVALID');
     try {
@@ -548,12 +566,66 @@ export function createRelayService(config: RelayConfig) {
       reply(200, response); return;
     }
     const { hub, device } = authenticated(req);
+    if ((method === 'PUT' || method === 'DELETE') && url.pathname === '/api/v1/link/push/register' && !url.search) {
+      if (device.descriptor.role !== 'client') throw apiError('DEVICE_SCOPE_REQUIRED', 403);
+      const tokenBodySchema = z.object({
+        apnsToken: z.string().regex(/^(?:[0-9a-fA-F]{2}){1,256}$/),
+        sandbox: z.boolean().optional(),
+      }).strict();
+      const body = tokenBodySchema.parse(await readBody(req));
+      const current = authenticated(req);
+      if (current.device.descriptor.role !== 'client') throw apiError('DEVICE_SCOPE_REQUIRED', 403);
+      const hostDeviceId = grantedHost(current.hub, current.device.descriptor.deviceId);
+      if (!hostDeviceId) throw apiError('MEMBERSHIP_REQUIRED', 403);
+      const normToken = Buffer.from(body.apnsToken, 'hex').toString('hex');
+      if (method === 'DELETE') {
+        const existing = current.hub.meta.pushTokens?.[normToken];
+        if (existing && existing.clientDeviceId === current.device.descriptor.deviceId && current.hub.meta.pushTokens) {
+          delete current.hub.meta.pushTokens[normToken];
+          if (Object.keys(current.hub.meta.pushTokens).length === 0) delete current.hub.meta.pushTokens;
+          writeMeta(current.hub);
+        }
+        reply(200, { registered: false }); return;
+      }
+      const existing = current.hub.meta.pushTokens?.[normToken];
+      if (existing && existing.clientDeviceId !== current.device.descriptor.deviceId) {
+        throw apiError('PUSH_TOKEN_CONFLICT', 409);
+      }
+      const nextTokens = { ...(current.hub.meta.pushTokens ?? {}) };
+      for (const [tok, binding] of Object.entries(nextTokens)) {
+        if (tok !== normToken && binding.clientDeviceId === current.device.descriptor.deviceId) {
+          delete nextTokens[tok];
+        }
+      }
+      if (Object.keys(nextTokens).length >= 256 && !existing) throw apiError('RATE_LIMITED', 429);
+      nextTokens[normToken] = {
+        clientDeviceId: current.device.descriptor.deviceId,
+        hostDeviceId,
+        ...(body.sandbox !== undefined ? { sandbox: body.sandbox } : {}),
+        updatedAt: Date.now(),
+      };
+      current.hub.meta.pushTokens = nextTokens;
+      writeMeta(current.hub);
+      reply(200, { registered: true, hostDeviceId }); return;
+    }
     if (method === 'POST' && url.pathname === '/api/v1/link/push/send' && !url.search) {
       if (device.descriptor.role !== 'host') throw apiError('DEVICE_SCOPE_REQUIRED', 403);
       if (!push.isPushConfigured()) { reply(503, { error: 'PUSH_UNCONFIGURED' }); return; }
       const body = pushRequestSchema.parse(await readBody(req));
-      if (authenticated(req).device.descriptor.role !== 'host') throw apiError('DEVICE_SCOPE_REQUIRED', 403);
-      const status = await push.forward(body);
+      const current = authenticated(req);
+      if (current.device.descriptor.role !== 'host') throw apiError('DEVICE_SCOPE_REQUIRED', 403);
+      rate(req, `push:${current.hub.scope}`, 60);
+      const normToken = Buffer.from(body.apnsToken, 'hex').toString('hex');
+      const binding = current.hub.meta.pushTokens?.[normToken];
+      if (
+        !binding ||
+        binding.hostDeviceId !== current.device.descriptor.deviceId ||
+        grantedHost(current.hub, binding.clientDeviceId) !== current.device.descriptor.deviceId
+      ) {
+        throw apiError('PUSH_TARGET_NOT_AUTHORIZED', 403);
+      }
+      const effectiveRequest = binding.sandbox !== undefined ? { ...body, apnsToken: normToken, sandbox: binding.sandbox } : { ...body, apnsToken: normToken };
+      const status = await push.forward(effectiveRequest);
       if (status === 413) { reply(413, { error: 'PUSH_PAYLOAD_TOO_LARGE' }); return; }
       if (status < 200 || status >= 300) throw apiError('PUSH_APNS_REJECTED', 503);
       reply(200, { delivered: true }); return;

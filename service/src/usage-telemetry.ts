@@ -83,6 +83,9 @@ export class UsageTelemetryReporter {
   private readonly logger: Logger;
   private readonly peers = new Map<UsageTelemetryPeer, TrackedPeer>();
   private readonly buckets = new Map<number, Map<string, UsageBucket>>();
+  private readonly pendingReports: UsageReport[] = [];
+  private readonly maxPendingReports = 96;
+  private droppedCount = 0;
   private windowStartMs: number;
   private timer: ReturnType<typeof setInterval> | undefined;
   private flushing: Promise<void> | undefined;
@@ -205,6 +208,18 @@ export class UsageTelemetryReporter {
     };
   }
 
+  getPendingCount(): number { return this.pendingReports.length; }
+  getDroppedCount(): number { return this.droppedCount; }
+
+  private enqueueReport(report: UsageReport): void {
+    this.pendingReports.push(report);
+    if (this.pendingReports.length > this.maxPendingReports) {
+      this.pendingReports.shift();
+      this.droppedCount += 1;
+      this.logger.warn('usage_telemetry_report_dropped', { dropped: this.droppedCount, max_pending: this.maxPendingReports });
+    }
+  }
+
   private async flushInternal(final: boolean): Promise<void> {
     const nowMs = Math.max(this.now(), this.windowStartMs);
     if (final) this.finishAll(nowMs);
@@ -213,19 +228,30 @@ export class UsageTelemetryReporter {
       for (const tracked of this.peers.values()) this.settle(tracked, this.windowStartMs + this.intervalMs);
       const report = this.report(this.windowStartMs, this.windowStartMs + this.intervalMs);
       this.windowStartMs += this.intervalMs;
-      await this.sendReport(report, false);
+      if (report) this.enqueueReport(report);
     }
     if (final && this.windowStartMs < nowMs) {
       const windowEndMs = nowMs;
       for (const tracked of this.peers.values()) this.settle(tracked, windowEndMs);
       const report = this.report(this.windowStartMs, windowEndMs);
       this.windowStartMs = windowEndMs;
-      await this.sendReport(report, true);
+      if (report) this.enqueueReport(report);
+    }
+    const remaining: UsageReport[] = [];
+    for (const report of this.pendingReports.splice(0)) {
+      const delivered = await this.sendReport(report, final);
+      if (!delivered) remaining.push(report);
+    }
+    this.pendingReports.unshift(...remaining);
+    while (this.pendingReports.length > this.maxPendingReports) {
+      this.pendingReports.shift();
+      this.droppedCount += 1;
+      this.logger.warn('usage_telemetry_report_dropped', { dropped: this.droppedCount, max_pending: this.maxPendingReports });
     }
   }
 
-  private async sendReport(report: UsageReport | undefined, final: boolean): Promise<void> {
-    if (!report) return;
+  private async sendReport(report: UsageReport | undefined, final: boolean): Promise<boolean> {
+    if (!report) return true;
     try {
       const response = await this.send(this.url, {
         method: 'POST',
@@ -235,8 +261,10 @@ export class UsageTelemetryReporter {
         signal: AbortSignal.timeout(final ? FINAL_REQUEST_TIMEOUT_MS : REQUEST_TIMEOUT_MS),
       });
       if (!response.ok) throw new Error(`HTTP_${response.status}`);
+      return true;
     } catch (error) {
       this.logger.warn('usage_telemetry_flush_failed', { status: error instanceof Error && /^HTTP_\d+$/.test(error.message) ? error.message.slice(5) : 'error' });
+      return false;
     }
   }
 }
