@@ -104,7 +104,41 @@ test('HTTP errors are fail-open and empty windows are not sent', async () => {
   throwing.trackPeer(scope, peer('client'));
   now += 1_000;
   await assert.doesNotReject(() => throwing.flush(true));
+  assert.equal(throwing.getPendingCount(), 1);
+  assert.equal(throwing.getDroppedCount(), 0);
   await throwing.close();
+});
+
+test('failed telemetry window is retained and retried until acknowledged', async () => {
+  let now = Date.UTC(2026, 11, 7, 4, 0, 0);
+  let attempts = 0;
+  const actorIds = new Map([[scope, '101']]);
+  const received: UsageReport[] = [];
+  const reporter = new UsageTelemetryReporter({
+    url: 'https://cloud.example/api/v2/companion/usage-reports',
+    token: 'telemetry-token-value',
+    flushIntervalMs: 15 * 60_000,
+    now: () => now,
+    fetch: async (_url, init) => {
+      attempts += 1;
+      if (attempts === 1) return new Response(null, { status: 503 });
+      received.push(responseBody(init));
+      return new Response(null, { status: 204 });
+    },
+  }, actorIds, logger);
+  reporter.trackPeer(scope, peer('host', 'host-retry'));
+  now += 15 * 60_000;
+  await reporter.flush();
+  assert.equal(attempts, 1);
+  assert.equal(reporter.getPendingCount(), 1);
+  assert.equal(received.length, 0);
+  await reporter.flush();
+  assert.equal(attempts, 2);
+  assert.equal(reporter.getPendingCount(), 0);
+  assert.equal(received.length, 1);
+  assert.equal(received[0]?.window_start, '2026-12-07T04:00:00.000Z');
+  assert.equal(reporter.getDroppedCount(), 0);
+  await reporter.close();
 });
 
 test('telemetry URL rejects insecure non-loopback endpoints', () => {

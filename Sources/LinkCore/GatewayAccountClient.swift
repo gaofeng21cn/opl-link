@@ -98,6 +98,39 @@ public struct GatewaySession: Codable, Sendable {
     }
 }
 
+public struct PendingPushUnregistration: Codable, Equatable, Sendable {
+    public let actorID: String?
+    public let deviceID: String
+    public init(actorID: String?, deviceID: String) {
+        self.actorID = actorID
+        self.deviceID = deviceID
+    }
+}
+
+public protocol PendingPushUnregisterStore: Sendable {
+    func loadPendingPushUnregistrations() async -> [PendingPushUnregistration]
+    func savePendingPushUnregistrations(_ items: [PendingPushUnregistration]) async
+}
+
+public actor UserDefaultsPendingPushUnregisterStore: PendingPushUnregisterStore {
+    private let key = "opl.link.pending_push_unregistrations.v1"
+    public init() {}
+    public func loadPendingPushUnregistrations() async -> [PendingPushUnregistration] {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let decoded = try? JSONDecoder().decode([PendingPushUnregistration].self, from: data) else {
+            return []
+        }
+        return decoded
+    }
+    public func savePendingPushUnregistrations(_ items: [PendingPushUnregistration]) async {
+        if items.isEmpty {
+            UserDefaults.standard.removeObject(forKey: key)
+        } else if let encoded = try? JSONEncoder().encode(items) {
+            UserDefaults.standard.set(encoded, forKey: key)
+        }
+    }
+}
+
 public protocol GatewaySessionStore: Sendable {
     func loadGatewaySession() async throws -> GatewaySession?
     func saveGatewaySession(_ session: GatewaySession) async throws
@@ -150,6 +183,7 @@ public actor GatewayAccountClient {
     private let pushDevicesURL: URL
     private let accountSummaryURL: URL
     private let oidcTokenEndpoint: URL
+    private let pendingPushStore: any PendingPushUnregisterStore
     private var current: GatewaySession?
     private var pendingVerification: String?
     private var generation = UUID()
@@ -159,7 +193,11 @@ public actor GatewayAccountClient {
     private var relayGrant: (token: String, expiresAt: Date)?
 
     public init(store: any GatewaySessionStore) {
-        self.init(store: store, session: Connection.makeNoRedirectSession(NoRedirectDelegate()))
+        self.init(
+            store: store,
+            session: Connection.makeNoRedirectSession(NoRedirectDelegate()),
+            pendingPushStore: UserDefaultsPendingPushUnregisterStore()
+        )
     }
 
     init(
@@ -167,13 +205,15 @@ public actor GatewayAccountClient {
         session: URLSession,
         pushDevicesURL: URL = GatewayAccountClient.cloudPushDevicesURL,
         accountSummaryURL: URL = GatewayAccountClient.cloudSummaryURL,
-        oidcTokenEndpoint: URL = GatewayAccountClient.oidcTokenURL
+        oidcTokenEndpoint: URL = GatewayAccountClient.oidcTokenURL,
+        pendingPushStore: any PendingPushUnregisterStore = UserDefaultsPendingPushUnregisterStore()
     ) {
         self.store = store
         self.session = session
         self.pushDevicesURL = pushDevicesURL
         self.accountSummaryURL = accountSummaryURL
         self.oidcTokenEndpoint = oidcTokenEndpoint
+        self.pendingPushStore = pendingPushStore
         origin = try! RemoteServiceOrigin(RemoteServiceOrigin.production)
     }
 
@@ -262,6 +302,7 @@ public actor GatewayAccountClient {
         try await store.saveGatewaySession(next)
         try check(attempt)
         current = next
+        await flushPendingPushUnregistrations()
         return profile
     }
 
@@ -331,6 +372,9 @@ public actor GatewayAccountClient {
         let saved = try await store.loadGatewaySession()
         try check(attempt)
         current = saved
+        if saved != nil {
+            await flushPendingPushUnregistrations()
+        }
         return saved?.profile
     }
 
@@ -386,12 +430,13 @@ public actor GatewayAccountClient {
         let cleanPath = path.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? path
         do {
             if cleanMethod == "POST" && cleanPath == "/api/auth/logout" {
+                var pushUnregistered = true
                 if let rawPushID = pushDeviceIDToUnregister?.trimmingCharacters(in: .whitespacesAndNewlines),
                    !rawPushID.isEmpty {
                     if current == nil {
                         _ = try? await restore()
                     }
-                    await unregisterAccountPushDevice(deviceID: rawPushID)
+                    pushUnregistered = await unregisterAccountPushDevice(deviceID: rawPushID)
                 }
                 if let body, !body.isEmpty,
                    let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
@@ -414,7 +459,7 @@ public actor GatewayAccountClient {
                         "refresh_token": .string(previous.refreshToken)
                     ]), bearer: previous.accessToken)
                 }
-                return Self.bffJSON(200, ["signedIn": false])
+                return Self.bffJSON(200, ["signedIn": false, "pushUnregistered": pushUnregistered])
             }
 
             if cleanMethod == "POST" && cleanPath == "/api/session/revoke" {
@@ -813,14 +858,92 @@ public actor GatewayAccountClient {
             let renewed = try await refresh(sessionState, attempt: attempt)
             _ = try await request(pushDevicesURL, method: "PUT", body: body, token: renewed.accessToken)
         }
+        await removePendingPushUnregistration(actorID: sessionState.profile.id, deviceID: deviceID)
     }
 
-    public func unregisterAccountPushDevice(deviceID: String) async {
-        guard let sessionState = current else { return }
+    @discardableResult
+    public func unregisterAccountPushDevice(deviceID: String) async -> Bool {
         let cleanID = deviceID.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanID.isEmpty else { return }
+        guard !cleanID.isEmpty else { return true }
+        guard var sessionState = current else {
+            await recordPendingPushUnregistration(actorID: nil, deviceID: cleanID)
+            return false
+        }
+        let actorID = sessionState.profile.id
+        let attempt = generation
+        if let valid = try? await validSession(sessionState, attempt: attempt) {
+            sessionState = valid
+        }
         let targetURL = pushDevicesURL.appendingPathComponent(cleanID)
-        _ = try? await request(targetURL, method: "DELETE", token: sessionState.accessToken)
+        do {
+            _ = try await request(targetURL, method: "DELETE", token: sessionState.accessToken)
+            await removePendingPushUnregistration(actorID: actorID, deviceID: cleanID)
+            return true
+        } catch LinkError.server(404, _, _) {
+            await removePendingPushUnregistration(actorID: actorID, deviceID: cleanID)
+            return true
+        } catch LinkError.server(401, _, _) {
+            do {
+                let renewed = try await refresh(sessionState, attempt: attempt)
+                _ = try await request(targetURL, method: "DELETE", token: renewed.accessToken)
+                await removePendingPushUnregistration(actorID: actorID, deviceID: cleanID)
+                return true
+            } catch LinkError.server(404, _, _) {
+                await removePendingPushUnregistration(actorID: actorID, deviceID: cleanID)
+                return true
+            } catch {
+                await recordPendingPushUnregistration(actorID: actorID, deviceID: cleanID)
+                return false
+            }
+        } catch {
+            await recordPendingPushUnregistration(actorID: actorID, deviceID: cleanID)
+            return false
+        }
+    }
+
+    public func flushPendingPushUnregistrations() async {
+        guard var sessionState = current else { return }
+        let items = await pendingPushStore.loadPendingPushUnregistrations()
+        guard !items.isEmpty else { return }
+        let actorID = sessionState.profile.id
+        let attempt = generation
+        var remaining: [PendingPushUnregistration] = []
+        for item in items {
+            if let itemActor = item.actorID, itemActor != actorID {
+                remaining.append(item)
+                continue
+            }
+            if let valid = try? await validSession(sessionState, attempt: attempt) {
+                sessionState = valid
+            }
+            let targetURL = pushDevicesURL.appendingPathComponent(item.deviceID)
+            do {
+                _ = try await request(targetURL, method: "DELETE", token: sessionState.accessToken)
+            } catch LinkError.server(404, _, _) {
+                continue
+            } catch {
+                remaining.append(item)
+            }
+        }
+        await pendingPushStore.savePendingPushUnregistrations(remaining)
+    }
+
+    private func recordPendingPushUnregistration(actorID: String?, deviceID: String) async {
+        var items = await pendingPushStore.loadPendingPushUnregistrations()
+        let entry = PendingPushUnregistration(actorID: actorID, deviceID: deviceID)
+        if !items.contains(entry) {
+            items.append(entry)
+            await pendingPushStore.savePendingPushUnregistrations(items)
+        }
+    }
+
+    private func removePendingPushUnregistration(actorID: String?, deviceID: String) async {
+        let items = await pendingPushStore.loadPendingPushUnregistrations()
+        guard !items.isEmpty else { return }
+        let filtered = items.filter { !($0.deviceID == deviceID && ($0.actorID == nil || actorID == nil || $0.actorID == actorID)) }
+        if filtered.count != items.count {
+            await pendingPushStore.savePendingPushUnregistrations(filtered)
+        }
     }
 
     private func postForm(_ url: URL, params: [(String, String)]) async throws -> JSONValue {

@@ -258,22 +258,34 @@ export class CloudGrantVerifier {
     return this.inflight;
   }
 
-  private async candidateKeys(kid: string | undefined): Promise<KeyObject[]> {
+  private async candidateKeys(kid: string | undefined, forceRefresh = false): Promise<KeyObject[]> {
     const candidates: KeyObject[] = [];
     if (kid) {
       const staticHit = this.staticByKid.get(kid);
       if (staticHit) candidates.push(staticHit);
-      let remoteHit = this.remoteByKid.get(kid);
-      if (!remoteHit && !staticHit && this.jwksUrl) {
-        await this.ensureRemoteKeys(true);
-        remoteHit = this.remoteByKid.get(kid);
+      if (this.jwksUrl) {
+        const cacheExpired = this.lastFetchAt === 0 || Date.now() - this.lastFetchAt >= this.cacheTtlMs;
+        if (forceRefresh || cacheExpired || (!this.remoteByKid.get(kid) && !staticHit)) {
+          await this.ensureRemoteKeys(forceRefresh || !this.remoteByKid.get(kid));
+        }
       }
+      const remoteHit = this.remoteByKid.get(kid);
       if (remoteHit) candidates.push(remoteHit);
     } else if (!this.staticUnkeyed.length && this.jwksUrl) {
-      await this.ensureRemoteKeys(false);
+      await this.ensureRemoteKeys(forceRefresh);
     }
     candidates.push(...this.staticUnkeyed);
     return candidates;
+  }
+
+  private matchesAnyKey(keys: KeyObject[], signingInput: Buffer, signature: Buffer): boolean {
+    return keys.some(key => {
+      try {
+        return verify(null, signingInput, key, signature);
+      } catch {
+        return false;
+      }
+    });
   }
 
   async verify(token: string, nowSec = Math.floor(Date.now() / 1000)): Promise<VerifiedCloudGrant | null> {
@@ -294,23 +306,22 @@ export class CloudGrantVerifier {
     }
 
     const kid = typeof header.kid === 'string' ? header.kid : undefined;
-    const keys = await this.candidateKeys(kid);
-    if (!keys.length) return null;
-
     const signingInput = Buffer.from(`${parts[0]}.${parts[1]}`, 'ascii');
     const signature = Buffer.from(parts[2]!, 'base64url');
-    if (
-      signature.length !== 64 ||
-      !keys.some(key => {
-        try {
-          return verify(null, signingInput, key, signature);
-        } catch {
-          return false;
-        }
-      })
-    ) {
-      return null;
+    if (signature.length !== 64) return null;
+
+    let keys = await this.candidateKeys(kid);
+    let verified = keys.length > 0 && this.matchesAnyKey(keys, signingInput, signature);
+    if (!verified && this.jwksUrl) {
+      // Retry once after a cooldown-gated forced JWKS refresh (handles same-kid rotation).
+      const prevFetch = this.lastFetchAt;
+      const refreshedKeys = await this.candidateKeys(kid, true);
+      if (this.lastFetchAt !== prevFetch || refreshedKeys.length !== keys.length) {
+        keys = refreshedKeys;
+        verified = keys.length > 0 && this.matchesAnyKey(keys, signingInput, signature);
+      }
     }
+    if (!verified) return null;
 
     const claims = decodeBase64UrlJson(parts[1]!);
     if (!claims) return null;
