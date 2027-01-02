@@ -635,7 +635,7 @@ export default function App() {
     } finally {
       hostRefreshInFlightRef.current = false;
     }
-  }, [session]);
+  }, [demoMode, session]);
 
   useEffect(() => {
     const timers = wakePollTimersRef.current;
@@ -1551,7 +1551,7 @@ export default function App() {
     hidePopoverSafe(agentFilterPopRef.current);
   };
 
-  const handleOpenCockpit = useCallback(() => {
+  const resetToNewThreadState = useCallback((projectPath: string, filterId: string) => {
     const prevSnap = snapshotRef.current;
     if (selectedThreadRef.current) {
       releaseIdleCodexThread(selectedThreadRef.current, prevSnap?.harnessId);
@@ -1572,44 +1572,25 @@ export default function App() {
     }
     setSelectedThreadId(null);
     setThreadSnapshot(null);
-    setNewThreadCwd("");
+    setNewThreadCwd(projectPath);
     setInspectorOpen(false);
     setSidebarOpen(false);
-    setNewHarnessId(resolveContextualNewHarness("all", harnesses, preferredHarnessRef.current));
+    setNewHarnessId(resolveContextualNewHarness(filterId, harnesses, preferredHarnessRef.current));
+  }, [selectedHostId, harnesses, ensureHostCache, bumpCacheVersion, releaseIdleCodexThread]);
+
+  const handleOpenCockpit = useCallback(() => {
+    resetToNewThreadState("", "all");
     requestAnimationFrame(() => {
       messagesScrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
     });
-  }, [selectedHostId, harnesses, ensureHostCache, bumpCacheVersion, releaseIdleCodexThread]);
+  }, [resetToNewThreadState]);
 
   const handleStartNewChat = useCallback((projectPath?: string) => {
-    const prevSnap = snapshotRef.current;
-    if (selectedThreadRef.current) {
-      releaseIdleCodexThread(selectedThreadRef.current, prevSnap?.harnessId);
-    }
-    setLockedConflict(null);
-    if (selectedHostId) {
-      const cached = ensureHostCache(selectedHostId);
-      cached.selectedThreadId = null;
-      cached.threadSnapshot = null;
-      if (showArchivedRef.current) {
-        setShowArchived(false);
-        setThreads(cached.recentThreads);
-        setOrderState(cached.recentOrder);
-      }
-      bumpCacheVersion();
-    } else if (showArchivedRef.current) {
-      setShowArchived(false);
-    }
-    setSelectedThreadId(null);
-    setThreadSnapshot(null);
-    setNewThreadCwd(projectPath ?? "");
-    setInspectorOpen(false);
-    setSidebarOpen(false);
-    setNewHarnessId(resolveContextualNewHarness(harnessFilter, harnesses, preferredHarnessRef.current));
+    resetToNewThreadState(projectPath ?? "", harnessFilter);
     requestAnimationFrame(() => {
       composerTextareaRef.current?.focus();
     });
-  }, [selectedHostId, harnessFilter, harnesses, ensureHostCache, bumpCacheVersion, releaseIdleCodexThread]);
+  }, [resetToNewThreadState, harnessFilter]);
 
   const handleDraftChange = useCallback((value: string) => {
     setDraftsByKey(prev => ({ ...prev, [activeDraftKey]: value }));

@@ -14,7 +14,7 @@ export interface ThreadGroup {
   items: ThreadSummary[];
 }
 
-export function harnessFilterID(harnessID: string): string {
+function harnessFilterID(harnessID: string): string {
   return harnessID === "antigravity-cli" || harnessID === "antigravity-desktop" ? "antigravity" : harnessID;
 }
 
@@ -74,7 +74,7 @@ export function formatHarnessShortName(harness: Pick<HarnessDescriptor, "id" | "
 
 export type HostPlatformKind = "darwin" | "win32" | "linux" | "android" | "cloud" | "device";
 
-export interface HostPlatformInfo {
+interface HostPlatformInfo {
   kind: HostPlatformKind;
   label: string;
   supportsDesktopBridge: boolean;
@@ -161,9 +161,6 @@ export function formatLinkError(err: unknown, fallback = "操作失败，请稍�
   if (lower.includes("unauthorized") || lower.includes("expired") || code === "AUTH_INVALID") {
     return "登录或设备授权已失效，请重新连接";
   }
-  if (/[\u4e00-\u9fff]/.test(raw)) {
-    return raw;
-  }
   return fallback;
 }
 
@@ -228,7 +225,7 @@ export function harnessFilterOptions(
   return visible.length > 0 ? visible : all;
 }
 
-export interface EffortChoice {
+interface EffortChoice {
   value: string;
   label: string;
   description?: string;
@@ -242,7 +239,7 @@ export interface ModelChoice {
   efforts: EffortChoice[];
 }
 
-export type TurnDisplaySegment =
+type TurnDisplaySegment =
   | { kind: "user"; id: string; item: ThreadItem }
   | { kind: "assistant"; id: string; item: ThreadItem }
   | { kind: "processGroup"; id: string; items: ThreadItem[] };
@@ -256,7 +253,7 @@ export type MarkdownBlock =
   | { kind: "code"; lang: string; code: string }
   | { kind: "table"; headers: string[]; rows: string[][] };
 
-export type InlineToken =
+type InlineToken =
   | { kind: "text"; text: string }
   | { kind: "code"; text: string }
   | { kind: "strong"; text: string }
@@ -768,7 +765,7 @@ function resolveThreadGroupMeta(t: ThreadSummary): {
   };
 }
 
-export interface ThreadOrderRecord {
+interface ThreadOrderRecord {
   sortAt: number;
   activePinSeq: number | null;
   lastStatus: string;
@@ -961,7 +958,7 @@ export function dedupeThreads(threads: ThreadSummary[]): ThreadSummary[] {
   return result;
 }
 
-export interface GroupThreadsOptions {
+interface GroupThreadsOptions {
   orderState?: ThreadOrderState | null;
   pendingCountByThread?: ReadonlyMap<string, number>;
 }
@@ -1159,7 +1156,7 @@ export function formatEffortLabel(effort: string): string {
   return EFFORT_LABELS[key] ?? effort;
 }
 
-export function formatEffortDescription(effort: string, fallback?: string): string | undefined {
+function formatEffortDescription(effort: string, fallback?: string): string | undefined {
   const key = effort.trim().toLowerCase();
   if (EFFORT_DESCRIPTIONS[key]) return EFFORT_DESCRIPTIONS[key];
   const cleaned = fallback?.trim();
@@ -1395,7 +1392,7 @@ export function describePendingRequest(req: PendingServerRequest): {
   };
 }
 
-export interface DiffLine {
+interface DiffLine {
   kind: "hunk" | "add" | "del" | "meta" | "context";
   text: string;
 }
@@ -1432,7 +1429,7 @@ export interface CockpitPendingItem {
   thread?: ThreadSummary;
 }
 
-export interface CockpitThreadItem {
+interface CockpitThreadItem {
   hostId: string;
   hostLabel: string;
   thread: ThreadSummary;
@@ -1529,7 +1526,7 @@ export function canForkLockedThread(
   return Array.isArray(capabilities) && capabilities.includes("forkThread");
 }
 
-export const MAX_HOST_SNAPSHOTS = 24;
+const MAX_HOST_SNAPSHOTS = 24;
 
 export function getCachedSnapshot(
   snapshots: Map<string, ThreadSnapshot>,

@@ -8,7 +8,7 @@ import {
   IconSun, IconTablet,
 } from "./Icons.tsx";
 
-export type OplExplicitTheme = "light" | "dark";
+type OplExplicitTheme = "light" | "dark";
 export type OplThemePreference = "system" | OplExplicitTheme;
 
 const OPL_THEME_STORAGE_KEY = "opl-theme";
@@ -59,7 +59,7 @@ const OPL_SUITE_PRODUCTS: ReadonlyArray<OplSuiteProduct> = [
   { id: "netfleet", name: "NetFleet", desc: "智能网络", subdomain: "netfleet", Icon: IconGlobe },
 ];
 
-export function resolveOplRootDomain(): string {
+function resolveOplRootDomain(): string {
   const fallback = ["medopl", "com"].join(".");
   if (typeof window === "undefined") return fallback;
   const host = window.location.hostname.trim().toLowerCase();

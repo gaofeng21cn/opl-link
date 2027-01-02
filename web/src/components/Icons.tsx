@@ -23,22 +23,6 @@ function Svg({ className, children }: { className?: string; children: ReactNode 
   );
 }
 
-export function IconBrandMark({ className }: IconProps) {
-  return (
-    <svg
-      className={className ? `brand-mark-svg ${className}` : "brand-mark-svg"}
-      viewBox="0 0 64 64"
-      fill="none"
-      aria-hidden="true"
-    >
-      <g transform="rotate(-42 32 32)" strokeWidth="5.2" strokeLinecap="round">
-        <rect x="11" y="21" width="25" height="22" rx="11" stroke="currentColor" />
-        <rect x="28" y="21" width="25" height="22" rx="11" stroke="var(--accent)" />
-      </g>
-    </svg>
-  );
-}
-
 export function IconFolder({ className }: IconProps) {
   return (
     <Svg className={className}>
@@ -150,16 +134,6 @@ export function IconCpu({ className }: IconProps) {
       <rect x="6" y="6" width="12" height="12" rx="2" />
       <rect x="9.5" y="9.5" width="5" height="5" rx="0.5" />
       <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3" />
-    </Svg>
-  );
-}
-
-export function IconBrain({ className }: IconProps) {
-  return (
-    <Svg className={className}>
-      <path d="M12 5a3.5 3.5 0 0 0-6.4 1.9A3.5 3.5 0 0 0 4 10a3.5 3.5 0 0 0 1.4 2.8A3.5 3.5 0 0 0 9 18.5c1.3 0 2.4-.7 3-1.8" />
-      <path d="M12 5a3.5 3.5 0 0 1 6.4 1.9A3.5 3.5 0 0 1 20 10a3.5 3.5 0 0 1-1.4 2.8A3.5 3.5 0 0 1 15 18.5c-1.3 0-2.4-.7-3-1.8" />
-      <path d="M12 5v14" />
     </Svg>
   );
 }
@@ -279,16 +253,6 @@ export function IconCopy({ className }: IconProps) {
     <Svg className={className}>
       <rect x="9" y="9" width="11" height="11" rx="2" />
       <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-    </Svg>
-  );
-}
-
-export function IconAlertTriangle({ className }: IconProps) {
-  return (
-    <Svg className={className}>
-      <path d="M10.3 4.4 2.8 17.5A2 2 0 0 0 4.5 20.5h15a2 2 0 0 0 1.7-3L13.7 4.4a2 2 0 0 0-3.4 0Z" />
-      <path d="M12 9.5v4" />
-      <circle cx="12" cy="16.5" r="0.7" fill="currentColor" stroke="none" />
     </Svg>
   );
 }
